@@ -5,7 +5,8 @@ use layer2_core::StoreError;
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const LEASE_DURATION: Duration = Duration::from_secs(10);
+const LEASE_DURATION: Duration = Duration::from_secs(30);
+const HIGH_LIMIT_BATCH_FLOOR_THRESHOLD: u32 = 60;
 const MAX_KEYS: usize = 16_384;
 
 #[async_trait::async_trait]
@@ -63,7 +64,13 @@ impl Lease {
     }
 
     fn size(&self, limit: u32) -> u32 {
-        self.previous_arrivals.clamp(1, (limit / 20).max(1))
+        let max_batch = (limit / 20).max(1);
+        let min_batch = if limit >= HIGH_LIMIT_BATCH_FLOOR_THRESHOLD {
+            (limit / 60).clamp(2, 3).min(max_batch)
+        } else {
+            1
+        };
+        self.previous_arrivals.clamp(min_batch, max_batch)
     }
 }
 

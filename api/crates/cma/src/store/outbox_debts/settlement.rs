@@ -128,6 +128,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn transfer(
         &self,
         tx: &mut ClientSession,
@@ -136,8 +137,16 @@ impl OutboxDebtStore {
         parent: &Document,
         targets: &[CredentialTarget],
         now_ms: i64,
+        context: RetireDebtContext<'_>,
+        seal_credential: Option<impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority>,
     ) -> Result<RetireCredentialGroup, WriterError> {
-        let row = self.read_guard(tx, guard).await?;
+        let row = match context.guard_row {
+            Some(row) => {
+                Self::validate_guard_row(guard, row)?;
+                std::borrow::Cow::Borrowed(row)
+            }
+            None => std::borrow::Cow::Owned(self.read_guard(tx, guard).await?),
+        };
         let original = guard.origin.reference(CREDENTIAL);
         let successor = retire.reference(CREDENTIAL);
         let link = RetireLink::from(retire);
@@ -201,12 +210,14 @@ impl OutboxDebtStore {
             _ => return Err(WriterError::Superseded),
         }
         if !extra.is_empty() {
-            self.put_pending(
+            self.put_transfer_credential(
                 tx,
                 retire,
-                &PendingIntent::CredentialRevoke(extra),
+                extra,
                 source_guard,
                 now_ms,
+                context.known_debt_ids,
+                seal_credential,
             )
             .await?;
             debts.push(successor);

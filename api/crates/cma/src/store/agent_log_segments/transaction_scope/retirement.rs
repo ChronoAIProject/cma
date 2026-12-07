@@ -26,6 +26,7 @@ use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
 use layer2_core::sandbox::store::RepositoryPreparationRuntime;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, Workspace};
+use layer2_core::WorkspaceId;
 use mongodb::bson::Document;
 
 impl TransactionScope<'_> {
@@ -64,7 +65,7 @@ impl TransactionScope<'_> {
         at: &str,
         lease: &Document,
         prefetched: Option<(Vec<Document>, Vec<Document>)>,
-    ) -> Result<bool, ApplyError> {
+    ) -> Result<Vec<WorkspaceId>, ApplyError> {
         close_workspaces_and_worktrees(store, self.session, origin, at, lease, prefetched).await
     }
 

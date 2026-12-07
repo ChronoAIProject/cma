@@ -19,12 +19,15 @@ use super::sandbox_mongo::{
 pub(super) const STATES: &str = "sandbox_usage";
 pub(super) const EVENTS: &str = "sandbox_usage_events";
 
+mod batch;
 pub(crate) mod billing;
 pub(in crate::store) mod checkpoint;
 pub(in crate::store) mod interval_index;
 pub(in crate::store) mod raw_event;
 mod reads;
 pub(super) mod save;
+
+pub(super) use batch::lifecycle_events_for_document_with_usage;
 
 pub(super) async fn ensure_indexes(
     store: &MongoSandboxStore,
@@ -148,26 +151,6 @@ pub(super) async fn lifecycle_event_for_document(
         expected_revision,
         super::sandboxes::read_sandbox,
         None,
-    )
-    .await
-}
-
-pub(super) async fn lifecycle_event_for_document_with_usage(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    document: &Document,
-    event: &SandboxEvent,
-    expected_revision: Option<u64>,
-    prefetched_usage: Option<Option<Document>>,
-) -> Result<Sandbox, TransactionEventError> {
-    lifecycle_event_from_document_with(
-        store,
-        session,
-        document,
-        event,
-        expected_revision,
-        super::sandboxes::read_sandbox,
-        prefetched_usage,
     )
     .await
 }
@@ -345,24 +328,15 @@ pub(super) async fn record_collections(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn record_collections_with_current(
-    collections: (
-        &mongodb::Collection<Document>,
-        &mongodb::Collection<Document>,
-    ),
+async fn load_previous_state(
+    collection: &mongodb::Collection<Document>,
     session: &mut ClientSession,
     sandbox: &Sandbox,
-    source_seq: u64,
-    at: &str,
-    expected_source: (u64, u64),
-    mode: impl Into<UsageObservation>,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+) -> Result<Option<SandboxUsage>, TransactionEventError> {
     let current = match prefetched_current {
         Some(current) => current,
-        None => collections
-            .0
+        None => collection
             .find_one(doc! { "_id": sandbox.id.as_str() })
             .session(&mut *session)
             .await
@@ -382,6 +356,56 @@ async fn record_collections_with_current(
             return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
         }
     }
+    Ok(previous)
+}
+
+async fn persist_usage_state(
+    collection: &mongodb::Collection<Document>,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    previous_revision: Option<u64>,
+    state: &SandboxUsage,
+) -> Result<(), TransactionEventError> {
+    let document = state_document(state).map_err(TransactionEventError::Domain)?;
+    if let Some(previous_revision) = previous_revision {
+        let revision = signed(previous_revision, "usage revision")
+            .map_err(|why| TransactionEventError::Domain(SandboxStoreError::Corrupt(why)))?;
+        let updated = collection
+            .replace_one(
+                doc! { "_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(), "revision": revision },
+                document,
+            )
+            .session(&mut *session)
+            .await
+            .map_err(TransactionEventError::Driver)?;
+        if updated.matched_count != 1 {
+            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+        }
+    } else {
+        collection
+            .insert_one(document)
+            .session(&mut *session)
+            .await
+            .map_err(TransactionEventError::Driver)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_collections_with_current(
+    collections: (
+        &mongodb::Collection<Document>,
+        &mongodb::Collection<Document>,
+    ),
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    source_seq: u64,
+    at: &str,
+    expected_source: (u64, u64),
+    mode: impl Into<UsageObservation>,
+    prefetched_current: Option<Option<Document>>,
+) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+    let previous = load_previous_state(collections.0, session, sandbox, prefetched_current).await?;
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing
     // allocation edges must never be charged as one continuous known interval.
@@ -411,27 +435,14 @@ async fn record_collections_with_current(
     let Some((state, event)) = observation else {
         return Ok(None);
     };
-    let document = state_document(&state).map_err(TransactionEventError::Domain)?;
-    if let Some(previous) = previous {
-        let revision = signed(previous.revision, "usage revision")
-            .map_err(|why| TransactionEventError::Domain(SandboxStoreError::Corrupt(why)))?;
-        let updated = collections
-            .0
-            .replace_one(doc! { "_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(), "revision": revision }, document)
-            .session(&mut *session)
-            .await
-            .map_err(TransactionEventError::Driver)?;
-        if updated.matched_count != 1 {
-            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
-        }
-    } else {
-        collections
-            .0
-            .insert_one(document)
-            .session(&mut *session)
-            .await
-            .map_err(TransactionEventError::Driver)?;
-    }
+    persist_usage_state(
+        collections.0,
+        session,
+        sandbox,
+        previous.as_ref().map(|state| state.revision),
+        &state,
+    )
+    .await?;
     collections
         .1
         .insert_one(event_document(&event).map_err(TransactionEventError::Domain)?)

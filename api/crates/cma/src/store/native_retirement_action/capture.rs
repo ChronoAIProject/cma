@@ -6,7 +6,7 @@ use crate::store::sandbox_transactions::{
     atomic_retire::RetirePrefetch, ApplyError as RetirementApplyError,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
-use layer2_core::CompensationDebtKind;
+use layer2_core::{CompensationDebtKind, WorkspaceId};
 use mongodb::{
     bson::{self, doc, Bson, Document},
     ClientSession,
@@ -21,8 +21,8 @@ mod mint;
 pub(super) use close_agents::close_agents;
 
 use crate::store::outbox_debts::{
-    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
-    HomeReleaseTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
+    CredentialTarget, DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef, HomeReleaseTarget,
+    Origin, PendingIntent, RetireDebtContext, RetirementNoEffectProof, UnbindTarget,
 };
 
 /// Inventory is read after fencing the parent, in the session that disables
@@ -31,12 +31,15 @@ use crate::store::outbox_debts::{
 pub(in crate::store) struct RetirementInventory {
     pub credential: Vec<CredentialTarget>,
     pub mint_guard: Option<GuardRef>,
+    mint_guard_row: Option<Document>,
+    known_debt_ids: Option<BTreeSet<String>>,
     credential_authority: credential_authority::OriginalIssuance,
     pub channels: Vec<UnbindTarget>,
     pub home: Vec<HomeReleaseTarget>,
     pub prior_credential: Vec<DebtRef>,
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
+    pub removed_workspace_ids: Vec<WorkspaceId>,
 }
 
 struct DebtPlan<'a> {
@@ -127,24 +130,39 @@ impl RetirementInventory {
         tx: &mut ClientSession,
         origin: &Origin,
         now_ms: i64,
+        retiring_parent: Option<&Document>,
     ) -> Result<(ExpectedDebtGroups, Vec<RetirementNoEffectProof>), RetirementApplyError> {
         use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
         let writer = store.outbox_debts();
         let authority = self.credential_authority;
+        let known_debt_ids = self.known_debt_ids.as_ref();
+        let new_key = origin.debt_key(CredentialRevoke);
         let mut plan = DebtPlan {
             origin,
             intents: Vec::with_capacity(3),
             no_effect: Vec::new(),
         };
         let mut credential_refs = self.prior_credential;
+        let mut sealed_in_transfer = false;
         let credential_intent = if let Some(guard) = self.mint_guard {
-            credential_refs.extend(
-                writer
-                    .transfer_mint_guard(tx, &guard, origin, &self.credential, now_ms)
-                    .await
-                    .map_err(debt_writer_error)?
-                    .debts,
-            );
+            let group = writer
+                .transfer_mint_guard_for_retirement(
+                    tx,
+                    &guard,
+                    origin,
+                    &self.credential,
+                    now_ms,
+                    RetireDebtContext {
+                        parent: retiring_parent,
+                        guard_row: self.mint_guard_row.as_ref(),
+                        known_debt_ids,
+                    },
+                    Some(|targets: Vec<CredentialTarget>| authority.bind(origin, targets)),
+                )
+                .await
+                .map_err(debt_writer_error)?;
+            sealed_in_transfer = group.debts.iter().any(|debt| debt.key == new_key);
+            credential_refs.extend(group.debts);
             None
         } else {
             (!self.credential.is_empty())
@@ -163,18 +181,23 @@ impl RetirementInventory {
                 self.prior_home,
             ),
         };
-        let new_key = origin.debt_key(CredentialRevoke);
-        let seal_credential = matches!(
-            &expected.credential,
-            ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| debt.key == new_key)
-        )
-        .then_some(move |targets: Vec<CredentialTarget>| authority.bind(origin, targets));
+        let seal_credential = (!sealed_in_transfer
+            && matches!(
+                &expected.credential,
+                ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| debt.key == new_key)
+            ))
+        .then_some(|targets: Vec<CredentialTarget>| authority.bind(origin, targets));
         writer
             .upsert_pending_with_credential_authority(
                 tx,
                 origin,
                 &plan.intents,
                 now_ms,
+                RetireDebtContext {
+                    parent: retiring_parent,
+                    guard_row: None,
+                    known_debt_ids,
+                },
                 seal_credential,
             )
             .await
@@ -216,10 +239,12 @@ pub(in crate::store) async fn retirement_inventory(
         Some(prefetch) => std::mem::take(&mut prefetch.outbox_debts),
         None => load_earlier_debts(&database, tx, retire).await?,
     };
+    let mut known_debt_ids = BTreeSet::new();
     for row in earlier_rows {
         let kind: CompensationDebtKind = decode(&row, "kind")?;
         let reference =
             super::transaction::inherited_reference(store, tx, &row, retire, kind).await?;
+        known_debt_ids.insert(reference.key.clone());
         let fence = reference.origin_fence;
         if kind == CredentialRevoke
             && row
@@ -232,6 +257,7 @@ pub(in crate::store) async fn retirement_inventory(
             }
             let (guard, prepared) = mint::capture_guard(parent, retire, &row, reference)?;
             inventory.mint_guard = Some(guard);
+            inventory.mint_guard_row = Some(row);
             prepared_predecessor = prepared;
             continue;
         }
@@ -256,6 +282,7 @@ pub(in crate::store) async fn retirement_inventory(
         }
         historical.record(&row, kind, migrated_release == Some(fence))?;
     }
+    inventory.known_debt_ids = Some(known_debt_ids);
     if pool_claim_cleanup_pending {
         return Err(RetirementApplyError::Domain(
             SandboxStoreError::LifecycleBusy {

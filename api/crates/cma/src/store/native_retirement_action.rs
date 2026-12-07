@@ -125,7 +125,9 @@ pub(in crate::store) async fn seal_children_and_inventory(
     let mut inventory = scope
         .capture_retirement_inventory(store, previous, origin, Some(prefetch))
         .await?;
-    transaction::close_hierarchy(store, scope, origin, at, now_ms, member, Some(prefetch)).await?;
+    inventory.removed_workspace_ids =
+        transaction::close_hierarchy(store, scope, origin, at, now_ms, member, Some(prefetch))
+            .await?;
     inventory.channels = scope
         .disable_retirement_triggers(store, origin, Some(std::mem::take(&mut prefetch.bindings)))
         .await?;
