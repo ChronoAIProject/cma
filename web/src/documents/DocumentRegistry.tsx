@@ -26,6 +26,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
+import { PageHeader } from '../ui/PageHeader';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
@@ -213,18 +214,18 @@ export function DocumentRegistry({
     normalizedQuery && !loading && !error ? searchStatusMessage(items.length, next !== null) : '';
   return (
     <section ref={focusRoot} tabIndex={-1} className="documents-page" aria-label="Artifacts">
-      <header className="documents-page__header">
-        <div>
-          <h1>Artifacts</h1>
-          <p>Your ideas, brought together.</p>
-          <DocsLink view="find-your-outputs">Help finding your outputs</DocsLink>
-        </div>
-        {(canCreate && !recoveryError) || intent ? (
-          <Button variant="primary" icon={<IconPlusOutline16 />} onClick={() => setCreate(true)}>
-            {intent ? 'Resume creation' : 'New document'}
-          </Button>
-        ) : null}
-      </header>
+      <PageHeader
+        placement="documents-page__header"
+        title="Artifacts"
+        description={<DocsLink view="find-your-outputs">Help finding your outputs</DocsLink>}
+        actions={
+          (canCreate && !recoveryError) || intent ? (
+            <Button variant="primary" icon={<IconPlusOutline16 />} onClick={() => setCreate(true)}>
+              {intent ? 'Resume creation' : 'New document'}
+            </Button>
+          ) : null
+        }
+      />
       <DocumentQuota
         {...quota}
         waitingForDeletion={deletedDocumentId !== undefined}

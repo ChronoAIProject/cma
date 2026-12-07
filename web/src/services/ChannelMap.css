@@ -176,27 +176,14 @@
   padding: 24px;
 }
 .gateway-welcome__copy {
-  max-width: 560px;
+  width: 100%;
+  max-width: var(--read-column);
   margin-inline: auto;
-  text-align: center;
-}
-.gateway-welcome__copy h1 {
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 500;
-  margin: 12px 0;
-}
-.gateway-welcome__copy > p {
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--dsw-alias-label-secondary);
-}
-.gateway-welcome__eyebrow {
-  font-weight: 500;
 }
 .gateway-welcome__diagram {
-  margin: 0;
+  margin: 0 auto;
   width: 100%;
+  max-width: 1184px;
   height: 420px;
 }
 .gateway-welcome__diagram > figcaption {
@@ -211,10 +198,6 @@
   }
   .gateway-welcome {
     padding: 16px;
-  }
-  .gateway-welcome__copy h1 {
-    font-size: 24px;
-    line-height: 32px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
