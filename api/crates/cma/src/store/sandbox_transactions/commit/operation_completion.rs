@@ -34,8 +34,8 @@ pub(in crate::store) async fn settled_revive_mint(
     database: &mongodb::Database,
     session: &mut ClientSession,
     intent: &crate::sandbox::CredentialIssuance,
-) -> Result<bool, crate::sandbox::CredentialCustodyError> {
-    use crate::sandbox::{CredentialCustodyError, IssuanceIdentity};
+) -> Result<bool, ApplyError> {
+    use crate::sandbox::IssuanceIdentity;
     use crate::store::outbox_debts::CredentialTarget;
     use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
 
@@ -46,8 +46,9 @@ pub(in crate::store) async fn settled_revive_mint(
     else {
         return Ok(false);
     };
-    let invalid =
-        |error: &dyn std::fmt::Display| CredentialCustodyError::Corrupt(error.to_string());
+    let invalid = |error: &dyn std::fmt::Display| {
+        ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+    };
     let sandbox = intent.sandbox_id.as_str();
     let fence = i64::try_from(intent.original_fence).map_err(|error| invalid(&error))?;
     let kind = CompensationDebtKind::CredentialRevoke;
@@ -67,7 +68,7 @@ pub(in crate::store) async fn settled_revive_mint(
         .find_one(doc! { "_id": &key })
         .session(session)
         .await
-        .map_err(|error| CredentialCustodyError::Unavailable(error.to_string()))?
+        .map_err(ApplyError::Driver)?
     else {
         return Ok(false);
     };

@@ -1,7 +1,6 @@
 //! Timeout fencing shared by Sandbox, Workspace, and Agent operations.
 
-use std::future::Future;
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -325,6 +324,9 @@ pub(crate) trait TimeoutPersistence: Send + Sync {
         ctx: &OperationContext,
         ready_at_ms: i64,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
+
+    /// Arm a local delayed wake hint after `schedule_retry` commits.
+    fn arm_retry_wake(&self, _wake_at: Instant, _ready_at_ms: i64) {}
 }
 
 /// Headroom reserved inside hard deadlines for inline rollback.
@@ -357,13 +359,10 @@ impl<'a> FencedTimeoutGuard<'a> {
         commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, SandboxStoreError>,
         commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, SandboxStoreError>,
     ) -> Result<Outcome, ExecError> {
-        let deadline = match ctx.lease.op_kind {
-            MajorOpKind::StartAgent => ctx
-                .lease
-                .deadline_at_ms
-                .saturating_sub(START_AGENT_ROLLBACK_HEADROOM_MS),
-            _ => ctx.lease.deadline_at_ms,
-        };
+        let deadline = ctx.lease.deadline_at_ms.saturating_sub(
+            i64::from(ctx.lease.op_kind == MajorOpKind::StartAgent)
+                * START_AGENT_ROLLBACK_HEADROOM_MS,
+        );
         let cause = if ctx.lease.phase == OpExecPhase::FencingRollback {
             None
         } else {
@@ -379,54 +378,53 @@ impl<'a> FencedTimeoutGuard<'a> {
                 let within_budget = now < deadline && Instant::now() < expires;
                 match effect {
                     Ok(Err(PhaseBError::CustodyLost)) => return Ok(Outcome::Superseded),
-                    Ok(Err(PhaseBError::RetainedRuntimeUnverified)) if within_budget => {
-                        return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
-                    }
                     Ok(Ok(output)) if within_budget => {
                         return Ok(outcome(
                             constructed(|| commit_c(output)).await?,
                             Outcome::Published,
                         ));
                     }
-                    Ok(Err(PhaseBError::RetryAfter(delay))) if within_budget => {
-                        let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
-                        let ready_at = now.saturating_add(delay_ms).min(deadline);
-                        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
-                            return Ok(Outcome::Superseded);
-                        };
-                        let result = self.persistence.schedule_retry(&current, ready_at).await?;
-                        return Ok(outcome(result, Outcome::RetryScheduled));
-                    }
-                    Ok(Err(PhaseBError::RetryNativeHomeAt { ready_at, class }))
-                        if within_budget =>
-                    {
-                        let observed = Instant::now();
-                        let milliseconds = |duration: Duration| {
-                            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-                        };
-                        let ready_at = now
-                            .saturating_add(milliseconds(
-                                ready_at.saturating_duration_since(observed),
-                            ))
-                            .saturating_sub(milliseconds(
-                                observed.saturating_duration_since(ready_at),
-                            ))
-                            .min(deadline);
-                        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
-                            return Ok(Outcome::Superseded);
-                        };
-                        let result = self.persistence.schedule_retry(&current, ready_at).await?;
-                        if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-                            native_retry_published(class);
+                    Ok(Err(error)) if within_budget => match error {
+                        PhaseBError::RetainedRuntimeUnverified => {
+                            return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
                         }
-                        return Ok(outcome(result, Outcome::RetryScheduled));
-                    }
-                    Ok(Err(PhaseBError::CreateCredentialExpiry)) if within_budget => {
-                        Some(RollbackCause::CreateCredentialExpiry)
-                    }
-                    Ok(Err(PhaseBError::Fatal)) if within_budget => {
-                        Some(RollbackCause::EffectRefused)
-                    }
+                        PhaseBError::CreateCredentialExpiry => {
+                            Some(RollbackCause::CreateCredentialExpiry)
+                        }
+                        PhaseBError::Fatal => Some(RollbackCause::EffectRefused),
+                        PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. } => {
+                            let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+                            let (ready_at, class) = match error {
+                                PhaseBError::RetryAfter(d) => {
+                                    (now.saturating_add(ms(d)).min(deadline), None)
+                                }
+                                PhaseBError::RetryNativeHomeAt { ready_at, class } => {
+                                    let obs = Instant::now();
+                                    let at = now
+                                        .saturating_add(ms(ready_at.saturating_duration_since(obs)))
+                                        .saturating_sub(ms(obs.saturating_duration_since(ready_at)))
+                                        .min(deadline);
+                                    (at, class)
+                                }
+                                _ => unreachable!(),
+                            };
+                            let Some(cur) = self.persistence.refresh_incarnation(ctx).await? else {
+                                return Ok(Outcome::Superseded);
+                            };
+                            let res = self.persistence.schedule_retry(&cur, ready_at).await?;
+                            if matches!(res, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                                native_retry_published(class);
+                                let wait = Duration::from_millis(
+                                    ready_at.saturating_sub((self.now_ms)()).max(0) as u64,
+                                );
+                                if let Some(wake) = Instant::now().checked_add(wait) {
+                                    self.persistence.arm_retry_wake(wake, ready_at);
+                                }
+                            }
+                            return Ok(outcome(res, Outcome::RetryScheduled));
+                        }
+                        PhaseBError::CustodyLost => unreachable!(),
+                    },
                     _ => Some(RollbackCause::Deadline),
                 }
             }

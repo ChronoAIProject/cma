@@ -33,6 +33,7 @@ pub(crate) mod retained_runtime_service;
 pub(crate) mod runtime_attachment;
 mod runtime_mapping;
 mod scheduler;
+pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
 pub(crate) use stale_turn_reconciliation::assert_partial_does_not_request_stop;
