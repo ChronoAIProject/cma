@@ -24,3 +24,20 @@
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-s-14);
 }
+
+@media (max-width: 280px) and (max-height: 480px) {
+  :root section[data-active-conversation] {
+    grid-template-rows: auto auto minmax(256px, 1fr) max-content auto;
+    overflow-y: auto;
+  }
+  div:has(> .conversation-empty) {
+    padding-block: var(--space-2);
+  }
+  .conversation-empty {
+    padding-block-start: 0;
+    gap: var(--space-2);
+  }
+  .conversation-empty > :first-child {
+    min-height: 98px;
+  }
+}

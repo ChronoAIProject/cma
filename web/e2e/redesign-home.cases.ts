@@ -202,8 +202,8 @@ export function registerRedesignHomeCases() {
           'placeholder',
           'Describe the job. It gets its own cloud computer to do it.',
         );
-        await page.getByRole('link', { name: 'Help starting a task' }).focus();
-        await page.keyboard.press('Tab');
+        await page.getByRole('button', { name: /^Cloud computer/ }).focus();
+        await page.keyboard.press('Shift+Tab');
         await expect(input).toBeFocused();
         const focus = await page.locator('.task-home__composer').evaluate((node) => {
           const style = getComputedStyle(node);

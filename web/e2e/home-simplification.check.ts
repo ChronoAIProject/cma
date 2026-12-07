@@ -75,6 +75,15 @@ for (const theme of ['dark', 'light']) {
         }
         await page.clock.runFor(200);
         await page.evaluate(() => document.fonts.ready);
+        if (state === 'crew' || state === 'empty') {
+          await expect(page.getByRole('link', { name: 'Help starting a task' })).toBeVisible();
+          await expect(
+            page.getByRole('button', { name: 'Research a topic', exact: true }),
+          ).toHaveAccessibleDescription('Sources and summary');
+          const composer = (await page.locator('.task-home__composer').boundingBox())!;
+          const intro = (await page.locator('.task-home__intro').boundingBox())!;
+          expect(composer.y - intro.y - intro.height).toBe(width === 390 ? 16 : 22);
+        }
         await expect(page.locator('.topographic-flow')).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
@@ -89,7 +98,7 @@ for (const theme of ['dark', 'light']) {
           await expect(starter).toBeInViewport({ ratio: 1 });
           if (state === 'crew') {
             const tasks = page.getByRole('region', { name: 'Your crew' }).getByRole('button');
-            await tasks.last().scrollIntoViewIfNeeded();
+            await tasks.last().evaluate((node) => node.scrollIntoView({ block: 'center' }));
             await expect(tasks.last()).toBeInViewport({ ratio: 1 });
           }
           await page.setViewportSize({ width: width / 2, height: width === 390 ? 422 : 450 });
@@ -100,11 +109,10 @@ for (const theme of ['dark', 'light']) {
           expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
           await starter.scrollIntoViewIfNeeded();
           await expect(starter).toBeInViewport({ ratio: 1 });
+          const tracks = await page
+            .locator('.task-home__templates')
+            .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length);
           if (width === 390) {
-            const starters = page.locator('.task-home__templates');
-            const tracks = await starters.evaluate(
-              (node) => getComputedStyle(node).gridTemplateColumns.split(' ').length,
-            );
             expect(tracks).toBe(1);
             if (state === 'crew') {
               const titles = page.locator('.task-crew__card strong');
@@ -118,13 +126,24 @@ for (const theme of ['dark', 'light']) {
                 expect(lines).toBeLessThanOrEqual(2);
               }
               const last = page.locator('.task-crew__card').last();
-              await last.scrollIntoViewIfNeeded();
+              const firstRow = page.locator('.task-crew__card').first();
+              await firstRow.focus();
+              await page.keyboard.press('Tab');
+              const middle = page.locator('.task-crew__card').nth(1);
+              await expect(middle).toBeFocused();
+              await expect
+                .poll(
+                  async () =>
+                    (await middle.boundingBox())!.y + (await middle.boundingBox())!.height,
+                )
+                .toBeLessThanOrEqual(418);
+              await last.evaluate((node) => node.scrollIntoView({ block: 'center' }));
               await expect(last).toBeInViewport({ ratio: 1 });
               await page.screenshot({ path: info.outputPath(`home-crew-${theme}-zoom-200.png`) });
             } else {
               await page.screenshot({ path: info.outputPath(`home-empty-${theme}-zoom-200.png`) });
             }
-          }
+          } else expect(tracks).toBeLessThan(5);
           if (state === 'crew') {
             const recent = page
               .getByRole('region', { name: 'Your crew' })
@@ -177,12 +196,15 @@ for (const theme of ['dark', 'light']) {
       expect(local.boundary.errors).toEqual([]);
     });
   }
-  for (const width of [390, 1440]) {
+  for (const width of [195, 390, 720, 1440]) {
     test(`LOCAL conversation stage ${theme} ${width} yields to the transcript`, async ({
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.setViewportSize({
+        width,
+        height: { 195: 422, 390: 844, 720: 450, 1440: 900 }[width]!,
+      });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const fixture = new LocalAgentV2();
@@ -195,7 +217,11 @@ for (const theme of ['dark', 'light']) {
         const composer = page.getByRole('textbox', { name: 'Message', exact: true });
         await expect(stage.locator('.agent-mascot__poster')).toHaveAttribute('width', '96');
         await expect(stage.locator('.agent-mascot__sprite')).toHaveCount(0);
-        await expect(composer).toBeInViewport();
+        await expect(stage.locator('.agent-mascot__poster')).toBeInViewport({ ratio: 1 });
+        if (width === 195)
+          await composer.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+        await expect(composer).toBeInViewport({ ratio: 1 });
+        if (width === 195) await stage.locator('.agent-mascot__poster').scrollIntoViewIfNeeded();
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
@@ -203,8 +229,11 @@ for (const theme of ['dark', 'light']) {
         fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
         await page.goto(path);
         await expect(page.getByText('The project is ready.', { exact: true })).toBeVisible();
+        await expect(page.getByText('The project is ready.', { exact: true })).toBeInViewport();
         await expect(stage).toHaveCount(0);
-        await expect(composer).toBeInViewport();
+        if (width === 195)
+          await composer.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+        await expect(composer).toBeInViewport({ ratio: 1 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );

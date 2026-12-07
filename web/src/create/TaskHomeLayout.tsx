@@ -98,7 +98,7 @@ export function TaskHomeLayout({
                 : 'What should your Agent work on? It gets its own cloud computer.'}
             </p>
           ) : null}
-          <DocsLink view="start-a-task">Help starting a task</DocsLink>
+          {personalOverview ? null : <DocsLink view="start-a-task">Help starting a task</DocsLink>}
         </header>
       )}
       {personalOverview ? (
@@ -118,6 +118,7 @@ export function TaskHomeLayout({
           previews={previews}
         />
       ) : null}
+      {personalOverview ? <DocsLink view="start-a-task">Help starting a task</DocsLink> : null}
     </section>
   );
 }
