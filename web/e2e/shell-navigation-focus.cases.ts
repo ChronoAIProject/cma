@@ -56,11 +56,11 @@ export function registerNavigationFocusCases() {
         .toBe(width);
     };
     try {
-      await expectWidth(264);
+      await expectWidth(272);
       await hide.press('Enter');
       await expectWidth(56);
       await show.press('Enter');
-      await expectWidth(264);
+      await expectWidth(272);
       await hide.press('Enter');
       await expectWidth(56);
     } finally {
@@ -124,13 +124,13 @@ export function registerNavigationFocusCases() {
           await expect(opener).toBeFocused();
           await expect(sidebar).toBeHidden();
         } else {
-          await settleShell(page, width, 264);
+          await settleShell(page, width, 272);
           await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toHaveCount(
             0,
           );
           await resize.focus();
           await page.keyboard.press('ArrowRight');
-          await settleShell(page, width, 280);
+          await settleShell(page, width, 288);
           await expect(resize).toBeFocused();
           await page.keyboard.press('Escape');
           await expect(sidebar).toBeVisible();
