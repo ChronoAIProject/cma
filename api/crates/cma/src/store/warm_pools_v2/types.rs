@@ -110,6 +110,7 @@ pub(crate) struct PromoteLaneCandidateInput {
     pub expected_lane_fence: Option<u64>,
     pub candidate_pool_id: String,
     pub candidate_release_seq: u64,
+    pub owner_member: String,
     pub cooldown_ms: i64,
     pub now_ms: i64,
 }

@@ -156,7 +156,7 @@ impl LaneReleaseController {
         let desired = self.source.desired_for_lane(lane.lane).await?;
         if let Some(candidate) = &lane.candidate {
             return self
-                .advance_candidate(lane, candidate, desired.as_ref(), now_ms)
+                .advance_candidate(lane, candidate, desired.as_ref(), member, now_ms)
                 .await;
         }
         let Some(desired) = desired else {
@@ -185,6 +185,7 @@ impl LaneReleaseController {
         lane: &LaneRelease,
         candidate: &LaneCandidateRelease,
         desired: Option<&DesiredLaneRelease>,
+        member: &str,
         now_ms: i64,
     ) -> Result<LaneStep, WarmPoolV2Error> {
         if candidate.is_expired(now_ms) {
@@ -226,7 +227,8 @@ impl LaneReleaseController {
         let fence = lane.op_lease.as_ref().map_or(0, |lease| lease.op_fence);
         // FP6: a qualification build may hold a ready candidate before its promotion.
         let selector = failpoints::lane_selector(lane.lane);
-        failpoints::reach(
+        let wait_started = tokio::time::Instant::now();
+        let held = failpoints::reach(
             WarmPoolPoint::LaneBeforePromote,
             &[selector.as_str()],
             WarmPoolHolder {
@@ -236,6 +238,19 @@ impl LaneReleaseController {
             },
         )
         .await;
+        // Refresh `now_ms` after FP6 so a held promotion never backdates `updated_at_ms`
+        // or `op_lease` timestamps to `pass()` entry.
+        let promote_now_ms = if held.is_some() {
+            let wall = super::ports::now_ms();
+            if wall.saturating_sub(now_ms).abs() < 86_400_000 {
+                wall.max(now_ms)
+            } else {
+                let elapsed = i64::try_from(wait_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+                now_ms.saturating_add(elapsed)
+            }
+        } else {
+            now_ms
+        };
         let promotion = self
             .store
             .promote_lane_candidate(
@@ -243,8 +258,9 @@ impl LaneReleaseController {
                 lane.release_seq,
                 &candidate.pool_id,
                 fence,
+                member,
                 self.cooldown_ms,
-                now_ms,
+                promote_now_ms,
             )
             .await?;
         let LanePromotion::Promoted { superseded_pool_id } = promotion else {

@@ -155,6 +155,10 @@ async fn full_home_pause_resume_keeps_exact_claim_sandbox_pvc_and_mounts() {
     );
     let mut expected = original;
     expected["podTemplate"]["spec"]["initContainers"] = json!([]);
+    expected["podTemplate"]["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
     assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], expected);
     assert_eq!(fixture.state.lock().unwrap().rows[VOLUME], volume);
     assert_eq!(

@@ -471,6 +471,7 @@ async fn publish_agent_release(
             expected_lane_fence: Some(stage.lane.release.op_lease.unwrap().op_fence),
             candidate_pool_id: pool_id.clone(),
             candidate_release_seq: release_seq,
+            owner_member: "member-a".into(),
             cooldown_ms: 120_000,
             now_ms: now,
         })

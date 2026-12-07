@@ -137,6 +137,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
         expected_release_seq: u64,
         candidate_pool_id: &str,
         expected_op_fence: u64,
+        owner_member: &str,
         cooldown_ms: i64,
         now_ms: i64,
     ) -> Result<LanePromotion, WarmPoolV2Error> {
@@ -164,6 +165,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
             expected_lane_fence: (expected_op_fence != 0).then_some(expected_op_fence),
             candidate_pool_id: candidate_pool_id.to_owned(),
             candidate_release_seq: candidate.release_seq,
+            owner_member: owner_member.to_owned(),
             cooldown_ms,
             now_ms,
         };

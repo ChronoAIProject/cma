@@ -263,14 +263,22 @@ impl super::AgentSandboxPools {
             let template = super::model::template(&pool_config, &pool.spec)?;
             super::model::sandbox_spec(&template, pool)
         };
-        if super::runtime::is_resumed_native_vct_generation(origin, identity.generation)
-            && member
+        if super::runtime::is_resumed_native_vct_generation(origin, identity.generation) {
+            if member
                 .data
                 .pointer("/spec/podTemplate/spec/initContainers")
                 .and_then(serde_json::Value::as_array)
                 .is_none_or(Vec::is_empty)
-        {
-            spec["podTemplate"]["spec"]["initContainers"] = serde_json::json!([]);
+            {
+                spec["podTemplate"]["spec"]["initContainers"] = serde_json::json!([]);
+            }
+            if member
+                .data
+                .pointer("/spec/podTemplate/spec/containers/0/readinessProbe")
+                .is_none_or(serde_json::Value::is_null)
+            {
+                super::runtime::strip_readiness_probe(&mut spec);
+            }
         }
         let image = if let Some(proof) = &proof {
             proof.validate_request(request)?;

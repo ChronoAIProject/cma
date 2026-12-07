@@ -269,7 +269,9 @@ impl SandboxWorker {
         let workspace = ColdWorkspaceSeed { id, profile };
         let execution = parent.work.execution.unwrap_or(self.config.execution);
         let plan = workspace.plan(execution.clone_depth)?;
+        let (home_txn_barrier, mut home_txn_rx) = crate::sandbox::worker::HomeTxnBarrier::pair();
         let mint = async {
+            let _ = home_txn_rx.wait_for(|done| *done).await;
             if parent.credential.source.is_managed() {
                 let credentials = credentials.ok_or(PhaseBError::Fatal)?;
                 credentials
@@ -291,8 +293,10 @@ impl SandboxWorker {
                     .ok_or_else(|| retry(ctx))
             }
         };
-        let allocate = crate::sandbox::home_native::COLD_CREATE_ALLOCATION
-            .scope((), self.bind_cold_runtime(store, ctx, parent.clone()));
+        let allocate = crate::sandbox::home_native::COLD_CREATE_ALLOCATION.scope(
+            (),
+            self.bind_cold_runtime(store, ctx, parent.clone(), home_txn_barrier),
+        );
         let (bound, material) = tokio::join!(allocate, mint);
         let freshly_bound = bound?;
         let material = material?;

@@ -5,7 +5,9 @@ use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::{
     atomic_retire::RetirePrefetch, ApplyError as RetirementApplyError,
 };
-use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
+#[cfg(test)]
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::Sandbox;
 use layer2_core::{CompensationDebtKind, WorkspaceId};
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -40,6 +42,7 @@ pub(in crate::store) struct RetirementInventory {
     pub prior_credential: Vec<DebtRef>,
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
+    pool_claim_guards_to_activate: Vec<String>,
     pub removed_workspace_ids: Vec<WorkspaceId>,
     pub(in crate::store) pre_closed_agent_ids: Vec<layer2_core::AgentId>,
     pub(in crate::store) deferred_agents: Option<super::batch_close::DeferredAgentsBatch>,
@@ -206,6 +209,12 @@ impl RetirementInventory {
             )
             .await
             .map_err(debt_writer_error)?;
+        for debt_key in &self.pool_claim_guards_to_activate {
+            writer
+                .activate_pool_claim_guard_on_abort(tx, debt_key, None, now_ms)
+                .await
+                .map_err(debt_writer_error)?;
+        }
         Ok((expected, plan.no_effect))
     }
 }
@@ -227,7 +236,6 @@ pub(in crate::store) async fn retirement_inventory(
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
     let mut prepared_predecessor = false;
-    let mut pool_claim_cleanup_pending = false;
     let mut adopted_pool_claim = None;
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
@@ -271,8 +279,14 @@ pub(in crate::store) async fn retirement_inventory(
             HomeStorageRelease => inventory.prior_home.push(reference),
             CompensationDebtKind::PoolClaimCleanup => {
                 match prior_pool_claim(store, tx, &row, retire, fence).await? {
-                    PriorPoolClaim::Pending => pool_claim_cleanup_pending = true,
-                    PriorPoolClaim::Settled => {}
+                    PriorPoolClaim::GuardPending(debt_key) => {
+                        if let Some(prefetch) = prefetch.as_deref_mut() {
+                            prefetch.pool_claim_guards_to_activate.push(debt_key);
+                        } else {
+                            inventory.pool_claim_guards_to_activate.push(debt_key);
+                        }
+                    }
+                    PriorPoolClaim::Pending | PriorPoolClaim::Settled => {}
                     PriorPoolClaim::Adopted(claim) => {
                         if adopted_pool_claim.replace(claim).is_some() {
                             return Err(invalid(
@@ -287,14 +301,6 @@ pub(in crate::store) async fn retirement_inventory(
         historical.record(&row, kind, migrated_release == Some(fence))?;
     }
     inventory.known_debt_ids = Some(known_debt_ids);
-    if pool_claim_cleanup_pending {
-        return Err(RetirementApplyError::Domain(
-            SandboxStoreError::LifecycleBusy {
-                status: sandbox.status,
-                reason: layer2_core::sandbox::SandboxLifecycleBlocker::WorkInProgress,
-            },
-        ));
-    }
 
     let issuance = match prefetch.as_mut() {
         Some(prefetch) => prefetch.issuance.take(),

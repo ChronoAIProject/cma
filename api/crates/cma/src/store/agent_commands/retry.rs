@@ -1,18 +1,186 @@
 //! Give competing command admissions time to commit without extending authority.
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
 use crate::store::transaction_terminal::{GuardedTerminal as _, KillOnDrop};
 use layer2_core::sandbox::agent_io::{
-    CommandLedgerError, CommandReservation, CommandReservationResult,
+    current_outer_completion_needs_fallback, current_outer_operation_completion,
+    CommandLedgerError, CommandReservation, CommandReservationResult, OuterOperationCompletion,
 };
+use layer2_core::OperationClaim;
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document};
+use mongodb::error::{Error, UNKNOWN_TRANSACTION_COMMIT_RESULT};
+use mongodb::options::{InsertOneModel, ReadConcern, UpdateOneModel, WriteModel};
+use mongodb::{ClientSession, Namespace};
 
 use super::super::member_write_diagnostics::driver_code;
 use super::super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry,
+    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, is_duplicate_key,
     start_read_first_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
+    DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::{reserve, ApplyError};
 
-use std::time::Duration;
 use tokio::time::Instant;
+
+/// Exact `_id` BSON layout matching `cma/src/store/operation.rs::id_bson`.
+pub(super) fn claim_id_bson(claim: &OperationClaim) -> Bson {
+    Bson::Document(doc! {
+        "subject": claim.subject().as_str(),
+        "operation": claim.operation(),
+        "key": claim.key(),
+    })
+}
+
+/// Completed `operation_claims` document matching `operation.rs` bit-for-bit.
+fn completed_claim_document(
+    claim: &OperationClaim,
+    outcome: Vec<u8>,
+) -> Result<Document, CommandLedgerError> {
+    let expires_at = SystemTime::now()
+        .checked_add(claim.outcome_retention())
+        .ok_or(CommandLedgerError::Corrupt)?;
+    Ok(doc! {
+        "_id": claim_id_bson(claim),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "claim_id": claim.claim_id(),
+        "fingerprint": Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: claim.fingerprint().to_vec(),
+        },
+        "outcome": Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: outcome,
+        },
+        "lease_expires_at": DateTime::from_system_time(claim.lease_expires_at()),
+        "recovery_required": false,
+        "expires_at": DateTime::from_system_time(expires_at),
+    })
+}
+
+pub(super) enum OperationClaimWrite {
+    Update {
+        completion: Arc<OuterOperationCompletion>,
+        filter: Document,
+        update: Document,
+    },
+    Insert {
+        completion: Arc<OuterOperationCompletion>,
+        document: Document,
+    },
+}
+
+impl OperationClaimWrite {
+    pub(super) fn from_reservation(
+        key_sha256: &str,
+        command_doc: &Document,
+    ) -> Result<Option<Self>, ApplyError> {
+        let Some(completion) = current_outer_operation_completion(key_sha256) else {
+            return Ok(None);
+        };
+        if command_doc.get_str("status").ok() == Some(super::records::PENDING_STARTUP) {
+            if completion.is_fresh_insert() {
+                completion.mark_fallback();
+                return Err(CommandLedgerError::Conflict.into());
+            }
+            return Ok(None);
+        }
+        if completion.is_fresh_insert() {
+            let Ok(document) =
+                completed_claim_document(completion.claim(), completion.outcome().to_vec())
+            else {
+                completion.mark_fallback();
+                return Err(CommandLedgerError::Conflict.into());
+            };
+            return Ok(Some(Self::Insert {
+                completion,
+                document,
+            }));
+        }
+        let Ok((filter, update)) = crate::store::operation::completion_update(
+            completion.claim(),
+            completion.outcome().to_vec(),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(Self::Update {
+            completion,
+            filter,
+            update,
+        }))
+    }
+
+    pub(super) fn completion(&self) -> &Arc<OuterOperationCompletion> {
+        match self {
+            Self::Update { completion, .. } | Self::Insert { completion, .. } => completion,
+        }
+    }
+
+    pub(super) fn is_insert(&self) -> bool {
+        matches!(self, Self::Insert { .. })
+    }
+
+    pub(super) fn write_model(&self, db: &str) -> WriteModel {
+        let namespace = Namespace::new(db, crate::store::operation::OPERATIONS);
+        match self {
+            Self::Update { filter, update, .. } => UpdateOneModel::builder()
+                .namespace(namespace)
+                .filter(filter.clone())
+                .update(update.clone())
+                .build()
+                .into(),
+            Self::Insert { document, .. } => InsertOneModel::builder()
+                .namespace(namespace)
+                .document(document.clone())
+                .build()
+                .into(),
+        }
+    }
+
+    pub(super) fn mark_duplicate_fallback(&self, error: &Error) -> bool {
+        let Self::Insert { completion, .. } = self else {
+            return false;
+        };
+        if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) && is_duplicate_key(error) {
+            completion.mark_fallback();
+            return true;
+        }
+        false
+    }
+
+    pub(super) async fn apply_sequential(
+        &self,
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        let collection = store
+            .client
+            .database(&store.agents.namespace().db)
+            .collection::<Document>(crate::store::operation::OPERATIONS);
+        match self {
+            Self::Update { filter, update, .. } => {
+                let result = collection
+                    .update_one(filter.clone(), update.clone())
+                    .session(session)
+                    .await?;
+                Ok(result.matched_count == 1)
+            }
+            Self::Insert { document, .. } => {
+                if let Err(error) = collection
+                    .insert_one(document.clone())
+                    .session(session)
+                    .await
+                {
+                    if self.mark_duplicate_fallback(&error) {
+                        return Err(CommandLedgerError::Conflict.into());
+                    }
+                    return Err(error.into());
+                }
+                Ok(true)
+            }
+        }
+    }
+}
 
 pub(super) struct CommandAdmissionRetries {
     deadline: Instant,
@@ -95,6 +263,13 @@ pub(super) async fn reserve_command(
         let result = match reservation {
             Ok(result) => result,
             Err(ApplyError::Domain(error)) => {
+                if current_outer_completion_needs_fallback(&request.key_sha256) {
+                    let _ = session.abort_guarded().await;
+                    if let Some(cleanup) = cleanup {
+                        cleanup.disarm();
+                    }
+                    return Err(CommandLedgerError::Conflict);
+                }
                 if error == CommandLedgerError::Conflict
                     && request.binding.is_none()
                     && request.envelope.continuation.is_none()
@@ -161,6 +336,7 @@ pub(super) async fn reserve_command(
                 return Ok(result);
             }
             CommitOutcome::Retry(error) => {
+                clear_outer_sealed(&request.key_sha256);
                 transient_abort = true;
                 tracing::info!(agent_hash = %request.admission_agent_hash(),
                     driver_code = driver_code(&error),
@@ -171,6 +347,13 @@ pub(super) async fn reserve_command(
             // Nothing has executed. Never acknowledge an unconfirmed
             // reservation or discard its permanent idempotency identity.
             outcome @ (CommitOutcome::Unknown(_) | CommitOutcome::Failed(_)) => {
+                if matches!(outcome, CommitOutcome::Unknown(_))
+                    && confirm_folded_claim_commit(store, request, &result, retries.deadline())
+                        .await
+                {
+                    return Ok(result);
+                }
+                clear_outer_sealed(&request.key_sha256);
                 tracing::info!(agent_hash = %request.admission_agent_hash(),
                     transaction_disposition = if matches!(outcome, CommitOutcome::Unknown(_)) {
                         "commit_unknown"
@@ -196,4 +379,103 @@ pub(super) async fn reserve_command(
             CommandLedgerError::Conflict
         },
     )
+}
+
+fn clear_outer_sealed(key_sha256: &str) {
+    if let Some(completion) = current_outer_operation_completion(key_sha256) {
+        completion.clear_sealed();
+    }
+}
+
+async fn confirm_folded_claim_commit(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    result: &CommandReservationResult,
+    deadline: Instant,
+) -> bool {
+    if !matches!(result, CommandReservationResult::Created(_)) {
+        return false;
+    }
+    let Some(completion) = current_outer_operation_completion(&request.key_sha256)
+        .filter(|completion| completion.is_fresh_insert() && completion.is_sealed())
+    else {
+        return false;
+    };
+    let claim = completion.claim();
+    let filter = doc! {
+        "_id": claim_id_bson(claim),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "claim_id": claim.claim_id(),
+        "outcome": { "$type": "binData" },
+    };
+    let collection = store
+        .client
+        .database(&store.agents.namespace().db)
+        .collection::<Document>(crate::store::operation::OPERATIONS);
+    for attempt in 0..TRANSACTION_ATTEMPTS {
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        if attempt > 0 {
+            let delay = Duration::from_millis(10_u64 << (attempt - 1).min(3)).min(deadline - now);
+            tokio::time::sleep(delay).await;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        match tokio::time::timeout(
+            remaining,
+            collection
+                .find_one(filter.clone())
+                .read_concern(ReadConcern::majority()),
+        )
+        .await
+        {
+            Ok(Ok(Some(_))) => return true,
+            Ok(Ok(None)) => {}
+            Ok(Err(_)) | Err(_) => return false,
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod claim_document_tests {
+    use super::*;
+    use layer2_core::SubjectId;
+
+    #[test]
+    fn completed_claim_document_matches_operation_store_schema() {
+        let claim = OperationClaim::new(
+            SubjectId::new("user-a"),
+            "agent:input:agt_1",
+            "idem-1",
+            [0xAB; 32],
+            SystemTime::now() + Duration::from_secs(120),
+            Duration::from_secs(86_400),
+        );
+        let outcome = br#"{"status":202,"headers":[],"body":[]}"#.to_vec();
+        let doc = completed_claim_document(&claim, outcome.clone()).unwrap();
+        let id = doc.get_document("_id").unwrap();
+        let keys: Vec<&str> = id.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["subject", "operation", "key"]);
+        assert_eq!(id.get_str("subject").unwrap(), "user-a");
+        assert_eq!(id.get_str("operation").unwrap(), "agent:input:agt_1");
+        assert_eq!(id.get_str("key").unwrap(), "idem-1");
+        assert_eq!(
+            doc.get_i64("document_schema_version").unwrap(),
+            DOCUMENT_SCHEMA_VERSION
+        );
+        assert_eq!(doc.get_str("claim_id").unwrap(), claim.claim_id());
+        assert_eq!(doc.get_binary_generic("fingerprint").unwrap(), &[0xAB; 32]);
+        assert_eq!(
+            doc.get_binary_generic("outcome").unwrap(),
+            outcome.as_slice()
+        );
+        assert!(!doc.get_bool("recovery_required").unwrap());
+        assert!(doc.get_datetime("lease_expires_at").is_ok());
+        assert!(doc.get_datetime("expires_at").is_ok());
+    }
 }

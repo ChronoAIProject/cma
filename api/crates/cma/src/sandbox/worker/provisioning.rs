@@ -164,8 +164,7 @@ impl SandboxWorker {
         if super::require_sandbox_provider_placement(ctx).is_err() {
             return Ok(false);
         }
-        let Some((current, held, checkpoint)) =
-            store.read_detached_v2_create_rollback(ctx).await?
+        let Some((current, held, checkpoint)) = store.read_detached_v2_create_rollback(ctx).await?
         else {
             return Ok(false);
         };

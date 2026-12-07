@@ -148,6 +148,8 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
         let (_, replicas) = cluster(2).await;
         let (sender, sender_lanes) = configure(&replicas[0]).await;
         let (receiver, receiver_lanes) = configure(&replicas[1]).await;
+        let receiver_warm_pool = receiver.lane_notify(WorkKind::WarmPool);
+        let receiver_prepared = receiver.lane_notify(WorkKind::PreparedBuffer);
         let target = receiver.fixture_view().unwrap();
         let bucket = target.my_assigned_buckets()[0];
         let owner = target.owner_of(bucket).unwrap();
@@ -157,6 +159,13 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
                 .await
                 .unwrap();
         }
+        timeout(Duration::from_secs(1), receiver_warm_pool.notified())
+            .await
+            .unwrap();
+        assert!(
+            receiver_prepared.notified().now_or_never().is_none(),
+            "generic /poke must not wake PreparedBuffer into spurious Relay passes"
+        );
         assert!(sender_lanes
             .iter()
             .all(|lane| lane.notified().now_or_never().is_none()));
@@ -218,6 +227,9 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             assert!(lane.notified().now_or_never().is_some());
             assert!(lane.notified().now_or_never().is_none());
         }
+        assert!(receiver_warm_pool.notified().now_or_never().is_some());
+        assert!(receiver_warm_pool.notified().now_or_never().is_none());
+        assert!(receiver_prepared.notified().now_or_never().is_none());
     }
 
     async fn wait_for_attempt(wake: &WakeAfterCommit, recipient: &str, bucket: u16) -> Instant {

@@ -162,4 +162,10 @@ pub trait AgentCommandStore: Send + Sync {
         &self,
         id: &AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError>;
+
+    /// Whether this command store shares durability with `operation_claims` and
+    /// can atomically check and insert a fresh outer claim inside `reserve_command`.
+    fn supports_folded_outer_claim(&self) -> bool {
+        false
+    }
 }

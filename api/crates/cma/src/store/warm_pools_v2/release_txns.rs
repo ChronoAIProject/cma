@@ -1,17 +1,16 @@
 //! Transactional lane release candidate staging and atomic cutover promotion.
 
 use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, preempt_with_fence, transition_with_fence, PreemptionOutcome,
-    TransitionOutcome,
+    preempt_with_fence, preempt_with_known_fence, PreemptionOutcome,
 };
 use layer2_core::{
     sandbox::lifecycle::OpExecPhase,
     warm_pool::{
         pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolMode,
-        WarmPoolStatus, WarmPoolTarget, LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS,
+        WarmPoolStatus, WarmPoolTarget, MAX_TARGET_REPLICAS,
     },
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Bson};
 
 use super::{
     documents::{
@@ -249,7 +248,10 @@ impl MongoWarmPoolV2Store {
         &self,
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
-        if input.candidate_pool_id.is_empty() || input.cooldown_ms < 0 {
+        if input.candidate_pool_id.is_empty()
+            || input.owner_member.is_empty()
+            || input.cooldown_ms < 0
+        {
             return Err(WarmPoolV2StoreError::Invalid(
                 "promote_lane_candidate_input",
             ));
@@ -266,11 +268,6 @@ impl MongoWarmPoolV2Store {
                         .ok_or(WarmPoolV2StoreError::NotFound)?;
                     let current_lane = decode_lane_release(&raw_lane)?;
                     let release_seq_before = current_lane.release.release_seq;
-                    let authority = current_lane
-                        .release
-                        .op_lease
-                        .as_ref()
-                        .map(|lease| (lease.op_id.clone(), lease.op_fence));
                     let (promoted_release, superseded_pool_id) =
                         current_lane.release.promote_candidate(
                             &input.candidate_pool_id,
@@ -283,6 +280,43 @@ impl MongoWarmPoolV2Store {
                         .ok_or(WarmPoolV2StoreError::Invalid("promoted_active_image"))?;
                     let next_seq = signed_u64(promoted_release.release_seq, "release_seq")?;
 
+                    let current_lease = current_lane.release.op_lease.as_ref();
+                    if let Some(expected) = input.expected_lane_fence {
+                        match current_lease.map(|lease| lease.op_fence) {
+                            Some(actual) if actual == expected => {}
+                            Some(_) => return Err(WarmPoolV2StoreError::StaleFence),
+                            None => return Err(WarmPoolV2StoreError::Superseded),
+                        }
+                    } else if current_lease.is_some() {
+                        return Err(WarmPoolV2StoreError::StaleFence);
+                    }
+                    let promoted_lease = match current_lease {
+                        Some(lease) => lease
+                            .advance_for_promotion(input.owner_member.clone(), input.now_ms)
+                            .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?,
+                        None => PoolOpLease::successor(
+                            None,
+                            format!(
+                                "promote:{}:{}",
+                                input.lane.as_str(),
+                                promoted_release.release_seq
+                            ),
+                            PoolOpKind::PromoteCandidate,
+                            input.owner_member.clone(),
+                            input.now_ms,
+                        )
+                        .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?,
+                    };
+                    let promoted_lease_template = encode_preempt_lease_template(
+                        &promoted_lease.op_id,
+                        promoted_lease.op_kind,
+                        &promoted_lease.owner_member,
+                        (promoted_lease.originating_fence() != promoted_lease.op_fence)
+                            .then_some(promoted_lease.originating_fence()),
+                        promoted_lease.lease_until_ms,
+                        promoted_lease.deadline_at_ms,
+                        promoted_lease.phase,
+                    )?;
                     let lane_mutation = doc! {
                         "$set": {
                             "release_seq": next_seq,
@@ -292,42 +326,25 @@ impl MongoWarmPoolV2Store {
                             "updated_at_ms": input.now_ms,
                         }
                     };
-                    match input.expected_lane_fence {
-                        Some(fence) => match transition_with_fence(
-                            &self.lane_releases,
-                            tx,
-                            input.lane.as_str(),
-                            fence,
-                            LANE_RELEASE_ACTIVE_STATUS,
-                            lane_mutation,
-                        )
-                        .await?
-                        {
-                            TransitionOutcome::Applied => {}
-                            TransitionOutcome::StaleFence => {
-                                return Err(WarmPoolV2StoreError::StaleFence);
-                            }
-                            TransitionOutcome::Superseded => {
-                                return Err(WarmPoolV2StoreError::Superseded);
-                            }
-                        },
-                        None => {
-                            let filter = lifecycle_admission_filter(
-                                input.lane.as_str(),
-                                None,
-                                LANE_RELEASE_ACTIVE_STATUS,
-                                Document::new(),
-                            )?;
-                            let res = self
-                                .lane_releases
-                                .update_one(filter, lane_mutation)
-                                .session(&mut *tx)
-                                .await?;
-                            if res.matched_count != 1 {
-                                return Err(WarmPoolV2StoreError::Superseded);
-                            }
+                    let promoted_fence = match preempt_with_known_fence(
+                        &self.lane_releases,
+                        tx,
+                        input.lane.as_str(),
+                        input.expected_lane_fence,
+                        promoted_lease_template,
+                        lane_mutation,
+                    )
+                    .await?
+                    {
+                        PreemptionOutcome::Applied { fence } => fence,
+                        PreemptionOutcome::StaleFence => {
+                            return Err(WarmPoolV2StoreError::StaleFence);
                         }
-                    }
+                        PreemptionOutcome::Superseded => {
+                            return Err(WarmPoolV2StoreError::Superseded);
+                        }
+                    };
+                    let authority = Some((promoted_lease.op_id, promoted_fence));
 
                     // Promote candidate target Preparing -> Active (or keep Active idempotently),
                     // strictly requiring a matching LaneDefault target on this lane and image.

@@ -277,6 +277,10 @@ async fn both_home_layouts_resume_with_original_policy_template_and_pvc_after_de
             let state = fixture.state.lock().unwrap();
             let mut expected_member = member;
             expected_member["podTemplate"]["spec"]["initContainers"] = json!([]);
+            expected_member["podTemplate"]["spec"]["containers"][0]
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("readinessProbe");
             assert_eq!(state.rows[MEMBER]["spec"], expected_member);
             assert_eq!(state.rows[VOLUME], volume);
             assert!(state

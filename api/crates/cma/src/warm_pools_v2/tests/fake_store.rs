@@ -171,6 +171,16 @@ impl PoolStore for FakeStore {
             return Ok(false);
         }
         let pool_id = stage.candidate.pool_id.clone();
+        state.next_op += 1;
+        let lane_op_id = format!("stage:{}", state.next_op);
+        let lane_lease = PoolOpLease::successor(
+            lane.op_lease.as_ref(),
+            lane_op_id,
+            PoolOpKind::PrepareCandidate,
+            stage.owner_member.into(),
+            stage.now_ms,
+        )
+        .unwrap();
         let lease = state.grant(
             &pool_id,
             PoolOpKind::PrepareCandidate,
@@ -179,6 +189,7 @@ impl PoolStore for FakeStore {
         );
         let mut staged = lane;
         staged.candidate = Some(stage.candidate.clone());
+        staged.op_lease = Some(lane_lease);
         staged.validate()?;
         state.lanes.insert(stage.lane, staged);
         let record = record_for(
@@ -211,6 +222,7 @@ impl PoolStore for FakeStore {
         expected_release_seq: u64,
         candidate_pool_id: &str,
         expected_op_fence: u64,
+        owner_member: &str,
         cooldown_ms: i64,
         now_ms: i64,
     ) -> Result<LanePromotion, WarmPoolV2Error> {
@@ -223,11 +235,25 @@ impl PoolStore for FakeStore {
         if release.release_seq != expected_release_seq || fence != expected_op_fence {
             return Ok(LanePromotion::Stale);
         }
-        let Ok((promoted, superseded)) =
+        let Ok((mut promoted, superseded)) =
             release.promote_candidate(candidate_pool_id, candidate.release_seq, now_ms)
         else {
             return Ok(LanePromotion::Stale);
         };
+        let promoted_lease = match release.op_lease.as_ref() {
+            Some(lease) => lease
+                .advance_for_promotion(owner_member.to_owned(), now_ms)
+                .unwrap(),
+            None => PoolOpLease::successor(
+                None,
+                format!("promote:{}:{}", lane.as_str(), promoted.release_seq),
+                PoolOpKind::PromoteCandidate,
+                owner_member.to_owned(),
+                now_ms,
+            )
+            .unwrap(),
+        };
+        promoted.op_lease = Some(promoted_lease);
         state.lanes.insert(lane, promoted);
         let target = &mut state.targets.get_mut(candidate_pool_id).unwrap().target;
         validate_status_transition(target.status, WarmPoolStatus::Active, target.active_claims)

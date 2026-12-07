@@ -56,6 +56,10 @@ async fn native_upgrade_keeps_entire_original_graph_and_supports_recovery_resume
         expected["operatingMode"] = json!("Running");
         expected["podTemplate"]["spec"]["containers"][0]["image"] = json!(next.image.uri);
         expected["podTemplate"]["spec"]["initContainers"] = json!([]);
+        expected["podTemplate"]["spec"]["containers"][0]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("readinessProbe");
         assert_eq!(state.rows[MEMBER]["spec"], expected);
         let writes: Vec<_> = state
             .calls

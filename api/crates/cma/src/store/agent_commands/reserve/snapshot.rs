@@ -1,7 +1,10 @@
 //! Fetch initial read-only reservation inputs in one consistent transaction
 //! snapshot without combining output rows into a single 16 MiB BSON document.
 
-use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
+use layer2_core::sandbox::agent_io::{
+    CommandLedgerError, CommandReservation, OuterOperationCompletion,
+};
+use layer2_core::OperationClaim;
 use mongodb::bson::{doc, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
@@ -22,6 +25,7 @@ const BASE_FIELDS: [&str; 8] = [
     "order",
     "budget_settings",
 ];
+const CLAIM_FIELD: [&str; 1] = ["operation_claim"];
 const SEGMENTED_FIELDS: [&str; 10] = [
     "log_head",
     "log_projection",
@@ -72,20 +76,28 @@ pub(super) async fn load_initial(
     pending_startup: bool,
     session: &mut ClientSession,
 ) -> Result<InitialRead, ApplyError> {
-    if let Some(completion) =
-        layer2_core::sandbox::agent_io::current_outer_operation_completion(&request.key_sha256)
-    {
+    let completion =
+        layer2_core::sandbox::agent_io::current_outer_operation_completion(&request.key_sha256);
+    if let Some(completion) = &completion {
         completion.reset_attempt();
+        completion.mark_reservation_attempted();
     }
+    let fresh_completion = completion
+        .as_deref()
+        .filter(|completion| completion.is_fresh_insert());
     let agent_id = &request.envelope.agent_id;
     let fast_path = !pending_startup
         && request.envelope.external_event_key().is_none()
         && request.binding.is_none()
         && request.envelope.continuation.is_none();
     if fast_path {
-        if let Some(read) = read_batched(store, request, session).await? {
+        if let Some(read) = read_batched(store, request, fresh_completion, session).await? {
             return Ok(read);
         }
+    }
+    if let Some(completion) = fresh_completion {
+        completion.mark_fallback();
+        return Err(CommandLedgerError::Conflict.into());
     }
     if let Some(existing) = store
         .agent_commands
@@ -126,16 +138,20 @@ pub(super) async fn load_initial(
 async fn read_batched(
     store: &MongoSandboxStore,
     request: &CommandReservation,
+    fresh_completion: Option<&OuterOperationCompletion>,
     session: &mut ClientSession,
 ) -> Result<Option<InitialRead>, ApplyError> {
+    let fresh_claim = fresh_completion.map(OuterOperationCompletion::claim);
+    let has_fresh_claim = fresh_claim.is_some();
     let include_segmented = store.segment_logs.observed();
+    let base_len = BASE_FIELDS.len() + usize::from(has_fresh_claim);
     let expected_len = if include_segmented {
-        BASE_FIELDS.len() + SEGMENTED_FIELDS.len()
+        base_len + SEGMENTED_FIELDS.len()
     } else {
-        BASE_FIELDS.len()
+        base_len
     };
     let tail_witness_index = include_segmented.then_some(expected_len - 1);
-    let pipeline = build_pipeline(store, request, include_segmented);
+    let pipeline = build_pipeline(store, request, fresh_claim, include_segmented);
     let mut cursor = store
         .sandboxes
         .aggregate(pipeline)
@@ -166,7 +182,12 @@ async fn read_batched(
         return Err(CommandLedgerError::Corrupt.into());
     }
     let segmented_docs = if include_segmented {
-        Some(documents.split_off(BASE_FIELDS.len()))
+        Some(documents.split_off(base_len))
+    } else {
+        None
+    };
+    let op_claim_row = if has_fresh_claim {
+        Some(documents.pop().ok_or(CommandLedgerError::Corrupt)?)
     } else {
         None
     };
@@ -174,6 +195,12 @@ async fn read_batched(
         8] = documents
         .try_into()
         .map_err(|_| CommandLedgerError::Corrupt)?;
+    if let Some(completion) = fresh_completion {
+        if op_claim_row.as_ref().is_some_and(|row| !row.is_empty()) || !existing.is_empty() {
+            completion.mark_fallback();
+            return Err(CommandLedgerError::Conflict.into());
+        }
+    }
     if !existing.is_empty() {
         return Ok(Some(InitialRead::Existing(existing)));
     }
@@ -242,6 +269,7 @@ async fn read_batched(
 fn build_pipeline(
     store: &MongoSandboxStore,
     request: &CommandReservation,
+    fresh_claim: Option<&OperationClaim>,
     include_segmented: bool,
 ) -> Vec<Document> {
     let agent_id = request.envelope.agent_id.as_str();
@@ -250,6 +278,17 @@ fn build_pipeline(
         sandbox_projection_stage(),
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
     ];
+    if let Some(claim) = fresh_claim {
+        lookup_first(
+            &mut pipeline,
+            crate::store::operation::OPERATIONS,
+            vec![
+                doc! { "$match": { "_id": super::super::retry::claim_id_bson(claim) } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "operation_claim",
+        );
+    }
     lookup_first(
         &mut pipeline,
         store.agent_commands.name(),
@@ -361,11 +400,18 @@ fn build_pipeline(
         }
         lookup_segmented_evidence(&mut pipeline, store.active_log_proofs, agent_id);
     }
-    let fields = BASE_FIELDS.iter().chain(if include_segmented {
-        SEGMENTED_FIELDS.iter()
-    } else {
-        [].iter()
-    });
+    let fields = BASE_FIELDS
+        .iter()
+        .chain(if fresh_claim.is_some() {
+            CLAIM_FIELD.iter()
+        } else {
+            [].iter()
+        })
+        .chain(if include_segmented {
+            SEGMENTED_FIELDS.iter()
+        } else {
+            [].iter()
+        });
     let records: Vec<Document> = fields
         .map(|field| doc! { "$ifNull": [format!("${field}"), {}] })
         .collect();

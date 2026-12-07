@@ -400,6 +400,10 @@ impl AgentCommandStore for MongoSandboxStore {
             .map_err(|_| CommandLedgerError::Unavailable)?;
         Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
     }
+
+    fn supports_folded_outer_claim(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

@@ -48,13 +48,14 @@ const MAX_CONCURRENT: usize = 8;
 const INBOUND_LIMIT: usize = 16;
 
 impl WorkKind {
-    const ALL: [Self; 6] = [
+    // Generic `/poke` hints must not wake `PreparedBuffer`: prepared consumptions
+    // arrive on `/internal/relay/v1/prepared` and local cutovers notify their lane directly.
+    const ALL: [Self; 5] = [
         Self::Sandbox,
         Self::Workspace,
         Self::Agent,
         Self::Outbox,
         Self::WarmPool,
-        Self::PreparedBuffer,
     ];
 }
 

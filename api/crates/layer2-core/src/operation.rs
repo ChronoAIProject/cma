@@ -120,6 +120,12 @@ pub trait OperationStore: Send + Sync {
             .map(|reservation| (reservation, false))
     }
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError>;
+
+    /// Whether this operation store shares the backing `operation_claims`
+    /// collection with a folded command reservation transaction.
+    fn supports_folded_command_claim(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

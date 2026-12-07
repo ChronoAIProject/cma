@@ -279,6 +279,7 @@ impl PoolStore for HoldAfterTakeStore {
         expected_release_seq: u64,
         candidate_pool_id: &str,
         expected_op_fence: u64,
+        owner_member: &str,
         cooldown_ms: i64,
         now_ms: i64,
     ) -> Result<LanePromotion, WarmPoolV2Error> {
@@ -288,6 +289,7 @@ impl PoolStore for HoldAfterTakeStore {
                 expected_release_seq,
                 candidate_pool_id,
                 expected_op_fence,
+                owner_member,
                 cooldown_ms,
                 now_ms,
             )

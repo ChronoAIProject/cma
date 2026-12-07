@@ -1,7 +1,15 @@
 //! Transaction retry and publication for Warm Pool v2 stores.
-use std::{future::Future, pin::Pin};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
-use mongodb::ClientSession;
+use mongodb::{
+    error::{ErrorKind, WriteFailure},
+    ClientSession,
+};
 
 use super::{MongoWarmPoolV2Store, WarmPoolV2StoreError};
 use crate::{
@@ -16,18 +24,78 @@ use crate::{
     telemetry::evidence::{Stamp, TxnWindow},
 };
 
-fn is_transient_store_error(error: &WarmPoolV2StoreError) -> bool {
+/// Three sub-millisecond/low-millisecond retries ahead of the standard
+/// exponential backoff window so brief `sandboxes` write-lock contention with
+/// concurrent credential issuance resolves inside the 5 ms Txn-1/Txn-2 budget
+/// without shrinking the sustained-contention retry budget.
+const WARM_POOL_TXN_ATTEMPTS: usize = TRANSACTION_ATTEMPTS + 3;
+const WRITE_CONFLICT: i32 = 112;
+
+fn mongo_error(error: &WarmPoolV2StoreError) -> Option<&mongodb::error::Error> {
     match error {
         WarmPoolV2StoreError::Mongo(error)
-        | WarmPoolV2StoreError::Outbox(WriterError::Mongo(error)) => is_transient(error),
+        | WarmPoolV2StoreError::Outbox(WriterError::Mongo(error)) => Some(error),
+        _ => None,
+    }
+}
+
+fn is_transient_store_error(error: &WarmPoolV2StoreError) -> bool {
+    mongo_error(error).is_some_and(is_transient)
+}
+
+/// True when MongoDB explicitly aborted the transaction with `WriteConflict`
+/// (`112`) and `TransientTransactionError` (never `UnknownTransactionCommitResult`).
+///
+/// The server has already discarded the transaction and released all locks before
+/// sending this reply, so dropping `ClientSession` lets the driver clean up the
+/// session handle asynchronously without paying an extra `abortTransaction` RTT
+/// on the critical retry path.
+fn is_confirmed_write_conflict(error: &WarmPoolV2StoreError) -> bool {
+    let Some(mongo) = mongo_error(error) else {
+        return false;
+    };
+    if !is_transient(mongo) {
+        return false;
+    }
+    match mongo.kind.as_ref() {
+        ErrorKind::Command(command) => command.code == WRITE_CONFLICT,
+        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code == WRITE_CONFLICT,
+        ErrorKind::BulkWrite(bulk) => bulk
+            .write_errors
+            .values()
+            .any(|write| write.code == WRITE_CONFLICT),
         _ => false,
     }
 }
 
+fn warm_pool_retry_delay(attempt: usize) -> Duration {
+    static JITTER: AtomicU64 = AtomicU64::new(0);
+    match attempt {
+        0 => Duration::ZERO,
+        1 => {
+            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(373) % 1_000;
+            Duration::from_micros(500 + jitter_us)
+        }
+        2 => {
+            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(547) % 1_500;
+            Duration::from_micros(1_000 + jitter_us)
+        }
+        _ => transient_retry_delay(attempt - 2),
+    }
+}
+
 async fn retry_sleep(attempt: usize) {
-    let delay = transient_retry_delay(attempt);
+    let delay = warm_pool_retry_delay(attempt);
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
+    }
+}
+
+async fn release_transient_session(mut session: ClientSession, error: &WarmPoolV2StoreError) {
+    if is_confirmed_write_conflict(error) {
+        drop(session);
+    } else {
+        let _ = session.abort_guarded().await;
     }
 }
 
@@ -64,7 +132,7 @@ impl MongoWarmPoolV2Store {
             Box<dyn Future<Output = Result<T, WarmPoolV2StoreError>> + Send + 'a>,
         >,
     {
-        for attempt in 0..TRANSACTION_ATTEMPTS {
+        for attempt in 0..WARM_POOL_TXN_ATTEMPTS {
             let mut session = self.client.start_session().await?;
             start_read_first_transaction(&mut session).await?;
             let cleanup = KillOnDrop::arm(&session);
@@ -77,7 +145,7 @@ impl MongoWarmPoolV2Store {
                         let committed = Stamp::now();
                         return Ok((value, TxnWindow { started, committed }));
                     }
-                    CommitOutcome::Retry(error) if attempt + 1 < TRANSACTION_ATTEMPTS => {
+                    CommitOutcome::Retry(error) if attempt + 1 < WARM_POOL_TXN_ATTEMPTS => {
                         let _ = session.abort_guarded().await;
                         retry_sleep(attempt).await;
                         tracing::debug!(
@@ -93,9 +161,9 @@ impl MongoWarmPoolV2Store {
                     }
                 },
                 Err(error)
-                    if is_transient_store_error(&error) && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                    if is_transient_store_error(&error) && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
                 {
-                    let _ = session.abort_guarded().await;
+                    release_transient_session(session, &error).await;
                     retry_sleep(attempt).await;
                     tracing::debug!(
                         attempt = attempt + 1,
@@ -130,7 +198,7 @@ impl MongoWarmPoolV2Store {
             Box<dyn Future<Output = Result<Option<T>, WarmPoolV2StoreError>> + Send + 'a>,
         >,
     {
-        for attempt in 0..TRANSACTION_ATTEMPTS {
+        for attempt in 0..WARM_POOL_TXN_ATTEMPTS {
             let mut session = self.client.start_session().await?;
             start_read_first_transaction(&mut session).await?;
             let cleanup = KillOnDrop::arm(&session);
@@ -139,7 +207,7 @@ impl MongoWarmPoolV2Store {
             match outcome {
                 Ok(Some(value)) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(Some(value)),
-                    CommitOutcome::Retry(error) if attempt + 1 < TRANSACTION_ATTEMPTS => {
+                    CommitOutcome::Retry(error) if attempt + 1 < WARM_POOL_TXN_ATTEMPTS => {
                         let _ = session.abort_guarded().await;
                         retry_sleep(attempt).await;
                         tracing::debug!(
@@ -159,9 +227,9 @@ impl MongoWarmPoolV2Store {
                     return Ok(None);
                 }
                 Err(error)
-                    if is_transient_store_error(&error) && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                    if is_transient_store_error(&error) && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
                 {
-                    let _ = session.abort_guarded().await;
+                    release_transient_session(session, &error).await;
                     retry_sleep(attempt).await;
                     tracing::debug!(
                         attempt = attempt + 1,
@@ -178,5 +246,98 @@ impl MongoWarmPoolV2Store {
         Err(WarmPoolV2StoreError::Unavailable(
             "warm_pool_v2 transaction exhausted retries".into(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mongodb::{
+        bson,
+        error::{
+            CommandError, Error, WriteConcernError, TRANSIENT_TRANSACTION_ERROR,
+            UNKNOWN_TRANSACTION_COMMIT_RESULT,
+        },
+    };
+
+    use super::*;
+
+    fn synthetic_command_error(code: i32, code_name: &str, labels: &[&str]) -> Error {
+        let concern: WriteConcernError = bson::deserialize_from_document(bson::doc! {
+            "code": code,
+            "codeName": code_name,
+            "errmsg": "synthetic",
+            "errorLabels": labels,
+        })
+        .unwrap();
+        let command: CommandError = bson::deserialize_from_document(bson::doc! {
+            "code": code,
+            "codeName": code_name,
+            "errmsg": "synthetic",
+        })
+        .unwrap();
+        let mut error = Error::from(ErrorKind::Write(WriteFailure::WriteConcernError(concern)));
+        *error.kind = ErrorKind::Command(command);
+        error
+    }
+
+    #[test]
+    fn warm_pool_retry_delay_uses_sub_ms_jitter_before_standard_backoff() {
+        assert_eq!(warm_pool_retry_delay(0), Duration::ZERO);
+        for _ in 0..16 {
+            let first = warm_pool_retry_delay(1);
+            assert!(
+                (Duration::from_micros(500)..Duration::from_micros(1_500)).contains(&first),
+                "attempt 1 delay out of 0.5..1.5ms bounds: {first:?}"
+            );
+            let second = warm_pool_retry_delay(2);
+            assert!(
+                (Duration::from_micros(1_000)..Duration::from_micros(2_500)).contains(&second),
+                "attempt 2 delay out of 1.0..2.5ms bounds: {second:?}"
+            );
+        }
+        let third = warm_pool_retry_delay(3);
+        assert!(
+            (Duration::from_millis(10)..Duration::from_millis(18)).contains(&third),
+            "attempt 3 delay out of 10..18ms bounds: {third:?}"
+        );
+        let fourth = warm_pool_retry_delay(4);
+        assert!(
+            (Duration::from_millis(20)..Duration::from_millis(28)).contains(&fourth),
+            "attempt 4 delay out of 20..28ms bounds: {fourth:?}"
+        );
+    }
+
+    #[test]
+    fn confirmed_write_conflict_requires_code_112_and_confirmed_transient_label() {
+        let unlabeled = synthetic_command_error(WRITE_CONFLICT, "WriteConflict", &[]);
+        assert!(!is_confirmed_write_conflict(&WarmPoolV2StoreError::Mongo(
+            unlabeled
+        )));
+
+        let confirmed = synthetic_command_error(
+            WRITE_CONFLICT,
+            "WriteConflict",
+            &[TRANSIENT_TRANSACTION_ERROR],
+        );
+        assert!(is_confirmed_write_conflict(&WarmPoolV2StoreError::Mongo(
+            confirmed
+        )));
+
+        let uncertain = synthetic_command_error(
+            WRITE_CONFLICT,
+            "WriteConflict",
+            &[
+                TRANSIENT_TRANSACTION_ERROR,
+                UNKNOWN_TRANSACTION_COMMIT_RESULT,
+            ],
+        );
+        assert!(!is_confirmed_write_conflict(&WarmPoolV2StoreError::Mongo(
+            uncertain
+        )));
+
+        let other = synthetic_command_error(50, "MaxTimeMSExpired", &[TRANSIENT_TRANSACTION_ERROR]);
+        assert!(!is_confirmed_write_conflict(&WarmPoolV2StoreError::Mongo(
+            other
+        )));
     }
 }

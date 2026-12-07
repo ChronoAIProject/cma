@@ -525,6 +525,18 @@ fn pool_op_lease_preserves_originating_fence_across_takeover_and_reacquire() {
     let reacquired = taken.reacquire_expired(14_000).unwrap();
     assert_eq!(reacquired.op_fence, 3);
     assert_eq!(reacquired.originating_fence(), 1);
+
+    let promoted = first
+        .advance_for_promotion("member-b".to_owned(), 20_000)
+        .unwrap();
+    assert_eq!(promoted.op_id, first.op_id);
+    assert_eq!(promoted.op_kind, PoolOpKind::PromoteCandidate);
+    assert_eq!(promoted.op_fence, 2);
+    assert_eq!(promoted.originating_fence(), 1);
+    assert_eq!(promoted.owner_member, "member-b");
+    assert_eq!(promoted.lease_until_ms, 25_000);
+    assert_eq!(promoted.deadline_at_ms, 50_000);
+    assert!(first.advance_for_promotion(String::new(), 20_000).is_none());
 }
 
 #[test]

@@ -158,6 +158,7 @@ pub struct AuthState {
     proxy_replay_principal_enabled: bool,
     bindings: Option<Arc<layer2_core::sandbox::binding::BindingAccessService>>,
     mode: AuthMode,
+    pub(super) internal_base_url: Option<String>,
     /// Browser-facing NyxID origin used for registration handoffs.
     pub(super) nyxid_public_url: String,
     browser_origins: Vec<String>,
@@ -227,6 +228,9 @@ impl AuthState {
             preference_clock: SystemTime::now,
             identity_proxy: None,
             proxy_replay_principal_enabled: false,
+            internal_base_url: matches!(mode, AuthMode::Provider { .. })
+                .then(provider_metadata::internal_base_url_from_env)
+                .flatten(),
             mode,
             nyxid_public_url,
             browser_origins,

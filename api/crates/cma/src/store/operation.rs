@@ -232,6 +232,10 @@ impl OperationStore for MongoOperationStore {
             )),
         }
     }
+
+    fn supports_folded_command_claim(&self) -> bool {
+        true
+    }
 }
 
 pub(super) fn completion_update(

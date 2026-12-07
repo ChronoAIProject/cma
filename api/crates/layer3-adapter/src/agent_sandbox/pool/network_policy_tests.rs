@@ -186,7 +186,13 @@ async fn assigned_core_sandbox_projects_only_core_fields_and_retains_policy_sele
         .unwrap();
     let state = fixture.state.lock().unwrap();
     let after = &state.rows[home_tests::MEMBER]["spec"];
-    assert_eq!(after["podTemplate"], original["podTemplate"]);
+    let mut expected_pod_template = original["podTemplate"].clone();
+    expected_pod_template["spec"]["initContainers"] = json!([]);
+    expected_pod_template["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
+    assert_eq!(after["podTemplate"], expected_pod_template);
     assert_eq!(
         after["podTemplate"]["metadata"]["labels"][selector],
         expected

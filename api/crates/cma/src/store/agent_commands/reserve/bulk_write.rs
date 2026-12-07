@@ -1,19 +1,15 @@
 //! Collapse reservation writes across distinct collections into one ordered
 //! MongoDB 8.0 `bulkWrite` RTT with clean sequential fallback on older servers.
-use std::sync::Arc;
-
-use layer2_core::sandbox::agent_io::{
-    current_outer_operation_completion, CommandLedgerError, CommandReservation,
-    OuterOperationCompletion,
-};
+use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
 use mongodb::bson::{doc, Document};
 use mongodb::error::{Error, ErrorKind, PartialBulkWriteResult, WriteFailure};
 use mongodb::options::{InsertOneModel, UpdateOneModel, WriteModel};
 use mongodb::results::VerboseBulkWriteResult;
-use mongodb::{ClientSession, Namespace};
+use mongodb::ClientSession;
 
 use super::super::super::member_write_diagnostics::driver_code;
 use super::super::super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::super::retry::OperationClaimWrite;
 use super::super::ApplyError;
 use super::fences::{log_fence_refusal, require_admission_fence};
 
@@ -42,40 +38,21 @@ struct FencedUpdate {
     condition: &'static str,
 }
 
-struct OperationClaimWrite {
-    completion: Arc<OuterOperationCompletion>,
-    filter: Document,
-    update: Document,
-}
-
-fn active_operation_claim(writes: &ReservationWrites<'_>) -> Option<OperationClaimWrite> {
-    if writes.command_doc.get_str("status").ok() == Some(super::super::records::PENDING_STARTUP) {
-        return None;
-    }
-    let completion = current_outer_operation_completion(&writes.request.key_sha256)?;
-    let (filter, update) = crate::store::operation::completion_update(
-        completion.claim(),
-        completion.outcome().to_vec(),
-    )
-    .ok()?;
-    Some(OperationClaimWrite {
-        completion,
-        filter,
-        update,
-    })
-}
-
 pub(super) async fn commit_writes(
     store: &MongoSandboxStore,
     writes: ReservationWrites<'_>,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let operation_claim = active_operation_claim(&writes);
+    let operation_claim =
+        OperationClaimWrite::from_reservation(&writes.request.key_sha256, &writes.command_doc)?;
     if let Some(op_claim) = &operation_claim {
-        op_claim.completion.reset_attempt();
+        op_claim.completion().clear_sealed();
     }
     let (models, fenced_updates, insert_indices, op_claim_index) =
         build_models(store, &writes, operation_claim.as_ref());
+    let op_claim_is_insert = operation_claim
+        .as_ref()
+        .is_some_and(OperationClaimWrite::is_insert);
     match store
         .client
         .bulk_write(models)
@@ -90,10 +67,11 @@ pub(super) async fn commit_writes(
                 &fenced_updates,
                 &insert_indices,
                 op_claim_index,
+                op_claim_is_insert,
                 &writes,
             )?;
             if let Some(op_claim) = operation_claim.as_ref().filter(|_| op_sealed) {
-                op_claim.completion.mark_sealed();
+                op_claim.completion().mark_sealed();
             }
             Ok(())
         }
@@ -101,11 +79,17 @@ pub(super) async fn commit_writes(
             let op_sealed =
                 apply_sequential(store, writes, operation_claim.as_ref(), session).await?;
             if let Some(op_claim) = operation_claim.as_ref().filter(|_| op_sealed) {
-                op_claim.completion.mark_sealed();
+                op_claim.completion().mark_sealed();
             }
             Ok(())
         }
-        Err(error) => Err(map_bulk_error(error, &fenced_updates, &writes)),
+        Err(error) => Err(map_bulk_error(
+            error,
+            &fenced_updates,
+            operation_claim.as_ref(),
+            op_claim_index,
+            &writes,
+        )),
     }
 }
 
@@ -207,17 +191,10 @@ fn build_models(
 
     let op_claim_index = operation_claim.map(|op_claim| {
         let index = models.len();
-        models.push(
-            UpdateOneModel::builder()
-                .namespace(Namespace::new(
-                    &store.agents.namespace().db,
-                    crate::store::operation::OPERATIONS,
-                ))
-                .filter(op_claim.filter.clone())
-                .update(op_claim.update.clone())
-                .build()
-                .into(),
-        );
+        if op_claim.is_insert() {
+            insert_indices.push(index);
+        }
+        models.push(op_claim.write_model(&store.agents.namespace().db));
         index
     });
 
@@ -229,6 +206,7 @@ fn verify_verbose(
     fenced_updates: &[FencedUpdate],
     insert_indices: &[usize],
     op_claim_index: Option<usize>,
+    op_claim_is_insert: bool,
     writes: &ReservationWrites<'_>,
 ) -> Result<bool, ApplyError> {
     for fence in fenced_updates {
@@ -254,18 +232,24 @@ fn verify_verbose(
     {
         return Err(CommandLedgerError::Corrupt.into());
     }
-    let op_sealed = op_claim_index.is_some_and(|index| {
-        verbose
-            .update_results
-            .get(&index)
-            .is_some_and(|result| result.matched_count == 1)
-    });
+    let op_sealed = if op_claim_is_insert {
+        op_claim_index.is_some()
+    } else {
+        op_claim_index.is_some_and(|index| {
+            verbose
+                .update_results
+                .get(&index)
+                .is_some_and(|result| result.matched_count == 1)
+        })
+    };
     Ok(op_sealed)
 }
 
 fn map_bulk_error(
     mut error: Error,
     fenced_updates: &[FencedUpdate],
+    operation_claim: Option<&OperationClaimWrite>,
+    op_claim_index: Option<usize>,
     writes: &ReservationWrites<'_>,
 ) -> ApplyError {
     let mut failed_index = None;
@@ -310,6 +294,11 @@ fn map_bulk_error(
     }
     if let Some(kind) = replacement {
         *error.kind = kind;
+    }
+    if failed_index == op_claim_index
+        && operation_claim.is_some_and(|op_claim| op_claim.mark_duplicate_fallback(&error))
+    {
+        return CommandLedgerError::Conflict.into();
     }
     if let Some(fence) = failed_index.and_then(|index| {
         fenced_updates
@@ -423,16 +412,8 @@ async fn apply_sequential(
         .insert_one(writes.command_doc)
         .session(&mut *session)
         .await?;
-    let mut op_sealed = false;
-    if let Some(op_claim) = operation_claim {
-        let result = store
-            .client
-            .database(&store.agents.namespace().db)
-            .collection::<Document>(crate::store::operation::OPERATIONS)
-            .update_one(op_claim.filter.clone(), op_claim.update.clone())
-            .session(session)
-            .await?;
-        op_sealed = result.matched_count == 1;
+    match operation_claim {
+        Some(op_claim) => op_claim.apply_sequential(store, session).await,
+        None => Ok(false),
     }
-    Ok(op_sealed)
 }

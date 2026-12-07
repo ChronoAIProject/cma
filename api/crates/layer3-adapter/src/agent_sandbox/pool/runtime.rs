@@ -150,9 +150,7 @@ impl AgentSandboxPools {
             spec["volumeClaimTemplates"] = json!([]);
             spec["podTemplate"]["spec"]["volumes"] = super::home::explicit_volumes(origin)?;
         } else if is_resumed_native_vct_generation(origin, generation) {
-            // The persistent VCT PVC was already initialized on Gen 1; omitting the
-            // redundant initContainer on resumed generations removes 500-1,000ms of startup.
-            spec["podTemplate"]["spec"]["initContainers"] = json!([]);
+            strip_resumed_native_vct_spec(&mut spec);
         }
         if proof.is_some() {
             super::runtime_upgrade::replace_image(&mut spec, image)?;
@@ -197,6 +195,24 @@ impl AgentSandboxPools {
         )
         .map(|_| ())
     }
+}
+
+pub(super) fn strip_readiness_probe(spec: &mut serde_json::Value) {
+    if let Some(container) = spec
+        .pointer_mut("/podTemplate/spec/containers/0")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        // Use shift_remove so remaining keys keep their canonical order under preserve_order.
+        container.shift_remove("readinessProbe");
+    }
+}
+
+pub(super) fn strip_resumed_native_vct_spec(spec: &mut serde_json::Value) {
+    // The persistent VCT PVC was already initialized on Gen 1, and resumed Pod
+    // readiness is proved by `pod_started_binding`; omitting both `initContainers`
+    // and `readinessProbe` removes startup init latency and extra kubelet probe ticks.
+    spec["podTemplate"]["spec"]["initContainers"] = json!([]);
+    strip_readiness_probe(spec);
 }
 
 pub(crate) fn is_resumed_native_vct_generation(
