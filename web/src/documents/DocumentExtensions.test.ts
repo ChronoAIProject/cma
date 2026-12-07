@@ -1,15 +1,17 @@
 import { expect, it } from 'vitest';
-import { generateHTML } from '@tiptap/core';
+import { generateHTML, getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
 
 it('round-trips Markdown structure, lists, tables, images, diagrams, fonts and date nodes', () => {
-  const manager = new MarkdownManager({ extensions: documentExtensions() });
+  const extensions = documentExtensions();
+  const manager = new MarkdownManager({ extensions });
+  const schema = getSchema(extensions);
   const markdown = `# Title\n\n**Bold** and *italic*.\n\n- [x] Done\n- [ ] Next\n\n| Item | Value |\n| --- | --- |\n| A | 1 |\n\n![Result](https://example.test/result.png)\n\n> Quote\n\n---\n\n[font family="serif"]Serif **text**[/font] [date value="2026-10-22"]\n\n\`\`\`mermaid\nflowchart LR\n A --> B\n\`\`\`\n`;
-  const parsed = manager.parse(markdown);
-  const restored = manager.parse(manager.serialize(parsed));
-  expect(restored).toEqual(parsed);
-  const data = JSON.stringify(restored);
+  const parsed = schema.nodeFromJSON(manager.parse(markdown));
+  const restored = schema.nodeFromJSON(manager.parse(manager.serialize(parsed.toJSON())));
+  expect(restored.eq(parsed)).toBe(true);
+  const data = JSON.stringify(restored.toJSON());
   for (const type of [
     'heading',
     'bold',
