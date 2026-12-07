@@ -39,39 +39,52 @@ pub(super) fn admit(
             return Ok(AdminAdmission::NotWritable(status));
         }
     }
-    let lease = state.grant_for_admin(&write.pool_id, &write.owner_member, write.now_ms);
-    let op_id = lease.op_id.clone();
+    let op_id = state.next_admin_op_id();
     let record = match existing {
         Some(mut record) => {
+            let incumbent = record.target.op_lease.as_ref().map_or(0, |l| l.op_fence);
+            let last_seen = state
+                .last_leases
+                .get(&write.pool_id)
+                .map_or(0, |l| l.op_fence);
+            record.last_op_fence = record.last_op_fence.max(incumbent).max(last_seen) + 1;
             record.target.target_replicas = write.target_replicas;
-            record.target.op_lease = Some(lease);
+            record.target.op_lease = None;
+            record.reconcile_requested = true;
             // As the store's resize CAS: the predecessor's failure is superseded.
             record.last_reconciliation_failure = None;
             record.revision += 1;
             record
         }
-        None => record_for(
-            WarmPoolTarget {
-                pool_id: write.pool_id.clone(),
-                shard_id: pool_shard_id(&write.pool_id),
-                lane_machine: write.lane.is_machine(),
-                mode: write.mode,
-                status: WarmPoolStatus::Preparing,
-                isolation_profile_sha256: write.isolation_profile_sha256.clone(),
-                target_replicas: write.target_replicas,
-                operator_replicas: Some(write.target_replicas),
-                active_claims: 0,
-                release_seq: 0,
-                retire_eligible_after_ms: None,
-                last_detached_at_ms: write.now_ms,
-                idle_ttl_ms: None,
-                op_lease: Some(lease),
-            },
-            write.configuration.clone(),
-        ),
+        None => {
+            let mut record = record_for(
+                WarmPoolTarget {
+                    pool_id: write.pool_id.clone(),
+                    shard_id: pool_shard_id(&write.pool_id),
+                    lane_machine: write.lane.is_machine(),
+                    mode: write.mode,
+                    status: WarmPoolStatus::Preparing,
+                    isolation_profile_sha256: write.isolation_profile_sha256.clone(),
+                    target_replicas: write.target_replicas,
+                    operator_replicas: Some(write.target_replicas),
+                    active_claims: 0,
+                    release_seq: 0,
+                    retire_eligible_after_ms: None,
+                    last_detached_at_ms: write.now_ms,
+                    idle_ttl_ms: None,
+                    op_lease: None,
+                },
+                write.configuration.clone(),
+            );
+            record.reconcile_requested = true;
+            record
+        }
     };
     state.targets.insert(write.pool_id.clone(), record.clone());
     if let Some(key) = ledger_key {
+        state
+            .pending_admin_ops
+            .insert(write.pool_id.clone(), op_id.clone());
         state.admissions.insert(
             key,
             Admission {
@@ -81,6 +94,8 @@ pub(super) fn admit(
                 settled: false,
             },
         );
+    } else {
+        state.pending_admin_ops.remove(&write.pool_id);
     }
     state.count_write();
     Ok(AdminAdmission::Accepted(record))

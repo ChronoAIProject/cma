@@ -246,6 +246,7 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
         binding: None,
         revision: 1,
         last_op_fence: 1,
+        reconcile_requested: false,
         pending_admin_settlement: None,
         observed_ready_replicas: 3,
         observed_spec_replicas: 3,

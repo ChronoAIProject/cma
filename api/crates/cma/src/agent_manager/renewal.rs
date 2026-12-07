@@ -236,11 +236,19 @@ async fn maintain_membership_view(
     }
 }
 
+/// Lifecycle operations hold 5s `ActiveOpLease`s (`ActiveOpLease::LEASE_DURATION`),
+/// and `claim_operation` enters execution with as little as 2s remaining without
+/// forcing an extra round-trip. Tick at 1s (matching the 1/5 lease ratio used for
+/// 15s member heartbeats); idle ticks exit immediately without touching MongoDB.
+const LIFECYCLE_RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
+
 async fn maintain_lifecycle_leases(
     coordinator: &OwnershipCoordinator,
 ) -> Result<(), RenewalFailure> {
-    let interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
-    let mut ticks = tokio::time::interval_at(Instant::now() + interval, interval);
+    let mut ticks = tokio::time::interval_at(
+        Instant::now() + LIFECYCLE_RENEWAL_INTERVAL,
+        LIFECYCLE_RENEWAL_INTERVAL,
+    );
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {

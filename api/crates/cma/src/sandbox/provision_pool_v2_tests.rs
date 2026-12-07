@@ -207,6 +207,7 @@ impl WarmPoolV2Store for FakeStore {
             binding: None,
             revision: 1,
             last_op_fence: 0,
+            reconcile_requested: false,
             pending_admin_settlement: None,
             observed_ready_replicas: 0,
             observed_spec_replicas: 0,

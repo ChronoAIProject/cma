@@ -3,7 +3,7 @@ use layer1_public::rest::admin::warm_pools::{
     AdminWriteError, AdminWriteStatus, ConfigureWarmPoolBody, ResizeWarmPoolBody,
     WarmPoolAdministration, WarmPoolError,
 };
-use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus};
+use layer2_core::warm_pool::{PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus};
 
 use super::super::admin_service::lifecycle_refusal;
 use super::super::ports::PoolStore;
@@ -35,23 +35,27 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     assert_eq!(harness.wake.take(), [Wake::Pool(pool_id.clone())]);
     let record = harness.store.target(&pool_id);
     assert_eq!(record.target.mode, WarmPoolMode::OperatorCustom);
-    let fence = record.target.op_lease.unwrap().op_fence;
+    // Admin admission does not install a foreign HTTP-pod op_lease; the shard
+    // owner acquires the lease immediately without a 5s busy stall.
+    assert_eq!(record.target.op_lease, None);
+    assert!(record.reconcile_requested);
 
     let in_flight = admin
         .configure_outcome(&operator(), "create-1", body.clone())
         .await
         .unwrap();
     assert_eq!(in_flight.status, AdminWriteStatus::Accepted202);
-    let held = harness.store.target(&pool_id).target.op_lease.unwrap();
-    assert_eq!(held.op_fence, fence);
+    assert_eq!(harness.store.target(&pool_id).target.op_lease, None);
 
+    // A different shard-owning member reconciles immediately at NOW (no Busy wait).
     let record = harness.store.target(&pool_id);
     let step = harness
         .reconciler()
-        .reconcile(&record, &[], MEMBER, NOW)
+        .reconcile(&record, &[], "other-shard-owner", NOW)
         .await
         .unwrap();
     assert_eq!(step, PoolStep::Converged);
+    assert!(!harness.store.target(&pool_id).reconcile_requested);
     let settled = admin
         .configure_outcome(&operator(), "create-1", body.clone())
         .await
@@ -344,8 +348,16 @@ async fn a_resize_successor_supersedes_its_predecessors_failure_until_its_own_fe
     assert_eq!(enable.pool.revision, disable.pool.revision + 1);
     assert_eq!(enable.pool.config_sha256, disable.pool.config_sha256);
 
-    // A failure recorded under the successor's own fence is reported again.
-    let lease = harness.store.target(&pool_id).target.op_lease.unwrap();
+    // A failure recorded under the shard owner's successor lease is reported again.
+    let lease = harness
+        .store
+        .take_pool_op(&pool_id, PoolOpKind::ResizePool, MEMBER, NOW)
+        .await
+        .unwrap()
+        .unwrap()
+        .target
+        .op_lease
+        .unwrap();
     assert!(harness
         .store
         .record_reconcile(&pool_id, &lease, None, Some("quota"), NOW)

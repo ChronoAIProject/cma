@@ -75,6 +75,7 @@ async fn seed_pool(db: &Database) {
         binding: None,
         revision: 1,
         last_op_fence: 1,
+        reconcile_requested: false,
         pending_admin_settlement: None,
         observed_ready_replicas: 2,
         observed_spec_replicas: 2,
@@ -208,7 +209,8 @@ async fn settle_cleanup(
     else {
         panic!("expected to claim the pending PoolClaimCleanup");
     };
-    let k8s_claim = crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(&receipt.claim_name);
+    let k8s_claim =
+        crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(&receipt.claim_name);
     let evidence = format!("k8s-claim-absent:{k8s_claim}:uid:claim-uid-k1");
     store
         .outbox()

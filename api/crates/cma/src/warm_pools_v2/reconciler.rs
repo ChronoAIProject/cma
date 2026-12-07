@@ -452,6 +452,7 @@ pub(crate) fn needs_converge(
     target_replicas: u32,
 ) -> bool {
     record.target.op_lease.is_some()
+        || record.reconcile_requested
         || record.binding.is_none()
         || observation.is_none_or(|observed| observed.desired_replicas != target_replicas)
 }

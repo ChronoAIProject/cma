@@ -197,12 +197,15 @@ pub(crate) fn lifecycle_refusal(
 impl WarmPoolAdministration for WarmPoolV2Administration {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError> {
         authorize(caller)?;
-        let records = self
-            .store
-            .admin_pool_targets()
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?;
-        let lanes = self.lanes().await?;
+        let (records, lanes) = tokio::try_join!(
+            async {
+                self.store
+                    .admin_pool_targets()
+                    .await
+                    .map_err(|_| WarmPoolError::Unavailable)
+            },
+            self.lanes(),
+        )?;
         let agent = self.desired(WarmPoolLane::Agent).await?;
         let machine = self.desired(WarmPoolLane::Machine).await?;
         let (default_capacity_pool_id, default_claimable) =

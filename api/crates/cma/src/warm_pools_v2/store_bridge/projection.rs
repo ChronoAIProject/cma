@@ -31,6 +31,7 @@ impl WarmPoolV2StoreBridge {
             last_reconciliation_failure: doc.last_error,
             revision: doc.revision,
             last_op_fence: doc.last_op_fence,
+            reconcile_requested: doc.reconcile_requested,
         })
     }
 }

@@ -289,13 +289,20 @@ impl PoolStore for WarmPoolV2StoreBridge {
         else {
             return Ok(None);
         };
-        // Preserve incumbent op_id across renewal or takeover so any pending
-        // admin operation_claims entry settles when reconciliation converges.
+        // Preserve incumbent or pending admin op_id across acquisition, renewal, or
+        // takeover so any pending operation_claims entry settles on convergence.
         let op_id = current
             .target
             .op_lease
             .as_ref()
-            .map_or_else(|| self.next_op_id("pool-op"), |lease| lease.op_id.clone());
+            .map(|lease| lease.op_id.clone())
+            .or_else(|| {
+                current
+                    .pending_admin_settlement
+                    .as_ref()
+                    .map(|pending| pending.op_id.clone())
+            })
+            .unwrap_or_else(|| self.next_op_id("pool-op"));
         let take = self.store.tx_reacquire_or_takeover_pool_op(
             pool_id,
             &op_id,

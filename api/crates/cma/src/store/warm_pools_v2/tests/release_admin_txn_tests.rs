@@ -196,16 +196,18 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         now_ms: now,
     };
 
-    // 1. Fresh admit -> Accepted { is_replay: false }, stored in operation_claims.
+    // 1. Fresh admit -> Accepted { is_replay: false }, stored in operation_claims
+    // without installing a foreign HTTP-pod op_lease.
     let first = store.tx_admin_admit_pool_op(&req).await.unwrap();
-    let target_fence = match first {
+    match first {
         AdminAdmitOutcome::Accepted { target, is_replay } => {
             assert!(!is_replay);
             assert_eq!(target.target.target_replicas, 4);
-            target.target.op_lease.unwrap().op_fence
+            assert_eq!(target.target.op_lease, None);
+            assert!(target.reconcile_requested);
         }
         other => panic!("expected fresh Accepted, got {other:?}"),
-    };
+    }
     assert_eq!(
         db.collection::<Document>("operation_claims")
             .count_documents(doc! { "pool_id": "custom-1" })
@@ -237,7 +239,22 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         AdminAdmitOutcome::PayloadMismatch
     );
 
-    // 4. Reconciler observation settles operation_claims atomically -> next replay returns SettledReplay (200).
+    // 4. A different shard-owning member acquires immediately at `now` (0ms stall)
+    // and settles operation_claims atomically -> next replay returns SettledReplay (200).
+    let target_fence = match store
+        .tx_reacquire_or_takeover_pool_op(
+            "custom-1",
+            "admin-op-1",
+            PoolOpKind::ResizePool,
+            "member-b",
+            now,
+        )
+        .await
+        .unwrap()
+    {
+        OpLeaseTakeoverOutcome::Acquired { lease } => lease.op_fence,
+        other => panic!("expected immediate Acquired for foreign shard owner, got {other:?}"),
+    };
     let obs = store
         .tx_record_reconcile_observation(
             "custom-1",
@@ -414,7 +431,21 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
             .await
             .unwrap(),
     );
-    let predecessor = created.target.op_lease.unwrap().op_fence;
+    assert_eq!(created.target.op_lease, None);
+    let predecessor = match store
+        .tx_reacquire_or_takeover_pool_op(
+            "custom-resize",
+            "admin-resize-1",
+            PoolOpKind::ResizePool,
+            "member-b",
+            now,
+        )
+        .await
+        .unwrap()
+    {
+        OpLeaseTakeoverOutcome::Acquired { lease } => lease.op_fence,
+        other => panic!("expected Acquired predecessor lease, got {other:?}"),
+    };
     assert_eq!(
         store
             .tx_record_reconcile_observation(
@@ -430,7 +461,8 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     let failing = store.get_target("custom-resize").await.unwrap().unwrap();
     assert_eq!(failing.last_error.as_deref(), Some("quota"));
 
-    // Disable: the successor's own CAS clears the superseded failure.
+    // Disable: the successor's own CAS clears the superseded failure and advances
+    // last_op_fence without installing a foreign HTTP-pod op_lease.
     let disabled = accepted(
         store
             .tx_admin_admit_pool_op(&write(
@@ -446,8 +478,8 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     assert_eq!(disabled.target.target_replicas, 0);
     assert_eq!(disabled.revision, failing.revision + 1);
     assert_eq!(disabled.configuration, failing.configuration);
-    let successor = disabled.target.op_lease.as_ref().unwrap().op_fence;
-    assert!(successor > predecessor);
+    assert_eq!(disabled.target.op_lease, None);
+    assert!(disabled.last_op_fence > predecessor);
 
     // A late failure from the superseded fence cannot restore it.
     assert_ne!(
@@ -465,7 +497,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     let after_stale = store.get_target("custom-resize").await.unwrap().unwrap();
     assert_eq!(after_stale.last_error, None);
 
-    // Enable keeps the failure cleared until its own fence records one.
+    // Enable keeps the failure cleared until the shard owner's successor fence records one.
     let enabled = accepted(
         store
             .tx_admin_admit_pool_op(&write(
@@ -479,7 +511,22 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     );
     assert_eq!(enabled.last_error, None);
     assert_eq!(enabled.target.target_replicas, 3);
-    let current = enabled.target.op_lease.unwrap().op_fence;
+    assert_eq!(enabled.target.op_lease, None);
+    let current = match store
+        .tx_reacquire_or_takeover_pool_op(
+            "custom-resize",
+            "admin-resize-3",
+            PoolOpKind::ResizePool,
+            "member-b",
+            now + 250,
+        )
+        .await
+        .unwrap()
+    {
+        OpLeaseTakeoverOutcome::Acquired { lease } => lease.op_fence,
+        other => panic!("expected Acquired successor lease, got {other:?}"),
+    };
+    assert!(current > disabled.last_op_fence);
     assert_eq!(
         store
             .tx_record_reconcile_observation(

@@ -82,6 +82,7 @@ impl MongoWarmPoolV2Store {
                     binding: None,
                     revision: 1,
                     last_op_fence: lease_fence,
+                    reconcile_requested: false,
                     pending_admin_settlement: None,
                     observed_ready_replicas: 0,
                     observed_spec_replicas: 0,
@@ -159,6 +160,7 @@ impl MongoWarmPoolV2Store {
                         let max_fence = current.last_op_fence.max(fence);
                         if let Ok(set_fields) = retired_update.get_document_mut("$set") {
                             set_fields.insert("op_lease", Bson::Null);
+                            set_fields.insert("reconcile_requested", false);
                             set_fields
                                 .insert("last_op_fence", signed_u64(max_fence, "last_op_fence")?);
                         }
@@ -257,6 +259,7 @@ impl MongoWarmPoolV2Store {
                     let max_fence = current.last_op_fence.max(expected_fence);
                     set_doc.insert("op_lease", Bson::Null);
                     set_doc.insert("last_op_fence", signed_u64(max_fence, "last_op_fence")?);
+                    set_doc.insert("reconcile_requested", false);
                     set_doc.insert("pending_admin_settlement", Bson::Null);
                     let filter = lifecycle_admission_filter(
                         pool_id,

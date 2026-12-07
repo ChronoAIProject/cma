@@ -188,6 +188,23 @@ impl OwnershipStore for DelayedStore {
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.inner.check(token).await
     }
+    async fn renew_lifecycle_leases(
+        &self,
+        _member: &str,
+        claims: &[layer2_core::agent_ownership::LifecycleLeaseClaim],
+    ) -> Result<Vec<layer2_core::agent_ownership::LifecycleLeaseClaim>, OwnershipError> {
+        let now_ms = self.inner.membership().await?.now_ms;
+        Ok(claims
+            .iter()
+            .filter_map(|claim| {
+                let renewed = claim.lease.renew(now_ms)?;
+                Some(layer2_core::agent_ownership::LifecycleLeaseClaim {
+                    lease: renewed,
+                    ..claim.clone()
+                })
+            })
+            .collect())
+    }
 }
 
 async fn coordinator(store: Arc<DelayedStore>) -> Arc<OwnershipCoordinator> {
@@ -457,6 +474,54 @@ async fn normal_drain_does_not_publish_an_ownership_failure() {
     assert!(result.is_ok());
     assert!(finish_with_logs(&coordinator, result).await.is_empty());
     assert!(!*coordinator.failure_signal().borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn lifecycle_lease_reclaimed_with_under_three_seconds_remaining_renews_before_expiry() {
+    use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let store = DelayedStore::new(Duration::from_millis(25));
+    let coordinator = coordinator(store.clone()).await;
+    let running = tokio::spawn(run(coordinator.clone(), |_| std::future::pending()));
+
+    // Register right after a tick boundary with 2.7s left on a 5s lease (the
+    // exact re-claim window after a retry that a 3s tick missed).
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let now_ms = store.inner.membership().await.unwrap().now_ms;
+    let initial = ActiveOpLease::successor(
+        None,
+        "op-retry-reclaim".into(),
+        MajorOpKind::ProvisionSandbox,
+        "manager".into(),
+        now_ms - 2_300,
+    )
+    .unwrap();
+    let initial_expiry = initial.lease_until_ms;
+    let tracked = coordinator
+        .track_lifecycle_lease(LifecycleLeaseClaim {
+            resource: LifecycleResource::Sandbox,
+            resource_id: "sbx-reclaim".into(),
+            status: "provisioning".into(),
+            lease: initial,
+        })
+        .unwrap();
+
+    // Advance 2.5s (still before initial_expiry at +2.7s); renewal must have extended it.
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let observed = tracked
+        .subscribe()
+        .borrow()
+        .clone()
+        .expect("tracked lifecycle lease must remain confirmed");
+    assert!(
+        observed.lease.lease_until_ms > initial_expiry,
+        "expected renewal before initial expiry ({initial_expiry}), got {}",
+        observed.lease.lease_until_ms
+    );
+
+    coordinator.stop_admission();
+    running.await.unwrap().unwrap();
 }
 
 include!("tests/readiness_latch.rs");

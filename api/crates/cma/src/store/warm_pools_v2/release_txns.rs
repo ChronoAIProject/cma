@@ -206,6 +206,7 @@ impl MongoWarmPoolV2Store {
                         binding: None,
                         revision: 1,
                         last_op_fence: target_fence,
+                        reconcile_requested: false,
                         pending_admin_settlement: None,
                         observed_ready_replicas: 0,
                         observed_spec_replicas: 0,
