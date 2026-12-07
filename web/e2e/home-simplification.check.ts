@@ -1,6 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { homeSimplificationFixture } from './home-simplification.fixture';
+
+async function tabTo(control: Locator) {
+  const keyboard = control.page().keyboard;
+  for (let step = 0; step < 30; step += 1) {
+    if (await control.evaluate((node) => node.matches(':focus-visible'))) return;
+    await keyboard.press('Tab');
+  }
+  await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
+}
 
 for (const theme of ['dark', 'light']) {
   const dot = theme === 'dark' ? /rgb\(38, 51, 42\) 1px/ : /rgb\(213, 224, 208\) 1px/;
@@ -102,6 +111,17 @@ for (const theme of ['dark', 'light']) {
             await expect(tasks.last()).toBeInViewport({ ratio: 1 });
           }
           await page.setViewportSize({ width: width / 2, height: width === 390 ? 422 : 450 });
+          if (state === 'empty' && width === 1440) {
+            await page.reload();
+            await expect(input).toBeVisible();
+            await page.evaluate(() => document.fonts.ready);
+            await tabTo(input);
+            const panel = page.locator('.task-home__composer');
+            await expect(panel).toBeInViewport({ ratio: 1 });
+            const bounds = (await panel.boundingBox())!;
+            expect(bounds.y + bounds.height).toBeLessThanOrEqual(446);
+            await page.screenshot({ path: info.outputPath(`first-visit-${theme}-tab-200.png`) });
+          }
           await expect
             .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
             .toBeLessThanOrEqual(width / 2);
@@ -114,6 +134,17 @@ for (const theme of ['dark', 'light']) {
             .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length);
           if (width === 390) {
             expect(tracks).toBe(1);
+            expect(
+              await starter.evaluate((button) => {
+                const title = [...button.childNodes].find(
+                  (node) => node.textContent === 'Write code',
+                );
+                if (!title) throw new Error('Expected a visible Code starter title');
+                const text = document.createRange();
+                text.selectNodeContents(title);
+                return text.getClientRects().length;
+              }),
+            ).toBe(1);
             if (state === 'crew') {
               const titles = page.locator('.task-crew__card strong');
               await expect(titles).toHaveCount(3);
@@ -218,14 +249,13 @@ for (const theme of ['dark', 'light']) {
         await expect(stage.locator('.agent-mascot__poster')).toHaveAttribute('width', '96');
         await expect(stage.locator('.agent-mascot__sprite')).toHaveCount(0);
         await expect(stage.locator('.agent-mascot__poster')).toBeInViewport({ ratio: 1 });
-        if (width === 195)
-          await composer.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-        await expect(composer).toBeInViewport({ ratio: 1 });
-        if (width === 195) await stage.locator('.agent-mascot__poster').scrollIntoViewIfNeeded();
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
+        if (width === 195)
+          await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
+        else await expect(composer).toBeInViewport({ ratio: 1 });
         fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
         await page.goto(path);
         await expect(page.getByText('The project is ready.', { exact: true })).toBeVisible();

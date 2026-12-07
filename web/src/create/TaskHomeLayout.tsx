@@ -75,8 +75,13 @@ export function TaskHomeLayout({
       data-contextual={contextual || undefined}
       data-first-visit={first || undefined}
       data-overview={personalOverview || undefined}
-      data-submitted={submitted || undefined}
       aria-labelledby={titleId}
+      onFocus={(event) => {
+        if (first && event.target.matches('.task-home__input'))
+          event.target
+            .closest('.task-home__composer')
+            ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      }}
     >
       {submitted ? null : contextual ? (
         <h2 className="sr-only" id={titleId}>

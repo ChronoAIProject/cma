@@ -40,11 +40,18 @@
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
 }
-.task-home__toolbar {
+.task-home__toolbar,
+.task-home__footer,
+.task-home__repo {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
+}
+.task-home__footer {
+  justify-content: flex-end;
+}
+.task-home__toolbar {
   margin-right: auto;
 }
 .task-home__tool,
@@ -94,14 +101,6 @@
   user-select: text;
   font: var(--dsw-alias-workspace-body-font);
 }
-.task-home__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
 .task-home__heading,
 .task-home__content {
   display: grid;
@@ -122,7 +121,8 @@
 .task-home[data-overview] .task-home__heading {
   gap: 6px;
 }
-.task-home :focus-visible {
+.task-home :focus-visible,
+.task-home[data-first-visit] .task-home__composer {
   scroll-margin-block: var(--space-2);
 }
 .task-home[data-first-visit] {
@@ -281,11 +281,7 @@
   color: var(--dsw-alias-brand-primary);
 }
 .task-home__repo {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   min-width: 0;
-  gap: 8px;
   box-shadow: inset 0 0 0 1px var(--dsw-specific-task-border);
   border-radius: 999px;
   padding-left: 8px;
@@ -352,6 +348,7 @@
   .task-home__templates .task-home__template:last-child {
     grid-column: 1 / -1;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     min-height: 44px;
   }
@@ -382,17 +379,6 @@
 
 .task-home__repository-slot {
   display: contents;
-}
-@media (max-width: 600px) {
-  .task-home__repository-slot[data-has-repository] {
-    display: flex;
-    flex-wrap: wrap;
-    min-width: 0;
-    flex-basis: 100%;
-  }
-  .task-home__divider:has(+ [data-has-repository]) {
-    display: none;
-  }
 }
 
 .task-template-panel {
@@ -437,6 +423,15 @@
   color: var(--dsw-alias-label-secondary);
 }
 @media (max-width: 600px) {
+  .task-home__repository-slot[data-has-repository] {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .task-home__divider:has(+ [data-has-repository]) {
+    display: none;
+  }
   .task-template-panel {
     padding: var(--space-3);
   }
