@@ -297,6 +297,59 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
         assert!(lanes[0].notified().now_or_never().is_none());
     }
 
+    #[tokio::test]
+    async fn command_poke_does_not_rate_limit_sandbox_poke_for_the_same_bucket() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (_, replicas) = cluster_with_middleware(2, Default::default(), |router| {
+            let hits = hits.clone();
+            router.layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    let hits = hits.clone();
+                    async move {
+                        if request.uri().path() == PATH {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                        }
+                        next.run(request).await
+                    }
+                },
+            ))
+        })
+        .await;
+        let (sender, _) = configure(&replicas[0]).await;
+        let (receiver, lanes) = configure(&replicas[1]).await;
+        let command_admitted = Arc::new(Notify::new());
+        receiver.attach_command_admitted(command_admitted.clone());
+        let target = &replicas[1].coordinator.instance_id;
+        let view = receiver.fixture_view().unwrap();
+        let sandbox = (0..10_000)
+            .map(|index| layer2_core::SandboxId(format!("sbx-poke-kind-{index}")))
+            .find(|id| {
+                view.owner_of(layer2_core::sandbox_shard_id(id.as_str()))
+                    .is_some_and(|owner| owner.instance_id == *target)
+            })
+            .expect("sandbox assigned to receiver");
+        let bucket = layer2_core::sandbox_shard_id(sandbox.as_str());
+
+        sender.command_committed(&sandbox);
+        timeout(Duration::from_secs(1), command_admitted.notified())
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(1), lanes[0].notified())
+            .await
+            .unwrap();
+        let first_until = wait_for_attempt(&sender, target, bucket).await;
+        assert!(first_until > Instant::now());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        sender.committed(&sandbox, WorkKind::Sandbox);
+        timeout(Duration::from_secs(1), lanes[0].notified())
+            .await
+            .expect("sandbox admission poke must not be rate-limited by command poke");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
     async fn send_hint(
         sender: &Instance,
         receiver: &Instance,

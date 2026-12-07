@@ -63,6 +63,15 @@ fn inspect_lineage_target(
     sandbox: &Sandbox,
     command: &AdmittedAgentCommand,
 ) -> Result<(), CommandReadiness> {
+    check_lineage_target(agent, sandbox, command, true)
+}
+
+pub(super) fn check_lineage_target(
+    agent: &Agent,
+    sandbox: &Sandbox,
+    command: &AdmittedAgentCommand,
+    log_not_ready: bool,
+) -> Result<(), CommandReadiness> {
     if !agent.status.is_live()
         || command.predates_owner_restart(agent)
         || agent.requested_stop_reason.is_some()
@@ -75,7 +84,8 @@ fn inspect_lineage_target(
             CommandFailureCode::AgentUnavailable,
         ));
     }
-    if agent.status != AgentStatus::Ready
+    if log_not_ready
+        && agent.status != AgentStatus::Ready
         && matches!(
             command.receipt.envelope.command,
             AgentCommand::Message { .. }
