@@ -16,19 +16,11 @@
 use super::ConfigError;
 use std::env::VarError;
 
-pub(crate) const CMAEG_NATIVE_DISCORD_ENABLED: &str = "CMAEG_NATIVE_DISCORD_ENABLED";
-
-/// Discovery, rich content and forwards require the native Discord runtime.
-const NATIVE_DISCORD: &[&str] = &[CMAEG_NATIVE_DISCORD_ENABLED];
 const NONE: &[&str] = &[];
 
 /// Each graduated gate, and the gates that must be on for its unset default
 /// to be on.
 pub(crate) const GRADUATED: &[(&str, &[&str])] = &[
-    ("CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED", NATIVE_DISCORD),
-    (CMAEG_NATIVE_DISCORD_ENABLED, NONE),
-    ("CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED", NATIVE_DISCORD),
-    ("CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED", NATIVE_DISCORD),
     ("CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED", NONE),
     ("CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED", NONE),
     ("CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED", NONE),

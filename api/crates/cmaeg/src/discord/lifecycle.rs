@@ -1,4 +1,4 @@
-//! Opt-in native intake and durable inbox recovery owned by service shutdown.
+//! Native intake and durable inbox recovery owned by service shutdown.
 use super::{
     inbox_dispatch::InboxDispatcher,
     runtime_source,
@@ -155,12 +155,7 @@ impl Worker {
         ingress: IngressState,
         readiness: Readiness,
         membership: Option<crate::replicas::membership::Membership>,
-    ) -> Result<Option<Self>, GatewayError> {
-        // Authoring a native source does not activate sockets. The explicit
-        // runtime gate plus explicit canaries or bounded discovery must be present.
-        if !config.enabled || (config.records.is_empty() && !config.discovery_enabled) {
-            return Ok(None);
-        }
+    ) -> Result<Self, GatewayError> {
         let selected = config.records.clone();
         let Some(routing) = ingress.routed.as_ref() else {
             return Err(GatewayError::InvalidConfiguration);
@@ -173,8 +168,6 @@ impl Worker {
             keys: keys.clone(),
             resolver: ingress.resolver.clone(),
             api: DiscordApi::new()?
-                .with_rich_content(config.rich_content_enabled)
-                .with_forwards(config.forwards_enabled)
                 .with_thread_metadata(true)
                 .with_reactions(true)
                 .with_message_events(true)
@@ -182,7 +175,6 @@ impl Worker {
             activity: ingress.activity.clone(),
         });
         let dispatcher = InboxDispatcher::with_selection(records, keys, ingress, selection.clone());
-        let discovery_enabled = config.discovery_enabled;
         let timing = timing(config, port.replica_mode());
         tracing::info!(
             configured = config.authority_refused_backoff_enabled,
@@ -195,26 +187,14 @@ impl Worker {
         let signal = stop.clone();
         let task = tokio::spawn(async move {
             let mut tasks = JoinSet::new();
-            if discovery_enabled {
-                tasks.spawn(super::source_discovery::run(
-                    port.clone(),
-                    selection,
-                    selected,
-                    stopped.clone(),
-                    statuses.clone(),
-                    timing,
-                ));
-            } else {
-                for record in selected {
-                    tasks.spawn(source_worker::run(
-                        port.clone(),
-                        record,
-                        stopped.clone(),
-                        timing,
-                        statuses.clone(),
-                    ));
-                }
-            }
+            tasks.spawn(super::source_discovery::run(
+                port,
+                selection,
+                selected,
+                stopped.clone(),
+                statuses.clone(),
+                timing,
+            ));
             tasks.spawn(inbox_loop(dispatcher, stopped.clone(), statuses));
             let mut stopping = stopped.clone();
             let healthy = tokio::select! {
@@ -234,10 +214,10 @@ impl Worker {
             }
             healthy
         });
-        Ok(Some(Self {
+        Ok(Self {
             stop,
             task: Some(task),
-        }))
+        })
     }
     pub fn stop(&self) {
         let _ = self.stop.send(true);
@@ -308,7 +288,7 @@ fn timing(config: &NativeDiscordConfig, replica: bool) -> Timing {
         Timing {
             poll: Duration::from_secs(1),
             retry: Duration::from_secs(1),
-            resolution_retry: if config.enabled && config.authority_refused_backoff_enabled {
+            resolution_retry: if config.authority_refused_backoff_enabled {
                 ResolutionRetryPolicy::BoundedAuthority
             } else {
                 ResolutionRetryPolicy::Fixed
@@ -326,70 +306,53 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn native_runtime_and_replica_mode_are_required_for_backoff() {
-        for enabled in [false, true] {
-            for configured in [false, true] {
-                for replica in [false, true] {
-                    let config = NativeDiscordConfig {
-                        enabled,
-                        authority_refused_backoff_enabled: configured,
-                        ..NativeDiscordConfig::default()
-                    };
-                    let timing = timing(&config, replica);
-                    assert_eq!(
-                        timing.poll,
-                        Duration::from_secs(if replica { 1 } else { 10 })
-                    );
-                    assert_eq!(
-                        timing.resolution_retry == ResolutionRetryPolicy::BoundedAuthority,
-                        enabled && configured && replica
-                    );
-                }
+    fn replica_backoff_keeps_its_independent_opt_in() {
+        for configured in [false, true] {
+            for replica in [false, true] {
+                let config = NativeDiscordConfig {
+                    authority_refused_backoff_enabled: configured,
+                    ..NativeDiscordConfig::default()
+                };
+                let timing = timing(&config, replica);
+                assert_eq!(
+                    timing.poll,
+                    Duration::from_secs(if replica { 1 } else { 10 })
+                );
+                assert_eq!(
+                    timing.resolution_retry == ResolutionRetryPolicy::BoundedAuthority,
+                    configured && replica
+                );
             }
         }
     }
+
     #[tokio::test]
-    async fn disabled_or_empty_native_runtime_starts_no_worker() {
-        let f = super::super::dispatch_fixture::Setup::new(true).await;
-        for config in [
-            NativeDiscordConfig::default(),
-            NativeDiscordConfig {
-                enabled: false,
-                discovery_enabled: false,
-                rich_content_enabled: false,
-                forwards_enabled: false,
-                authority_refused_backoff_enabled: false,
-                records: BTreeSet::from([f.fixture.record.clone()]),
-            },
-            NativeDiscordConfig {
-                enabled: true,
-                discovery_enabled: false,
-                rich_content_enabled: false,
-                forwards_enabled: false,
-                authority_refused_backoff_enabled: false,
-                records: BTreeSet::new(),
-            },
-        ] {
-            assert!(Worker::start(
+    async fn worker_requires_routed_ingress() {
+        let fixture = super::super::dispatch_fixture::Setup::new(true).await;
+        let mut without_routed = fixture.state.clone();
+        without_routed.routed = None;
+        let config = NativeDiscordConfig::default();
+        assert!(matches!(
+            Worker::start(
                 &config,
-                super::super::selection::Selection::new(&config),
-                RecordClient::new("http://127.0.0.1:1", "no-network-fixture").unwrap(),
-                f.fixture.store.keys.clone(),
-                f.state.clone(),
+                super::super::selection::Selection::discovering(BTreeSet::new()),
+                fixture.fixture.records(),
+                fixture.fixture.keys(),
+                without_routed,
                 Readiness::initialized(),
                 None,
-            )
-            .unwrap()
-            .is_none());
-        }
+            ),
+            Err(GatewayError::InvalidConfiguration)
+        ));
     }
+
     #[tokio::test]
     async fn current_native_eligibility_checks_owner_routing_and_credentials() {
         use super::super::source_discovery::DiscoveryPort;
         let f = super::super::dispatch_fixture::Setup::new(true).await;
         let port = Production {
             membership: None,
-            selection: super::super::selection::Selection::new(&NativeDiscordConfig::default()),
+            selection: Default::default(),
             records: f.fixture.store.channels.clone(),
             keys: f.fixture.store.keys.clone(),
             resolver: f.state.resolver.clone(),

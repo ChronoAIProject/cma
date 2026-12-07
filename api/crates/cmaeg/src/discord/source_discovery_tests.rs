@@ -78,14 +78,7 @@ fn port(count: usize) -> Port {
     }
 }
 fn selection() -> Selection {
-    Selection::new(&crate::NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: BTreeSet::new(),
-    })
+    Selection::discovering(Default::default())
 }
 
 struct BackingOffSource {
