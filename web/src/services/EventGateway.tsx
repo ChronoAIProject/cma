@@ -276,7 +276,7 @@ function EventGatewayBody({
                 key={channel.record_id}
                 nodeId={`channel:${channel.record_id}`}
                 level={1}
-                layout="line"
+                layout="stacked"
                 label={labels.get(channel.record_id) ?? channel.definition.name}
                 description={`Created ${compactRecordDate(createdAt)}`}
                 icon={null}

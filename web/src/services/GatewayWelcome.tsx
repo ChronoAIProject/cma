@@ -63,6 +63,7 @@ export function GatewayWelcome({
       aria-label={`${kind === 'channel' ? 'Channel' : 'Consumer'} workspace`}
     >
       <PageHeader
+        wrapIdentity
         placement="gateway-welcome__copy"
         headingRef={headingRef}
         breadcrumb={[{ label: 'Event Gateway' }]}
