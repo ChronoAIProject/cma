@@ -110,7 +110,7 @@ async fn shared_publication_failure_is_recorded_in_each_waiters_context() {
         hashes,
         (0..8).map(|i| format!("sha256:fixture-{i}")).collect()
     );
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
     assert_eq!(f.control.inventory_calls.load(Ordering::SeqCst), 0);
     *f.control.verification_gate.write().await = None;

@@ -243,7 +243,7 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
             .authorization
             .allows(layer2_core::Capability::UseOwnSandboxes));
     }
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
     *f.control.gate.write().await = None;
     f.control.active.store(false, Ordering::SeqCst);
@@ -253,7 +253,7 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
             .unwrap()
             .is_none()
     );
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
     f.control.active.store(true, Ordering::SeqCst);
     assert!(
@@ -262,6 +262,7 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
             .unwrap()
             .is_some()
     );
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 3);
 }
 
@@ -275,7 +276,7 @@ async fn different_bearers_never_share_provider_evidence() {
     gate.release.add_permits(9);
     first.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
 }
 
@@ -447,7 +448,7 @@ async fn waiters_receive_the_same_immutable_receipt_but_later_calls_verify_again
     assert!(receipts
         .iter()
         .all(|receipt| Arc::ptr_eq(receipt, &receipts[0])));
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
     *f.control.gate.write().await = None;
     let later = f.verify("fixture-access").await.unwrap().unwrap();
@@ -457,9 +458,74 @@ async fn waiters_receive_the_same_immutable_receipt_but_later_calls_verify_again
         &receipts[0]
     ));
     assert!(crate::auth::identity_lifetime::current(&f.auth, &later));
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
     drop(receipts);
     drop(later);
     assert_eq!(f.auth.identity_store.active_receipts(), 0);
+}
+
+#[tokio::test]
+async fn request_for_bearer_skips_userinfo_with_introspection_and_fails_closed_without_subject() {
+    let f = Fixture::new().await;
+    *f.control.userinfo_body.write().await = Some(json!({
+        "sub": "fixture-owner",
+        "name": "Fixture Owner",
+        "permissions": ["cma:sandbox:use"],
+    }));
+
+    let resolved = identity::request_for_bearer(&f.auth, "fixture-access".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.subject.as_str(), "fixture-owner");
+    assert_eq!(resolved.profile, crate::auth::profile::Profile::default());
+    assert!(resolved
+        .authorization
+        .allows(layer2_core::Capability::UseOwnSandboxes));
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+
+    for missing in [
+        json!({"active": true, "permissions": ["cma:sandbox:use"]}),
+        json!({"active": true, "sub": "", "permissions": ["cma:sandbox:use"]}),
+        json!({"active": true, "sub": "   ", "permissions": ["cma:sandbox:use"]}),
+        json!({"active": true, "sub": null, "permissions": ["cma:sandbox:use"]}),
+    ] {
+        *f.control.introspection_body.write().await = Some(missing);
+        assert!(matches!(
+            identity::request_for_bearer(&f.auth, "fixture-access".into()).await,
+            Err(layer2_core::StoreError::Unavailable(_))
+        ));
+    }
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+
+    // Interactive sign-in still reads userinfo for display profile metadata.
+    *f.control.introspection_body.write().await = None;
+    let (subject, permissions, profile) =
+        identity::resolve_subject(&f.auth, &f.metadata, "fixture-access")
+            .await
+            .unwrap();
+    assert_eq!(subject.as_str(), "fixture-owner");
+    assert_eq!(permissions, vec!["cma:sandbox:use"]);
+    assert_eq!(profile.display_name.as_deref(), Some("Fixture Owner"));
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+
+    // Without advertised introspection, bearer verification preserves the userinfo fallback.
+    f.auth
+        .metadata
+        .write()
+        .await
+        .as_mut()
+        .unwrap()
+        .introspection_endpoint = None;
+    let fallback = identity::request_for_bearer(&f.auth, "fixture-access".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fallback.subject.as_str(), "fixture-owner");
+    assert!(fallback
+        .authorization
+        .allows(layer2_core::Capability::UseOwnSandboxes));
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
 }

@@ -258,7 +258,13 @@ impl AuthState {
             (method, matched_path),
             (
                 &Method::GET,
-                Some("/api/v1/sandboxes/{id}" | "/api/v1/workspaces/{id}" | "/api/v1/agui/events"),
+                Some(
+                    "/api/v1/sandboxes"
+                        | "/api/v1/sandboxes/{id}"
+                        | "/api/v1/workspaces/{id}"
+                        | "/api/v1/agents"
+                        | "/api/v1/agui/events",
+                ),
             ) | (
                 &Method::POST,
                 Some(
