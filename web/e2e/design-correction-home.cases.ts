@@ -383,12 +383,12 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'background-color',
-          theme === 'dark' ? 'rgb(20, 20, 22)' : 'rgb(255, 255, 255)',
+          theme === 'dark' ? 'rgb(23, 32, 25)' : 'rgb(255, 255, 255)',
         );
-        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '20px');
+        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '18px');
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'border-color',
-          theme === 'dark' ? 'rgb(38, 38, 42)' : 'rgb(228, 228, 231)',
+          theme === 'dark' ? 'rgb(34, 45, 37)' : 'rgb(227, 233, 223)',
         );
         await expect(page.locator('.task-home__panel')).toHaveCSS(
           'background-color',
@@ -397,15 +397,15 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.locator('.task-home__panel')).toHaveCSS('border-width', '0px');
         await expect(page.getByRole('button', { name: 'Start task' })).toHaveCSS(
           'background-color',
-          theme === 'dark' ? 'rgb(38, 38, 42)' : 'rgb(228, 228, 231)',
+          theme === 'dark' ? 'rgb(29, 40, 32)' : 'rgb(238, 243, 234)',
         );
         expect(await input.evaluate((node) => getComputedStyle(node, '::placeholder').color)).toBe(
-          theme === 'dark' ? 'rgb(133, 133, 142)' : 'rgb(82, 82, 91)',
+          theme === 'dark' ? 'rgb(143, 157, 143)' : 'rgb(94, 107, 96)',
         );
         await input.focus();
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'border-color',
-          theme === 'dark' ? 'rgb(200, 245, 66)' : 'rgb(77, 124, 15)',
+          theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)',
         );
 
         await expect(input).toHaveCSS('min-height', '96px');
@@ -433,7 +433,7 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.getByRole('button', { name: 'Start task' })).toBeEnabled();
         await expect(page.getByRole('button', { name: 'Start task' })).toHaveCSS(
           'background-color',
-          'rgb(200, 245, 66)',
+          'rgb(200, 243, 76)',
         );
         const trigger = page.getByRole('button', { name: /^Cloud computer/ });
         await trigger.click();
@@ -467,7 +467,7 @@ export function registerDesignCorrectionHomeCases() {
         await page.mouse.move(0, 0);
         await expect(dialog.getByRole('button', { name: 'Add repo' })).toHaveCSS(
           'background-color',
-          'rgb(200, 245, 66)',
+          'rgb(200, 243, 76)',
         );
         await dialog.getByRole('button', { name: 'Close repository dialog' }).focus();
         await page.keyboard.press('Tab');

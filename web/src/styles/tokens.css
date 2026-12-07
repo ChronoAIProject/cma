@@ -7,10 +7,8 @@
  * holds only what those sheets reference but do not define, plus the
  * self-hosted faces each appearance selects.
  *
- * Read §2 before adding anything here. Spacing, radius and z-index have no
- * tokens by design: they are literal pixels in the sheet that uses them,
- * because a scale invites a component to take the step above when the one it
- * needs is missing.
+ * Spacing and z-index are local to the component. Keep shared geometry
+ * consistent with the radius ladder below.
  */
 
 :root {
@@ -185,16 +183,12 @@ body {
   --font-ui: var(--dsw-font-family);
   --font-mono: var(--ds-font-family-code);
 
-  /*
-   * Geometry the old sheets still read. These retire with their surfaces:
-   * §2 gives radius and spacing no tokens at all, so a migrated sheet writes
-   * the pixels it needs and stops reading these.
-   */
+  /* Radius ladder for compact details, controls, panels, composers, and pills. */
   --radius-sm: 6px;
   --radius: 8px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-xl: 18px;
   --radius-pill: 999px;
 
   --space-1: 4px;
@@ -280,54 +274,16 @@ body {
   }
 }
 
-/* Agent Workspace v3 — the shared style contracts*/
+/* Conversation typography and dimensions. */
 body {
-  --dsw-alias-workspace-text: #1d1d1b;
-  --dsw-alias-workspace-secondary: #6e6e69;
-  --dsw-alias-workspace-weak: #a3a39e;
-  --dsw-alias-workspace-border: #ececea;
-  --dsw-alias-workspace-border-strong: #e4e4e0;
-  --dsw-alias-workspace-sidebar: #f7f7f5;
-  --dsw-alias-workspace-selected: #efefec;
-  --dsw-alias-workspace-accent: #4f8a35;
-  --dsw-alias-workspace-task-blue: #245b98;
-  --dsw-alias-workspace-task-purple: #7b3f93;
-  --dsw-alias-workspace-link: #456f2e;
-  --dsw-alias-workspace-success: #8fb07a;
-  --dsw-alias-workspace-danger: #c4493b;
-  --dsw-alias-workspace-ready-text: #8a6416;
-  --dsw-alias-workspace-ready-bg: #f5ecd8;
-  --dsw-alias-workspace-terminal-highlight: rgba(143, 191, 115, 0.18);
-  --dsw-alias-workspace-control-bg: #1d1d1b;
-  --dsw-alias-workspace-control-text: #ffffff;
   --dsw-alias-workspace-row-height: 36px;
   --dsw-alias-workspace-group-font: 400 11.5px/18px var(--dsw-font-family);
   --dsw-alias-workspace-body-font: 400 15px/1.75 var(--dsw-font-family);
-  --dsw-alias-workspace-mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --dsw-alias-workspace-mono: var(--ds-font-family-code);
   --dsw-alias-workspace-tool-font: 400 12.5px/20px var(--dsw-alias-workspace-mono);
   --dsw-alias-workspace-conversation-min: 420px;
   --dsw-alias-workspace-title-min: 96px;
   --dsw-alias-workspace-command-inset: 16px;
   --dsw-alias-workspace-highlight-duration: 1.8s;
   --dsw-alias-workspace-status-duration: 1.6s;
-}
-body[data-ds-dark-theme] {
-  --dsw-alias-workspace-text: #fafafa;
-  --dsw-alias-workspace-secondary: #b4b4ae;
-  --dsw-alias-workspace-weak: #969690;
-  --dsw-alias-workspace-border: #27272a;
-  --dsw-alias-workspace-border-strong: #3f3f46;
-  --dsw-alias-workspace-sidebar: #111113;
-  --dsw-alias-workspace-selected: #27272a;
-  --dsw-alias-workspace-accent: #a9cf90;
-  --dsw-alias-workspace-task-blue: #9acbff;
-  --dsw-alias-workspace-task-purple: #d9abee;
-  --dsw-alias-workspace-link: #b9dca4;
-  --dsw-alias-workspace-success: #a4c38e;
-  --dsw-alias-workspace-danger: #ff9689;
-  --dsw-alias-workspace-ready-text: #f0ce82;
-  --dsw-alias-workspace-ready-bg: #332a18;
-  --dsw-alias-workspace-terminal-highlight: rgba(143, 191, 115, 0.24);
-  --dsw-alias-workspace-control-bg: #fafafa;
-  --dsw-alias-workspace-control-text: #1d1d1b;
 }

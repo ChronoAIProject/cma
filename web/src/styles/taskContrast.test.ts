@@ -14,6 +14,17 @@ function luminance(hex: string) {
   );
 }
 
+function withWash(base: string, wash: string) {
+  const match = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)%\)$/.exec(wash);
+  if (!match) throw new Error(`Unsupported contrast wash: ${wash}`);
+  const opacity = Number(match[4]) / 100;
+  const channels = [1, 3, 5].map((offset, channel) => {
+    const ground = Number.parseInt(base.slice(offset, offset + 2), 16);
+    return Math.round(ground * (1 - opacity) + Number(match[channel + 1]) * opacity);
+  });
+  return `#${channels.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+}
+
 it.each(['light', 'dark'] as const)(
   'keeps all documented task text paints at AA contrast in %s',
   (theme) => {
@@ -62,6 +73,7 @@ it.each(['light', 'dark'] as const)(
       'dsw-alias-bg-layer-1',
       'dsw-alias-bg-layer-2',
       'dsw-alias-bg-layer-3',
+      'dsw-alias-bg-sunken',
       'dsw-alias-interactive-bg-active',
       'dsw-specific-menu',
     ];
@@ -90,6 +102,29 @@ it.each(['light', 'dark'] as const)(
     expect(
       contrast('dsw-alias-label-primary', 'dsw-specific-sidebar-nav-item-active'),
     ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast('dsw-alias-workspace-control-text', 'dsw-alias-workspace-control-bg'),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast('dsw-alias-state-warn-label', 'dsw-alias-state-warn-tertiary'),
+    ).toBeGreaterThanOrEqual(4.5);
+    const value = (name: string) => resolveToken(`dsw-alias-${name}`, palette);
+    for (const ground of ['bg-layer-1', 'bg-layer-2']) {
+      for (const [foreground, wash] of [
+        ['state-error-primary', 'state-error-tertiary'],
+        ['label-primary', 'interactive-bg-hover'],
+        ['brand-text', 'state-business-tertiary'],
+      ] as const) {
+        const levels = [
+          luminance(value(foreground)),
+          luminance(withWash(value(ground), value(wash))),
+        ];
+        expect(
+          (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05),
+          `${foreground} on ${wash} over ${ground}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   },
 );
 
