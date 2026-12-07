@@ -107,6 +107,41 @@ impl OutboxDebtStore {
             CleanupCheckpoint::ClaimLost
         })
     }
+
+    /// Record exact physical home release on a `failed` Sandbox once its
+    /// `home_storage_release` debt settles so owner physical-slot accounting
+    /// reclaims the deleted home without mutating the validated model record.
+    pub(super) async fn mark_failed_home_released(
+        &self,
+        tx: Option<&mut ClientSession>,
+        effect: &Document,
+    ) -> Result<(), WriterError> {
+        if effect.get_str("kind").ok() != Some(CompensationDebtKind::HomeStorageRelease.as_str()) {
+            return Ok(());
+        }
+        let (Ok(sandbox_id), Ok(owner_id)) =
+            (effect.get_str("sandbox_id"), effect.get_str("owner_id"))
+        else {
+            return Ok(());
+        };
+        let filter = doc! {
+            "_id": sandbox_id,
+            "owner": owner_id,
+            "status": "failed",
+            "retired_at": Bson::Null,
+        };
+        let update = doc! { "$set": { "op_home_released": true } };
+        if let Some(session) = tx {
+            let _ = self
+                .sandboxes
+                .update_one(filter, update)
+                .session(session)
+                .await?;
+        } else {
+            let _ = self.sandboxes.update_one(filter, update).await?;
+        }
+        Ok(())
+    }
 }
 
 fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {

@@ -513,7 +513,7 @@ impl OutboxDebtStore {
             }
             return self.settle_with_custody(filter, update, claim).await;
         }
-        let changed = if let Some(session) = tx {
+        let changed = if let Some(session) = tx.as_deref_mut() {
             self.rows
                 .update_one(filter, update)
                 .session(session)
@@ -521,11 +521,16 @@ impl OutboxDebtStore {
         } else {
             self.rows.update_one(filter, update).await?
         };
-        Ok(if changed.matched_count == 1 {
-            WriteDisposition::Applied(result)
+        if changed.matched_count == 1 {
+            if result == SETTLED {
+                let _ = self
+                    .mark_failed_home_released(tx, &claim.stored_effect)
+                    .await;
+            }
+            Ok(WriteDisposition::Applied(result))
         } else {
-            WriteDisposition::Superseded
-        })
+            Ok(WriteDisposition::Superseded)
+        }
     }
 
     pub(crate) async fn inventory(
