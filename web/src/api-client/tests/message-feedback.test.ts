@@ -40,6 +40,10 @@ it('reads reason versions and saves six reasons with an exact conditional reques
   });
   expect(JSON.parse(String(test.calls.at(-1)?.init.body))).toEqual(body);
   expect(test.calls.at(-1)?.url).toContain('/messages/event:4/feedback/reasons');
+  test.answer({ ...saved, updated_at: 'invalid' });
+  await expect(test.client.agents.feedbackDetails('agent-one', 'event:4')).rejects.toBeInstanceOf(
+    ProtocolError,
+  );
 });
 
 it('reads paginated votes and sets, switches and clears exact message metadata without a command key', async () => {
@@ -72,4 +76,20 @@ it('rejects non-durable identities and mismatched receipts', async () => {
   await expect(
     test.client.agents.setMessageFeedback('agent', 'event:4', 'up'),
   ).rejects.toBeInstanceOf(ProtocolError);
+});
+
+it('refuses a vote receipt with the wrong value', async () => {
+  const test = transport();
+  test.answer({ message_id: 'event:4', vote: 'down' });
+  await expect(
+    test.client.agents.setMessageFeedback('agent', 'event:4', 'up'),
+  ).rejects.toBeInstanceOf(ProtocolError);
+});
+
+it.each([401, 403, 404, 409])('preserves a bodyless feedback refusal (%i)', async (status) => {
+  const test = transport();
+  test.answer(undefined, status);
+  await expect(test.client.agents.feedbackDetails('agent', 'event:4')).rejects.toMatchObject({
+    status,
+  });
 });

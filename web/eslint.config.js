@@ -253,6 +253,16 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
   },
   restrictImports([appSource], importBoundaries),
+  {
+    files: [layerSource('api-client/tests')],
+    ignores: ['src/api-client/tests/instances.test.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { patterns: ['**/api/rest', '**/api/rest.*'] },
+      ],
+    },
+  },
   // Flat config replaces rule options on overlap, so preserve the other restrictions.
   ...['ui', 'state', 'data'].map((layer) =>
     restrictImports([layerSource(layer)], withoutBoundary(layer)),
