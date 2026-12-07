@@ -93,7 +93,8 @@ pub use ledger::{
 };
 pub use ledger_store::AgentCommandStore;
 pub use outer_completion::{
-    current_outer_operation_completion, scope_outer_operation_completion, OuterOperationCompletion,
+    current_outer_completion_needs_fallback, current_outer_operation_completion,
+    scope_outer_operation_completion, OuterOperationCompletion,
 };
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,

@@ -371,7 +371,15 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
     let cand = harness.store.lane(lane).candidate.unwrap();
     assert_eq!(cand.pool_id, pool_a_gen1);
     assert_eq!(cand.release_seq, 3);
-    assert_eq!(harness.store.target(&pool_a_gen1).configuration.spec.generation, 1);
+    assert_eq!(
+        harness
+            .store
+            .target(&pool_a_gen1)
+            .configuration
+            .spec
+            .generation,
+        1
+    );
 
     // 4. Waiting pass does NOT treat gen 1 as superseded by base desired gen 0!
     harness.control.provide(&pool_a_gen1, 2, 1);
@@ -427,4 +435,75 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
             target_replicas: 4,
         }
     );
+}
+
+#[tokio::test]
+async fn promotion_takeover_advances_owner_member_and_op_fence_and_fences_stale_holder() {
+    let harness = Harness::new();
+    let lane = WarmPoolLane::Agent;
+    let old = serving(&harness, lane, 1, 2).await;
+    let desired = harness.source.release(lane, 2, 2);
+    let controller = harness.lanes();
+
+    // Original owner stages the candidate and holds op_lease at fence 1.
+    let staged = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        staged,
+        LaneStep::Staged {
+            pool_id: desired.pool_id.clone()
+        }
+    );
+    let stale_lane_snapshot = harness.store.lane(lane);
+    let staged_lease = stale_lane_snapshot.op_lease.as_ref().unwrap().clone();
+    assert_eq!(staged_lease.owner_member, MEMBER);
+    assert_eq!(staged_lease.op_fence, 1);
+
+    // Candidate becomes ready; a surviving replica ("cma-1") takes over and promotes.
+    harness.control.provide(&desired.pool_id, 2, 2);
+    let cutover = NOW + 12_000;
+    let survivor = "cma-1";
+    let promoted = controller
+        .evaluate(&harness.store.lane(lane), survivor, cutover)
+        .await
+        .unwrap();
+    assert_eq!(
+        promoted,
+        LaneStep::Promoted {
+            pool_id: desired.pool_id.clone(),
+            superseded_pool_id: Some(old),
+        }
+    );
+    let updated = harness.store.lane(lane);
+    let lease = updated.op_lease.as_ref().unwrap();
+    assert_eq!(lease.owner_member, survivor);
+    assert_eq!(lease.op_fence, staged_lease.op_fence + 1);
+    assert_eq!(lease.op_id, staged_lease.op_id);
+    assert_eq!(lease.originating_fence(), staged_lease.op_fence);
+    assert_eq!(
+        lease.lease_until_ms,
+        cutover
+            + i64::try_from(layer2_core::warm_pool::PoolOpLease::LEASE_DURATION.as_millis())
+                .unwrap()
+    );
+    assert_eq!(
+        lease.deadline_at_ms,
+        cutover
+            + i64::try_from(
+                layer2_core::warm_pool::PoolOpKind::PromoteCandidate
+                    .hard_deadline()
+                    .as_millis()
+            )
+            .unwrap()
+    );
+
+    // If the original holder later replays promotion with the stale snapshot/fence, it loses.
+    let stale_step = controller
+        .evaluate(&stale_lane_snapshot, MEMBER, cutover + 1_000)
+        .await
+        .unwrap();
+    assert_eq!(stale_step, LaneStep::Lost);
+    assert_eq!(harness.store.lane(lane).op_lease.as_ref().unwrap(), lease);
 }

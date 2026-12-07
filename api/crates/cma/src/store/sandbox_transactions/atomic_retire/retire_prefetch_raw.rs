@@ -28,6 +28,27 @@ pub(super) fn sandbox_projection_stage() -> Document {
     } }
 }
 
+/// Single-document `$lookup` on `account_deletions` matching
+/// `account_deletions::subject_erasing_filter(owner)` in the same snapshot tx.
+pub(super) fn account_deletions_lookup(owner: &layer2_core::SubjectId) -> Document {
+    doc! { "$lookup": {
+        "from": crate::store::account_deletions::RECORDS,
+        "pipeline": [
+            { "$match": {
+                "subject_hash": layer2_core::account_deletion::subject_hash(owner),
+                "$or": [
+                    { "active_subject_hash": { "$exists": true } },
+                    { "status": { "$ne": "completed" } },
+                    { "status": { "$type": "array" } },
+                ],
+            } },
+            { "$project": { "_id": 1 } },
+            { "$limit": 1_i64 },
+        ],
+        "as": "account_deletions",
+    } }
+}
+
 /// Nested `$lookup` inside the `agents` subpipeline fetching at most two
 /// untouched raw `agent_log` tail documents via `{ agent_id: 1, seq: 1 }`:
 /// - Segmented or integrity-less agents seek past `MaxKey` (0 docs read).

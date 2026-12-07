@@ -114,6 +114,10 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
     );
     let mut expected_template = before["spec"]["podTemplate"].clone();
     expected_template["spec"]["initContainers"] = json!([]);
+    expected_template["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
     assert_eq!(state.rows[MEMBER]["spec"]["podTemplate"], expected_template);
     assert_eq!(state.rows[VOLUME]["metadata"]["uid"], "pvc-uid");
     assert_eq!(

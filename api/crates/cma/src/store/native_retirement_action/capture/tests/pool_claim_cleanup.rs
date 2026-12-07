@@ -5,21 +5,161 @@ use crate::store::{outbox_debts::PoolClaimCleanupPayload, sandbox_mongo::start_t
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     store::SandboxStore as _,
-    SandboxLifecycleBlocker, SandboxStatus,
+    SandboxStatus,
 };
 use layer2_core::DeterministicKeyTree;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn retirement_waits_for_pool_claim_cleanup_and_preserves_its_receipt() {
+async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_receipt() {
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let debts = database.collection::<Document>("outbox_debts");
+    let writer = store.outbox_debts();
+    let mut tx = database.client().start_session().await.unwrap();
+
+    // Part 1: Preempting a Provisioning sandbox with a GuardPending PoolClaimCleanup
+    // succeeds atomically, activates the cleanup debt to Pending, and holds Retiring
+    // until the PoolClaimCleanup debt reaches Settled.
+    let mut preempted =
+        crate::store::sandbox_mongo_integration_tests::sandbox("sbx_pool_claim_preempt");
+    preempted.status = SandboxStatus::Provisioning;
+    preempted.credential.key_generation = 0;
+    preempted.credential.delivered = false;
+    preempted.credential.current = None;
+    let preempt_lease = ActiveOpLease::successor(
+        None,
+        "provision-preempt-fixture".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-manager".into(),
+        now_ms,
+    )
+    .unwrap();
+    preempted.hydrate_operation_lease(Some(preempt_lease.clone()));
+    store.create_sandbox(preempted.clone()).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": preempted.id.as_str() },
+            doc! { "$set": { "op_lease": bson::serialize_to_document(&preempt_lease).unwrap() } },
+        )
+        .await
+        .unwrap();
+    let preempt_prior = Origin {
+        resource: DebtResource::Sandbox(preempted.id.clone()),
+        sandbox_id: preempted.id.clone(),
+        owner_id: preempted.owner.clone(),
+        op_id: preempt_lease.op_id.clone(),
+        op_fence: preempt_lease.op_fence,
+        write_fence: preempt_lease.op_fence,
+    };
+    let preempt_payload = PoolClaimCleanupPayload {
+        claim_key: preempt_prior.key_tree().pool_claim_lease_key().to_string(),
+        pool_id: "pool-preempt-fixture".into(),
+        claim_name: crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(
+            "preempt-claim",
+        ),
+        sandbox_id: preempted.id.to_string(),
+        is_prepared_refill: false,
+        claim_uid: None,
+        last_known_sandbox_name: None,
+        last_known_sandbox_uid: None,
+        last_known_pvc_uid: None,
+    };
+    start_transaction(&mut tx).await.unwrap();
+    let (preempt_debt_key, _) = writer
+        .insert_pool_claim_guard(&mut tx, &preempt_prior, &preempt_payload, now_ms - 10)
+        .await
+        .unwrap();
+    tx.commit_transaction().await.unwrap();
+
+    let preempt_request = RetireRequest {
+        sandbox_id: &preempted.id,
+        owner: &preempted.owner,
+        op_id: "retire-preempt-fixture",
+        member: "fixture-manager",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(preempt_receipt) =
+        store.seal_retirement(&preempt_request).await.unwrap()
+    else {
+        panic!("retirement must preempt Provisioning with GuardPending PoolClaimCleanup");
+    };
+    assert_eq!(preempt_receipt.op_fence, 2);
+    assert_eq!(
+        store
+            .get_sandbox(&preempted.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Retiring
+    );
+    let activated = debts
+        .find_one(doc! { "_id": &preempt_debt_key })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(activated.get_str("status").unwrap(), "pending");
+    assert_eq!(activated.get_i64("next_attempt_at_ms").unwrap(), now_ms);
+    assert_eq!(activated.get_str("op_id").unwrap(), preempt_lease.op_id);
+    assert_eq!(activated.get_i64("op_fence").unwrap(), 1);
+
+    let target = crate::sandbox::native_retire::RetireTarget {
+        sandbox_id: &preempted.id,
+        owner: &preempted.owner,
+        op_id: &preempt_receipt.op_id,
+        write_fence: preempt_receipt.op_fence,
+    };
+    start_transaction(&mut tx).await.unwrap();
+    let pending_pub = crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
+        &store,
+        &mut tx,
+        &target,
+        now_ms,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .unwrap();
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(
+        pending_pub,
+        crate::sandbox::native_retire::RetirementPublication::Pending
+    );
+
+    debts
+        .update_one(
+            doc! { "_id": &preempt_debt_key },
+            doc! { "$set": {
+                "status": "settled",
+                "settlement": { "at_ms": now_ms, "evidence_id": "k8s-claim-absent:preempt-claim:uid:u1" },
+            } },
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    let retired_pub = crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
+        &store,
+        &mut tx,
+        &target,
+        now_ms,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .unwrap();
+    tx.commit_transaction().await.unwrap();
+    assert!(matches!(
+        retired_pub,
+        crate::sandbox::native_retire::RetirementPublication::Retired { .. }
+    ));
+
+    // Part 2: Corrupt debt and adopted detached Home authority preservation.
     let mut parent =
         crate::store::sandbox_mongo_integration_tests::sandbox("sbx_pool_claim_retirement");
     parent.status = SandboxStatus::Provisioning;
     parent.credential.key_generation = 0;
     parent.credential.delivered = false;
     parent.credential.current = None;
-    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let lease = ActiveOpLease::successor(
         None,
         "provision-fixture".into(),
@@ -90,9 +230,6 @@ async fn retirement_waits_for_pool_claim_cleanup_and_preserves_its_receipt() {
         last_known_sandbox_uid: None,
         last_known_pvc_uid: None,
     };
-    let debts = database.collection::<Document>("outbox_debts");
-    let writer = store.outbox_debts();
-    let mut tx = database.client().start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     let (debt_key, _) = writer
         .insert_pool_claim_guard(&mut tx, &prior, &payload, now_ms)
@@ -110,18 +247,6 @@ async fn retirement_waits_for_pool_claim_cleanup_and_preserves_its_receipt() {
         member: "fixture-manager",
         now_ms,
     };
-    assert_eq!(
-        store.seal_retirement(&request).await,
-        Err(SandboxStoreError::LifecycleBusy {
-            status: SandboxStatus::Provisioning,
-            reason: SandboxLifecycleBlocker::WorkInProgress,
-        })
-    );
-    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), parent_before);
-    assert_eq!(
-        debts.find_one(key.clone()).await.unwrap().as_ref(),
-        Some(&active)
-    );
 
     debts
         .update_one(

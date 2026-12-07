@@ -111,6 +111,27 @@ impl PoolOpLease {
         self.advance_custody(self.owner_member.clone(), now_ms)
     }
 
+    /// Advance custody and write fence for the member committing a staged lane promotion.
+    /// Keeps `op_id` and `originating_fence()`, updates `owner_member`, increments `op_fence`,
+    /// and refreshes `lease_until_ms` and `deadline_at_ms` from `now_ms`.
+    pub fn advance_for_promotion(&self, owner_member: String, now_ms: i64) -> Option<Self> {
+        if owner_member.is_empty() {
+            return None;
+        }
+        let budget_ms =
+            i64::try_from(PoolOpKind::PromoteCandidate.hard_deadline().as_millis()).ok()?;
+        Some(Self {
+            op_kind: PoolOpKind::PromoteCandidate,
+            op_fence: next_signed_u64(self.op_fence)?,
+            admitted_fence: Some(self.originating_fence()),
+            owner_member,
+            lease_until_ms: Self::lease_expiry(now_ms)?,
+            deadline_at_ms: now_ms.checked_add(budget_ms)?,
+            phase: OpExecPhase::Executing,
+            ..self.clone()
+        })
+    }
+
     fn advance_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
         Some(Self {
             op_fence: next_signed_u64(self.op_fence)?,

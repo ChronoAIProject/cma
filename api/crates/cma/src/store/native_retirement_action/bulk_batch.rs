@@ -120,6 +120,39 @@ impl RetirementWriteBatch {
         self.writes.extend(other.writes);
     }
 
+    /// Atomically activate `GuardPending -> Pending` on `PoolClaimCleanup` rows
+    /// in the same retirement transaction, preserving original `op_id` and `op_fence`.
+    pub(in crate::store) fn push_pool_claim_activations(
+        &mut self,
+        db: &str,
+        debt_keys: Vec<String>,
+        now_ms: i64,
+    ) {
+        if debt_keys.is_empty() {
+            return;
+        }
+        let namespace = Namespace::new(db, "outbox_debts");
+        for debt_key in debt_keys {
+            self.push_update_one(
+                namespace.clone(),
+                mongodb::bson::doc! {
+                    "_id": debt_key,
+                    "kind": layer2_core::CompensationDebtKind::PoolClaimCleanup.as_str(),
+                    "status": layer2_core::OutboxStatus::GuardPending.as_str(),
+                },
+                mongodb::bson::doc! {
+                    "$set": {
+                        "status": layer2_core::OutboxStatus::Pending.as_str(),
+                        "next_attempt_at_ms": now_ms,
+                    }
+                },
+                false,
+                WriteCheck::MatchedOne,
+                WriteErrorClass::OutboxDebt,
+            );
+        }
+    }
+
     pub(in crate::store) async fn execute(
         self,
         client: &Client,

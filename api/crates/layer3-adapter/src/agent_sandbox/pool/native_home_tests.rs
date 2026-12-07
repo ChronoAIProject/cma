@@ -312,6 +312,10 @@ async fn native_runtime_keeps_vct_initializer_and_same_disk_through_pause_resume
         .unwrap();
     let mut expected = original;
     expected["podTemplate"]["spec"]["initContainers"] = json!([]);
+    expected["podTemplate"]["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
     assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], expected);
     assert_eq!(
         fixture.state.lock().unwrap().rows[VOLUME]["metadata"]["uid"],
@@ -569,7 +573,11 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
     let original_init = fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]["spec"]
         ["initContainers"]
         .clone();
+    let original_containers = fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]
+        ["spec"]["containers"]
+        .clone();
     assert!(!original_init.as_array().unwrap().is_empty());
+    assert!(original_containers[0]["readinessProbe"].is_object());
 
     let runtime = super::runtime_tests::client(&fixture, true);
     let first = super::runtime_tests::request(&home, 1);
@@ -580,9 +588,25 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
     runtime.suspend(&handle, &first).await.unwrap();
     let second = super::runtime_tests::request(&home, 2);
     runtime.resume(&handle, &first, &second).await.unwrap();
+    let submitted_gen2_spec = fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .rev()
+        .find(|(call, _)| call == &format!("PATCH {MEMBER}"))
+        .unwrap()
+        .1["spec"]
+        .clone();
     assert_eq!(
         fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]["spec"]["initContainers"],
         json!([])
+    );
+    assert!(
+        fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]["spec"]["containers"][0]
+            .get("readinessProbe")
+            .is_none()
     );
 
     // Op 8 replace_image works cleanly on empty initContainers: [].
@@ -598,12 +622,14 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
         json!([])
     );
 
-    // Pre-rollout gen >= 2 Sandbox carrying exact canonical initialize-home + digest is accepted.
+    // Pre-rollout gen >= 2 Sandbox with empty initContainers + canonical readinessProbe is accepted.
     {
+        let mut legacy_spec = submitted_gen2_spec.clone();
+        legacy_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
+        let digest = crate::agent_sandbox::model::spec_digest(&legacy_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
-        member["spec"]["podTemplate"]["spec"]["initContainers"] = original_init.clone();
-        let digest = crate::agent_sandbox::model::spec_digest(&member["spec"]).unwrap();
+        member["spec"]["podTemplate"]["spec"]["containers"] = original_containers.clone();
         member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
     }
     runtime
@@ -612,15 +638,57 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
         .unwrap()
         .unwrap();
 
-    // Tampered initContainer image on a resumed member must still fail closed.
+    // Older pre-rollout gen >= 2 Sandbox with both canonical initialize-home + readinessProbe is accepted.
     {
+        let mut legacy_spec = submitted_gen2_spec.clone();
+        legacy_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
+        legacy_spec["podTemplate"]["spec"]["initContainers"] = original_init.clone();
+        let digest = crate::agent_sandbox::model::spec_digest(&legacy_spec).unwrap();
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"]["podTemplate"]["spec"]["initContainers"] = original_init.clone();
+        member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
+    }
+    runtime
+        .validate_request(&handle, &second)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Tampered readinessProbe on a resumed member must fail closed.
+    {
+        let mut tampered_spec = submitted_gen2_spec.clone();
+        tampered_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
+        tampered_spec["podTemplate"]["spec"]["containers"][0]["readinessProbe"] =
+            json!({"exec": {"command": ["/bin/true"]}, "periodSeconds": 1});
+        let digest = crate::agent_sandbox::model::spec_digest(&tampered_spec).unwrap();
+        let mut state = fixture.state.lock().unwrap();
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"]["podTemplate"]["spec"]["initContainers"] = json!([]);
+        member["spec"]["podTemplate"]["spec"]["containers"][0]["readinessProbe"] =
+            json!({"exec": {"command": ["/bin/true"]}, "periodSeconds": 1});
+        member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
+    }
+    assert!(runtime.validate_request(&handle, &second).await.is_err());
+
+    // Tampered initContainer image on a resumed member must still fail closed.
+    {
+        let mut tampered_spec = submitted_gen2_spec;
+        tampered_spec["podTemplate"]["spec"]["containers"] = original_containers.clone();
+        tampered_spec["podTemplate"]["spec"]["initContainers"] = original_init.clone();
+        tampered_spec["podTemplate"]["spec"]["initContainers"][0]["image"] = json!(format!(
+            "registry.example/runtime@sha256:{}",
+            "e".repeat(64)
+        ));
+        let digest = crate::agent_sandbox::model::spec_digest(&tampered_spec).unwrap();
+        let mut state = fixture.state.lock().unwrap();
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"]["podTemplate"]["spec"]["containers"] = original_containers;
+        member["spec"]["podTemplate"]["spec"]["initContainers"] = original_init;
         member["spec"]["podTemplate"]["spec"]["initContainers"][0]["image"] = json!(format!(
             "registry.example/runtime@sha256:{}",
             "e".repeat(64)
         ));
-        let digest = crate::agent_sandbox::model::spec_digest(&member["spec"]).unwrap();
         member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
     }
     assert!(runtime.validate_request(&handle, &second).await.is_err());

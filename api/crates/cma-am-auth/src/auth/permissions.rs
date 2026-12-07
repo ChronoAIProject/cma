@@ -133,13 +133,14 @@ pub(super) async fn fetch_introspection(
         ("client_id", client_id.as_str()),
         ("client_secret", client_secret.as_str()),
     ];
+    let transport_url = auth.transport_url(endpoint);
     // The form carries the secret, so nothing here logs it.
     let body = super::identity_cooldown::json(
         auth,
         access_token,
         endpoint,
         super::verification_diagnostics::Endpoint::Introspection,
-        auth.http.post(endpoint).form(&form),
+        auth.http.post(&transport_url).form(&form),
         deadline,
     )
     .await?;

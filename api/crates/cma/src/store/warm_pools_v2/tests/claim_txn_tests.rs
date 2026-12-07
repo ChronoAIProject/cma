@@ -378,6 +378,7 @@ async fn tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled()
             expected_lane_fence: Some(stage2.lane.release.op_lease.unwrap().op_fence),
             candidate_pool_id: "pool-boot-2".into(),
             candidate_release_seq: stage2.candidate_target.target.release_seq,
+            owner_member: "member-a".into(),
             cooldown_ms: 120_000,
             now_ms: now + 30,
         })

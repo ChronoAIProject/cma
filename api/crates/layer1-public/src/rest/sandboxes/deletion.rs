@@ -8,8 +8,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use layer2_core::account_deletion::AccountDeletionError;
 use layer2_core::sandbox::store::{DirectRetireWithClaim, SandboxStoreError};
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{Sandbox, SandboxServiceError};
 use layer2_core::{Caller, Capability, OperationClaim, SandboxId};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -73,6 +74,9 @@ pub(super) async fn remove(
             return IdempotencyProblem::Reused.into_response();
         }
         Ok(DirectRetireWithClaim::Fallback) => {}
+        Err(SandboxServiceError::AccountDeletionInProgress) => {
+            return account_deletion_in_progress_response();
+        }
         Err(error) => return HierarchyProblem::sandbox(error).into_response(),
     }
     let command_state = state.clone();
@@ -93,6 +97,15 @@ pub(super) async fn remove(
         },
     )
     .await
+}
+
+fn account_deletion_in_progress_response() -> Response {
+    let mut response = super::super::account_deletion_problem(AccountDeletionError::InProgress);
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 fn encode_delete_accepted(sandbox: &Sandbox) -> Result<Vec<u8>, SandboxStoreError> {

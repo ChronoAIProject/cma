@@ -148,6 +148,12 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     .await?
     .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
 
+    if folded_claim.is_some() && prefetch.account_erasing {
+        return Err(ApplyError::Domain(
+            SandboxStoreError::AccountDeletionInProgress,
+        ));
+    }
+
     if let (Some(folded), Some(claim_row)) = (folded_claim, prefetch.operation_claim.as_ref()) {
         return Ok(PreparedSeal::ClaimEarly(
             match evaluate_prefetched_claim(folded.claim, claim_row) {
@@ -210,6 +216,21 @@ pub(in crate::store) async fn prepare_seal_with_claim(
                 RetirementOutcome::Replayed(receipt)
             };
             if let Some(folded) = folded_claim {
+                // Serialize owner retirement replay against concurrent account deletion
+                // on the shared `sandbox_admissions._id = owner` WiredTiger write lock.
+                store
+                    .sandbox_admissions
+                    .update_one(
+                        doc! { "_id": request.owner.as_str() },
+                        doc! {
+                            "$inc": { "fence": 1_i64 },
+                            "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+                        },
+                    )
+                    .upsert(true)
+                    .session(&mut *tx)
+                    .await
+                    .map_err(ApplyError::Driver)?;
                 let encoded =
                     (folded.encode_outcome)(&parent.aggregate).map_err(ApplyError::Domain)?;
                 insert_completed_claim_in_tx(store, tx, folded.claim, encoded.clone()).await?;

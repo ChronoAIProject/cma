@@ -159,8 +159,27 @@ impl MongoSandboxStore {
             RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
         ) {
             wake(sandbox_id, &outcome);
+            self.notify_outbox_committed(sandbox_id);
         }
         Ok(sandbox)
+    }
+
+    async fn require_account_not_erasing(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<(), SandboxStoreError> {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        let erasing =
+            crate::store::account_deletions::MongoAccountDeletionStore::from_database(&database)
+                .erasing(owner)
+                .await
+                .map_err(|_| {
+                    SandboxStoreError::Unavailable("account standing unavailable".into())
+                })?;
+        if erasing {
+            return Err(SandboxStoreError::AccountDeletionInProgress);
+        }
+        Ok(())
     }
 
     pub(crate) async fn retire_owner_sandbox_with_claim(
@@ -172,10 +191,17 @@ impl MongoSandboxStore {
         encode_outcome: Arc<RetireOutcomeEncoder>,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<DirectRetireWithClaim, SandboxStoreError> {
-        let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
-            .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
-            .timestamp_millis();
+        let now_ms = match mongodb::bson::DateTime::parse_rfc3339_str(requested_at) {
+            Ok(timestamp) => timestamp.timestamp_millis(),
+            Err(_) => {
+                self.require_account_not_erasing(owner).await?;
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "invalid retirement timestamp",
+                ));
+            }
+        };
         let Some(member) = self.agent_manager_instance() else {
+            self.require_account_not_erasing(owner).await?;
             return Ok(DirectRetireWithClaim::Fallback);
         };
         let op_id = DeterministicKeyTree::ingress_scope_key(
@@ -212,13 +238,22 @@ impl MongoSandboxStore {
             .await
         {
             Ok(outcome) => outcome,
+            Err(SandboxStoreError::AccountDeletionInProgress) => {
+                return Err(SandboxStoreError::AccountDeletionInProgress);
+            }
             Err(
                 SandboxStoreError::NotFound
                 | SandboxStoreError::Conflict
                 | SandboxStoreError::LifecycleBusy { .. }
                 | SandboxStoreError::InvalidTransaction("sandbox cannot transition to retirement"),
-            ) => return Ok(DirectRetireWithClaim::Fallback),
-            Err(error) => return Err(error),
+            ) => {
+                self.require_account_not_erasing(owner).await?;
+                return Ok(DirectRetireWithClaim::Fallback);
+            }
+            Err(error) => {
+                self.require_account_not_erasing(owner).await?;
+                return Err(error);
+            }
         };
 
         match outcome {
@@ -228,14 +263,22 @@ impl MongoSandboxStore {
                     RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
                 ) {
                     wake(sandbox_id, &outcome);
+                    self.notify_outbox_committed(sandbox_id);
                 }
                 Ok(DirectRetireWithClaim::Completed(encoded))
             }
-            FoldedClaimOutcome::Replayed(encoded) => Ok(DirectRetireWithClaim::Completed(encoded)),
+            FoldedClaimOutcome::Replayed(encoded) => {
+                self.require_account_not_erasing(owner).await?;
+                Ok(DirectRetireWithClaim::Completed(encoded))
+            }
             FoldedClaimOutcome::FingerprintMismatch => {
+                self.require_account_not_erasing(owner).await?;
                 Ok(DirectRetireWithClaim::FingerprintMismatch)
             }
-            FoldedClaimOutcome::Fallback => Ok(DirectRetireWithClaim::Fallback),
+            FoldedClaimOutcome::Fallback => {
+                self.require_account_not_erasing(owner).await?;
+                Ok(DirectRetireWithClaim::Fallback)
+            }
         }
     }
 }

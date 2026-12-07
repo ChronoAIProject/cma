@@ -34,6 +34,7 @@ pub(crate) mod execution;
 #[path = "fenced_timeout.rs"]
 pub(crate) mod fenced_timeout;
 mod home;
+pub(super) use home::HomeTxnBarrier;
 mod initial_runtime;
 #[cfg(test)]
 mod install_failure;

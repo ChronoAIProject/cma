@@ -262,6 +262,9 @@ pub(in crate::store) async fn publish_in_transaction(
     if !seal.is_settled(store, tx, target.write_fence).await? {
         return Ok(Pending);
     }
+    if has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner).await? {
+        return Ok(Pending);
+    }
     if parent.archive_pending()? {
         return Ok(Pending);
     }
@@ -327,6 +330,41 @@ fn origin(receipt: &RetirementReceipt, write_fence: u64) -> Origin {
         op_fence: receipt.op_fence,
         write_fence,
     }
+}
+
+async fn has_unsettled_pool_claim_cleanup(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    owner: &SubjectId,
+) -> Result<bool, ApplyError> {
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let mut rows = database
+        .collection::<Document>("outbox_debts")
+        .find(doc! {
+            "sandbox_id": sandbox_id.as_str(),
+            "owner_id": owner.as_str(),
+            "kind": layer2_core::CompensationDebtKind::PoolClaimCleanup.as_str(),
+        })
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let outbox = store.outbox_debts();
+    while let Some(row) = rows
+        .next(&mut *tx)
+        .await
+        .transpose()
+        .map_err(ApplyError::Driver)?
+    {
+        if !outbox
+            .reference_settled(tx, &row, None)
+            .await
+            .map_err(debt_writer_error)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn status_fields(parent: &Parent, status: SandboxStatus, at: &str) -> Result<Document, ApplyError> {

@@ -110,6 +110,7 @@ pub(super) fn child_error(error: impl std::fmt::Display) -> ApplyError {
 }
 
 pub(super) enum PriorPoolClaim {
+    GuardPending(String),
     Pending,
     Settled,
     Adopted(Box<AdoptedPoolClaim>),
@@ -153,32 +154,38 @@ pub(super) async fn prior_pool_claim(
     {
         return Err(invalid());
     }
-    if row.get_str("status").map_err(child_error)? == OutboxStatus::Settled.as_str() {
+    let status = row.get_str("status").map_err(child_error)?;
+    if status == OutboxStatus::Settled.as_str() {
         if store
             .outbox_debts()
             .reference_settled(tx, row, None)
             .await
             .map_err(super::debt_writer_error)?
         {
-            return Ok(
-                if row
-                    .get_document("settlement")
-                    .ok()
-                    .and_then(|settlement| settlement.get_str("evidence_id").ok())
-                    == Some(POOL_CLAIM_ADOPTED_EVIDENCE)
-                {
-                    PriorPoolClaim::Adopted(Box::new(AdoptedPoolClaim {
-                        op_id: op_id.to_owned(),
-                        fence,
-                        payload,
-                    }))
-                } else {
-                    PriorPoolClaim::Settled
-                },
-            );
+            let adopted = row
+                .get_document("settlement")
+                .ok()
+                .and_then(|s| s.get_str("evidence_id").ok())
+                == Some(POOL_CLAIM_ADOPTED_EVIDENCE);
+            return Ok(if adopted {
+                PriorPoolClaim::Adopted(Box::new(AdoptedPoolClaim {
+                    op_id: op_id.to_owned(),
+                    fence,
+                    payload,
+                }))
+            } else {
+                PriorPoolClaim::Settled
+            });
         }
     } else if !row.contains_key("settlement") {
-        return Ok(PriorPoolClaim::Pending);
+        if status == OutboxStatus::GuardPending.as_str() && !row.contains_key("claim") {
+            return Ok(PriorPoolClaim::GuardPending(
+                row.get_str("_id").map_err(child_error)?.to_owned(),
+            ));
+        }
+        if status == OutboxStatus::Pending.as_str() || status == OutboxStatus::DeadLetter.as_str() {
+            return Ok(PriorPoolClaim::Pending);
+        }
     }
     Err(invalid())
 }
@@ -250,28 +257,6 @@ fn valid_release_op(value: &Bson) -> bool {
             .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
 }
 
-fn close_agents_boxed<'a, 'session>(
-    store: &'a MongoSandboxStore,
-    scope: &'a mut TransactionScope<'session>,
-    origin: &'a Origin,
-    at: &'a str,
-    lease: &'a Document,
-    prefetched: Option<Vec<Document>>,
-    segmented_prefetch: Option<
-        crate::store::sandbox_transactions::atomic_retire::retire_prefetch::SegmentedAgentPrefetch,
-    >,
-) -> futures_util::future::BoxFuture<'a, Result<super::capture::ClosedAgents, ApplyError>> {
-    Box::pin(super::capture::close_agents(
-        store,
-        scope,
-        origin,
-        at,
-        lease,
-        prefetched,
-        segmented_prefetch,
-    ))
-}
-
 pub(super) struct ClosedHierarchy {
     pub deferred_agents: Option<super::batch_close::DeferredAgentsBatch>,
     pub pre_closed_agent_ids: Vec<AgentId>,
@@ -304,7 +289,7 @@ pub(super) async fn close_hierarchy(
         ),
         None => (None, None),
     };
-    let closed_agents = close_agents_boxed(
+    let closed_agents = Box::pin(super::capture::close_agents(
         store,
         scope,
         origin,
@@ -312,14 +297,18 @@ pub(super) async fn close_hierarchy(
         &lease,
         prefetched_agents,
         segmented_prefetch,
-    )
+    ))
     .await?;
-    let prefetched_children = prefetch.as_mut().map(|prefetch| {
-        (
-            std::mem::take(&mut prefetch.worktrees),
-            std::mem::take(&mut prefetch.workspaces),
-        )
-    });
+    let (prefetched_children, pool_claim_guards) = match prefetch.as_mut() {
+        Some(prefetch) => (
+            Some((
+                std::mem::take(&mut prefetch.worktrees),
+                std::mem::take(&mut prefetch.workspaces),
+            )),
+            std::mem::take(&mut prefetch.pool_claim_guards_to_activate),
+        ),
+        None => (None, Vec::new()),
+    };
     let mut workspace_writes = super::bulk_batch::RetirementWriteBatch::default();
     let removed_workspace_ids = scope
         .plan_retirement_workspaces(
@@ -331,6 +320,11 @@ pub(super) async fn close_hierarchy(
             &mut workspace_writes,
         )
         .await?;
+    workspace_writes.push_pool_claim_activations(
+        &store.sandboxes.namespace().db,
+        pool_claim_guards,
+        now_ms,
+    );
     let (deferred_agents, pre_closed_agent_ids) = match closed_agents {
         super::capture::ClosedAgents::None => (None, Vec::new()),
         super::capture::ClosedAgents::Deferred(batch) => (Some(batch), Vec::new()),

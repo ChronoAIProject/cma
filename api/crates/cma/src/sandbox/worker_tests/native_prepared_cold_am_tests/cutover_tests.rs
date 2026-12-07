@@ -139,6 +139,7 @@ async fn cutover_during_health() {
             expected_lane_fence: Some(candidate.lane.release.op_lease.unwrap().op_fence),
             candidate_pool_id: next_pool.into(),
             candidate_release_seq: candidate.candidate_target.target.release_seq,
+            owner_member: "member-a".into(),
             cooldown_ms: 120_000,
             now_ms: now,
         })

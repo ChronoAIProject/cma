@@ -84,14 +84,16 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     assert_eq!(old_v1.target.status, WarmPoolStatus::Draining);
     assert_eq!(old_v1.target.target_replicas, 0);
 
-    // Promote v2 atomically to active default.
-    let lane_fence = s2.lane.release.op_lease.as_ref().unwrap().op_fence;
+    // Promote v2 atomically to active default (simulating a surviving replica takeover).
+    let staged_lease = s2.lane.release.op_lease.as_ref().unwrap();
+    let lane_fence = staged_lease.op_fence;
     let promoted = store
         .tx_promote_lane_candidate(&PromoteLaneCandidateInput {
             lane: WarmPoolLane::Agent,
             expected_lane_fence: Some(lane_fence),
             candidate_pool_id: "pool-v2".into(),
             candidate_release_seq: 2,
+            owner_member: "member-b".into(),
             cooldown_ms: DEFAULT_SUPERSEDED_COOLDOWN_MS,
             now_ms: now + 40,
         })
@@ -99,6 +101,23 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         .unwrap();
     assert_eq!(promoted.promoted_pool_id, "pool-v2");
     assert_eq!(promoted.lane.release.release_seq, 2);
+    assert_eq!(promoted.op_id.as_deref(), Some(staged_lease.op_id.as_str()));
+    assert_eq!(promoted.op_fence, Some(lane_fence + 1));
+    let promoted_lease = promoted.lane.release.op_lease.as_ref().unwrap();
+    assert_eq!(promoted_lease.op_id, staged_lease.op_id);
+    assert_eq!(promoted_lease.owner_member, "member-b");
+    assert_eq!(promoted_lease.op_fence, lane_fence + 1);
+    assert_eq!(promoted_lease.originating_fence(), lane_fence);
+    assert_eq!(
+        promoted_lease.lease_until_ms,
+        now + 40
+            + i64::try_from(layer2_core::warm_pool::PoolOpLease::LEASE_DURATION.as_millis())
+                .unwrap()
+    );
+    assert_eq!(
+        promoted_lease.deadline_at_ms,
+        now + 40 + i64::try_from(PoolOpKind::PromoteCandidate.hard_deadline().as_millis()).unwrap()
+    );
     assert_eq!(
         promoted.lane.release.active_default_pool_id.as_deref(),
         Some("pool-v2")

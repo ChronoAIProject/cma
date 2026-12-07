@@ -6,6 +6,7 @@ use axum::{
 };
 use layer2_core::{
     account_deletion::OpeningAccountStanding, resource_access::CredentialSource, ActivityChannel,
+    Capability,
 };
 
 use super::super::{
@@ -24,6 +25,7 @@ pub(super) struct PostAuthInput {
     audit_actor: Option<VerifiedActor>,
     owner_session: bool,
     personal_sandbox_list: bool,
+    deferred_sandbox_delete: bool,
 }
 
 impl PostAuthInput {
@@ -41,6 +43,12 @@ impl PostAuthInput {
         let personal_sandbox_list = request.method() == Method::GET
             && matched_path.as_deref() == Some("/api/v1/sandboxes")
             && super::is_personal_inventory(request);
+        let deferred_sandbox_delete = auth.defer_personal_sandbox_list_standing
+            && request.method() == Method::DELETE
+            && matched_path.as_deref() == Some("/api/v1/sandboxes/{id}")
+            && resolved.binding.is_none()
+            && resolved.authorization.allows(Capability::DeleteOwnSandbox)
+            && has_valid_delete_idempotency_key(request.headers());
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
@@ -48,6 +56,7 @@ impl PostAuthInput {
             audit_actor: verified_audit_actor(auth, request, resolved, verified_proxy),
             owner_session,
             personal_sandbox_list,
+            deferred_sandbox_delete,
         }
     }
 }
@@ -64,6 +73,7 @@ pub(super) async fn verify(
         audit_actor,
         owner_session,
         personal_sandbox_list,
+        deferred_sandbox_delete,
     } = input;
     let matched_path = matched_path.as_deref();
     if is_agent_command_admission_route(&method, matched_path) && resolved.binding.is_none() {
@@ -80,6 +90,30 @@ pub(super) async fn verify(
         return Ok(PostAuthEvidence {
             opening_standing: None,
             api_bearer_custody: PostAuthDeferred::spawned(standing_task, custody_task),
+        });
+    }
+    if deferred_sandbox_delete {
+        if auth.standing_cached_denial(&resolved.subject) {
+            return Err(super::super::account_standing::deletion_problem());
+        }
+        if let Some(actor) = audit_actor {
+            if request_audit::bind(actor).await.is_err() {
+                let _ = auth
+                    .check_account_standing(
+                        &method,
+                        &path,
+                        matched_path,
+                        &resolved.subject,
+                        owner_session,
+                        false,
+                    )
+                    .await?;
+                return Err(super::store_failure());
+            }
+        }
+        return Ok(PostAuthEvidence {
+            opening_standing: None,
+            api_bearer_custody: PostAuthDeferred::ready_custody(None),
         });
     }
     // Standing, ingress audit binding, and read-only immutable API custody
@@ -123,6 +157,22 @@ fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>)
                     | "/api/v1/agents/{id}/approvals/{request_id}",
             )
         )
+}
+
+fn has_valid_delete_idempotency_key(headers: &axum::http::HeaderMap) -> bool {
+    let mut values = headers.get_all("idempotency-key").iter();
+    let Some(value) = values.next() else {
+        return false;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    if !layer2_core::operation::valid_idempotency_key(bytes) {
+        return false;
+    }
+    std::str::from_utf8(bytes)
+        .is_ok_and(|key| !layer1_public::rest::creation_outcomes::is_covered_key(key))
 }
 
 fn verified_audit_actor(

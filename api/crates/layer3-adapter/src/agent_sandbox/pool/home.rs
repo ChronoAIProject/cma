@@ -370,7 +370,8 @@ impl AgentSandboxPools {
     }
 
     /// Rolling-upgrade compatibility: accept a pre-rollout resumed native-VCT
-    /// Sandbox that still carries the exact canonical `initialize-home` initContainer.
+    /// Sandbox that still carries the exact canonical `initialize-home` initContainer
+    /// and/or canonical runtime `readinessProbe`.
     pub(crate) fn legacy_init_containers_desired(
         &self,
         actual: &DynamicObject,
@@ -389,7 +390,10 @@ impl AgentSandboxPools {
             .pointer("/spec/podTemplate/spec/initContainers")
             .and_then(Value::as_array)
             .is_some_and(|items| !items.is_empty());
-        if !desired_empty || !actual_non_empty {
+        let needs_legacy_init = desired_empty && actual_non_empty;
+        let needs_legacy_probe = !has_readiness_probe(&desired.data["spec"])
+            && has_readiness_probe(&actual.data["spec"]);
+        if !needs_legacy_init && !needs_legacy_probe {
             return Ok(None);
         }
         let origin: NativePoolHomeOrigin =
@@ -411,8 +415,15 @@ impl AgentSandboxPools {
             super::runtime_upgrade::replace_image(&mut template_spec, proof.image())?;
         }
         let mut legacy = desired.clone();
-        legacy.data["spec"]["podTemplate"]["spec"]["initContainers"] =
-            template_spec["podTemplate"]["spec"]["initContainers"].clone();
+        if needs_legacy_init {
+            legacy.data["spec"]["podTemplate"]["spec"]["initContainers"] =
+                template_spec["podTemplate"]["spec"]["initContainers"].clone();
+        }
+        if needs_legacy_probe {
+            // Restore the full canonical container entry so field order matches pre-rollout digests.
+            legacy.data["spec"]["podTemplate"]["spec"]["containers"] =
+                template_spec["podTemplate"]["spec"]["containers"].clone();
+        }
         let digest = super::super::model::spec_digest(&legacy.data["spec"])?;
         legacy
             .annotations_mut()
@@ -421,15 +432,27 @@ impl AgentSandboxPools {
     }
 }
 
-fn matches_member_spec(actual: &Value, desired: &Value, allow_empty_init_containers: bool) -> bool {
+fn has_readiness_probe(spec: &Value) -> bool {
+    spec.pointer("/podTemplate/spec/containers/0/readinessProbe")
+        .is_some_and(|value| !value.is_null())
+}
+
+fn matches_member_spec(actual: &Value, desired: &Value, allow_resumed_stripped: bool) -> bool {
     if model::contains(actual, desired) {
         return true;
     }
-    if !allow_empty_init_containers {
+    if !allow_resumed_stripped {
         return false;
     }
     let mut resumed = desired.clone();
     resumed["podTemplate"]["spec"]["initContainers"] = json!([]);
+    if model::contains(actual, &resumed) {
+        return true;
+    }
+    if has_readiness_probe(actual) {
+        return false;
+    }
+    super::runtime::strip_resumed_native_vct_spec(&mut resumed);
     model::contains(actual, &resumed)
 }
 

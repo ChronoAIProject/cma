@@ -8,7 +8,8 @@ use mongodb::ClientSession;
 
 use super::claim_fold::{claim_id_bson, OPERATION_CLAIMS};
 use super::retire_prefetch_raw::{
-    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage,
+    account_deletions_lookup, budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup,
+    sandbox_projection_stage,
 };
 use super::{corrupt, Parent};
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
@@ -63,6 +64,8 @@ pub(in crate::store) struct PrefetchedCommandSettlement {
 
 pub(in crate::store) struct RetirePrefetch {
     pub operation_claim: Option<Document>,
+    pub account_erasing: bool,
+    pub pool_claim_guards_to_activate: Vec<String>,
     pub outbox_debts: Vec<Document>,
     pub issuance: Option<Document>,
     pub credentials: Vec<Document>,
@@ -85,13 +88,7 @@ pub(super) async fn load_for_seal(
     claim: Option<&OperationClaim>,
 ) -> Result<Option<(Parent, RetirePrefetch)>, ApplyError> {
     let include_segmented = store.segment_logs.observed();
-    let pipeline = build_pipeline(
-        store,
-        sandbox_id.as_str(),
-        owner.as_str(),
-        claim,
-        include_segmented,
-    );
+    let pipeline = build_pipeline(store, sandbox_id.as_str(), owner, claim, include_segmented);
     let mut cursor = store
         .sandboxes
         .clone_with_type::<RawDocumentBuf>()
@@ -109,10 +106,13 @@ pub(super) async fn load_for_seal(
     }
     let (mut batch, agents, legacy_tails) = decode_raw_batch(&raw_batch)?;
     let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
-    let operation_claim = if claim.is_some() {
-        take_first_doc(&mut batch, "operation_claim")?
+    let (operation_claim, account_erasing) = if claim.is_some() {
+        (
+            take_first_doc(&mut batch, "operation_claim")?,
+            !take_docs(&mut batch, "account_deletions")?.is_empty(),
+        )
     } else {
-        None
+        (None, false)
     };
     let unfinished = take_docs(&mut batch, "unfinished_commands")?;
     let command_orders = take_docs(&mut batch, "command_orders")?;
@@ -155,6 +155,8 @@ pub(super) async fn load_for_seal(
     };
     let prefetch = RetirePrefetch {
         operation_claim,
+        account_erasing,
+        pool_claim_guards_to_activate: Vec::new(),
         outbox_debts: take_docs(&mut batch, "outbox_debts")?,
         issuance: take_first_doc(&mut batch, "issuance")?,
         credentials: take_docs(&mut batch, "credentials")?,
@@ -174,12 +176,13 @@ pub(super) async fn load_for_seal(
 fn build_pipeline(
     store: &MongoSandboxStore,
     sandbox_id: &str,
-    owner: &str,
+    owner: &SubjectId,
     claim: Option<&OperationClaim>,
     include_segmented: bool,
 ) -> Vec<Document> {
+    let owner_str = owner.as_str();
     let mut pipeline = vec![
-        doc! { "$match": { "_id": sandbox_id, "owner": owner } },
+        doc! { "$match": { "_id": sandbox_id, "owner": owner_str } },
         sandbox_projection_stage(),
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
     ];
@@ -193,11 +196,12 @@ fn build_pipeline(
             ],
             "operation_claim",
         );
+        pipeline.push(account_deletions_lookup(owner));
     }
     lookup(
         &mut pipeline,
         "outbox_debts",
-        vec![doc! { "$match": { "sandbox_id": sandbox_id, "owner_id": owner } }],
+        vec![doc! { "$match": { "sandbox_id": sandbox_id, "owner_id": owner_str } }],
         "outbox_debts",
     );
     lookup(
@@ -332,7 +336,7 @@ fn build_pipeline(
         vec![
             doc! { "$match": {
                 "record.sandbox_id": sandbox_id,
-                "record.owner": owner,
+                "record.owner": owner_str,
                 "record.state.status": { "$ne": "retired" },
             } },
             doc! { "$sort": { "_id": 1 } },

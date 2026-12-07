@@ -452,3 +452,149 @@ async fn fp5_held_on_scheduler_does_not_block_other_targets_or_same_pool_retirem
     assert_eq!(harness.store.state().record_reconciles, records_before);
     assert!(harness.store.state().permits.is_empty());
 }
+
+#[cfg(feature = "qualification-hooks")]
+#[tokio::test]
+async fn fp6_refreshes_now_ms_after_hold_and_survivor_takeover_fences_original() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use layer2_core::warm_pool::{PoolOpLease, WarmPoolPoint, DEFAULT_SUPERSEDED_COOLDOWN_MS};
+    use tokio::time::Instant;
+
+    use super::super::ports::{now_ms, PoolStore};
+    use super::super::release_controller::LaneStep;
+    use super::fakes::{image, target, Harness, MEMBER};
+
+    // Part 1: FP6 hold refreshes `now_ms` after release instead of backdating to pass entry.
+    let harness = Harness::new();
+    let lane = WarmPoolLane::Agent;
+    let started_ms = now_ms();
+    harness.store.seed_lane_releases(started_ms).await.unwrap();
+    let old_record = target(
+        lane,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        61,
+        1,
+    );
+    let old_pool_id = old_record.target.pool_id.clone();
+    harness.control.provide(&old_pool_id, 1, 1);
+    harness.store.insert(old_record);
+    let mut seed_lane = harness.store.lane(lane);
+    seed_lane.release_seq = 1;
+    seed_lane.active_image = Some(image(lane, 61));
+    seed_lane.active_default_pool_id = Some(old_pool_id.clone());
+    harness.store.set_lane(seed_lane);
+
+    let desired = harness.source.release(lane, 62, 1);
+    let controller = Arc::new(harness.lanes());
+    controller
+        .evaluate(&harness.store.lane(lane), MEMBER, started_ms)
+        .await
+        .unwrap();
+    harness.control.provide(&desired.pool_id, 1, 1);
+    let staged_lane = harness.store.lane(lane);
+    let staged_fence = staged_lane.op_lease.as_ref().unwrap().op_fence;
+
+    let arm = cma_qualification::warm_pool::global()
+        .arm(
+            WarmPoolPoint::LaneBeforePromote,
+            "lane:agent",
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap();
+    let work = tokio::spawn({
+        let controller = controller.clone();
+        let lane_snapshot = staged_lane.clone();
+        async move {
+            controller
+                .evaluate(&lane_snapshot, MEMBER, started_ms)
+                .await
+        }
+    });
+    let arrival = arm
+        .reached(Instant::now() + Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(arrival.op_fence, Some(staged_fence));
+
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    let released_at_ms = now_ms();
+    arm.release();
+    let step = work.await.unwrap().unwrap();
+    assert_eq!(
+        step,
+        LaneStep::Promoted {
+            pool_id: desired.pool_id.clone(),
+            superseded_pool_id: Some(old_pool_id.clone()),
+        }
+    );
+    let promoted_lease = harness.store.lane(lane).op_lease.unwrap();
+    let lease_ms = i64::try_from(PoolOpLease::LEASE_DURATION.as_millis()).unwrap();
+    assert_eq!(promoted_lease.op_fence, staged_fence + 1);
+    assert!(
+        promoted_lease.lease_until_ms >= released_at_ms + lease_ms - 5,
+        "lease_until_ms {} should reflect post-FP6 release time {}",
+        promoted_lease.lease_until_ms,
+        released_at_ms + lease_ms
+    );
+    let superseded_after = harness
+        .store
+        .target(&old_pool_id)
+        .target
+        .retire_eligible_after_ms
+        .unwrap();
+    assert!(superseded_after >= released_at_ms + DEFAULT_SUPERSEDED_COOLDOWN_MS - 5);
+
+    // Part 2: Surviving replica takes over while original holder is held at FP6.
+    let desired_next = harness.source.release(lane, 63, 1);
+    let stage2_ms = now_ms();
+    controller
+        .evaluate(&harness.store.lane(lane), MEMBER, stage2_ms)
+        .await
+        .unwrap();
+    harness.control.provide(&desired_next.pool_id, 1, 1);
+    let staged2 = harness.store.lane(lane);
+    let fence2 = staged2.op_lease.as_ref().unwrap().op_fence;
+
+    let arm2 = cma_qualification::warm_pool::global()
+        .arm(
+            WarmPoolPoint::LaneBeforePromote,
+            "lane:agent",
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap();
+    let held_original = tokio::spawn({
+        let controller = controller.clone();
+        let snapshot = staged2.clone();
+        async move { controller.evaluate(&snapshot, MEMBER, stage2_ms).await }
+    });
+    arm2.reached(Instant::now() + Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    // Survivor replica promotes while original is stuck at FP6 (arm2 is one-shot).
+    let survivor = "cma-survivor";
+    let takeover_step = controller
+        .evaluate(&harness.store.lane(lane), survivor, now_ms())
+        .await
+        .unwrap();
+    assert_eq!(
+        takeover_step,
+        LaneStep::Promoted {
+            pool_id: desired_next.pool_id.clone(),
+            superseded_pool_id: Some(desired.pool_id.clone()),
+        }
+    );
+    let takeover_lease = harness.store.lane(lane).op_lease.unwrap();
+    assert_eq!(takeover_lease.owner_member, survivor);
+    assert_eq!(takeover_lease.op_fence, fence2 + 1);
+
+    // Releasing the original holder after takeover must lose without overwriting the lane.
+    arm2.release();
+    assert_eq!(held_original.await.unwrap().unwrap(), LaneStep::Lost);
+    assert_eq!(harness.store.lane(lane).op_lease.unwrap(), takeover_lease);
+}
