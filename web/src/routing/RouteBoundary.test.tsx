@@ -4,9 +4,37 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { useRouteQueryFixture } from '../data/testing/routeQuery.test-support';
 import { renderWithQueryClient } from '../test/query';
+import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { RouteBoundary } from './RouteBoundary';
 import { RouteNavigation } from './RouteNavigation';
 import type { AppRoute } from './routes';
+
+it('keeps Usage in the tab title until the retained Artifact becomes active again', () => {
+  const artifact = { kind: 'document', documentId: 'brief' } as const;
+  const usage = { kind: 'usage' } as const;
+  function Artifact({ name }: { readonly name: string }) {
+    useDocumentTitle(name, 'task');
+    return <h1>{name}</h1>;
+  }
+  const draw = (route: AppRoute, name: string) => (
+    <RouteNavigation route={route}>
+      <RouteBoundary route={artifact} managesTitle="initial">
+        <Artifact name={name} />
+      </RouteBoundary>
+      <RouteBoundary route={usage} focus={false}>
+        <h1>Your usage</h1>
+      </RouteBoundary>
+    </RouteNavigation>
+  );
+  const { rerender } = render(draw(artifact, 'Project brief'));
+  expect(document.title).toBe('Project brief · CMA');
+  rerender(draw(usage, 'Project brief'));
+  expect(document.title).toBe('Your usage · CMA');
+  rerender(draw(usage, 'Revised brief'));
+  expect(document.title).toBe('Your usage · CMA');
+  rerender(draw(artifact, 'Revised brief'));
+  expect(document.title).toBe('Revised brief · CMA');
+});
 
 function NavigationFixture({ children }: { readonly children: ReactNode }) {
   const [route, setRoute] = useState<AppRoute>({ kind: 'agent_manager' });

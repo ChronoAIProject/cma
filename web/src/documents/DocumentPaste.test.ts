@@ -29,6 +29,31 @@ function reopenAfterRepeatedSaves(editor: Editor) {
 
 afterEach(() => editors.splice(0).forEach((editor) => editor.destroy()));
 
+it.each([
+  [0, ['First', 'Next']],
+  [0, ['First', 'Next', 'Last']],
+  [7, ['First', 'Next']],
+] as const)('keeps a pasted list starting at %i after saving', (start, items) => {
+  const editor = open();
+  const entries = items.map((item) => `<li>${item}</li>`).join('');
+  editor.view.pasteHTML(`<ol start="${start}">${entries}</ol>`, pasteEvent());
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
+    const list = instance.view.dom.querySelector('ol');
+    expect(list?.start).toBe(start);
+    expect(Array.from(list?.children ?? [], (item) => item.textContent)).toEqual(items);
+  }
+});
+
+it('retains a zero-start list inside another list', () => {
+  const editor = open();
+  editor.view.pasteHTML(
+    '<ul><li>Outer<ol start="0"><li>Inner</li></ol></li></ul><p>After</p>',
+    pasteEvent(),
+  );
+  const reopened = reopenAfterRepeatedSaves(editor);
+  expect(reopened.view.dom.querySelector('ul ol')?.getAttribute('start')).toBe('0');
+});
+
 it.each(['const value = `delta`', 'quote `one` and \\`two\\`', '``one``'])(
   'preserves literal inline-code content through rich paste and reload (%s)',
   (text) => {
@@ -124,7 +149,37 @@ it('serializes merged cells through the document schema and preserves literal ma
   expect(table.rows[1]?.cells[0]?.textContent).toBe('Kept <em>literal</em>');
 });
 
-it('continues saving ordinary tables as Markdown with pipes and line breaks', () => {
+it.each([
+  [520, 180],
+  [200, 500],
+])('reopens a pasted table with column widths %i/%i', (left, right) => {
+  const editor = open();
+  editor.view.pasteHTML(
+    `<table><colgroup><col width="${left}"><col width="${right}"></colgroup>` +
+      '<tr><th>A</th><th>B</th></tr><tr><td>Left</td><td>Right</td></tr></table>',
+    pasteEvent(),
+  );
+  const widths = (instance: Editor) =>
+    Array.from(instance.view.dom.querySelectorAll('col'), (col) => col.style.width);
+  expect(widths(editor)).toEqual([`${left}px`, `${right}px`]);
+  expect(widths(reopenAfterRepeatedSaves(editor))).toEqual(widths(editor));
+});
+
+it('reopens headings alongside paragraphs and alone in ordinary cells', () => {
+  const editor = open();
+  editor.view.pasteHTML(
+    '<table><tr><th>A</th><th>B</th></tr>' +
+      '<tr><td><p>Body</p><h2>Section</h2></td><td><h3>Subsection</h3></td></tr></table>',
+    pasteEvent(),
+  );
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
+    const cells = instance.view.dom.querySelectorAll('td');
+    expect(cells[0]?.querySelector('p + h2')?.textContent).toBe('Section');
+    expect(cells[1]?.querySelector('h3:only-child')?.textContent).toBe('Subsection');
+  }
+});
+
+it('continues saving ordinary tables with pipes and line breaks', () => {
   const editor = open();
   editor.view.pasteHTML(
     '<table><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr>' +
@@ -133,9 +188,15 @@ it('continues saving ordinary tables as Markdown with pipes and line breaks', ()
       '<tr><td>nine</td><td>ten</td><td>eleven</td><td>twelve</td></tr></table>',
     pasteEvent(),
   );
-  const markdown = editor.getMarkdown();
-  expect(markdown).toContain('| A');
-  expect(open(markdown).view.dom.querySelector('table')?.innerHTML).toBe(
+  expect(reopenAfterRepeatedSaves(editor).view.dom.querySelector('table')?.innerHTML).toBe(
     editor.view.dom.querySelector('table')?.innerHTML,
   );
+});
+
+it('reopens legacy pipe tables and retains their inline formatting when saved again', () => {
+  const editor = open('| A | B |\n| --- | --- |\n| **Left** | Right |');
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
+    expect(instance.view.dom.querySelector('th')?.textContent).toBe('A');
+    expect(instance.view.dom.querySelector('td strong')?.textContent).toBe('Left');
+  }
 });

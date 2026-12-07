@@ -1,6 +1,5 @@
 import { memo, useRef } from 'react';
 import { PageHeader } from '../ui/PageHeader';
-import { useDocumentTitle } from '../ui/useDocumentTitle';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AppRoute } from '../routing/routes';
@@ -218,7 +217,6 @@ const DocumentSection = memo(function DocumentSection({
 export function EventGatewayDocs({
   onNavigate,
 }: { readonly onNavigate?: (route: AppRoute) => void } = {}) {
-  useDocumentTitle('Event Gateway Protocol');
   const heading = useRef<HTMLHeadingElement>(null);
   const article = useRef<HTMLElement>(null);
   useDocsFocus(heading, 'event_gateway_protocol', article);

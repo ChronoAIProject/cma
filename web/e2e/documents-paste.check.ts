@@ -11,6 +11,7 @@ const richClipboard =
   '</code> end.</p>' +
   '<table><tr><th colspan="2">Group</th></tr><tr><th>A</th><th>B</th></tr>' +
   '<tr><td rowspan="2">Region</td><td>one</td></tr><tr><td>two</td></tr></table>' +
+  '<ol start="0"><li>First position</li><li>Next position</li></ol>' +
   '<p>After the table.</p>';
 
 async function paste(editor: Locator, format: 'text/html' | 'text/plain', value: string) {
@@ -69,6 +70,9 @@ for (const width of [390, 1600]) {
           await expect(rows.nth(2).getByRole('cell')).toHaveText(['Region', 'one']);
           await expect(rows.nth(2).getByRole('cell').first()).toHaveAttribute('rowspan', '2');
           await expect(rows.nth(3).getByRole('cell')).toHaveText(['two']);
+          const list = editor.locator('ol');
+          await expect(list).toHaveAttribute('start', '0');
+          await expect(list.getByRole('listitem')).toHaveText(['First position', 'Next position']);
         };
         await expectContents();
         await editor.press('ControlOrMeta+s');

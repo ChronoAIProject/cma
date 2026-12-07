@@ -9,7 +9,6 @@ export function agentHistoryClient(
 ): Pick<
   CmaWebClient,
   | 'readAgentEvents'
-  | 'readRetainedOutput'
   | 'readAgentReplyPreview'
   | 'readAgentOriginalRequest'
   | 'readAgentTranscript'
@@ -34,7 +33,6 @@ export function agentHistoryClient(
         next: page.next,
       };
     },
-    readRetainedOutput: (id, options) => sdk.agents.retainedOutput(id, options),
     readAgentReplyPreview: (id, options) => readReplyPreview(sdk, id, options),
     readAgentOriginalRequest: (id, options) => readOriginalRequest(sdk, id, options),
     readAgentTranscript: async (id, options) => {
