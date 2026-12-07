@@ -2,10 +2,7 @@ use super::*;
 
 fn enabled(f: &Fixture) -> (Sender, Arc<ResolvedChannel>, EventRefPayload) {
     let (mut sender, channel, mut event) = setup(f);
-    sender.relay = sender
-        .relay
-        .with_telegram_effects(true)
-        .with_telegram_media_effects(true);
+    sender.relay = sender.relay.with_telegram_effects(true);
     event.activity_sha256 = Some("a".repeat(64));
     event.telegram_admission = Some(cmaeg_core::seal::TelegramAdmissionProof {
         actor_id: "42".into(),
@@ -60,13 +57,12 @@ async fn single_confirmed_native_upload_issues_effects_only_with_exact_topic() {
 }
 
 #[tokio::test]
-async fn media_references_require_both_gates_and_native_admission_proof() {
-    for case in ["global_off", "media_off", "proof_missing", "wrong_record"] {
+async fn media_references_require_message_effects_attestation_and_native_admission_proof() {
+    for case in ["global_off", "proof_missing", "wrong_record"] {
         let f = Fixture::new().await;
         let (mut sender, channel, mut event) = enabled(&f);
         match case {
             "global_off" => sender.relay = sender.relay.with_telegram_effects(false),
-            "media_off" => sender.relay = sender.relay.with_telegram_media_effects(false),
             "proof_missing" => event.telegram_admission = None,
             "wrong_record" => event.record_id = "other-record".parse().unwrap(),
             _ => unreachable!(),

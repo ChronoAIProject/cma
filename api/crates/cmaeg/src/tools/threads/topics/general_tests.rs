@@ -8,7 +8,7 @@ fn general_message() -> Value {
         "text":"Please manage this General topic"}})
 }
 async fn general(named: bool) -> (App, Arc<Telegram>) {
-    fixture_with_native_message(named, true, general_message(), true).await
+    fixture_with_native_message(named, true, general_message()).await
 }
 async fn rename(app: &App, name: &str, key: &str) -> reqwest::Response {
     reqwest::Client::new()
@@ -20,15 +20,12 @@ async fn rename(app: &App, name: &str, key: &str) -> reqwest::Response {
         .await
         .unwrap()
 }
-fn client(telegram: &Arc<Telegram>, enabled: bool) -> Arc<TelegramTopics> {
-    Arc::new(
-        TelegramTopics::new(Arc::new(
-            TelegramClient::production(Duration::from_secs(1))
-                .unwrap()
-                .with_transport(telegram.clone()),
-        ))
-        .with_general_topics(enabled),
-    )
+fn client(telegram: &Arc<Telegram>) -> Arc<TelegramTopics> {
+    Arc::new(TelegramTopics::new(Arc::new(
+        TelegramClient::production(Duration::from_secs(1))
+            .unwrap()
+            .with_transport(telegram.clone()),
+    )))
 }
 
 #[tokio::test]
@@ -137,7 +134,7 @@ async fn general_omission_alone_nonforum_and_synthetic_topic_one_never_grant_aut
             "direct_topic" => raw["message"]["direct_messages_topic"] = json!({"topic_id":1}),
             _ => unreachable!(),
         }
-        let (app, telegram) = fixture_with_native_message(false, true, raw, true).await;
+        let (app, telegram) = fixture_with_native_message(false, true, raw).await;
         let channel = app
             .state
             .resolver
@@ -163,14 +160,12 @@ async fn general_omission_alone_nonforum_and_synthetic_topic_one_never_grant_aut
 }
 
 #[tokio::test]
-async fn general_gate_and_original_source_consent_are_required_without_retroactive_authority() {
-    for case in ["general_off", "all_topics_off", "late_consent"] {
+async fn general_requires_topic_runtime_and_original_source_consent() {
+    for case in ["runtime_unavailable", "late_consent"] {
         let (mut app, telegram) =
-            fixture_with_native_message(false, case != "late_consent", general_message(), true)
-                .await;
+            fixture_with_native_message(false, case != "late_consent", general_message()).await;
         match case {
-            "general_off" => app.state.telegram_topics = Some(client(&telegram, false)),
-            "all_topics_off" => app.state.telegram_topics = None,
+            "runtime_unavailable" => app.state.telegram_topics = None,
             "late_consent" => {
                 let Source::Telegram {
                     topic_lifecycle, ..
@@ -299,7 +294,7 @@ async fn general_unknown_write_retains_canonical_fence_across_keys_restart_and_e
     let first = body(app.manage(app.target(), "close", "unknown").await).await;
     assert_eq!(first["outcome"]["status"], "unknown");
     telegram.0.lock().unwrap().overrides.clear();
-    app.state.telegram_topics = Some(client(&telegram, true));
+    app.state.telegram_topics = Some(client(&telegram));
     app.mount().await;
     assert_eq!(
         body(app.manage(app.target(), "close", "unknown").await).await,

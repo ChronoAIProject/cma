@@ -14,7 +14,6 @@ pub const CMAEG_WHATSAPP_INTERACTIONS_ENABLED: &str = "CMAEG_WHATSAPP_INTERACTIO
 pub const CMAEG_WHATSAPP_TEMPLATES_ENABLED: &str = "CMAEG_WHATSAPP_TEMPLATES_ENABLED";
 pub const CMAEG_LARK_CARDS_ENABLED: &str = "CMAEG_LARK_CARDS_ENABLED";
 pub const CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED";
-pub const CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED";
 pub const CMAEG_ACK_TEXT: &str = "CMAEG_ACK_TEXT";
 pub const CMAEG_HEARTBEAT_MS: &str = "CMAEG_HEARTBEAT_MS";
 pub const CMAEG_FAILURE_TEXT: &str = "CMAEG_FAILURE_TEXT";
@@ -145,9 +144,6 @@ pub(crate) fn telegram_message_effects_from_env() -> Result<bool, ConfigError> {
         &registry::CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED,
         telegram_effects,
     )
-}
-pub(crate) fn telegram_media_effects_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED)
 }
 fn telegram_effects(value: Result<String, VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {

@@ -38,7 +38,6 @@ pub struct App {
     pub base: String,
     pub client: reqwest::Client,
     pub native: Option<cmaeg::telegram::TelegramClient>,
-    pub telegram_media_effects: bool,
     engine: Option<DeliveryEngine>,
     server: JoinHandle<()>,
 }
@@ -116,8 +115,6 @@ impl App {
             native_whatsapp_interactions_enabled: false,
             consumer_interactions_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -159,7 +156,7 @@ impl App {
             media: None,
             downloads: Default::default(),
         };
-        let engine = engine(receiver, &state, &relay, None, false);
+        let engine = engine(receiver, &state, &relay, None);
         let (base, server) =
             serve(http::tools::router(state.clone()).merge(cmaeg::mcp::router(state.clone())))
                 .await;
@@ -175,7 +172,6 @@ impl App {
             base,
             client: reqwest::Client::new(),
             native: None,
-            telegram_media_effects: false,
             engine: Some(engine),
             server,
         }
@@ -195,7 +191,6 @@ impl App {
             &self.state,
             &self.relay,
             self.native.clone(),
-            self.telegram_media_effects,
         ));
         (self.base, self.server) = serve(
             http::tools::router(self.state.clone()).merge(cmaeg::mcp::router(self.state.clone())),
@@ -449,14 +444,12 @@ fn engine(
     state: &ToolsState,
     relay: &FakeReply,
     native: Option<cmaeg::telegram::TelegramClient>,
-    media_effects: bool,
 ) -> DeliveryEngine {
     let mut transport = RelayClient::new(&relay.base, Duration::from_millis(200)).unwrap();
     if let Some(native) = native {
         transport = transport
             .with_telegram(native)
-            .with_telegram_effects(state.telegram_effects_issuance_enabled)
-            .with_telegram_media_effects(media_effects);
+            .with_telegram_effects(state.telegram_effects_issuance_enabled);
     }
     DeliveryEngine::start(
         receiver,

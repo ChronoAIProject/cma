@@ -7,13 +7,7 @@ impl ToolsState {
         caller: AgentCaller,
         event: &EventRefPayload,
     ) -> Result<(Arc<ResolvedChannel>, authority::Authority), Problem> {
-        if !self.topic_client()?.creation_enabled {
-            return Err(Problem::new(
-                ProblemCode::Forbidden,
-                403,
-                "topic_creation_disabled",
-            ));
-        }
+        self.topic_client()?;
         let current = self
             .resolver
             .resolve_current(event.channel_id.as_str())
@@ -36,7 +30,7 @@ impl ToolsState {
         event: &EventRefPayload,
     ) -> Option<bool> {
         let client = self.telegram_topics.as_deref()?;
-        if !client.creation_enabled || !matches!(event.reply, ReplyAddress::Telegram { .. }) {
+        if !matches!(event.reply, ReplyAddress::Telegram { .. }) {
             return None;
         }
         let _permit = client.slots.try_acquire().ok()?;
@@ -56,18 +50,12 @@ impl ToolsState {
         request: CreateThreadRequest,
         key: &str,
     ) -> Result<ThreadReceipt, Problem> {
-        if !self.topic_client()?.creation_enabled {
-            return Err(Problem::new(
-                ProblemCode::Forbidden,
-                403,
-                "topic_creation_disabled",
-            ));
-        }
+        let client = self.topic_client()?;
         super::super::super::validate_reply_key(Some(key))?;
         request
             .validate_telegram()
             .map_err(|e| Problem::new(ProblemCode::InvalidRequest, 400, e.to_string()))?;
-        let budget = Budget::new(self.topic_client()?.budget);
+        let budget = Budget::new(client.budget);
         tokio::time::timeout_at(
             budget.end,
             self.create_topic_inner(caller, event, request, key, &budget),

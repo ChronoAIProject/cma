@@ -6,11 +6,9 @@ use crate::{
 use serde_json::json;
 
 #[tokio::test]
-async fn telegram_media_controls_discovery_matches_source_destination_and_issuance_gates() {
+async fn telegram_media_controls_discovery_matches_source_destination_and_consumer_authority() {
     let tools_fixture = FixtureState::new().await;
     let mut state = state(&tools_fixture, false);
-    // Both adapters can be enabled in one gateway; Discord edit support must
-    // not advertise edits for Telegram's issuance-only media cards.
     state.native_discord_media_controls_enabled = true;
     state.discord_interactions_enabled = true;
     state.native_discord_media_card_edits_enabled = true;
@@ -30,48 +28,27 @@ async fn telegram_media_controls_discovery_matches_source_destination_and_issuan
             .unwrap()
             .payload;
         event.consumer = named.then(|| fixture::id(fixture::REVIEWER));
-        for enabled in [false, true] {
-            for consumer in [false, true] {
-                for verified in [false, true] {
-                    state.native_telegram_media_controls_enabled = enabled;
-                    state.consumer_interactions_enabled = consumer;
-                    let capabilities = NativeMediaCapabilities::for_event(
-                        &state,
-                        &request.channel,
-                        &event,
-                        &request.activity,
-                        verified,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        capabilities.controls.is_some(),
-                        enabled && verified && (!named || consumer)
-                    );
-                    if let Some(controls) = capabilities.controls {
-                        assert_eq!(controls.max_attachments, 1);
-                        assert!(controls.buttons && controls.choices);
-                        assert_eq!(controls.caption_max_chars, 1024);
-                        assert!(!controls.update);
-                        assert!(controls.replace_media.is_none());
-                    }
-                    state.native_telegram_media_control_edits_enabled = true;
-                    let editable = NativeMediaCapabilities::for_event(
-                        &state,
-                        &request.channel,
-                        &event,
-                        &request.activity,
-                        verified,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        editable.controls.as_ref().map(|c| c.update),
-                        (enabled && verified && (!named || consumer)).then_some(true)
-                    );
-                    assert!(editable
-                        .controls
-                        .as_ref()
-                        .is_none_or(|controls| controls.replace_media.is_none()));
-                    state.native_telegram_media_control_edits_enabled = false;
+        for consumer in [false, true] {
+            for verified in [false, true] {
+                state.consumer_interactions_enabled = consumer;
+                let capabilities = NativeMediaCapabilities::for_event(
+                    &state,
+                    &request.channel,
+                    &event,
+                    &request.activity,
+                    verified,
+                )
+                .unwrap();
+                assert_eq!(
+                    capabilities.controls.is_some(),
+                    verified && (!named || consumer)
+                );
+                if let Some(controls) = capabilities.controls {
+                    assert_eq!(controls.max_attachments, 1);
+                    assert!(controls.buttons && controls.choices);
+                    assert_eq!(controls.caption_max_chars, 1024);
+                    assert!(controls.update);
+                    assert!(controls.replace_media.is_none());
                 }
             }
         }
@@ -162,7 +139,6 @@ async fn native_presentation_capabilities_are_opt_in_exact_destination_and_exclu
         .open(&fixture::keys(), fixture::NOW)
         .unwrap()
         .payload;
-    state.native_telegram_media_controls_enabled = true;
     for enabled in [false, true] {
         state.native_media_presentations_enabled = enabled;
         for verified in [false, true] {

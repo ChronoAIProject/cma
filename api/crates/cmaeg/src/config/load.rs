@@ -85,18 +85,6 @@ impl Config {
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
             )?,
-            native_telegram_topic_lifecycle_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
-            )?,
-            native_telegram_topic_creation_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED",
-            )?,
-            native_telegram_general_topic_lifecycle_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED",
-            )?,
-            native_telegram_message_events_writes_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
-            )?,
             native_telegram_member_joins_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_MEMBER_JOINS_ENABLED",
             )?,
@@ -106,17 +94,8 @@ impl Config {
             managed_telegram_setup_enabled: routing::write_flag(
                 "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
             )?,
-            native_telegram_media_control_edits_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED",
-            )?,
-            native_telegram_media_controls_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROLS_ENABLED",
-            )?,
             native_split_text_refs_enabled: routing::write_flag(
                 "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
-            )?,
-            native_telegram_media_edits_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
             )?,
             native_whatsapp_forms_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",

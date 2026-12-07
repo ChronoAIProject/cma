@@ -182,7 +182,6 @@ async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         whatsapp_interactions: config::whatsapp_interactions_from_env()?,
         whatsapp_templates: config::whatsapp_templates_from_env()?,
         telegram_effects: config::telegram_message_effects_from_env()?,
-        telegram_media_effects: config::telegram_media_effects_from_env()?,
     };
     let config = Config::from_env()?;
     serve::serve(config, features).await
