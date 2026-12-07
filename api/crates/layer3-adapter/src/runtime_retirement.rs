@@ -116,4 +116,8 @@ pub trait RuntimeRetirement: Send + Sync {
     /// Fresh read-only proof that the original runtime, processes and claims are absent.
     /// Call after capturing the observation boundary, even after successful deletion.
     async fn verify_retired(&self, request: &RuntimeAdoptionRequest) -> Result<()>;
+
+    /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
+    /// for `handle` without deleting the remote runtime or mutating its binding state.
+    async fn release_idle_transport(&self, _handle: &crate::RuntimeHandle) {}
 }

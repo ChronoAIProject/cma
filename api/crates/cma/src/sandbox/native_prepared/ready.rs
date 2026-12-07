@@ -21,6 +21,17 @@ pub(super) async fn verify(
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,
 ) -> Result<bool> {
+    let result = verify_inner(adapter, record, spec, authority).await;
+    super::release_idle_transport(adapter, record).await;
+    result
+}
+
+async fn verify_inner(
+    adapter: &dyn SandboxAdapter,
+    record: &WarmSandbox,
+    spec: &SandboxSpec,
+    authority: PreparationAuthority<'_>,
+) -> Result<bool> {
     let mut stage = Stage::Runtime;
     let error = match probe(adapter, record, spec, authority, &mut stage).await {
         Ok(verified) => return Ok(verified),

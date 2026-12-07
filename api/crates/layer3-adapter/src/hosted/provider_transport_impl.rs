@@ -470,4 +470,8 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()> {
         self.retire_runtime(handle).await
     }
+
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.release_idle_native_http(handle).await;
+    }
 }

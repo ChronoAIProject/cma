@@ -496,3 +496,81 @@ async fn status_capability_opt_in_is_present_on_new_and_reused_native_http() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn native_http_release_idle_transport_evicts_only_idle_target_slots_and_preserves_binding() {
+    let fixture = fixture().await;
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let other_name = "claimed-other";
+    let other = RuntimeHandle::new(format!(
+        "agent-sandbox:{other_name}:{}",
+        sandbox_uid(other_name)
+    ));
+    fixture
+        .state
+        .runtimes
+        .lock()
+        .unwrap()
+        .insert(other_name.into(), client.control_token(other_name));
+    fixture
+        .transport
+        .bind_native_runtime(&other, "sandbox-other", &"b".repeat(64))
+        .await
+        .unwrap();
+
+    resources(&fixture).await.unwrap();
+    fixture
+        .transport
+        .exchange(&other, RequestFrame::Resources)
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 2);
+
+    // Release idle cached transport slots for handle() ONLY.
+    fixture.transport.release_idle_transport(&handle()).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.state.active.load(Ordering::SeqCst) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("target idle exec stream closed immediately");
+    {
+        let state = fixture.transport.state.lock().await;
+        assert_eq!(state.native_http.len(), 1);
+        assert!(state.native_http.keys().all(|(key, _)| key == &other));
+        assert!(
+            state.bindings.contains_key(&handle()),
+            "release_idle_transport must keep runtime binding intact"
+        );
+    }
+
+    // Other handle still reuses its cached stream; handle() opens a fresh stream without re-binding.
+    fixture
+        .transport
+        .exchange(&other, RequestFrame::Resources)
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    resources(&fixture).await.unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
+
+    // An in-flight request on handle() must NOT be disrupted by release_idle_transport.
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let inflight = start_resources(&fixture);
+    received(&fixture, 5).await;
+    fixture.transport.release_idle_transport(&handle()).await;
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    inflight.await.unwrap().unwrap();
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
+
+    // Once idle again, release_idle_transport closes handle()'s stream cleanly.
+    fixture.transport.release_idle_transport(&handle()).await;
+    fixture.transport.release_idle_transport(&other).await;
+    fixture.drained().await;
+    assert!(fixture.transport.state.lock().await.native_http.is_empty());
+}

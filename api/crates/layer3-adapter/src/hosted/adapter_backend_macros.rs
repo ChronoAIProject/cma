@@ -146,6 +146,7 @@ macro_rules! hosted_backend {
                     .fence_runtime_transition(handle, permit)
                     .await
             }
+            async fn release_idle_transport(&self, _handle: &RuntimeHandle) {}
             $($methods)*
         }
     };
@@ -279,6 +280,9 @@ macro_rules! native_hosted_backend {
             ) -> Result<()> {
                 self.client.fence_transition(handle, permit).await
             }
+            async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+                self.transport.release_idle_transport(handle).await;
+            }
             $($methods)*
         }
     };
@@ -399,6 +403,11 @@ macro_rules! routing_hosted_backend {
                 self.for_handle(handle)?
                     .resume_with_home(handle, previous, next, home)
                     .await
+            }
+            async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+                if let Ok(backend) = self.for_handle(handle) {
+                    backend.release_idle_transport(handle).await;
+                }
             }
             $($methods)*
         }

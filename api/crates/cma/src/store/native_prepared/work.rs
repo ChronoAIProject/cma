@@ -1,7 +1,11 @@
 //! Acquire and maintain durable custody of preparation and Ready health checks.
 use super::{model::Record, read, unavailable, NativePreparedPlan, ReadyProofRequest};
-use crate::store::sandbox_mongo::signed;
-use crate::store::sandbox_mongo::{unsigned, MongoSandboxStore};
+use crate::store::outbox_debts::{prepared_home_release_intent, WriterError};
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_transient, signed, start_transaction, transient_retry_delay, unsigned,
+    CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::SandboxStoreError;
 use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
 use mongodb::bson::Document;
@@ -248,6 +252,23 @@ impl MongoSandboxStore {
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         next.updated_at = at.into();
+        let next_state = next.state;
+        let next_id = next.id.clone();
+        let home_debt = match next_state {
+            WarmSandboxState::Retiring if claim.record.state != WarmSandboxState::Retiring => next
+                .home
+                .as_deref()
+                .filter(|home| prepared_home_release_intent(home).is_some())
+                .cloned()
+                .map(|home| (false, home)),
+            WarmSandboxState::Retired => next
+                .home
+                .as_deref()
+                .filter(|home| prepared_home_release_intent(home).is_some())
+                .cloned()
+                .map(|home| (true, home)),
+            _ => None,
+        };
         let mut value = super::workspace_proof::document(
             &Record {
                 plan: claim.plan.clone(),
@@ -267,6 +288,11 @@ impl MongoSandboxStore {
             "$expr",
             doc! {"$gt":[stored_timestamp("lease_until"),"$$NOW"]},
         );
+        if let Some((settle, home)) = home_debt {
+            return self
+                .finish_prepared_with_home_debt(&fence, &value, &next_id, &home, settle)
+                .await;
+        }
         let result = self
             .native_prepared
             .replace_one(fence, value)
@@ -276,6 +302,78 @@ impl MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
+    }
+
+    async fn finish_prepared_with_home_debt(
+        &self,
+        fence: &Document,
+        value: &Document,
+        sandbox_id: &layer2_core::SandboxId,
+        home: &layer2_core::sandbox::SandboxHome,
+        settle: bool,
+    ) -> Result<(), SandboxStoreError> {
+        let outbox = self.outbox_debts();
+        for attempt in 1..=TRANSACTION_ATTEMPTS {
+            let now_ms = DateTime::now().timestamp_millis();
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            start_transaction(&mut session).await.map_err(unavailable)?;
+            let step = async {
+                let replaced = self
+                    .native_prepared
+                    .replace_one(fence.clone(), value.clone())
+                    .session(&mut session)
+                    .await
+                    .map_err(WriterError::Mongo)?;
+                if replaced.matched_count != 1 {
+                    return Err(WriterError::Superseded);
+                }
+                if settle {
+                    outbox
+                        .settle_prepared_home_release(&mut session, sandbox_id, home, now_ms)
+                        .await?;
+                } else {
+                    outbox
+                        .upsert_prepared_home_release(&mut session, sandbox_id, home, now_ms)
+                        .await?;
+                }
+                Ok(())
+            }
+            .await;
+            match step {
+                Ok(()) => match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => return Ok(()),
+                    CommitOutcome::Retry(_) if attempt < TRANSACTION_ATTEMPTS => {
+                        let _ = session.abort_guarded().await;
+                        tokio::time::sleep(transient_retry_delay(attempt)).await;
+                    }
+                    CommitOutcome::Retry(error)
+                    | CommitOutcome::Unknown(error)
+                    | CommitOutcome::Failed(error) => return Err(unavailable(error)),
+                },
+                Err(WriterError::Mongo(error))
+                    if is_transient(&error) && attempt < TRANSACTION_ATTEMPTS =>
+                {
+                    let _ = session.abort_guarded().await;
+                    tokio::time::sleep(transient_retry_delay(attempt)).await;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(match error {
+                        WriterError::Mongo(error) => unavailable(error),
+                        WriterError::Superseded | WriterError::StaleFence => {
+                            SandboxStoreError::Conflict
+                        }
+                        WriterError::Invalid(msg) => SandboxStoreError::Corrupt(msg.into()),
+                        WriterError::Missing | WriterError::DuplicateConflict => {
+                            SandboxStoreError::Conflict
+                        }
+                    });
+                }
+            }
+        }
+        Err(SandboxStoreError::Unavailable(
+            "prepared home debt completion exhausted transaction retries".into(),
+        ))
     }
 }
 

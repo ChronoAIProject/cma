@@ -126,4 +126,7 @@ impl crate::RuntimeRetirement for HostedAdapter {
     async fn verify_retired(&self, request: &crate::RuntimeAdoptionRequest) -> crate::Result<()> {
         self.verify_retired_exact(request).await
     }
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.backend.release_idle_transport(handle).await;
+    }
 }

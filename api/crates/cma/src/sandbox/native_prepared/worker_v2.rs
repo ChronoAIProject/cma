@@ -18,7 +18,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 
-use super::worker_v2_port::LaneSlotCounts;
+use super::worker_v2_port::{LaneSlotCounts, Trigger};
 pub(crate) use super::worker_v2_port::{
     PreparedBufferPort, PreparedBufferTargets, PreparedPoolIdentity, PreparedReconcileSummary,
     PreparedSlotAdoption, PreparedSlotSummary,
@@ -40,15 +40,6 @@ use crate::{
 /// Low-frequency safety tick replacing the legacy 2-second polling loop.
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_REFILLS_PER_PASS: usize = 4;
-
-/// What woke the worker for its next pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Trigger {
-    /// The PreparedBuffer hand-off: receipts, a cutover or a relayed Poke.
-    Handoff,
-    /// Any other cause, named as it is.
-    Pass(PreparedPassCause),
-}
 
 #[derive(Debug)]
 enum RefillOutcome {
@@ -282,7 +273,9 @@ impl NativePreparedWorkerV2 {
                 .await?
             {
                 summary.drained_for_cutover += 1;
+                counts.retiring_slots += 1;
                 counts.due_work = true;
+                self.wake.outbox_committed(sandbox_id.as_str());
             }
         }
         if counts.gen_mismatched_live > 0 && self.can_mutate_lane(lane) {
@@ -292,7 +285,11 @@ impl NativePreparedWorkerV2 {
                 .await?;
             summary.drained_for_cutover += retired;
             counts.gen_mismatched_live = counts.gen_mismatched_live.saturating_sub(retired);
+            counts.retiring_slots += retired;
             counts.due_work |= retired > 0;
+            if retired > 0 {
+                self.wake.lane_notify(WorkKind::Outbox).notify_one();
+            }
         }
         if counts.matching_live > desired && self.can_mutate_lane(lane) {
             let retired = self
@@ -300,15 +297,19 @@ impl NativePreparedWorkerV2 {
                 .mark_excess_slots_retiring(lane, active_image, &identity, desired)
                 .await?;
             summary.drained_for_surplus += retired;
+            counts.retiring_slots += retired;
             counts.due_work |= retired > 0 || desired == 0;
             counts.matching_live = counts.matching_live.saturating_sub(retired);
+            if retired > 0 {
+                self.wake.lane_notify(WorkKind::Outbox).notify_one();
+            }
         }
         if (counts.due_work || needs_refill || force_sync) && self.can_mutate_lane(lane) {
             let progressed = self
                 .buffer
                 .advance_lane(lane, active_image, desired)
                 .await?;
-            if progressed && (counts.matching_live > desired || counts.gen_mismatched_live > 0) {
+            if progressed && counts.needs_follow_up(desired) {
                 self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
             }
         }

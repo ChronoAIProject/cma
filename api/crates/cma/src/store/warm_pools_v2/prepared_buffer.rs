@@ -219,6 +219,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         sandbox_id: &SandboxId,
     ) -> Result<bool, String> {
         let (release, released_lane) = self.current_release(lane, active_image)?;
+        let now_ms = DateTime::now().timestamp_millis();
         let filter = doc! {
             "_id": sandbox_id.as_str(),
             "kind": "reservation",
@@ -233,35 +234,34 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                 "state": "retiring",
                 "record.payload.state": "retiring",
                 "retire_reason": "lane_release_cutover",
-                "updated_at_ms": DateTime::now().timestamp_millis(),
+                "updated_at_ms": now_ms,
                 "check_after": now_rfc3339(),
             },
             "$unset": { "workspace_completion_v1": "" }
         };
         self.pools
             .run_snapshot_tx(|session, _| {
-                let release = &release;
-                let filter = &filter;
-                let update = &update;
+                let (release, filter, update) = (&release, &filter, &update);
                 Box::pin(async move {
                     self.reservations
                         .fence_released_admission(release, released_lane, &mut *session)
                         .await
                         .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
-                    fence_lane_release_in_session(
-                        self,
-                        lane,
-                        active_image,
-                        identity,
-                        &mut *session,
-                    )
-                    .await?;
-                    let res = self
-                        .native_prepared
-                        .update_one(filter.clone(), update.clone())
-                        .session(session)
+                    fence_lane_release_in_session(self, lane, active_image, identity, session)
                         .await?;
-                    Ok(res.matched_count == 1)
+                    let Some(row) = self
+                        .native_prepared
+                        .find_one_and_update(filter.clone(), update.clone())
+                        .session(&mut *session)
+                        .await?
+                    else {
+                        return Ok(false);
+                    };
+                    self.pools
+                        .outbox
+                        .upsert_prepared_home_release_from_doc(session, sandbox_id, &row, now_ms)
+                        .await?;
+                    Ok(true)
                 })
             })
             .await

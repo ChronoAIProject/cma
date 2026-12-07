@@ -35,6 +35,7 @@ pub(super) struct LaneSlotCounts {
     pub(super) old_image_slots: Vec<SandboxId>,
     pub(super) gen_mismatched_live: usize,
     pub(super) matching_live: usize,
+    pub(super) retiring_slots: usize,
     pub(super) due_work: bool,
 }
 
@@ -47,7 +48,10 @@ impl LaneSlotCounts {
         let mut out = Self::default();
         for slot in slots {
             match slot.state {
-                WarmSandboxState::Retiring => out.due_work = true,
+                WarmSandboxState::Retiring => {
+                    out.retiring_slots += 1;
+                    out.due_work = true;
+                }
                 WarmSandboxState::Preparing
                 | WarmSandboxState::Bootstrapping
                 | WarmSandboxState::Ready => {
@@ -68,6 +72,19 @@ impl LaneSlotCounts {
         }
         out
     }
+
+    pub(super) const fn needs_follow_up(&self, desired: usize) -> bool {
+        self.matching_live > desired || self.gen_mismatched_live > 0 || self.retiring_slots > 0
+    }
+}
+
+/// What woke the worker for its next pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trigger {
+    /// The PreparedBuffer hand-off: receipts, a cutover or a relayed Poke.
+    Handoff,
+    /// Any other cause, named as it is.
+    Pass(crate::warm_pools_v2::metrics::PreparedPassCause),
 }
 
 /// Summary of a single non-terminal prepared sandbox slot in a lane buffer.

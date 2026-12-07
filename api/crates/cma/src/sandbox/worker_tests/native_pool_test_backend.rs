@@ -103,6 +103,13 @@ impl HostedBackend for Backend {
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await
     }
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.pools
+            .released_idle_handles
+            .lock()
+            .unwrap()
+            .push(handle.clone());
+    }
     async fn inventory(&self) -> layer3_adapter::Result<Vec<layer3_adapter::RuntimeObservation>> {
         self.backend.inventory().await
     }
