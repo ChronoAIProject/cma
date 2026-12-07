@@ -392,6 +392,7 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 1,
+            owner_watermark: None,
         };
         let mut root = sandbox();
         root.runtime = Some(RuntimeBinding {

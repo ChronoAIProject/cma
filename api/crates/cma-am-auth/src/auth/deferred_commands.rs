@@ -156,7 +156,9 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         caller: &Caller,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        self.require_command_account(&caller.subject).await?;
+        if !super::identity_lifetime::request_opening_standing_covers(self, &caller.subject) {
+            self.require_command_account(&caller.subject).await?;
+        }
         tokio::time::timeout(VERIFICATION_TIMEOUT, async {
             let mut state = self
                 .store

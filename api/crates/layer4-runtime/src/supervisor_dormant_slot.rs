@@ -63,14 +63,6 @@ impl Supervisor {
             .map(|slot| (slot.rt_op_id.clone(), slot.conversation_id.clone()))
     }
 
-    #[cfg(test)]
-    pub(crate) async fn has_dormant_slot(&self, agent_id: &str) -> bool {
-        self.dormant_slots
-            .read()
-            .await
-            .contains_key(&AgentSlot::new(agent_id))
-    }
-
     /// Return the live bridge for `agent_id`, lazily materializing a dormant
     /// batch-reopened slot on first attachment with per-slot coalescing.
     pub(crate) async fn ensure_bridge(&self, agent_id: &str) -> Result<Option<Arc<Bridge>>> {

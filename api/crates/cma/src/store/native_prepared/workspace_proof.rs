@@ -85,6 +85,7 @@ mod tests {
                 },
                 setup_commands: Vec::new(),
             },
+            runtime_status: None,
         };
         NativePreparedWorkspaceProof::initialized(&record, &request, response.clone()).unwrap();
         request.authority_fence = 3;

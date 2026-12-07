@@ -19,22 +19,6 @@ pub(in crate::store) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
-pub(in crate::store) async fn append_in_transaction_with_sandbox(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<(SandboxEvent, Sandbox), TransactionEventError> {
-    let (event, document) =
-        append_event(store, session, sandbox_id, appended_at, kind, None).await?;
-    let sandbox = crate::store::sandbox_usage::lifecycle_event_for_document(
-        store, session, &document, &event, None,
-    )
-    .await?;
-    Ok((event, sandbox))
-}
-
 fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
     use mongodb::error::ErrorKind;
     if is_duplicate_key(error) {

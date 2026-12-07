@@ -96,6 +96,7 @@ async fn turn_replay_keeps_its_first_terminal_across_pages() {
             begin(
                 state.clone(),
                 (caller(), None),
+                None,
                 agent.id.clone(),
                 after,
                 true,
@@ -136,6 +137,7 @@ async fn turn_replay_closes_at_an_acknowledged_pending_approval() {
         begin(
             state.with_bounded_replay(true),
             (caller(), None),
+            None,
             agent.id,
             5,
             true,

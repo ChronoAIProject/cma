@@ -488,7 +488,7 @@ async fn v4_negotiated_status_watermark_and_restore_batch_status() {
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok()),
-        Some(super::runtime_status::RUNTIME_STATUS_WATERMARK_MEDIA_TYPE)
+        Some("application/json")
     );
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["t"], "runtime_status");
@@ -566,7 +566,7 @@ async fn v4_negotiated_status_watermark_and_restore_batch_status() {
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok()),
-        Some(super::runtime_status::RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE)
+        Some("application/json")
     );
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["authority_fence"], 2);

@@ -91,6 +91,7 @@ impl HostedControlTransport for StatusTransport {
             agent_browser: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
+            owner_watermark: None,
         });
         self.responses.fetch_add(1, Ordering::SeqCst);
         self.boundary(true);

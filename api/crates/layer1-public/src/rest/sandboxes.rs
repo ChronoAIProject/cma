@@ -100,6 +100,7 @@ pub(super) async fn list(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     params: Result<Query<SandboxPageParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<AccessibleSandboxPageView>, HierarchyProblem> {
     let params = params.map_err(|_| HierarchyProblem::InvalidQuery)?.0;
@@ -179,13 +180,14 @@ pub(super) async fn list(
     }
     let page = state
         .hierarchy
-        .list_sandboxes(
+        .list_sandboxes_with_opening_standing(
             &caller,
             &OwnerSandboxQuery {
                 exclude_retired: params.exclude_retired,
                 status: params.status,
                 page,
             },
+            opening.as_ref().map(|Extension(proof)| proof),
         )
         .await
         .map_err(HierarchyProblem::sandbox_read)?;

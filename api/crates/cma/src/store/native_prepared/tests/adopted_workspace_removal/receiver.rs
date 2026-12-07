@@ -97,6 +97,7 @@ impl SandboxAdapter for RemovalReceiver {
                 github_repository_scope: false,
                 restore_pending: false,
                 agent_processes: 0,
+                owner_watermark: None,
             }),
         }))
     }
