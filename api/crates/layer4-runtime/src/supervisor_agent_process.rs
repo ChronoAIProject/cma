@@ -24,7 +24,7 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
 use super::{AgentProcess, Supervisor};
 
-pub(in crate::supervisor) enum SlotSpawnMode {
+pub(crate) enum SlotSpawnMode {
     FreshHome(AgentHomePlan),
     ClaimWriter,
     PreclaimedWriter,
