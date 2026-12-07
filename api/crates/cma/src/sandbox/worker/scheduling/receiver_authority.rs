@@ -66,6 +66,7 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
     enter_before: Instant,
     entry_witness: Option<&'static str>,
+    server_clock: Option<(i64, Instant)>,
     scope: ReceiverScope,
 }
 
@@ -212,11 +213,11 @@ impl ReceiverScope {
         receiver: &ConfirmedSandboxReceiver,
         previous: Instant,
     ) -> Option<Instant> {
-        let mut observed_lease_until_ms: Option<i64> = None;
+        let mut observed_grant: Option<(i64, Instant)> = None;
         for attempt in 0..2 {
-            if Instant::now() >= previous || !self.accepts_placement() {
+            let Some(placement_until) = self.ensure_renewal_placement(previous).await else {
                 return self.renewal_ended(receiver, "placement or lease expired", None);
-            }
+            };
             let current = match self.read_matching_operation(committed).await {
                 Ok(Some(current)) => current,
                 Ok(None) => {
@@ -226,10 +227,12 @@ impl ReceiverScope {
                     return self.renewal_ended(receiver, "operation read failed", Some(error));
                 }
             };
-            if observed_lease_until_ms.is_some_and(|prev| current.lease.lease_until_ms <= prev) {
+            if observed_grant.is_some_and(|(prev_lease, prev_placement)| {
+                current.lease.lease_until_ms <= prev_lease && placement_until <= prev_placement
+            }) {
                 return self.renewal_ended(receiver, "grant was not proved again", None);
             }
-            observed_lease_until_ms = Some(current.lease.lease_until_ms);
+            observed_grant = Some((current.lease.lease_until_ms, placement_until));
             match self
                 .confirm_committed_receiver(
                     &current,
@@ -253,7 +256,10 @@ impl ReceiverScope {
                         None,
                     );
                 }
-                Ok(None) if attempt == 0 => continue,
+                Ok(None) if attempt == 0 => {
+                    self.refresh_renewal_grant(&current).await;
+                    continue;
+                }
                 Ok(None) => {
                     return self.renewal_ended(receiver, "grant was not proved again", None);
                 }
@@ -374,6 +380,10 @@ where
 }
 
 impl SandboxDispatchAuthority {
+    pub(in crate::sandbox::worker) fn server_clock(&self) -> Option<(i64, Instant)> {
+        self.server_clock
+    }
+
     pub(in crate::sandbox::worker) async fn run<F: Future>(&self, effect: F) -> Option<F::Output> {
         if Instant::now() >= self.enter_before {
             return None;
@@ -429,6 +439,7 @@ pub(in crate::sandbox) async fn with_fixture_receiver_scope<F: Future>(
     let authority = SandboxDispatchAuthority {
         enter_before: view.valid_until(),
         entry_witness: None,
+        server_clock: None,
         scope: ReceiverScope {
             routing,
             candidate: ScopedCandidate {

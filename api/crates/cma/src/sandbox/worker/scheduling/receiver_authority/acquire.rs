@@ -3,6 +3,7 @@ use std::time::Duration;
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
+use super::reuse::resolve_server_clock;
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
@@ -178,13 +179,14 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         initial_clock: Option<(i64, Instant)>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         let phases = self.store.sandbox_phases(status);
+        let mut clock = initial_clock;
         // The receiver cannot grant an Executing lease past its deadline.
         if claim.lease.phase == OpExecPhase::Executing {
-            let deadline_now_ms = match initial_clock {
-                Some((sampled_ms, sampled_at)) => advance_server_time_ms(sampled_ms, sampled_at),
-                None => phases.server_time_ms().await?,
-            };
+            let (sampled_ms, sampled_at) =
+                resolve_server_clock(&self.store, status, &mut clock).await?;
+            let deadline_now_ms = advance_server_time_ms(sampled_ms, sampled_at);
             if claim.lease.deadline_at_ms <= deadline_now_ms {
+                clock = None;
                 if !placement_accepts(routing, candidate)
                     || !matches!(
                         phases
@@ -255,8 +257,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 claim.lease.op_kind,
                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
             ) {
-            let sampled = Instant::now();
-            let current_ms = phases.server_time_ms().await?;
+            let (current_ms, sampled) =
+                resolve_server_clock(&self.store, status, &mut clock).await?;
             let until_ms = match claim.lease.phase {
                 OpExecPhase::Executing => {
                     claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms)
@@ -331,10 +333,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }) {
                     return Ok(None);
                 }
-                let (server_now_ms, server_sampled_at) = match initial_clock {
-                    Some((sampled_ms, sampled_at)) => (sampled_ms, sampled_at),
-                    None => (phases.server_time_ms().await?, Instant::now()),
-                };
+                let (server_now_ms, server_sampled_at) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
                 let effective_now_ms = advance_server_time_ms(server_now_ms, server_sampled_at);
                 let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(effective_now_ms);
                 let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
@@ -409,7 +409,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     return Ok(None);
                 }
                 let check_now_ms = if refreshed || attempted_refresh {
-                    phases.server_time_ms().await?
+                    clock = None;
+                    resolve_server_clock(&self.store, status, &mut clock)
+                        .await?
+                        .0
                 } else {
                     advance_server_time_ms(server_now_ms, server_sampled_at)
                 };
@@ -466,6 +469,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             authority: Some(SandboxDispatchAuthority {
                 enter_before,
                 entry_witness,
+                server_clock: clock,
                 scope: ReceiverScope {
                     routing: routing.clone(),
                     candidate: candidate.clone(),

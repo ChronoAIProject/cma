@@ -175,10 +175,22 @@ impl SandboxWorker {
         );
         successor.funded_until = funded_until;
         let adapter = &self.dependencies.adapter;
-        let dispatched = store
-            .read_revive_receiver_dispatch(ctx)
-            .await
-            .map_err(super::support::retained_store_error)?;
+        // Fresh unlaunched claims already proved both permit and dispatch absent
+        // in Mongo during `prove_stopped_without_revive_launch`.
+        let unlaunched_fresh = crate::sandbox::worker::revive_resume_replay_permit(ctx)
+            .map_err(super::support::retained_scope_error)?
+            .is_none()
+            && crate::sandbox::worker::stopped_sandbox_provider(ctx)
+                .map_err(super::support::retained_scope_error)?
+                .is_some();
+        let dispatched = if unlaunched_fresh {
+            None
+        } else {
+            store
+                .read_revive_receiver_dispatch(ctx)
+                .await
+                .map_err(super::support::retained_store_error)?
+        };
         let handle = if let Some(dispatch) = &dispatched {
             // The replacement boot already exists. Reconfirm it below
             // without issuing a second provider mutation.
@@ -267,19 +279,21 @@ impl SandboxWorker {
             None
         };
 
-        match store
-            .retained_transition_permit(ctx, sandbox, None)
-            .await
-            .map_err(super::support::retained_store_error)?
-        {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
-                if scoped_replay.as_ref() != Some(&permit) {
-                    return Err(RetainedEffectError::CustodyLost);
+        // Fresh attempts already proved no prior transition permit in Mongo;
+        // the fenced reservation below rejects any unexpected pre-existing permit.
+        if let Some(expected_replay) = &scoped_replay {
+            return match store
+                .retained_transition_permit(ctx, sandbox, None)
+                .await
+                .map_err(super::support::retained_store_error)?
+            {
+                Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
+                    if permit == *expected_replay =>
+                {
+                    Ok(permit)
                 }
-                return Ok(permit);
-            }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) if scoped_replay.is_none() => {}
-            _ => return Err(RetainedEffectError::CustodyLost),
+                _ => Err(RetainedEffectError::CustodyLost),
+            };
         }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self

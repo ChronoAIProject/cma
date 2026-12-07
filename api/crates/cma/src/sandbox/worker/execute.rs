@@ -53,8 +53,14 @@ impl SandboxWorker {
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
             }
         }
-        let server_now = phases.server_time_ms().await?;
-        let started = tokio::time::Instant::now();
+        let (server_now, started) = match authority.and_then(SandboxDispatchAuthority::server_clock)
+        {
+            Some(clock) => clock,
+            None => {
+                let started = tokio::time::Instant::now();
+                (phases.server_time_ms().await?, started)
+            }
+        };
         let clock = || {
             let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
