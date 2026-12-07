@@ -1520,7 +1520,7 @@ async fn retiring_slots_self_notify_prepared_buffer_and_cutover_wakes_outbox_whi
 
     let summary = worker
         .reconcile_once(
-            PreparedPassCause::ReleaseCutover,
+            PreparedPassCause::Cutover,
             &[WarmPoolLane::Agent.shard_id()],
             15_000,
         )
