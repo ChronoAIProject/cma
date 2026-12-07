@@ -590,6 +590,22 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         authority.origin.claim.sandbox_name.as_deref(),
         Some("warm-member")
     );
+    {
+        let state = fixture.state.lock().unwrap();
+        let member_row = &state.rows[MEMBER];
+        assert_eq!(
+            member_row["metadata"]["labels"][super::OWNER_LABEL],
+            fixture.client.config.deployment
+        );
+        assert_eq!(
+            member_row["metadata"]["annotations"]["cma/sandbox"],
+            req.claim.home.sandbox_id
+        );
+        assert_eq!(
+            member_row["metadata"]["annotations"]["cma/runtime-generation"],
+            req.claim.runtime_generation.to_string()
+        );
+    }
 
     // Assert strict single-pass HTTP budget: <= 6 HTTP calls, 0 LISTs, 0 Template/Pool GETs!
     let calls = fixture.state.lock().unwrap().calls.clone();
@@ -1022,6 +1038,188 @@ async fn cleanup_unbindable_claim_without_sandbox_name_deletes_claim_without_dea
             && call != &format!("GET /api/v1/namespaces/{ns}/pods")
             && call != &format!("GET /api/v1/namespaces/{ns}/persistentvolumeclaims")
     }));
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_waits_for_cold_fallback_member_ready_and_admits_runtime() {
+    let fixture = Fixture::new().await;
+    fixture.reject_forbidden_lists();
+    let s = v2_spec();
+    let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
+    let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
+    let status = fixture
+        .client
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256,
+                spec: s.clone(),
+                pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-cold-1".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
+            },
+            &mut PoolReconcileTrace::default(),
+        )
+        .await
+        .unwrap();
+
+    let mut claim_req = request(status.binding.clone());
+    let claim_name = v2_claim_name(
+        &fixture.client.config.deployment,
+        &claim_req.home.sandbox_id,
+        claim_req.runtime_generation,
+    );
+    let claim_key = "a".repeat(64);
+    let client = super::runtime_tests::client(&fixture, false);
+    claim_req.home.scope = Some(
+        crate::HomeVolumeScope::from_authority(
+            "native-vct-empty-v1",
+            &[
+                "fixture",
+                &fixture.client.config.namespace,
+                &fixture.client.config.deployment,
+            ],
+        )
+        .unwrap(),
+    );
+    let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
+    let mut blueprint = model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
+    blueprint["operatingMode"] = json!("Running");
+    let mut volume = blueprint["volumeClaimTemplates"][0].clone();
+    volume["apiVersion"] = json!("v1");
+    volume["kind"] = json!("PersistentVolumeClaim");
+    volume["metadata"]["name"] = json!("home-warm-member");
+    volume["metadata"]["namespace"] = json!("cma-test");
+    volume["metadata"]["uid"] = json!("pvc-uid");
+    volume["metadata"]["resourceVersion"] = json!("51");
+    volume["metadata"]["ownerReferences"] = json!([{
+        "apiVersion": "agents.x-k8s.io/v1beta1",
+        "kind": "Sandbox",
+        "name": "warm-member",
+        "uid": "member-uid",
+        "controller": true,
+        "blockOwnerDeletion": true
+    }]);
+
+    let claim_path = format!("{}/sandboxclaims/{claim_name}", prefix());
+    let members_path = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
+    let patch_entered = std::sync::Arc::new(tokio::sync::Notify::new());
+    let patch_release = std::sync::Arc::new(tokio::sync::Notify::new());
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .response_gates
+        .push_back(super::fixture::ResponseGate {
+            call: format!("PATCH {MEMBER}"),
+            after_call: None,
+            entered: patch_entered.clone(),
+            release: patch_release.clone(),
+            disconnect: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+    let state_bg = fixture.state.clone();
+    let claim_name_bg = claim_name.clone();
+    let claim_path_bg = claim_path.clone();
+    let binder = tokio::spawn(async move {
+        // Phase 1: bind Claim to a cold-fallback Sandbox whose Ready condition is not yet True.
+        loop {
+            let bound = {
+                let mut locked = state_bg.lock().unwrap();
+                if let Some(claim_uid) = locked
+                    .rows
+                    .get(&claim_path_bg)
+                    .and_then(|r| r["metadata"]["uid"].as_str())
+                    .map(str::to_owned)
+                {
+                    let member = json!({
+                        "apiVersion": "agents.x-k8s.io/v1beta1",
+                        "kind": "Sandbox",
+                        "metadata": {
+                            "name": "warm-member",
+                            "namespace": "cma-test",
+                            "uid": "member-uid",
+                            "resourceVersion": "50",
+                            "generation": 1,
+                            "ownerReferences": [{
+                                "apiVersion": super::API_VERSION,
+                                "kind": "SandboxClaim",
+                                "name": claim_name_bg,
+                                "uid": claim_uid,
+                                "controller": true,
+                                "blockOwnerDeletion": true
+                            }]
+                        },
+                        "spec": blueprint,
+                        "status": {"conditions": [{"type": "Ready", "status": "False", "observedGeneration": 1}]}
+                    });
+                    locked.rows.insert(MEMBER.into(), member);
+                    locked.rows.insert(VOLUME.into(), volume.clone());
+                    locked.rows.get_mut(&claim_path_bg).unwrap()["status"] =
+                        json!({"sandbox": {"name": "warm-member"}});
+                    locked.watch.notify.notify_waiters();
+                    true
+                } else {
+                    false
+                }
+            };
+            if bound {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Phase 2: once PATCH MEMBER has stamped annotations/labels in rows (before returning
+        // its Ready=False reply), queue the Ready=True MODIFIED watch event and release PATCH.
+        patch_entered.notified().await;
+        {
+            let mut locked = state_bg.lock().unwrap();
+            let row = locked.rows.get_mut(MEMBER).unwrap();
+            assert!(row["metadata"]["annotations"][super::NATIVE_HOME_ANNOTATION].is_string());
+            row["metadata"]["resourceVersion"] = json!("60");
+            row["status"] = json!({
+                "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]
+            });
+            let ready_obj = row.clone();
+            locked.watch.push_script(
+                members_path,
+                WatchScript::Events(vec![json!({"type": "MODIFIED", "object": ready_obj})]),
+            );
+        }
+        patch_release.notify_one();
+    });
+
+    let req = V2ClaimRequest {
+        claim: claim_req,
+        fence: V2ClaimFence {
+            op_id: "op-cold-claim".into(),
+            op_fence: 1,
+            claim_key,
+            claim_name,
+        },
+        bind_timeout: Duration::from_secs(3),
+    };
+    let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+    binder.await.unwrap();
+    assert!(authority.sandbox_ready);
+    assert_eq!(authority.member_resource_version, "60");
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(call, _)| call == &format!("WATCH {members_path}")));
+
+    // Pre-stamped cma/sandbox, cma/runtime-generation, and OWNER_LABEL must allow
+    // subsequent admit_pool_runtime (post-txn2) without false conflict rejection.
+    let runtime_req = super::runtime_tests::request_with_spec(&authority.attachment, 1, &s);
+    let handle = client
+        .admit_pool_runtime(&authority.origin.claim, &authority.attachment, &runtime_req)
+        .await
+        .unwrap();
+    assert_eq!(handle.as_str(), "agent-sandbox:warm-member:member-uid");
 }
 
 #[tokio::test]

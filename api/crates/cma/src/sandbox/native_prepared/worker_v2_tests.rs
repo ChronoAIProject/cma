@@ -356,6 +356,7 @@ impl NativePoolControlV2Port for MockAdapter {
 struct MockBuffer {
     slots: Mutex<Vec<PreparedSlotSummary>>,
     retired: Mutex<Vec<(SandboxId, String)>>,
+    accepts_release: Mutex<bool>,
     reservation_queries: Mutex<usize>,
     synced_targets: Mutex<Vec<usize>>,
     advance_calls: Mutex<usize>,
@@ -370,6 +371,7 @@ impl MockBuffer {
         Self {
             slots: Mutex::new(slots),
             retired: Mutex::new(Vec::new()),
+            accepts_release: Mutex::new(true),
             reservation_queries: Mutex::new(0),
             synced_targets: Mutex::new(Vec::new()),
             advance_calls: Mutex::new(0),
@@ -383,6 +385,9 @@ impl MockBuffer {
 
 #[async_trait::async_trait]
 impl PreparedBufferPort for MockBuffer {
+    fn accepts_release(&self, _: WarmPoolLane, _: &str) -> bool {
+        *self.accepts_release.lock().unwrap()
+    }
     async fn list_lane_slots(&self, _: WarmPoolLane) -> Result<Vec<PreparedSlotSummary>, String> {
         *self.reservation_queries.lock().unwrap() += 1;
         if let Some(hook) = self.on_list_slots.lock().unwrap().as_mut() {
@@ -1571,4 +1576,69 @@ async fn retiring_slots_self_notify_prepared_buffer_and_cutover_wakes_outbox_whi
         prepared_notify.notified().now_or_never().is_none(),
         "idle steady state with 0 retiring slots must not self-notify PreparedBuffer"
     );
+}
+
+#[tokio::test]
+async fn unaccepted_lane_release_skips_refills_claims_and_aborts_while_advancing_retiring_work() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    *buffer.accepts_release.lock().unwrap() = false;
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 2,
+            machine: 0,
+        },
+    );
+
+    let shard = WarmPoolLane::Agent.shard_id();
+    let summary = worker
+        .reconcile_once(PreparedPassCause::Reflector, &[shard], 18_000)
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 0);
+    assert_eq!(summary.drained_for_cutover, 0);
+    assert_eq!(summary.drained_for_surplus, 0);
+    assert_eq!(summary.skipped_no_pool, 0);
+    assert!(buffer.synced_targets.lock().unwrap().is_empty());
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 0);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
+
+    // An already-retiring slot still advances cleanup while refills and new retirements stay blocked.
+    buffer.slots.lock().unwrap().push(PreparedSlotSummary {
+        sandbox_id: SandboxId("prep-retiring-1".into()),
+        state: WarmSandboxState::Retiring,
+        image: "example.invalid/agent:v1".into(),
+        pool_id: Some("pool-agent-v1".into()),
+        template_name: Some("tpl-agent".into()),
+        pool_uid: Some("uid-agent".into()),
+        template_uid: Some("tuid-agent".into()),
+    });
+    let summary = worker
+        .reconcile_once(PreparedPassCause::Reflector, &[shard], 19_000)
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 0);
+    assert!(buffer.synced_targets.lock().unwrap().is_empty());
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 1);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
 }

@@ -19,7 +19,10 @@ use crate::store::sandbox_transactions::repository_failure::{
     finish_repository_retirement, prepare_repository_retirement, PreparedRepositoryRetirement,
 };
 use crate::store::sandbox_transactions::{
-    atomic_retire::{finish_seal, prepare_seal, PendingSeal, RetirePrefetch},
+    atomic_retire::{
+        claim_fold::FoldedClaim, finish_seal, finish_seal_with_claim, prepare_seal,
+        prepare_seal_with_claim, PendingSeal, PreparedSeal, RetirePrefetch,
+    },
     ApplyError,
 };
 use crate::store::MongoSandboxStore;
@@ -62,6 +65,23 @@ impl TransactionScope<'_> {
         prepare_seal(store, self.session, request, reject_retained_transition).await
     }
 
+    pub(in crate::store) async fn prepare_retirement_seal_with_claim(
+        &mut self,
+        store: &MongoSandboxStore,
+        request: &RetireRequest<'_>,
+        reject_retained_transition: bool,
+        folded_claim: Option<&FoldedClaim<'_>>,
+    ) -> Result<PreparedSeal, ApplyError> {
+        prepare_seal_with_claim(
+            store,
+            self.session,
+            request,
+            reject_retained_transition,
+            folded_claim,
+        )
+        .await
+    }
+
     pub(in crate::store) async fn finish_retirement_seal(
         &mut self,
         store: &MongoSandboxStore,
@@ -69,6 +89,16 @@ impl TransactionScope<'_> {
         inventory: RetirementInventory,
     ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
         finish_seal(store, self.session, prepared, inventory).await
+    }
+
+    pub(in crate::store) async fn finish_retirement_seal_with_claim(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PendingSeal,
+        inventory: RetirementInventory,
+        folded_claim: Option<&FoldedClaim<'_>>,
+    ) -> Result<(RetirementOutcome, Sandbox, Option<Vec<u8>>), ApplyError> {
+        finish_seal_with_claim(store, self.session, prepared, inventory, folded_claim).await
     }
 
     pub(in crate::store) async fn capture_retirement_inventory(

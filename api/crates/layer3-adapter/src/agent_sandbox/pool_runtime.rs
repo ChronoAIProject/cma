@@ -345,10 +345,13 @@ impl AgentSandboxClient {
             .labels()
             .get(OWNER_LABEL)
             .is_some_and(|v| v != &self.config.deployment)
-            || request
-                .metadata
-                .keys()
-                .any(|k| actual.annotations().contains_key(k))
+            || request.metadata.iter().any(|(k, v)| {
+                actual.annotations().get(k).is_some_and(|existing| {
+                    !(home.request.policy.is_native_vct()
+                        && matches!(k.as_str(), "cma/sandbox" | "cma/runtime-generation")
+                        && existing == v)
+                })
+            })
             || actual.annotations().contains_key(super::SPEC_ANNOTATION)
             || actual.data["spec"]["operatingMode"]
                 .as_str()

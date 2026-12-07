@@ -72,6 +72,11 @@ pub(super) async fn load_initial(
     pending_startup: bool,
     session: &mut ClientSession,
 ) -> Result<InitialRead, ApplyError> {
+    if let Some(completion) =
+        layer2_core::sandbox::agent_io::current_outer_operation_completion(&request.key_sha256)
+    {
+        completion.reset_attempt();
+    }
     let agent_id = &request.envelope.agent_id;
     let fast_path = !pending_startup
         && request.envelope.external_event_key().is_none()

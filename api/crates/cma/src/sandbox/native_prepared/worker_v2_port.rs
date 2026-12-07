@@ -131,6 +131,11 @@ impl PreparedSlotSummary {
 /// Durable prepared-buffer storage port invoked by `NativePreparedWorkerV2`.
 #[async_trait::async_trait]
 pub(crate) trait PreparedBufferPort: Send + Sync {
+    /// Whether the durable release admission authority still accepts `image` for `lane`.
+    fn accepts_release(&self, _lane: WarmPoolLane, _image: &str) -> bool {
+        true
+    }
+
     /// List active (`Preparing`, `Bootstrapping`, `Ready`, `Retiring`) prepared slots for `lane`.
     async fn list_lane_slots(&self, lane: WarmPoolLane)
         -> Result<Vec<PreparedSlotSummary>, String>;

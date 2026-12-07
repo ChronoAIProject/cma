@@ -253,32 +253,36 @@ impl NativePreparedWorkerV2 {
             PreparedPassCause::Startup | PreparedPassCause::Cutover
         );
         let needs_refill = counts.matching_live < desired;
+        let release_accepted = self.buffer.accepts_release(lane, active_image);
         // Sync the durable target before any retirement or refill mutation.
-        if !counts.old_image_slots.is_empty()
-            || counts.gen_mismatched_live > 0
-            || counts.matching_live > desired
-            || counts.due_work
-            || needs_refill
-            || force_sync
+        if release_accepted
+            && (!counts.old_image_slots.is_empty()
+                || counts.gen_mismatched_live > 0
+                || counts.matching_live > desired
+                || counts.due_work
+                || needs_refill
+                || force_sync)
         {
             self.buffer.sync_target(lane, active_image, desired).await?;
         }
-        for sandbox_id in &counts.old_image_slots {
-            if !self.can_mutate_lane(lane) {
-                return Ok(());
-            }
-            if self
-                .buffer
-                .mark_old_image_slot_retiring(lane, active_image, &identity, sandbox_id)
-                .await?
-            {
-                summary.drained_for_cutover += 1;
-                counts.retiring_slots += 1;
-                counts.due_work = true;
-                self.wake.outbox_committed(sandbox_id.as_str());
+        if release_accepted {
+            for sandbox_id in &counts.old_image_slots {
+                if !self.can_mutate_lane(lane) {
+                    return Ok(());
+                }
+                if self
+                    .buffer
+                    .mark_old_image_slot_retiring(lane, active_image, &identity, sandbox_id)
+                    .await?
+                {
+                    summary.drained_for_cutover += 1;
+                    counts.retiring_slots += 1;
+                    counts.due_work = true;
+                    self.wake.outbox_committed(sandbox_id.as_str());
+                }
             }
         }
-        if counts.gen_mismatched_live > 0 && self.can_mutate_lane(lane) {
+        if release_accepted && counts.gen_mismatched_live > 0 && self.can_mutate_lane(lane) {
             let retired = self
                 .buffer
                 .mark_generation_mismatched_slots_retiring(lane, active_image, &identity, desired)
@@ -291,7 +295,7 @@ impl NativePreparedWorkerV2 {
                 self.wake.lane_notify(WorkKind::Outbox).notify_one();
             }
         }
-        if counts.matching_live > desired && self.can_mutate_lane(lane) {
+        if release_accepted && counts.matching_live > desired && self.can_mutate_lane(lane) {
             let retired = self
                 .buffer
                 .mark_excess_slots_retiring(lane, active_image, &identity, desired)
@@ -304,7 +308,9 @@ impl NativePreparedWorkerV2 {
                 self.wake.lane_notify(WorkKind::Outbox).notify_one();
             }
         }
-        if (counts.due_work || needs_refill || force_sync) && self.can_mutate_lane(lane) {
+        if (counts.due_work || (release_accepted && (needs_refill || force_sync)))
+            && self.can_mutate_lane(lane)
+        {
             let progressed = self
                 .buffer
                 .advance_lane(lane, active_image, desired)
@@ -313,7 +319,7 @@ impl NativePreparedWorkerV2 {
                 self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
             }
         }
-        if !needs_refill || !self.can_mutate_lane(lane) {
+        if !release_accepted || !needs_refill || !self.can_mutate_lane(lane) {
             return Ok(());
         }
         let deficit = (desired - counts.matching_live).min(self.max_refills_per_pass);
@@ -330,7 +336,7 @@ impl NativePreparedWorkerV2 {
         };
 
         for _ in 0..deficit {
-            if !self.can_mutate_lane(lane) {
+            if !self.can_mutate_lane(lane) || !self.buffer.accepts_release(lane, active_image) {
                 break;
             }
             match self

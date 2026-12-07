@@ -210,6 +210,27 @@ impl SandboxTransactionStore for MongoSandboxStore {
         .map(Some)
     }
 
+    async fn try_retire_owned_sandbox_with_claim(
+        &self,
+        owner: &layer2_core::SubjectId,
+        id: &layer2_core::SandboxId,
+        requested_at: &str,
+        claim: &layer2_core::OperationClaim,
+        encode_outcome: std::sync::Arc<layer2_core::sandbox::store::RetireOutcomeEncoder>,
+    ) -> Result<layer2_core::sandbox::store::DirectRetireWithClaim, SandboxStoreError> {
+        self.retire_owner_sandbox_with_claim(
+            owner,
+            id,
+            requested_at,
+            claim,
+            encode_outcome,
+            |_, _| {
+                self.notify_sandbox_admitted(id);
+            },
+        )
+        .await
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         Ok(self.commit_with_outcome(transaction).await.map(|_| ())?)
     }

@@ -1,11 +1,16 @@
 //! Collapse reservation writes across distinct collections into one ordered
 //! MongoDB 8.0 `bulkWrite` RTT with clean sequential fallback on older servers.
-use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
+use std::sync::Arc;
+
+use layer2_core::sandbox::agent_io::{
+    current_outer_operation_completion, CommandLedgerError, CommandReservation,
+    OuterOperationCompletion,
+};
 use mongodb::bson::{doc, Document};
 use mongodb::error::{Error, ErrorKind, PartialBulkWriteResult, WriteFailure};
 use mongodb::options::{InsertOneModel, UpdateOneModel, WriteModel};
 use mongodb::results::VerboseBulkWriteResult;
-use mongodb::ClientSession;
+use mongodb::{ClientSession, Namespace};
 
 use super::super::super::member_write_diagnostics::driver_code;
 use super::super::super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
@@ -37,12 +42,40 @@ struct FencedUpdate {
     condition: &'static str,
 }
 
+struct OperationClaimWrite {
+    completion: Arc<OuterOperationCompletion>,
+    filter: Document,
+    update: Document,
+}
+
+fn active_operation_claim(writes: &ReservationWrites<'_>) -> Option<OperationClaimWrite> {
+    if writes.command_doc.get_str("status").ok() == Some(super::super::records::PENDING_STARTUP) {
+        return None;
+    }
+    let completion = current_outer_operation_completion(&writes.request.key_sha256)?;
+    let (filter, update) = crate::store::operation::completion_update(
+        completion.claim(),
+        completion.outcome().to_vec(),
+    )
+    .ok()?;
+    Some(OperationClaimWrite {
+        completion,
+        filter,
+        update,
+    })
+}
+
 pub(super) async fn commit_writes(
     store: &MongoSandboxStore,
     writes: ReservationWrites<'_>,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let (models, fenced_updates, insert_indices) = build_models(store, &writes);
+    let operation_claim = active_operation_claim(&writes);
+    if let Some(op_claim) = &operation_claim {
+        op_claim.completion.reset_attempt();
+    }
+    let (models, fenced_updates, insert_indices, op_claim_index) =
+        build_models(store, &writes, operation_claim.as_ref());
     match store
         .client
         .bulk_write(models)
@@ -51,9 +84,26 @@ pub(super) async fn commit_writes(
         .session(&mut *session)
         .await
     {
-        Ok(verbose) => verify_verbose(&verbose, &fenced_updates, &insert_indices, &writes),
+        Ok(verbose) => {
+            let op_sealed = verify_verbose(
+                &verbose,
+                &fenced_updates,
+                &insert_indices,
+                op_claim_index,
+                &writes,
+            )?;
+            if let Some(op_claim) = operation_claim.as_ref().filter(|_| op_sealed) {
+                op_claim.completion.mark_sealed();
+            }
+            Ok(())
+        }
         Err(error) if is_bulk_write_unsupported(&error) => {
-            apply_sequential(store, writes, session).await
+            let op_sealed =
+                apply_sequential(store, writes, operation_claim.as_ref(), session).await?;
+            if let Some(op_claim) = operation_claim.as_ref().filter(|_| op_sealed) {
+                op_claim.completion.mark_sealed();
+            }
+            Ok(())
         }
         Err(error) => Err(map_bulk_error(error, &fenced_updates, &writes)),
     }
@@ -62,8 +112,14 @@ pub(super) async fn commit_writes(
 fn build_models(
     store: &MongoSandboxStore,
     writes: &ReservationWrites<'_>,
-) -> (Vec<WriteModel>, Vec<FencedUpdate>, Vec<usize>) {
-    let mut models = Vec::with_capacity(5);
+    operation_claim: Option<&OperationClaimWrite>,
+) -> (
+    Vec<WriteModel>,
+    Vec<FencedUpdate>,
+    Vec<usize>,
+    Option<usize>,
+) {
+    let mut models = Vec::with_capacity(6);
     let mut fenced_updates = Vec::with_capacity(3);
     let mut insert_indices = Vec::with_capacity(3);
 
@@ -149,15 +205,32 @@ fn build_models(
             .into(),
     );
 
-    (models, fenced_updates, insert_indices)
+    let op_claim_index = operation_claim.map(|op_claim| {
+        let index = models.len();
+        models.push(
+            UpdateOneModel::builder()
+                .namespace(Namespace::new(
+                    &store.agents.namespace().db,
+                    crate::store::operation::OPERATIONS,
+                ))
+                .filter(op_claim.filter.clone())
+                .update(op_claim.update.clone())
+                .build()
+                .into(),
+        );
+        index
+    });
+
+    (models, fenced_updates, insert_indices, op_claim_index)
 }
 
 fn verify_verbose(
     verbose: &VerboseBulkWriteResult,
     fenced_updates: &[FencedUpdate],
     insert_indices: &[usize],
+    op_claim_index: Option<usize>,
     writes: &ReservationWrites<'_>,
-) -> Result<(), ApplyError> {
+) -> Result<bool, ApplyError> {
     for fence in fenced_updates {
         let matched = verbose
             .update_results
@@ -181,7 +254,13 @@ fn verify_verbose(
     {
         return Err(CommandLedgerError::Corrupt.into());
     }
-    Ok(())
+    let op_sealed = op_claim_index.is_some_and(|index| {
+        verbose
+            .update_results
+            .get(&index)
+            .is_some_and(|result| result.matched_count == 1)
+    });
+    Ok(op_sealed)
 }
 
 fn map_bulk_error(
@@ -264,8 +343,9 @@ fn is_bulk_write_unsupported(error: &Error) -> bool {
 async fn apply_sequential(
     store: &MongoSandboxStore,
     writes: ReservationWrites<'_>,
+    operation_claim: Option<&OperationClaimWrite>,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
+) -> Result<bool, ApplyError> {
     let result = store
         .agents
         .update_one(
@@ -341,7 +421,18 @@ async fn apply_sequential(
     store
         .agent_commands
         .insert_one(writes.command_doc)
-        .session(session)
+        .session(&mut *session)
         .await?;
-    Ok(())
+    let mut op_sealed = false;
+    if let Some(op_claim) = operation_claim {
+        let result = store
+            .client
+            .database(&store.agents.namespace().db)
+            .collection::<Document>(crate::store::operation::OPERATIONS)
+            .update_one(op_claim.filter.clone(), op_claim.update.clone())
+            .session(session)
+            .await?;
+        op_sealed = result.matched_count == 1;
+    }
+    Ok(op_sealed)
 }

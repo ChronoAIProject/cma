@@ -10,14 +10,12 @@ use crate::auth::{
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 
 impl AuthState {
-    /// Pure read-only prefetch of an immutable API bearer custody row so
-    /// ingress middleware can overlap it with standing and audit binding.
-    pub(in crate::auth) async fn prefetch_api_bearer_custody(
+    fn prefetchable_api_bearer_id(
         &self,
         resolved: &RequestAuth,
         method: &axum::http::Method,
         matched_path: Option<&str>,
-    ) -> Option<ApiBearerCustody> {
+    ) -> Option<SecretDigest> {
         if *method != axum::http::Method::POST
             || !matches!(
                 matched_path,
@@ -49,13 +47,40 @@ impl AuthState {
             return None;
         }
         let credential = self.provider_credential_context(&resolved.subject, token)?;
-        let id = ApiBearerCustody::identity(
+        ApiBearerCustody::identity(
             &credential.issuer,
             &resolved.subject,
             &credential.credential_id,
         )
-        .ok()?;
+        .ok()
+    }
+
+    /// Pure read-only prefetch of an immutable API bearer custody row so
+    /// ingress middleware can overlap it with standing and audit binding.
+    pub(in crate::auth) async fn prefetch_api_bearer_custody(
+        &self,
+        resolved: &RequestAuth,
+        method: &axum::http::Method,
+        matched_path: Option<&str>,
+    ) -> Option<ApiBearerCustody> {
+        let id = self.prefetchable_api_bearer_id(resolved, method, matched_path)?;
         self.store.api_bearer(&id).await.ok().flatten()
+    }
+
+    /// Spawn a pure read-only prefetch of an immutable API bearer custody row
+    /// so it overlaps with downstream middleware, body extraction, and
+    /// initial resource authorization.
+    pub(in crate::auth) fn spawn_api_bearer_custody_prefetch(
+        &self,
+        resolved: &RequestAuth,
+        method: &axum::http::Method,
+        matched_path: Option<&str>,
+    ) -> Option<tokio::task::JoinHandle<Option<ApiBearerCustody>>> {
+        let id = self.prefetchable_api_bearer_id(resolved, method, matched_path)?;
+        let store = self.store.clone();
+        Some(tokio::spawn(async move {
+            store.api_bearer(&id).await.ok().flatten()
+        }))
     }
 
     pub async fn independent_command_authority(
@@ -75,7 +100,9 @@ impl AuthState {
         // otherwise read before inserting so steady-state API requests avoid a
         // duplicate-key write failure and second lookup on every command.
         let existing =
-            match super::super::identity_lifetime::request_api_bearer_custody(self, &record.id) {
+            match super::super::identity_lifetime::request_api_bearer_custody(self, &record.id)
+                .await
+            {
                 Some(existing) => Some(existing),
                 None => self
                     .store

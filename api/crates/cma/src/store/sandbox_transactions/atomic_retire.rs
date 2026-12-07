@@ -61,13 +61,14 @@ impl Parent {
         Self::from_row(row).map(Some)
     }
 
-    pub(super) async fn load_for_seal(
+    pub(super) async fn load_for_seal_with_claim(
         store: &MongoSandboxStore,
         tx: &mut ClientSession,
         sandbox_id: &SandboxId,
         owner: &SubjectId,
+        claim: Option<&layer2_core::OperationClaim>,
     ) -> Result<Option<(Self, RetirePrefetch)>, ApplyError> {
-        retire_prefetch::load_for_seal(store, tx, sandbox_id, owner).await
+        retire_prefetch::load_for_seal(store, tx, sandbox_id, owner, claim).await
     }
 
     pub(super) fn from_row(row: Document) -> Result<Self, ApplyError> {
@@ -198,11 +199,16 @@ impl Seal {
 }
 
 mod admission;
+pub(in crate::store) mod claim_fold;
+mod finish;
 mod merged_finish;
 pub(in crate::store) mod retire_prefetch;
+mod retire_prefetch_raw;
 pub(in crate::store) use admission::{
-    finish_seal, prepare_seal, seal_in_transaction, seal_in_transaction_with_sandbox, PendingSeal,
+    prepare_seal, prepare_seal_with_claim, seal_in_transaction, seal_in_transaction_with_claim,
+    seal_in_transaction_with_sandbox, PendingSeal, PreparedSeal,
 };
+pub(in crate::store) use finish::{finish_seal, finish_seal_with_claim};
 pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable

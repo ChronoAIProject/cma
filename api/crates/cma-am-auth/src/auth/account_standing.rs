@@ -261,6 +261,24 @@ impl AuthState {
     ) -> Vec<&'static str> {
         super::entitlements::reported(caller, authority, self.account_deletion_enabled)
     }
+    pub(super) fn standing_cached_denial(&self, subject: &SubjectId) -> bool {
+        self.standing.cached_denial(subject)
+    }
+
+    pub(super) fn spawn_opening_standing(
+        &self,
+        subject: &SubjectId,
+    ) -> super::identity_lifetime::DeferredStandingTask {
+        let source = self.standing.clone();
+        let subject = subject.clone();
+        let check_source = source.clone();
+        let check_subject = subject.clone();
+        let task = tokio::spawn(async move {
+            OpeningAccountStanding::check(&check_source, &check_subject).await
+        });
+        super::identity_lifetime::DeferredStandingTask::new(source, subject, task)
+    }
+
     pub(super) async fn check_account_standing(
         &self,
         method: &Method,

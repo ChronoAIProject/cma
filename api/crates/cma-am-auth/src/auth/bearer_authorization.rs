@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::OnceCell;
 
 use super::{
     identity::VerifiedSubject,
@@ -19,33 +19,70 @@ type VerificationFlight = OnceCell<Result<Arc<VerifiedSubject>, VerificationFail
 
 #[derive(Default)]
 pub(super) struct VerificationFlights {
-    entries: Mutex<HashMap<SecretDigest, Weak<VerificationFlight>>>,
+    #[cfg(not(test))]
+    entries: std::sync::Mutex<HashMap<SecretDigest, Weak<VerificationFlight>>>,
+    #[cfg(test)]
+    entries: tokio::sync::Mutex<HashMap<SecretDigest, Weak<VerificationFlight>>>,
 }
 
+fn acquire_flight(
+    entries: &mut HashMap<SecretDigest, Weak<VerificationFlight>>,
+    key: &SecretDigest,
+) -> Arc<VerificationFlight> {
+    if let Some(flight) = entries.get(key).and_then(Weak::upgrade) {
+        if !flight.initialized() {
+            return flight;
+        }
+    }
+    if entries.len() >= MAX_VERIFICATION_FLIGHTS {
+        entries.retain(|_, flight| flight.strong_count() > 0);
+    }
+    let flight = Arc::new(OnceCell::new());
+    if entries.len() < MAX_VERIFICATION_FLIGHTS || entries.contains_key(key) {
+        entries.insert(key.clone(), Arc::downgrade(&flight));
+    }
+    flight
+}
+
+fn release_flight(
+    entries: &mut HashMap<SecretDigest, Weak<VerificationFlight>>,
+    key: &SecretDigest,
+    flight: &Arc<VerificationFlight>,
+) {
+    if entries
+        .get(key)
+        .is_some_and(|current| current.ptr_eq(&Arc::downgrade(flight)))
+    {
+        entries.remove(key);
+    }
+}
+
+#[cfg(not(test))]
+impl VerificationFlights {
+    fn acquire(&self, key: &SecretDigest) -> Arc<VerificationFlight> {
+        acquire_flight(
+            &mut *self.entries.lock().expect("bearer verification flights"),
+            key,
+        )
+    }
+
+    fn release(&self, key: &SecretDigest, flight: &Arc<VerificationFlight>) {
+        release_flight(
+            &mut *self.entries.lock().expect("bearer verification flights"),
+            key,
+            flight,
+        );
+    }
+}
+
+#[cfg(test)]
 impl VerificationFlights {
     async fn acquire(&self, key: &SecretDigest) -> Arc<VerificationFlight> {
-        let mut entries = self.entries.lock().await;
-        entries.retain(|_, flight| flight.strong_count() > 0);
-        if let Some(flight) = entries.get(key).and_then(Weak::upgrade) {
-            if !flight.initialized() {
-                return flight;
-            }
-        }
-        let flight = Arc::new(OnceCell::new());
-        if entries.len() < MAX_VERIFICATION_FLIGHTS || entries.contains_key(key) {
-            entries.insert(key.clone(), Arc::downgrade(&flight));
-        }
-        flight
+        acquire_flight(&mut *self.entries.lock().await, key)
     }
 
     async fn release(&self, key: &SecretDigest, flight: &Arc<VerificationFlight>) {
-        let mut entries = self.entries.lock().await;
-        if entries
-            .get(key)
-            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(flight)))
-        {
-            entries.remove(key);
-        }
+        release_flight(&mut *self.entries.lock().await, key, flight);
     }
 }
 
@@ -116,6 +153,9 @@ async fn verify_optional_metadata(
         "independent-bearer-verification"
     };
     let key = SecretDigest::identify(domain, credential);
+    #[cfg(not(test))]
+    let flight = auth.bearer_verifications.acquire(&key);
+    #[cfg(test)]
     let flight = auth.bearer_verifications.acquire(&key).await;
     let led = std::sync::atomic::AtomicBool::new(false);
     let verified = match tokio::time::timeout(
@@ -159,6 +199,9 @@ async fn verify_optional_metadata(
         "shared"
     });
     if flight.initialized() {
+        #[cfg(not(test))]
+        auth.bearer_verifications.release(&key, &flight);
+        #[cfg(test)]
         auth.bearer_verifications.release(&key, &flight).await;
     }
     verified.and_then(|evidence| {

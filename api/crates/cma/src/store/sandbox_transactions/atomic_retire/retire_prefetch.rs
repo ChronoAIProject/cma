@@ -2,10 +2,14 @@
 
 use std::collections::HashMap;
 
-use layer2_core::{SandboxId, SubjectId};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::{OperationClaim, SandboxId, SubjectId};
+use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
+use super::claim_fold::{claim_id_bson, OPERATION_CLAIMS};
+use super::retire_prefetch_raw::{
+    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage,
+};
 use super::{corrupt, Parent};
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
 use crate::store::sandbox_credentials::{
@@ -51,13 +55,21 @@ impl SegmentedAgentPrefetch {
     }
 }
 
+pub(in crate::store) struct PrefetchedCommandSettlement {
+    pub unfinished_commands: Vec<Document>,
+    pub command_orders: HashMap<String, Document>,
+    pub model_budgets: HashMap<String, Document>,
+}
+
 pub(in crate::store) struct RetirePrefetch {
+    pub operation_claim: Option<Document>,
     pub outbox_debts: Vec<Document>,
     pub issuance: Option<Document>,
     pub credentials: Vec<Document>,
     pub revocations: Vec<Document>,
     pub agents: Vec<Document>,
-    pub unfinished_commands: Option<Vec<Document>>,
+    pub legacy_log_tails: Option<HashMap<String, Vec<RawDocumentBuf>>>,
+    pub command_settlement: Option<PrefetchedCommandSettlement>,
     pub segmented: Option<SegmentedAgentPrefetch>,
     pub worktrees: Vec<Document>,
     pub workspaces: Vec<Document>,
@@ -70,16 +82,19 @@ pub(super) async fn load_for_seal(
     tx: &mut ClientSession,
     sandbox_id: &SandboxId,
     owner: &SubjectId,
+    claim: Option<&OperationClaim>,
 ) -> Result<Option<(Parent, RetirePrefetch)>, ApplyError> {
     let include_segmented = store.segment_logs.observed();
     let pipeline = build_pipeline(
         store,
         sandbox_id.as_str(),
         owner.as_str(),
+        claim,
         include_segmented,
     );
     let mut cursor = store
         .sandboxes
+        .clone_with_type::<RawDocumentBuf>()
         .aggregate(pipeline)
         .batch_size(2)
         .session(&mut *tx)
@@ -88,17 +103,32 @@ pub(super) async fn load_for_seal(
     if !cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
         return Ok(None);
     }
-    let mut batch = cursor.deserialize_current().map_err(ApplyError::Driver)?;
+    let raw_batch = cursor.current().to_owned();
     if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
         return Err(corrupt("multiple sandbox rows matched retirement seal"));
     }
+    let (mut batch, agents, legacy_tails) = decode_raw_batch(&raw_batch)?;
     let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
-    let agents = take_docs(&mut batch, "agents")?;
+    let operation_claim = if claim.is_some() {
+        take_first_doc(&mut batch, "operation_claim")?
+    } else {
+        None
+    };
     let unfinished = take_docs(&mut batch, "unfinished_commands")?;
+    let command_orders = take_docs(&mut batch, "command_orders")?;
+    let model_budgets = take_docs(&mut batch, "model_budgets")?;
     let all_agents_loaded = agents.len() < PREFETCH_AGENT_LIMIT;
-    let unfinished_commands = (all_agents_loaded
-        && unfinished.len() < PREFETCH_UNFINISHED_COMMANDS_LIMIT)
-        .then_some(unfinished);
+    let legacy_log_tails = all_agents_loaded.then_some(legacy_tails);
+    let command_settlement =
+        if all_agents_loaded && unfinished.len() < PREFETCH_UNFINISHED_COMMANDS_LIMIT {
+            Some(PrefetchedCommandSettlement {
+                unfinished_commands: unfinished,
+                command_orders: index_by_field(command_orders, "_id")?,
+                model_budgets: index_by_field(model_budgets, "_id")?,
+            })
+        } else {
+            None
+        };
     let segmented = if include_segmented && all_agents_loaded {
         let log_heads = take_docs(&mut batch, "log_heads")?;
         let log_projections = take_docs(&mut batch, "log_projections")?;
@@ -124,12 +154,14 @@ pub(super) async fn load_for_seal(
         None
     };
     let prefetch = RetirePrefetch {
+        operation_claim,
         outbox_debts: take_docs(&mut batch, "outbox_debts")?,
         issuance: take_first_doc(&mut batch, "issuance")?,
         credentials: take_docs(&mut batch, "credentials")?,
         revocations: take_docs(&mut batch, "revocations")?,
         agents,
-        unfinished_commands,
+        legacy_log_tails,
+        command_settlement,
         segmented,
         worktrees: take_docs(&mut batch, "worktrees")?,
         workspaces: take_docs(&mut batch, "workspaces")?,
@@ -143,12 +175,25 @@ fn build_pipeline(
     store: &MongoSandboxStore,
     sandbox_id: &str,
     owner: &str,
+    claim: Option<&OperationClaim>,
     include_segmented: bool,
 ) -> Vec<Document> {
     let mut pipeline = vec![
         doc! { "$match": { "_id": sandbox_id, "owner": owner } },
+        sandbox_projection_stage(),
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
     ];
+    if let Some(claim) = claim {
+        lookup(
+            &mut pipeline,
+            OPERATION_CLAIMS,
+            vec![
+                doc! { "$match": { "_id": claim_id_bson(claim) } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "operation_claim",
+        );
+    }
     lookup(
         &mut pipeline,
         "outbox_debts",
@@ -186,6 +231,7 @@ fn build_pipeline(
             doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "deleted" } } },
             doc! { "$sort": { "_id": 1 } },
             doc! { "$limit": PREFETCH_AGENT_LIMIT as i64 },
+            legacy_log_tail_lookup(store.agent_log.name()),
         ],
         "agents",
     );
@@ -203,6 +249,20 @@ fn build_pipeline(
         ],
         "as": "unfinished_commands",
     } });
+    pipeline.push(doc! { "$lookup": {
+        "from": store.agent_command_orders.name(),
+        "localField": "unfinished_commands.agent_id",
+        "foreignField": "_id",
+        "as": "command_orders",
+    } });
+    pipeline.push(doc! { "$set": { "_budget_keys": budget_keys_expr() } });
+    pipeline.push(doc! { "$lookup": {
+        "from": store.model_budget.name(),
+        "localField": "_budget_keys",
+        "foreignField": "_id",
+        "as": "model_budgets",
+    } });
+    pipeline.push(doc! { "$unset": "_budget_keys" });
     if include_segmented {
         pipeline.push(doc! { "$lookup": {
             "from": agent_log_segments::HEADS,

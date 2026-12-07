@@ -58,7 +58,13 @@ impl MongoSandboxStore {
                         ApplyError::Driver(error) => {
                             let original = error
                                 .get_custom::<super::OutboxIdentityCollision>()
-                                .map_or(&error, |collision| &collision.0);
+                                .map(|collision| &collision.0)
+                                .or_else(|| {
+                                    error
+                                        .get_custom::<super::OperationClaimCollision>()
+                                        .map(|collision| &collision.0)
+                                })
+                                .unwrap_or(&error);
                             return Err(unavailable(original));
                         }
                         ApplyError::Domain(error) => return Err(error),

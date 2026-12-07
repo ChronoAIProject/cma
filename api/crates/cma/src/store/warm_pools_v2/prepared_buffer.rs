@@ -138,6 +138,10 @@ impl MongoPreparedBufferPort {
 
 #[async_trait::async_trait]
 impl PreparedBufferPort for MongoPreparedBufferPort {
+    fn accepts_release(&self, lane: WarmPoolLane, image: &str) -> bool {
+        self.current_release(lane, image).is_ok()
+    }
+
     async fn list_lane_slots(
         &self,
         lane: WarmPoolLane,
@@ -328,11 +332,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         {
             return Err("prepared adoption differs from its claim guard".into());
         }
-        let target_id = if slot.lane.is_machine() {
-            "machine-target"
-        } else {
-            "target"
-        };
+        let target_id = target_document_id(slot.lane);
         let plan = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
         let live = doc! {
             "kind":"reservation",
@@ -407,7 +407,9 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         target: usize,
     ) -> Result<bool, String> {
         self.recover_thin_predecessors(lane).await?;
-        self.sync_plan(lane, image, target).await?;
+        if self.accepts_release(lane, image) {
+            self.sync_plan(lane, image, target).await?;
+        }
         self.run_lane_work_steps(lane).await
     }
 }

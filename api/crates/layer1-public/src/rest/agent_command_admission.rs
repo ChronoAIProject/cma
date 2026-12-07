@@ -132,7 +132,17 @@ async fn execute(
             Ok(authorized) => Some(authorized),
             Err(error) => return admission_problem(error),
         },
-        None => None,
+        None => {
+            if let Err(error) =
+                layer2_core::resource_access::ResourceAccessService::require_deferred_opening_standing(
+                    &resource.context.caller.subject,
+                )
+                .await
+            {
+                return admission_problem(CommandAdmissionError::Access(error));
+            }
+            None
+        }
     };
     let guard = match Idempotency::begin_recoverable(
         key,
@@ -190,17 +200,53 @@ async fn execute(
             ..
         }
     );
-    match Box::pin(service.admit_authorized(
+    let preencoded = if let Some(claim) = guard.claim() {
+        let (response, outcome) =
+            match super::idempotency::encode_response(accepted(&command)).await {
+                Ok(recorded) => recorded,
+                Err(error) => return super::RequestFailure::from(error).into_response(),
+            };
+        let completion =
+            layer2_core::sandbox::agent_io::command_key_digest(&submission.idempotency_key)
+                .ok()
+                .map(|key_sha256| {
+                    layer2_core::sandbox::agent_io::OuterOperationCompletion::new(
+                        claim.clone(),
+                        outcome.clone(),
+                        key_sha256,
+                    )
+                });
+        Some((response, outcome, completion))
+    } else {
+        None
+    };
+    let scoped = preencoded
+        .as_ref()
+        .and_then(|(_, _, completion)| completion.clone());
+    let admit = Box::pin(service.admit_authorized(
         authorized,
         &resource.context,
         credential.value(),
         source,
         submission,
         lookup_first,
-    ))
-    .await
-    {
-        Ok(_) => guard.finish(Ok::<_, Response>(accepted(&command))).await,
+    ));
+    let result = match scoped {
+        Some(completion) => {
+            layer2_core::sandbox::agent_io::scope_outer_operation_completion(completion, admit)
+                .await
+        }
+        None => admit.await,
+    };
+    match result {
+        Ok(_) => match preencoded {
+            Some((response, _, Some(completion))) if completion.is_sealed() => {
+                guard.mark_completed();
+                response
+            }
+            Some((response, outcome, _)) => guard.finish_encoded(response, outcome).await,
+            None => guard.finish(Ok::<_, Response>(accepted(&command))).await,
+        },
         // An authority fence can fail after durable reservation. Keep the outer
         // intent recoverable; never seal that uncertainty as a failed receipt.
         Err(error) => admission_problem(error),

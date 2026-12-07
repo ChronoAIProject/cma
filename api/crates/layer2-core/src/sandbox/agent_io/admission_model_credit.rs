@@ -146,6 +146,9 @@ impl AgentCommandService {
                 result
             })
             .await;
+        if !matches!(&result, Ok(Ok(CommandReservationResult::Created(_)))) {
+            crate::sandbox::agent_io::outer_completion::clear_current_outer_completion_sealed();
+        }
         if policy.may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
             deferred_refusal.pending = refusal.pending.take();
         } else {

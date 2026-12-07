@@ -9,12 +9,12 @@ use layer2_core::{
 };
 
 use super::super::{
-    agent_keys, bearer, persistence::ApiBearerCustody, AuthMode, AuthState, RequestAuth,
+    agent_keys, bearer, identity_lifetime::PostAuthDeferred, AuthMode, AuthState, RequestAuth,
 };
 
 pub(super) struct PostAuthEvidence {
     pub opening_standing: Option<OpeningAccountStanding>,
-    pub api_bearer_custody: Option<ApiBearerCustody>,
+    pub api_bearer_custody: PostAuthDeferred,
 }
 
 pub(super) struct PostAuthInput {
@@ -66,6 +66,22 @@ pub(super) async fn verify(
         personal_sandbox_list,
     } = input;
     let matched_path = matched_path.as_deref();
+    if is_agent_command_admission_route(&method, matched_path) && resolved.binding.is_none() {
+        if auth.standing_cached_denial(&resolved.subject) {
+            return Err(super::super::account_standing::deletion_problem());
+        }
+        let standing_task = auth.spawn_opening_standing(&resolved.subject);
+        let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
+        if let Some(actor) = audit_actor {
+            if request_audit::bind(actor).await.is_err() {
+                return Err(standing_task.into_audit_failure_response().await);
+            }
+        }
+        return Ok(PostAuthEvidence {
+            opening_standing: None,
+            api_bearer_custody: PostAuthDeferred::spawned(standing_task, custody_task),
+        });
+    }
     // Standing, ingress audit binding, and read-only immutable API custody
     // prefetch touch independent stores; overlap them while preserving exact
     // standing-first refusal precedence.
@@ -92,8 +108,21 @@ pub(super) async fn verify(
     }
     Ok(PostAuthEvidence {
         opening_standing,
-        api_bearer_custody,
+        api_bearer_custody: PostAuthDeferred::ready_custody(api_bearer_custody),
     })
+}
+
+fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>) -> bool {
+    *method == Method::POST
+        && matches!(
+            matched_path,
+            Some(
+                "/api/v1/agents/{id}/input"
+                    | "/api/v1/agents/{id}/steer"
+                    | "/api/v1/agents/{id}/interrupt"
+                    | "/api/v1/agents/{id}/approvals/{request_id}",
+            )
+        )
 }
 
 fn verified_audit_actor(
