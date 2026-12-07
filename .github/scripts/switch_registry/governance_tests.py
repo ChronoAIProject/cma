@@ -292,28 +292,37 @@ class GovernanceTests:
                 )
 
     def test_legacy_dependency_pattern_cannot_expand_or_change_fallback(self):
-        key = "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED"
-        dependency = self.entry("CMAEG_NATIVE_DISCORD_ENABLED")
+        key = "CMAEG_LEGACY_DEPENDENT_ENABLED"
+        dependency = self.entry("CMAEG_LEGACY_BASE_ENABLED")
         entry = self.entry(
             key, dependencies=[dependency["key"]],
             default={
                 "dependent_rule": "enabled_when_dependencies_enabled", "fallback": True,
             },
         )
-        self.check_rows([entry, dependency])
-        for change in (
-            {"dependencies": []},
-            {"dependencies": [dependency["key"], "CMAEG_TEST_ENABLED"]},
-            {"default": {
-                "dependent_rule": "enabled_when_dependencies_enabled", "fallback": False,
-            }},
-            {"default": {"dependent_rule": "enabled_when_dependencies_enabled"}},
+        self.check_rows(
+            [entry, dependency], 1,
+            "new enabled_when_dependencies_enabled pattern is forbidden",
+        )
+        with patch.dict(
+            "switch_registry.validate.LEGACY_EG_DEPENDENCY_DEFAULTS",
+            {key: frozenset({dependency["key"]})},
+            clear=True,
         ):
-            with self.subTest(change=change):
-                self.check_rows(
-                    [entry | change, dependency, self.entry()], 1,
-                    "new enabled_when_dependencies_enabled pattern is forbidden",
-                )
+            self.check_rows([entry, dependency])
+            for change in (
+                {"dependencies": []},
+                {"dependencies": [dependency["key"], "CMAEG_TEST_ENABLED"]},
+                {"default": {
+                    "dependent_rule": "enabled_when_dependencies_enabled", "fallback": False,
+                }},
+                {"default": {"dependent_rule": "enabled_when_dependencies_enabled"}},
+            ):
+                with self.subTest(change=change):
+                    self.check_rows(
+                        [entry | change, dependency, self.entry()], 1,
+                        "new enabled_when_dependencies_enabled pattern is forbidden",
+                    )
 
     def test_history_rejects_net_growth_below_ceiling_but_accepts_replacement(self):
         old, new = self.entry("CMAEG_OLD_ENABLED"), self.entry()
@@ -343,8 +352,8 @@ class GovernanceTests:
         self.check_rows([entry], 1, "switch category cannot be removed", base=base)
 
     def test_history_prevents_restoring_a_removed_dependency_default(self):
-        entry = self.entry("CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED")
-        dependency = self.entry("CMAEG_NATIVE_DISCORD_ENABLED")
+        entry = self.entry("CMAEG_LEGACY_DEPENDENT_ENABLED")
+        dependency = self.entry("CMAEG_LEGACY_BASE_ENABLED")
         self.check_rows([entry, dependency])
         base = self.commit_catalog()
         entry.update(
@@ -353,6 +362,11 @@ class GovernanceTests:
                 "dependent_rule": "enabled_when_dependencies_enabled", "fallback": True,
             },
         )
-        self.check_rows(
-            [entry, dependency], 1, "dependency default cannot be reintroduced", base=base
-        )
+        with patch.dict(
+            "switch_registry.validate.LEGACY_EG_DEPENDENCY_DEFAULTS",
+            {entry["key"]: frozenset({dependency["key"]})},
+            clear=True,
+        ):
+            self.check_rows(
+                [entry, dependency], 1, "dependency default cannot be reintroduced", base=base
+            )

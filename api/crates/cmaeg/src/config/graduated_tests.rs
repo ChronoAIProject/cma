@@ -58,7 +58,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 24);
+    assert_eq!(GRADUATED.len(), 20);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -80,35 +80,13 @@ fn the_graduated_list_is_sorted_unique_and_its_prerequisites_are_graduated() {
     sorted.dedup();
     assert_eq!(listed, sorted);
     for (name, requires) in GRADUATED {
-        for prerequisite in *requires {
-            assert_ne!(name, prerequisite);
-            assert!(prerequisites(prerequisite).is_some(), "{prerequisite}");
-            assert!(!depends_on(prerequisite, name), "{name} is cyclic");
-        }
+        assert!(requires.is_empty(), "{name} has unexpected prerequisite");
     }
     for name in STILL_EXPLICIT {
         assert!(prerequisites(name).is_none(), "{name} must stay explicit");
         assert!(!read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
     }
-}
-
-#[test]
-fn switching_a_prerequisite_off_turns_off_only_its_unset_dependents() {
-    let off = CMAEG_NATIVE_DISCORD_ENABLED;
-    let env = [(off, "false")];
-    for name in names() {
-        assert_eq!(read(name, &env).unwrap(), !depends_on(name, off), "{name}");
-        // Startup validation still checks explicit true dependents.
-        let explicit = [(off, "false"), (name, "true")];
-        assert_eq!(read(name, &explicit).unwrap(), name != off, "{name}");
-    }
-    let dependent = "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED";
-    assert!(!read(dependent, &env).unwrap());
-    assert_eq!(
-        read(dependent, &[(off, "on")]).unwrap_err().to_string(),
-        "management configuration is invalid: CMAEG_NATIVE_DISCORD_ENABLED must be true or false"
-    );
 }
 
 /// The staging Event Gateway's deployed literal environment.
@@ -447,16 +425,39 @@ fn production_loads_without_its_graduated_entries() {
 
 #[test]
 fn retired_discord_switches_are_ignored_during_startup_configuration() {
+    use crate::effective_config::registry::flags;
+
     for name in RETIRED_DISCORD_SWITCHES {
+        assert!(flags::get(name).is_none(), "{name} still has a descriptor");
         assert!(prerequisites(name).is_none(), "{name} is retired");
     }
-    for value in ["false", "invalid"] {
-        let overrides: Vec<_> = RETIRED_DISCORD_SWITCHES
-            .iter()
-            .map(|&name| (name, value))
-            .collect();
-        probe(value, STAGING, STAGING_SECRETS, &overrides, "on");
+    for active in names() {
+        assert!(flag(active, &mut |queried| {
+            assert!(
+                !RETIRED_DISCORD_SWITCHES.contains(&queried),
+                "{active} queried retired {queried}"
+            );
+            Err(VarError::NotPresent)
+        })
+        .unwrap());
     }
+    probe(
+        "staging with retired Discord switches",
+        STAGING,
+        STAGING_SECRETS,
+        &[],
+        "retired-discord",
+    );
+    let providers = production_providers();
+    let mut prod_overrides: Vec<(&str, &str)> = vec![("CMAEG_PROVIDERS", &providers)];
+    prod_overrides.extend(RETIRED_DISCORD_SWITCHES.iter().map(|&name| (name, "true")));
+    probe(
+        "production with leftover retired Discord switches set to true",
+        PRODUCTION,
+        PRODUCTION_SECRETS,
+        &prod_overrides,
+        "on",
+    );
 }
 
 #[test]
@@ -467,6 +468,7 @@ fn environment_probe() {
     };
     match mode.as_str() {
         "on" => check(&[]),
+        "retired-discord" => observed_settings::check_retired_discord_inputs(),
         "retired-routing" => observed_settings::check_retired_routing_inputs(),
         "retired-whatsapp" => observed_settings::check_retired_whatsapp_inputs(),
         "off" => check(&names().collect::<Vec<_>>()),

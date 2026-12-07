@@ -36,7 +36,10 @@ pub struct DiscordApi {
     pub(super) message_events: bool,
     #[cfg(test)]
     pub(super) legacy_quote_writer: bool,
+    // Test writers can seed legacy inbox records that omit either snapshot.
+    #[cfg(test)]
     pub(super) rich_content: bool,
+    #[cfg(test)]
     pub(super) forwards: bool,
     pub(super) reactions: bool,
 }
@@ -83,8 +86,10 @@ impl DiscordApi {
             message_events: false,
             #[cfg(test)]
             legacy_quote_writer: false,
-            rich_content: false,
-            forwards: false,
+            #[cfg(test)]
+            rich_content: true,
+            #[cfg(test)]
+            forwards: true,
             reactions: false,
         })
     }
@@ -94,14 +99,6 @@ impl DiscordApi {
     }
     pub(super) fn with_reactions(mut self, enabled: bool) -> Self {
         self.reactions = enabled;
-        self
-    }
-    pub(super) fn with_forwards(mut self, enabled: bool) -> Self {
-        self.forwards = enabled;
-        self
-    }
-    pub(super) fn with_rich_content(mut self, enabled: bool) -> Self {
-        self.rich_content = enabled;
         self
     }
     pub(super) fn with_message_events(mut self, enabled: bool) -> Self {

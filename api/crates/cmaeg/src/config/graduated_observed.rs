@@ -1,7 +1,4 @@
-use super::{
-    depends_on, names, prerequisites, probe, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED, STAGING,
-    STAGING_SECRETS,
-};
+use super::{depends_on, names, prerequisites, probe, ConfigError, STAGING, STAGING_SECRETS};
 use std::collections::BTreeMap;
 
 /// Retired Discord switches that older deployments can still supply.
@@ -14,7 +11,10 @@ pub(super) const RETIRED_DISCORD_SWITCHES: &[&str] = &[
     "CMAEG_DISCORD_MULTISELECT_ENABLED",
     "CMAEG_DISCORD_REACTIONS_ENABLED",
     "CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED",
+    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
     "CMAEG_NATIVE_DISCORD_EDITS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_ENABLED",
+    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
     "CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED",
     "CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED",
     "CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED",
@@ -23,6 +23,7 @@ pub(super) const RETIRED_DISCORD_SWITCHES: &[&str] = &[
     "CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED",
     "CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED",
     "CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
     "CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED",
     "CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED",
     "CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED",
@@ -135,21 +136,7 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         .map_err(error)?;
     crate::channels::mutation::enabled_from_env().map_err(error)?;
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
-    let discord = &config.native_discord;
     observed.extend([
-        (CMAEG_NATIVE_DISCORD_ENABLED, discord.enabled),
-        (
-            "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
-            discord.discovery_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
-            discord.rich_content_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
-            discord.forwards_enabled,
-        ),
         (
             "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
             config.native_telegram_topic_lifecycle_enabled,
@@ -289,19 +276,14 @@ pub(super) fn check_retired_routing_inputs() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
 
-    let check = |discord_enabled| {
+    let check = || {
         let config = crate::config::Config::from_env().unwrap();
         assert!(config.routing.execution_records.contains("selected-record"));
         assert!(!config.routing.execution_records.contains("other-record"));
-        let discord = config.native_discord;
-        assert_eq!(discord.enabled, discord_enabled);
-        assert_eq!(discord.discovery_enabled, discord_enabled);
-        assert_eq!(discord.rich_content_enabled, discord_enabled);
-        assert_eq!(discord.forwards_enabled, discord_enabled);
         config.routing
     };
     std::env::set_var("CMAEG_ROUTED_CHANNEL_RECORDS", "selected-record");
-    let baseline = check(true);
+    let baseline = check();
     for value in ["true", "false", "", "TRUE", "1", "invalid"]
         .map(OsStr::new)
         .into_iter()
@@ -309,17 +291,38 @@ pub(super) fn check_retired_routing_inputs() {
     {
         for key in RETIRED_ROUTING_SWITCHES {
             std::env::set_var(key, value);
-            assert_eq!(check(true), baseline, "{key}={value:?}");
+            assert_eq!(check(), baseline, "{key}={value:?}");
             std::env::remove_var(key);
         }
         for key in RETIRED_ROUTING_SWITCHES {
             std::env::set_var(key, value);
         }
-        assert_eq!(check(true), baseline, "all retired keys set to {value:?}");
-        std::env::set_var(CMAEG_NATIVE_DISCORD_ENABLED, "false");
-        assert_eq!(check(false), baseline);
-        std::env::remove_var(CMAEG_NATIVE_DISCORD_ENABLED);
+        assert_eq!(check(), baseline, "all retired keys set to {value:?}");
         for key in RETIRED_ROUTING_SWITCHES {
+            std::env::remove_var(key);
+        }
+    }
+}
+
+pub(super) fn check_retired_discord_inputs() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+    check(&[]);
+    for value in ["true", "false", "", "TRUE", "1", "invalid"]
+        .map(OsStr::new)
+        .into_iter()
+        .chain([OsStr::from_bytes(&[0xff])])
+    {
+        for key in RETIRED_DISCORD_SWITCHES {
+            std::env::set_var(key, value);
+            check(&[]);
+            std::env::remove_var(key);
+        }
+        for key in RETIRED_DISCORD_SWITCHES {
+            std::env::set_var(key, value);
+        }
+        check(&[]);
+        for key in RETIRED_DISCORD_SWITCHES {
             std::env::remove_var(key);
         }
     }

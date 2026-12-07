@@ -7,6 +7,12 @@ const PREFIX: &str =
 const CANARY: &str = "fixture-private-setting-canary";
 const RUNTIME_SWITCH_SOURCE: &str = "CMAEG_RUNTIME_SWITCH_SOURCE";
 const RETIRED_RECOVERY: &str = "CMAEG_ROUTED_RECOVERY_ENABLED";
+const RETIRED_NATIVE_DISCORD: &[&str] = &[
+    "CMAEG_NATIVE_DISCORD_ENABLED",
+    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
+    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
+];
 const AUTHORITY_BACKOFF: &str = "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED";
 
 #[tokio::test]
@@ -80,6 +86,7 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
             .env("RUST_LOG", "off")
             .env("CMAEG_NYXID_TURN_TRACE_ENABLED", trace_on)
             .env(RETIRED_RECOVERY, "false")
+            .envs(RETIRED_NATIVE_DISCORD.iter().map(|&key| (key, "true")))
             .env("CMAEG_STT_API_KEY", CANARY)
             .env_remove("CMAEG_STT_URL")
             .env("CMAEG_ACK_TEXT", CANARY);
@@ -139,19 +146,13 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
         );
         assert_eq!(row("settings", "CMAEG_STT_API_KEY")["value"], "[REDACTED]");
         assert_eq!(row("settings", "CMAEG_MASTER_KEYS")["via"], "secret_file");
-        assert_eq!(
-            row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["source"],
-            "default"
-        );
-        assert_eq!(
-            row("settings", "CMAEG_NATIVE_DISCORD_ENABLED")["value"],
-            true
-        );
-        assert!(snapshot["settings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|setting| setting["name"] != RETIRED_RECOVERY));
+        for retired in std::iter::once(&RETIRED_RECOVERY).chain(RETIRED_NATIVE_DISCORD) {
+            assert!(snapshot["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|setting| setting["name"] != *retired));
+        }
         let source = if trace_on == "true" { "env" } else { "default" };
         let runtime_switch_source = row("settings", RUNTIME_SWITCH_SOURCE);
         assert_eq!(runtime_switch_source["value"], "environment");

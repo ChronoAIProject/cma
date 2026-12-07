@@ -15,7 +15,7 @@ from .schema import load
 
 # Ratchet this ceiling down toward 12 as C1-C3 retire switches. Never raise it
 # to admit a new flag; retire an existing boolean in the same change instead.
-MAX_ACTIVE_EG_BOOLS = 65
+MAX_ACTIVE_EG_BOOLS = 61
 
 # Frozen C4 migration exceptions, independent of the current catalog. Remove
 # keys as they are categorized or retired; new keys must never join this set.
@@ -42,10 +42,6 @@ LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
     "CMAEG_MEDIA_CONTINUATIONS_ENABLED",
     "CMAEG_MEDIA_ENABLED",
     "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED",
-    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
-    "CMAEG_NATIVE_DISCORD_ENABLED",
-    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
-    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED",
     "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
     "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
     "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
@@ -87,19 +83,9 @@ LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
     "CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED",
 })
 
-# Only these existing dependency defaults survive the migration. Pin their
-# dependency sets as well so an old key cannot authorize a new cascade.
-LEGACY_EG_DEPENDENCY_DEFAULTS = {
-    "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED": frozenset({
-        "CMAEG_NATIVE_DISCORD_ENABLED",
-    }),
-    "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED": frozenset({
-        "CMAEG_NATIVE_DISCORD_ENABLED",
-    }),
-    "CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED": frozenset({
-        "CMAEG_NATIVE_DISCORD_ENABLED",
-    }),
-}
+# No legacy dependency defaults remain; keep this pinned empty so no key can
+# reintroduce an enabled_when_dependencies_enabled cascade.
+LEGACY_EG_DEPENDENCY_DEFAULTS = {}
 
 
 def active_eg_boolean_count(entries):

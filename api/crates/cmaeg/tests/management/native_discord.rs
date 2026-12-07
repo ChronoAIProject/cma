@@ -1,6 +1,6 @@
 //! Self-service native authoring is explicit, recoverable and secret-safe.
 use super::*;
-use cmaeg::{discord::selection::Selection, NativeDiscordConfig};
+use cmaeg::discord::selection::Selection;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -36,14 +36,7 @@ fn native_state_with_slug(
     );
     state.native_discord_writes_enabled = true;
     state.native_discord_admission_enabled = true;
-    state.native_discord = Selection::new(&NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: BTreeSet::new(),
-    });
+    state.native_discord = Selection::discovering(BTreeSet::new());
     state
 }
 async fn post(base: &str, body: &Value) -> reqwest::Response {
@@ -181,10 +174,7 @@ async fn canary_mode_and_existing_relay_creation_do_not_gain_implicit_routing() 
     for native in [false, true] {
         let mut state = native_state(&provider, &cma, &nyxid);
         let input = if native {
-            state.native_discord = Selection::new(&NativeDiscordConfig {
-                enabled: true,
-                ..Default::default()
-            });
+            state.native_discord = Selection::explicit(Default::default());
             body()
         } else {
             create_body()
@@ -212,14 +202,8 @@ async fn full_native_capacity_is_visible_in_saved_channel_and_source_check() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let mut state = native_state(&provider, &cma, &nyxid);
-    state.native_discord = Selection::new(&NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: (0..64).map(|_| uuid::Uuid::new_v4().to_string()).collect(),
-    });
+    state.native_discord =
+        Selection::discovering((0..64).map(|_| uuid::Uuid::new_v4().to_string()).collect());
     let (base, stop, task) = serve_app(state).await;
     let saved: Value = post(&base, &body()).await.json().await.unwrap();
     assert_eq!(
