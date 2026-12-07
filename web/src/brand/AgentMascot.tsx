@@ -4,7 +4,7 @@ import type { AgentVisual } from './agentVisual';
 import { useMascotFrame, type MascotPlayback } from './useMascotFrame';
 import './agent-mascot.css';
 
-export type AgentMascotSize = 16 | 32 | 48 | 96 | 128 | 192;
+export type AgentMascotSize = 16 | 32 | 48 | 96 | 144 | 192;
 
 interface MascotArtwork {
   readonly frameDurationsMs: readonly number[];
@@ -18,15 +18,16 @@ interface MascotImages {
   readonly poster: string;
 }
 
-interface AgentMascotProps {
+type AgentMascotProps = {
   readonly visual: Pick<AgentVisual, 'action' | 'label'>;
-  readonly size: AgentMascotSize;
   readonly ref?: Ref<HTMLSpanElement>;
   readonly playback?: MascotPlayback;
   readonly decorative?: boolean;
-  readonly artwork?: MascotArtwork;
   readonly appearance?: 'light' | 'dark';
-}
+} & (
+  | { readonly size: AgentMascotSize; readonly artwork?: MascotArtwork }
+  | { readonly size: 128; readonly artwork: MascotArtwork }
+);
 
 function resolvedTheme() {
   return document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
@@ -42,7 +43,7 @@ export function useBrandTheme() {
   return useSyncExternalStore(subscribeToTheme, resolvedTheme);
 }
 
-function Poster({ src, size }: { readonly src: string; readonly size: AgentMascotSize }) {
+function Poster({ src, size }: { readonly src: string; readonly size: number }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
     <span className="agent-mascot__fallback" />
@@ -67,7 +68,7 @@ function Sprite({
 }: {
   readonly src: string;
   readonly poster: string;
-  readonly size: AgentMascotSize;
+  readonly size: number;
   readonly frame: number;
   readonly frames: number;
 }) {

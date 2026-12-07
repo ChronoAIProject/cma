@@ -111,7 +111,7 @@ export function AppFrame({
   const [settledViewport, setSettledViewport] = useState(0);
   const settled = viewport > 0 && settledViewport === viewport;
   const [taskSidebarChoice, setTaskSidebarChoice] = useState<boolean>();
-  const [sidebarWidth, setSidebarWidth] = useState(taskLayout ? SIDEBAR_MIN : SIDEBAR_DEFAULT);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [detailsWidth, setDetailsWidth] = useState(DETAILS_MIN);
   const [workspaceWidth, setWorkspaceWidth] = useState<number>();
   const [dragging, setDragging] = useState(false);

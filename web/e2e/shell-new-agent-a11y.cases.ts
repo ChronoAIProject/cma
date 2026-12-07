@@ -121,13 +121,13 @@ export function registerNewAgentAccessibilityCases() {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeHidden();
       } else {
-        await settleShell(page, width, 264);
+        await settleShell(page, width, 272);
         await assertNewAgentCommandSemantics(page);
         await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
         await settleShell(page, width, rail(width));
         await assertNewAgentCommandSemantics(page);
         await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
-        await settleShell(page, width, 264);
+        await settleShell(page, width, 272);
         await page
           .getByRole('complementary', { name: 'Application navigation' })
           .getByRole('button', { name: 'New agent', exact: true })
