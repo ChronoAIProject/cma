@@ -199,6 +199,21 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);
       expect(fixture.errors).toEqual([]);
+
+      fixture.append({ type: 'tool_updated', call_id: 'ongoing', title: null, status: 'failed' });
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      await page.setViewportSize({ width: 195, height: 422 });
+      const failedSummary = transcript.getByRole('button', {
+        name: 'Ran 1 command Duration unavailable · 1 failed',
+        exact: true,
+      });
+      await failedSummary.focus();
+      await expect(failedSummary).toBeFocused();
+      await expect
+        .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
+        .toBe(0);
+      await failedSummary.scrollIntoViewIfNeeded();
+      await expect(failedSummary).toBeInViewport({ ratio: 1 });
     } finally {
       await fixture.close(page);
     }

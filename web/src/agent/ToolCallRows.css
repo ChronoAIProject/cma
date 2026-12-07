@@ -18,6 +18,14 @@
   border-radius: 6px;
   cursor: pointer;
 }
+@container agent-conversation (max-width: 16rem) {
+  .tool-calls__toggle {
+    flex-wrap: wrap;
+    gap: 0 8px;
+    line-height: var(--dsw-font-xxs-12-line-height);
+    overflow-wrap: anywhere;
+  }
+}
 .tool-calls__chevron {
   display: inline-flex;
   flex: none;
