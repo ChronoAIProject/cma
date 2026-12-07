@@ -67,6 +67,14 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
     await expect(content).toHaveAttribute('contenteditable', String(editable));
     await expect.poll(() => canvas.evaluate((element) => element.scrollTop)).toBe(scrollOffset);
   }
+  // Reflow a 390px viewport at 200% zoom.
+  await page.setViewportSize({ width: 195, height: 422 });
+  await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
+  await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
+  await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(195);
   expect(fixture.writes).toEqual([]);
 });
 

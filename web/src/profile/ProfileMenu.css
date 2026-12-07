@@ -48,13 +48,16 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.profile__trigger:active {
+.profile__trigger:active,
+.profile__trigger[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-/* Open is a state of the row, not a shadow under it. */
-.profile__trigger[aria-expanded='true'] {
-  background: var(--dsw-alias-interactive-bg-active);
+@media (max-width: 24rem) {
+  [data-match-anchor]:has(> [role='menu'][aria-label='Account']) {
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+  }
 }
 
 .profile__face {
