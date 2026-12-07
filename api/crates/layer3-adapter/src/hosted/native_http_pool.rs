@@ -91,6 +91,10 @@ impl NativeHttpSlot {
         self.idle_timer.lock().unwrap().take();
     }
 
+    pub(super) fn is_checked_out(&self) -> bool {
+        self.checked_out.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(super) fn mark_removed(&self) {
         self.in_pool
             .store(false, std::sync::atomic::Ordering::Release);
