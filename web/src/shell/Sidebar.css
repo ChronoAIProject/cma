@@ -201,7 +201,7 @@
 .manager-navigation[data-navigation-view='sandbox'] > [data-navigation-footer] {
   max-height: none;
 }
-@media (max-height: 30rem) {
+@media (max-width: 15rem) and (max-height: 30rem) {
   [data-sidebar-overlay] .sidebar {
     overflow-y: auto;
     scroll-padding-block: 4px;
