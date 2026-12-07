@@ -21,7 +21,9 @@ pub(crate) fn initialize() {
 // Producers bind these contracts when the lifecycle transaction and shard workers land.
 #[allow(dead_code)]
 pub(crate) mod lifecycle {
-    use cma_am_mongo_primitives::guarded::{PreemptionOutcome, TransitionOutcome};
+    use cma_am_mongo_primitives::guarded::{
+        GuardedWriteError, PreemptionOutcome, TransitionOutcome,
+    };
     pub(crate) use layer2_core::sandbox::lifecycle::MajorOpKind;
     use std::time::Instant;
 
@@ -50,7 +52,6 @@ pub(crate) mod lifecycle {
         Commit,
         Rollback,
     }
-
     impl TransactionPhase {
         fn label(self) -> &'static str {
             match self {
@@ -69,7 +70,6 @@ pub(crate) mod lifecycle {
         Aborted,
         Unconfirmed,
     }
-
     impl TransactionOutcome {
         fn label(self) -> &'static str {
             match self {
@@ -90,7 +90,6 @@ pub(crate) mod lifecycle {
         outcome: Option<TransactionOutcome>,
         external_calls: u64,
     }
-
     impl Transaction {
         pub(crate) fn begin(operation: MajorOpKind, phase: TransactionPhase) -> Self {
             Self {
@@ -112,7 +111,6 @@ pub(crate) mod lifecycle {
             self.outcome = Some(outcome);
         }
     }
-
     impl Drop for Transaction {
         fn drop(&mut self) {
             let outcome = self.outcome.map_or("cancelled", TransactionOutcome::label);
@@ -150,7 +148,6 @@ pub(crate) mod lifecycle {
         Ownership,
         Reconciliation,
     }
-
     impl CasWorker {
         fn label(self) -> &'static str {
             match self {
@@ -173,7 +170,6 @@ pub(crate) mod lifecycle {
         Unknown,
         Other,
     }
-
     impl CasOutcome {
         fn label(self) -> &'static str {
             match self {
@@ -185,8 +181,22 @@ pub(crate) mod lifecycle {
                 Self::Other => "other",
             }
         }
+        pub(crate) fn from_guarded<T: Copy + Into<Self>>(
+            result: &Result<T, GuardedWriteError>,
+        ) -> Self {
+            use mongodb::error::{ErrorKind as K, WriteFailure as W};
+            match result {
+                Ok(outcome) => (*outcome).into(),
+                Err(GuardedWriteError::Mongo(error)) => match error.kind.as_ref() {
+                    K::Command(f) if f.code == 112 => Self::WriteConflict,
+                    K::Write(W::WriteError(f)) if f.code == 112 => Self::WriteConflict,
+                    K::Io(_) | K::Write(W::WriteConcernError(_)) => Self::Unknown,
+                    _ => Self::Other,
+                },
+                Err(GuardedWriteError::Invalid(_)) => Self::Other,
+            }
+        }
     }
-
     impl From<TransitionOutcome> for CasOutcome {
         fn from(outcome: TransitionOutcome) -> Self {
             match outcome {
@@ -196,7 +206,6 @@ pub(crate) mod lifecycle {
             }
         }
     }
-
     impl From<PreemptionOutcome> for CasOutcome {
         fn from(outcome: PreemptionOutcome) -> Self {
             match outcome {
@@ -325,29 +334,28 @@ pub(crate) fn admission_writer_committed(
 }
 
 fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static str> {
+    use AgentLogKind as K;
     match kind {
-        AgentLogKind::RuntimeMetadataChanged { .. } => Some("runtime_metadata"),
-        AgentLogKind::ModeChanged { .. } => Some("runtime_mode"),
-        AgentLogKind::ConfigOptionsSet { .. } => Some("runtime_configuration"),
-        AgentLogKind::AvailableCommandsSet { .. } => Some("runtime_commands"),
-        AgentLogKind::UsageUpdated { .. } | AgentLogKind::Usage { .. } if idle => {
-            Some("idle_usage")
-        }
-        AgentLogKind::OperationDeliveryChanged {
+        K::RuntimeMetadataChanged { .. } => Some("runtime_metadata"),
+        K::ModeChanged { .. } => Some("runtime_mode"),
+        K::ConfigOptionsSet { .. } => Some("runtime_configuration"),
+        K::AvailableCommandsSet { .. } => Some("runtime_commands"),
+        K::UsageUpdated { .. } | K::Usage { .. } if idle => Some("idle_usage"),
+        K::OperationDeliveryChanged {
             operation: AgentOperationKind::RefreshContext,
             ..
         } => Some("managed_context"),
-        AgentLogKind::OperationDeliveryChanged {
+        K::OperationDeliveryChanged {
             operation: AgentOperationKind::UpdateSettings,
             ..
         } => Some("settings"),
-        AgentLogKind::FirstMessageChanged { .. } => Some("first_message"),
-        AgentLogKind::TurnStarted { .. } => Some("turn_started"),
-        AgentLogKind::StatusChanged {
+        K::FirstMessageChanged { .. } => Some("first_message"),
+        K::TurnStarted { .. } => Some("turn_started"),
+        K::StatusChanged {
             from: AgentStatus::Starting | AgentStatus::Restarting,
             to: AgentStatus::Ready,
         } => Some("publish_ready"),
-        AgentLogKind::ConversationOpened { .. } => Some("publish_connection"),
+        K::ConversationOpened { .. } => Some("publish_connection"),
         _ => None,
     }
 }
@@ -370,12 +378,24 @@ mod tests {
 
     #[test]
     fn lifecycle_recorders_preserve_transaction_and_conditional_write_outcomes() {
-        use cma_am_mongo_primitives::guarded::{PreemptionOutcome, TransitionOutcome};
+        use cma_am_mongo_primitives::guarded::{
+            GuardedWriteError, PreemptionOutcome, TransitionOutcome,
+        };
         use lifecycle::{
             record_cas, CasOutcome, CasWorker, MajorOpKind, Transaction, TransactionOutcome,
             TransactionPhase,
         };
+        use mongodb::bson::{deserialize_from_document, doc};
+        use mongodb::error::{CommandError, Error, ErrorKind, WriteConcernError, WriteFailure};
 
+        let conflict: CommandError = deserialize_from_document(
+            doc! {"code": 112, "codeName": "WriteConflict", "errmsg": "conflict"},
+        )
+        .unwrap();
+        let concern: WriteConcernError = deserialize_from_document(
+            doc! {"code": 64, "codeName": "Synthetic", "errmsg": "concern", "errorLabels": []},
+        )
+        .unwrap();
         let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
         let handle = recorder.handle();
         metrics::with_local_recorder(&recorder, || {
@@ -388,90 +408,77 @@ mod tests {
             begin().finish(TransactionOutcome::Unconfirmed);
             drop(begin());
 
-            record_cas(CasWorker::Sandbox, TransitionOutcome::Applied.into());
-            record_cas(CasWorker::Sandbox, TransitionOutcome::StaleFence.into());
-            record_cas(CasWorker::Sandbox, PreemptionOutcome::Superseded.into());
-            record_cas(CasWorker::Sandbox, CasOutcome::WriteConflict);
+            let rec = |o| record_cas(CasWorker::Sandbox, o);
+            let err = |e| CasOutcome::from_guarded::<TransitionOutcome>(&Err(e));
+            let mongo = |k: ErrorKind| err(GuardedWriteError::Mongo(Error::from(k)));
+            rec(CasOutcome::from_guarded(&Ok(TransitionOutcome::Applied)));
+            rec(TransitionOutcome::StaleFence.into());
+            rec(PreemptionOutcome::Superseded.into());
+            rec(mongo(ErrorKind::Command(conflict)));
+            rec(mongo(ErrorKind::Write(WriteFailure::WriteConcernError(
+                concern,
+            ))));
+            rec(err(GuardedWriteError::Invalid("bad".into())));
         });
 
         let rendered = handle.render();
-        for outcome in ["reconciled", "refused", "unconfirmed", "cancelled"] {
-            assert!(rendered.lines().any(|line| line
-                .starts_with("cma_lifecycle_transaction_seconds_count{")
-                && line.contains("operation=\"retire_sandbox\"")
-                && line.contains("phase=\"a\"")
-                && line.contains(&format!("outcome=\"{outcome}\""))
-                && line.ends_with("} 1")));
+        let has = |prefix: &str, needles: &[&str]| {
+            rendered.lines().any(|l| {
+                l.starts_with(prefix) && needles.iter().all(|n| l.contains(n)) && l.ends_with("} 1")
+            })
+        };
+        let tx = "cma_lifecycle_transaction_seconds_count{";
+        for o in ["reconciled", "refused", "unconfirmed", "cancelled"] {
+            let l = format!("outcome=\"{o}\"");
+            assert!(has(
+                tx,
+                &["operation=\"retire_sandbox\"", "phase=\"a\"", &l]
+            ));
         }
         assert!(!rendered.contains("outcome=\"committed\""));
-        assert!(rendered.lines().any(|line| line
-            .starts_with("cma_lifecycle_transaction_external_io_total{")
-            && line.ends_with("} 1")));
-        for outcome in ["applied", "stale_fence", "superseded", "write_conflict"] {
-            assert!(rendered.lines().any(|line| line
-                .starts_with("cma_lifecycle_cas_attempts_total{")
-                && line.contains("worker=\"sandbox\"")
-                && line.contains(&format!("outcome=\"{outcome}\""))
-                && line.ends_with("} 1")));
+        assert!(has("cma_lifecycle_transaction_external_io_total{", &[]));
+        let cas = "cma_lifecycle_cas_attempts_total{";
+        for o in "applied stale_fence superseded write_conflict unknown other".split_whitespace() {
+            let l = format!("outcome=\"{o}\"");
+            assert!(has(cas, &["worker=\"sandbox\"", &l]));
         }
     }
 
     #[test]
     fn admission_write_families_use_typed_events_and_skip_text() {
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::RuntimeMetadataChanged {
-                    metadata: layer2_core::sandbox::AgentRuntimeMetadata::default(),
-                },
-                true
-            ),
-            Some("runtime_metadata")
-        );
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: 1,
-                    operation: AgentOperationKind::RefreshContext,
-                    state: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
-                },
-                true
-            ),
-            Some("managed_context")
-        );
-        assert_eq!(
-            admission_write_family(
-                &AgentLogKind::AgentMessageDelta {
-                    offset: 0,
-                    content: "example text".into(),
-                },
-                false
-            ),
-            None
-        );
+        use layer2_core::sandbox::{AgentOperationDelivery, AgentRuntimeMetadata};
+        use AgentLogKind::{AgentMessageDelta, OperationDeliveryChanged, RuntimeMetadataChanged};
+        let f = admission_write_family;
+        let meta = RuntimeMetadataChanged {
+            metadata: AgentRuntimeMetadata::default(),
+        };
+        let ctx = OperationDeliveryChanged {
+            operation_sequence: 1,
+            operation: AgentOperationKind::RefreshContext,
+            state: AgentOperationDelivery::DispatchFenced,
+        };
+        let delta = AgentMessageDelta {
+            offset: 0,
+            content: "example text".into(),
+        };
+        assert_eq!(f(&meta, true), Some("runtime_metadata"));
+        assert_eq!(f(&ctx, true), Some("managed_context"));
+        assert_eq!(f(&delta, false), None);
     }
 
     #[test]
     fn only_real_terminal_kinds_and_valid_clock_order_produce_samples() {
-        assert_eq!(
-            terminal(&AgentLogKind::TurnCompleted { turn_sequence: 1 }),
-            Some("completed")
-        );
-        assert_eq!(
-            terminal(&AgentLogKind::TurnInterrupted { turn_sequence: 1 }),
-            Some("cancelled")
-        );
-        assert_eq!(
-            terminal(&AgentLogKind::AgentMessage {
-                content: "private".into()
-            }),
-            None
-        );
-        assert_eq!(
-            observed_delay("2026-11-11T00:00:00Z", 1794355205.),
-            Some(5.)
-        );
-        assert_eq!(observed_delay("2026-11-11T00:00:00Z", 0.), None);
-        assert_eq!(observed_delay("invalid", 1794355205.), None);
+        use AgentLogKind::{AgentMessage, TurnCompleted, TurnInterrupted};
+        let (t, d) = (terminal, observed_delay);
+        assert_eq!(t(&TurnCompleted { turn_sequence: 1 }), Some("completed"));
+        assert_eq!(t(&TurnInterrupted { turn_sequence: 1 }), Some("cancelled"));
+        let msg = AgentMessage {
+            content: "private".into(),
+        };
+        assert_eq!(t(&msg), None);
+        assert_eq!(d("2026-11-11T00:00:00Z", 1794355205.), Some(5.));
+        assert_eq!(d("2026-11-11T00:00:00Z", 0.), None);
+        assert_eq!(d("invalid", 1794355205.), None);
     }
     #[test]
     fn cancellation_and_unconfirmed_results_are_never_accepted_counts() {

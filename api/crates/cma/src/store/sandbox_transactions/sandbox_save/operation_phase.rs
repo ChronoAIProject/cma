@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
 use crate::store::work_schema::sandbox_phase_filter;
-use crate::telemetry::work::lifecycle::TransactionPhase;
+use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
@@ -285,7 +285,7 @@ impl MongoSandboxPhases<'_> {
         predicate: Document,
         mutation: Document,
     ) -> Result<Confirmed<()>, ApplyError> {
-        transition_with_fence_where(
+        let outcome = transition_with_fence_where(
             &self.store.sandboxes,
             session,
             ctx.resource_id(),
@@ -294,9 +294,9 @@ impl MongoSandboxPhases<'_> {
             predicate,
             mutation,
         )
-        .await
-        .map(Into::into)
-        .map_err(guard_error)
+        .await;
+        record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&outcome));
+        outcome.map(Into::into).map_err(guard_error)
     }
 
     async fn apply_retry(
