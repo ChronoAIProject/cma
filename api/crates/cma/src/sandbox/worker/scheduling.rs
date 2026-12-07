@@ -316,98 +316,100 @@ impl SandboxWorker {
             .ok_or(SandboxStoreError::InvalidTransaction(
                 "Sandbox discovery time is out of range",
             ))?;
-        let (mut completed, mut first_error) =
-            match self.run_sealed_retirements(routing, &scope, millis).await {
-                Ok(completed) => (completed, None),
-                Err(error) => (0, Some(error)),
-            };
-        match self.run_retired_purges(routing, &scope, now).await {
-            Ok(purged) => completed += purged,
+        if self.scoped_operations.get().is_none()
+            && self.sealed_retirements.get().is_none()
+            && self.credential_receiver.get().is_none()
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Sandbox operation handlers are unregistered",
+            ));
+        }
+        let mut completed = 0;
+        let mut first_error = None;
+        if let Some(work) = self.scoped_operations.get() {
+            for _ in 0..SWEEP_PAGES {
+                let page = match work
+                    .next_due_page(routing, scope.placement_revision, millis)
+                    .await
+                {
+                    Ok(Some(page)) => page,
+                    Ok(None) => break,
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                        break;
+                    }
+                };
+                let has_next = page.next.is_some();
+                for candidate in page.candidates {
+                    // Parallel sweeps can discover the same still-valid local lease.
+                    let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+                        continue;
+                    };
+                    let Some(current) = routing.snapshot(tokio::time::Instant::now()) else {
+                        return first_error.map_or(Ok(completed), Err);
+                    };
+                    let Some(current_scope) = current
+                        .work_scope()
+                        .filter(|scope| scope.accepts(&candidate))
+                    else {
+                        return first_error.map_or(Ok(completed), Err);
+                    };
+                    let claim = match work
+                        .claim_in(routing, &current_scope, &candidate, now, None)
+                        .await
+                    {
+                        Ok(Some(claim)) => claim,
+                        Ok(None) => continue,
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                            continue;
+                        }
+                    };
+                    if claim.context.sandbox_id != candidate.id
+                        || claim.context.lease.owner_member != current_scope.member_instance_id
+                    {
+                        first_error.get_or_insert(SandboxStoreError::Corrupt(
+                            "Sandbox claim returned another resource or custodian".into(),
+                        ));
+                        continue;
+                    }
+                    if !placement_accepts(routing, &candidate) {
+                        work.release_displaced_claim(routing, &claim, &candidate)
+                            .await;
+                        return first_error.map_or(Ok(completed), Err);
+                    }
+                    match work.execute_claimed(self, &claim, now).await {
+                        Ok(Outcome::Superseded | Outcome::StaleFence) => {
+                            work.release_displaced_claim(routing, &claim, &candidate)
+                                .await;
+                        }
+                        Ok(_) => completed += 1,
+                        Err(error) => {
+                            work.release_displaced_claim(routing, &claim, &candidate)
+                                .await;
+                            first_error.get_or_insert(error);
+                        }
+                    }
+                }
+                if !has_next {
+                    break;
+                }
+            }
+        }
+        let mut record = |result: Result<usize, SandboxStoreError>| match result {
+            Ok(count) => completed += count,
             Err(error) => {
                 first_error.get_or_insert(error);
             }
-        }
-        if let Some(receiver) = self.credential_receiver.get() {
-            match receiver
-                .run_credential_deliveries(self, routing, &scope)
-                .await
-            {
-                Ok(delivered) => completed += delivered,
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        let Some(work) = self.scoped_operations.get() else {
-            if self.sealed_retirements.get().is_none() && self.credential_receiver.get().is_none() {
-                return Err(SandboxStoreError::InvalidTransaction(
-                    "Sandbox operation handlers are unregistered",
-                ));
-            }
-            return first_error.map_or(Ok(completed), Err);
         };
-        for _ in 0..SWEEP_PAGES {
-            let Some(page) = work
-                .next_due_page(routing, scope.placement_revision, millis)
-                .await?
-            else {
-                break;
-            };
-            let has_next = page.next.is_some();
-            for candidate in page.candidates {
-                // Parallel sweeps can discover the same still-valid local lease.
-                let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-                    continue;
-                };
-                let Some(current) = routing.snapshot(tokio::time::Instant::now()) else {
-                    return first_error.map_or(Ok(completed), Err);
-                };
-                let Some(current_scope) = current
-                    .work_scope()
-                    .filter(|scope| scope.accepts(&candidate))
-                else {
-                    return first_error.map_or(Ok(completed), Err);
-                };
-                let claim = match work
-                    .claim_in(routing, &current_scope, &candidate, now, None)
-                    .await
-                {
-                    Ok(Some(claim)) => claim,
-                    Ok(None) => continue,
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                        continue;
-                    }
-                };
-                if claim.context.sandbox_id != candidate.id
-                    || claim.context.lease.owner_member != current_scope.member_instance_id
-                {
-                    first_error.get_or_insert(SandboxStoreError::Corrupt(
-                        "Sandbox claim returned another resource or custodian".into(),
-                    ));
-                    continue;
-                }
-                if !placement_accepts(routing, &candidate) {
-                    work.release_displaced_claim(routing, &claim, &candidate)
-                        .await;
-                    return first_error.map_or(Ok(completed), Err);
-                }
-                match work.execute_claimed(self, &claim, now).await {
-                    Ok(Outcome::Superseded | Outcome::StaleFence) => {
-                        work.release_displaced_claim(routing, &claim, &candidate)
-                            .await;
-                    }
-                    Ok(_) => completed += 1,
-                    Err(error) => {
-                        work.release_displaced_claim(routing, &claim, &candidate)
-                            .await;
-                        first_error.get_or_insert(error);
-                    }
-                }
-            }
-            if !has_next {
-                break;
-            }
+        record(self.run_sealed_retirements(routing, &scope, millis).await);
+        record(self.run_retired_purges(routing, &scope, now).await);
+        if let Some(receiver) = self.credential_receiver.get() {
+            record(
+                receiver
+                    .run_credential_deliveries(self, routing, &scope)
+                    .await,
+            );
         }
         first_error.map_or(Ok(completed), Err)
     }

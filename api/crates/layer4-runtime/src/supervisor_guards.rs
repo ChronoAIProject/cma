@@ -199,12 +199,15 @@ impl Supervisor {
         }
         let result = self
             .dispatch_admitted(
-                fence,
+                AdmittedMeta {
+                    fence,
+                    sessions,
+                    shared_writer: operation.is_shared(),
+                },
                 mutation,
                 payload,
                 effect,
                 checks,
-                operation.is_shared(),
             )
             .await;
         drop(operation);
@@ -217,31 +220,37 @@ impl Supervisor {
 
     async fn dispatch_admitted<P, R>(
         &self,
-        fence: u64,
+        meta: AdmittedMeta<'_>,
         mutation: Mutation,
         payload: P,
         effect: MutationExecutor<P, R>,
         checks: Option<MutationChecks<P, R>>,
-        shared_writer: bool,
     ) -> Fenced<R>
     where
         R: DeserializeOwned + Serialize,
     {
+        if meta.sessions.iter().any(|session| session.is_superseded()) {
+            return Err(crate::manager_ownership::refused());
+        }
         self.mutations.require_serving().await?;
-        let _writer = if shared_writer {
+        let _writer = if meta.shared_writer {
             self.removal_writer_shared_guard()?
         } else {
             self.removal_writer_guard()?
         };
         let ledger = self.mutations.mutation_ledger()?;
-        if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
+        if let Err(refusal) = ledger.check_mutation_fence(meta.fence, &mutation).await? {
             return Ok(Err(refusal));
         }
         self.mutations.authorize_retired_mutation(&mutation).await?;
         if let Some(checks) = &checks {
             (checks.before_admission)(self, &payload)?;
         }
-        let (permit, entry) = match ledger.admit_and_begin_mutation(fence, mutation).await? {
+        let rt_op_id = mutation.rt_op_id.clone();
+        let (permit, entry) = match ledger
+            .admit_and_begin_mutation(meta.fence, mutation)
+            .await?
+        {
             Ok(admitted) => admitted,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -257,7 +266,19 @@ impl Supervisor {
                 return Ok(Ok(receipt));
             }
         };
-        let result = effect(self, &permit, started, payload).await;
+        let result = tokio::select! {
+            biased;
+            () = wait_any_superseded(meta.sessions) => None,
+            result = effect(self, &permit, started, payload) => Some(result),
+        };
+        let Some(result) = result else {
+            self.cleanup_superseded_slots(&permit, &rt_op_id).await;
+            return Err(crate::manager_ownership::refused());
+        };
+        if meta.sessions.iter().any(|session| session.is_superseded()) {
+            self.cleanup_superseded_slots(&permit, &rt_op_id).await;
+            return Err(crate::manager_ownership::refused());
+        }
         let outcome = match &result {
             Ok(Ok(receipt)) => MutationOutcome::Completed {
                 receipt: serde_json::to_value(receipt).map_err(|_| invalid_receipt())?,
@@ -271,6 +292,23 @@ impl Supervisor {
         match ledger.finish_mutation(&permit, outcome).await? {
             Ok(()) => result,
             Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    async fn cleanup_superseded_slots(&self, permit: &MutationPermit, rt_op_id: &str) {
+        let slots: Vec<layer3_adapter::AgentSlot> = {
+            let agents = self.agents.read().await;
+            agents
+                .iter()
+                .filter_map(|(slot, entry)| {
+                    let process = entry.slot.as_ref()?;
+                    (process.launch.operation_id == rt_op_id && !process.accepting_attachments())
+                        .then(|| slot.clone())
+                })
+                .collect()
+        };
+        for slot in slots {
+            let _ = self.stop_owned_slot(permit, &slot).await;
         }
     }
 
@@ -321,6 +359,32 @@ fn mutation_receipt<R: DeserializeOwned>(outcome: MutationOutcome) -> Result<R> 
     }
 }
 
+struct AdmittedMeta<'a> {
+    fence: u64,
+    sessions: &'a [&'a OwnerSession],
+    shared_writer: bool,
+}
+
+async fn wait_any_superseded(sessions: &[&OwnerSession]) {
+    if sessions.is_empty() {
+        std::future::pending::<()>().await;
+        return;
+    }
+    let mut watchers: Vec<_> = sessions
+        .iter()
+        .map(|session| Box::pin(session.superseded()))
+        .collect();
+    std::future::poll_fn(|cx| {
+        for watcher in &mut watchers {
+            if watcher.as_mut().poll(cx).is_ready() {
+                return std::task::Poll::Ready(());
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await;
+}
+
 fn invalid_receipt() -> RuntimeError {
     RuntimeError::unavailable(
         "runtime_mutation_receipt_invalid",
@@ -329,165 +393,5 @@ fn invalid_receipt() -> RuntimeError {
 }
 
 #[cfg(test)]
-mod mutation_tests {
-    use super::*;
-    use crate::mutation_ledger::{Descendants, MutationLifetime, MutationScope};
-    use crate::supervisor::indexed_tests::fixture::retained_config;
-    use crate::writer_fence::SupervisorBoundary;
-    use layer3_adapter::owner_protocol::{
-        OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
-    };
-    use layer3_adapter::wire::v4::MutationRefusal;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-    use std::time::Duration;
-
-    async fn confirmed_owner(supervisor: &Supervisor, epoch: u64) -> OwnerSession {
-        let owner = TransportOwner {
-            protocol: OWNER_PROTOCOL_VERSION,
-            epoch,
-            instance_id: format!("instance-{epoch}"),
-            agent_id: "agent".into(),
-        };
-        let registry = &supervisor.manager_ownership;
-        let challenge = registry.challenge(owner.clone()).await.unwrap();
-        registry
-            .confirm(OwnerConfirmation {
-                owner: owner.clone(),
-                nonce: challenge.nonce,
-            })
-            .await
-            .unwrap();
-        registry.session("agent", Some(owner)).await.unwrap()
-    }
-
-    fn fixture_mutation() -> Mutation {
-        Mutation {
-            scope: MutationScope::AgentSlot {
-                workspace: "workspace".into(),
-                slot: "agent".into(),
-            },
-            action: "fixture_effect",
-            rt_op_id: "1".repeat(64),
-            originating_fence: 1,
-            fingerprint: [1; 32],
-            descendants: Descendants::Preserve,
-            lifetime: MutationLifetime::Home,
-            historical_workspace: Some("project".into()),
-            historical_worktree: Some("agent".into()),
-        }
-    }
-
-    #[tokio::test]
-    async fn dispatch_checks_preserve_corrected_retry_and_fence_settled_success() {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("cma-dispatch-checks-{}", uuid::Uuid::new_v4()));
-        let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
-            .await
-            .unwrap();
-        let owner = confirmed_owner(&supervisor, 1).await;
-        let dispatch = |fence, mutation, valid| {
-            supervisor.dispatch_mutation_checked(
-                fence,
-                mutation,
-                valid,
-                Some(&owner),
-                |_, _, started, valid| {
-                    Box::pin(async move {
-                        assert!(!started && valid);
-                        Ok(Ok(serde_json::json!({"accepted": true})))
-                    })
-                },
-                Some(MutationChecks::<bool, serde_json::Value> {
-                    before_admission: |_, valid| {
-                        if *valid {
-                            Ok(())
-                        } else {
-                            Err(RuntimeError::rejected("invalid_plan", "fixture refusal"))
-                        }
-                    },
-                    on_replay: |_, _, receipt| {
-                        Box::pin(async move {
-                            assert_eq!(receipt["accepted"], true);
-                            Err(RuntimeError::rejected("stale_receipt", "fixture refusal"))
-                        })
-                    },
-                }),
-            )
-        };
-        let good = fixture_mutation();
-        let mut bad = good.clone();
-        bad.fingerprint = [2; 32];
-        assert_eq!(
-            dispatch(1, bad.clone(), false).await.unwrap_err().code,
-            "invalid_plan"
-        );
-        assert_eq!(
-            dispatch(1, good.clone(), true).await.unwrap().unwrap()["accepted"],
-            true
-        );
-        assert_eq!(
-            dispatch(2, good.clone(), true).await.unwrap_err().code,
-            "stale_receipt"
-        );
-        assert_eq!(
-            dispatch(1, bad, false).await.unwrap(),
-            Err(MutationRefusal::StaleFence { current_fence: 2 })
-        );
-        drop(supervisor);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn expired_receiver_cannot_acknowledge_a_completed_effect() {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("cma-expired-receiver-{}", uuid::Uuid::new_v4()));
-        let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
-            .await
-            .unwrap();
-        let attempts = Arc::new(AtomicUsize::new(0));
-        let effect: MutationExecutor<Arc<AtomicUsize>, serde_json::Value> =
-            |_supervisor, _permit, started, attempts| {
-                Box::pin(async move {
-                    assert!(!started);
-                    let sequence = attempts.fetch_add(1, Ordering::Relaxed) + 1;
-                    tokio::time::pause();
-                    tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
-                    tokio::time::resume();
-                    Ok(Ok(serde_json::json!({"effect_sequence": sequence})))
-                })
-            };
-        let mutation = fixture_mutation();
-
-        let original = confirmed_owner(&supervisor, 1).await;
-        let expired = supervisor
-            .dispatch_mutation(
-                1,
-                mutation.clone(),
-                attempts.clone(),
-                Some(&original),
-                effect,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(expired.code, "manager_ownership_stale");
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-
-        let current = confirmed_owner(&supervisor, 2).await;
-        let receipt = supervisor
-            .dispatch_mutation(2, mutation, attempts.clone(), Some(&current), effect)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(receipt, serde_json::json!({"effect_sequence": 1}));
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        drop(supervisor);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+#[path = "supervisor_guards_tests.rs"]
+mod mutation_tests;
