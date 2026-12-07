@@ -20,7 +20,6 @@ import { HydrationEvents } from '../agent/mergeHydration';
 import { useAgentProvenance, creationLabel } from '../agent/provenance';
 import { Button } from '../ui/Button';
 import { AgentHeader } from '../agent/AgentHeader';
-import { routePath, type AppRoute } from '../routing/routes';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
@@ -44,7 +43,6 @@ interface Props {
   readonly onFilesOpenChange?: (open: boolean) => void;
   readonly detailsOpen: boolean;
   readonly onDetailsOpenChange: (open: boolean) => void;
-  readonly onNavigate?: (route: AppRoute) => void;
 }
 
 export function SharedAgent({
@@ -57,7 +55,6 @@ export function SharedAgent({
   onFilesOpenChange,
   detailsOpen,
   onDetailsOpenChange,
-  onNavigate,
   computerObservation,
 }: Props) {
   const agentId = detail.id;
@@ -346,17 +343,6 @@ export function SharedAgent({
           !can('operate_agent') &&
           !can('resolve_approval')
         }
-        // A shared reader is authorized for this Agent, not for its parents,
-        // so the breadcrumb names only the place it was opened from.
-        breadcrumb={[
-          {
-            label: 'Agent Manager',
-            href: routePath({ kind: 'agent_manager' }),
-            onSelect:
-              onNavigate === undefined ? undefined : () => onNavigate({ kind: 'agent_manager' }),
-          },
-          { label: title },
-        ]}
         filesOpen={filesOpen}
         onFilesOpenChange={onFilesOpenChange}
         detailsOpen={detailsOpen}

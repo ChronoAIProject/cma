@@ -1,4 +1,3 @@
-/* Agent Workspace v3 — the shared style contracts*/
 .tool-calls {
   width: 100%;
   margin: 0 0 12px;
@@ -19,6 +18,14 @@
   border-radius: 6px;
   cursor: pointer;
 }
+@container agent-conversation (max-width: 16rem) {
+  .tool-calls__toggle {
+    flex-wrap: wrap;
+    gap: 0 8px;
+    line-height: var(--dsw-font-xxs-12-line-height);
+    overflow-wrap: anywhere;
+  }
+}
 .tool-calls__chevron {
   display: inline-flex;
   flex: none;
@@ -30,24 +37,31 @@
 .tool-calls__failed,
 .tool-call__error,
 .tool-call__removed {
-  color: var(--dsw-alias-workspace-danger);
+  color: var(--dsw-alias-state-error-primary);
 }
 .tool-calls__rows {
   margin-top: 4px;
-  border: 1px solid var(--dsw-alias-workspace-border);
-  border-radius: 12px;
   overflow: clip;
+}
+.tool-calls__rows,
+.agent-event--tool[data-outcome='running'] {
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-1);
 }
 .agent-event--tool {
   min-width: 0;
 }
+.agent-event--tool[data-outcome='running'] {
+  margin-block: 8px;
+}
 .agent-event--tool + .agent-event--tool {
-  border-top: 1px solid var(--dsw-alias-workspace-border);
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 .tool-call__line {
   display: flex;
   align-items: center;
-  height: var(--dsw-alias-workspace-row-height);
+  min-height: 40px;
   min-width: 0;
   font: var(--dsw-alias-workspace-tool-font);
 }
@@ -56,8 +70,8 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  height: 100%;
-  gap: 12px;
+  align-self: stretch;
+  gap: 8px;
   padding: 0 8px 0 12px;
   border: 0;
   color: var(--dsw-alias-workspace-secondary);
@@ -76,16 +90,25 @@
   flex: none;
   color: var(--dsw-alias-workspace-weak);
 }
-.tool-call__icon,
-.tool-call__outcome {
+.tool-call__icon {
   flex: none;
   width: 16px;
 }
 .tool-call__outcome {
-  color: var(--dsw-alias-workspace-success);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
 }
-.agent-event--tool[data-outcome='failed'] .tool-call__outcome {
-  color: var(--dsw-alias-workspace-danger);
+[data-outcome='running'] .tool-call__outcome,
+.tool-call__added {
+  color: var(--dsw-alias-brand-text);
+}
+[data-outcome='failed'] .tool-call__outcome {
+  color: var(--dsw-alias-state-error-primary);
 }
 .tool-call__terminal {
   display: inline-flex;
@@ -119,20 +142,30 @@
   padding: 8px 12px;
 }
 .tool-call__details pre {
+  padding: 8px 12px;
+  background: var(--dsw-alias-markdown-code-block);
+  border-radius: 9px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: var(--dsw-alias-workspace-tool-font);
+  font: 400 12px/19px var(--ds-font-family-code);
+}
+.tool-call__live-output {
+  max-height: 100px;
+  overflow: auto;
 }
 .tool-call__error {
   margin: 0;
   padding: 0 12px 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 30rem) {
   .tool-call__line {
     min-height: 44px;
-    height: auto;
   }
   .tool-call__expand,
   .tool-call__terminal {
@@ -149,19 +182,4 @@
   flex: none;
   color: var(--dsw-alias-workspace-weak);
   font: var(--dsw-alias-workspace-tool-font);
-}
-span.tool-call__terminal {
-  cursor: default;
-}
-
-.tool-call__added {
-  color: var(--dsw-alias-workspace-accent);
-}
-
-.tool-call__error {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  white-space: pre-wrap;
 }

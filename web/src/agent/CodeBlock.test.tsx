@@ -29,6 +29,28 @@ describe('CodeBlock', () => {
     expect(screen.getByRole('button', { name: 'Copy code' })).toHaveAttribute('title', 'Copied');
   });
 
+  it('keeps fenced diffs as one selectable code node and copies the source', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    clipboard(writeText);
+    const diff = [
+      '--- a/example',
+      '+++ b/example',
+      '@@ -3,2 +7,2 @@',
+      '-old',
+      '+new',
+      ' same',
+      '@@ -10,0 +18 @@',
+      '+added',
+    ].join('\n');
+    const { container } = render(<MessageContent content={['```diff', diff, '```'].join('\n')} />);
+    const code = container.querySelector('pre > code.language-diff');
+    expect(code?.textContent).toBe(diff + '\n');
+    expect(code?.childElementCount).toBe(0);
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(diff);
+  });
+
   it('returns to Copy after a moment', async () => {
     clipboard(() => Promise.resolve());
     render(<MessageContent content={'```\nls\n```'} />);

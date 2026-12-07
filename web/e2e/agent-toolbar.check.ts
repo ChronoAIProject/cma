@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { cursor, LocalAgentV2 } from './agent-v2.fixture';
 
 for (const width of [1600, 390]) {
@@ -35,36 +36,31 @@ for (const width of [1600, 390]) {
             },
           }),
         );
-        await page.route('**/api/v1/agents/agt_contract/files/tree**', (route) =>
-          route.fulfill({
+        const contents = Buffer.from('# Notes\n');
+        await page.route('**/api/v1/agents/agt_contract/files/tree**', (route) => {
+          const path = new URL(route.request().url()).searchParams.get('path') ?? '';
+          return route.fulfill({
             json: {
-              path: '',
-              entries: [
-                {
-                  path: 'README.md',
-                  name: 'README.md',
+              path,
+              entries: ['README.md', 'long-file-name-that-needs-to-stay-in-one-row.txt'].map(
+                (name) => ({
+                  path: path ? `${path}/${name}` : name,
+                  name,
                   kind: 'file',
-                  size_bytes: 8,
+                  size_bytes: contents.length,
                   hidden: false,
-                },
-                {
-                  path: 'long-file-name-that-needs-to-stay-in-one-row.txt',
-                  name: 'long-file-name-that-needs-to-stay-in-one-row.txt',
-                  kind: 'file',
-                  size_bytes: 8,
-                  hidden: false,
-                },
-              ],
+                }),
+              ),
             },
-          }),
-        );
+          });
+        });
         await page.route('**/api/v1/agents/agt_contract/files/content**', (route) =>
           route.fulfill({
             json: {
-              path: 'README.md',
-              content_base64: Buffer.from('# Notes\n').toString('base64'),
-              size_bytes: 8,
-              sha256: 'a'.repeat(64),
+              path: new URL(route.request().url()).searchParams.get('path'),
+              content_base64: contents.toString('base64'),
+              size_bytes: contents.length,
+              sha256: createHash('sha256').update(contents).digest('hex'),
             },
           }),
         );
@@ -77,16 +73,21 @@ for (const width of [1600, 390]) {
         );
         await message.fill('Keep this message and conversation while browsing files.');
         const field = await message.elementHandle();
-        if (width === 390)
-          await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-        const files = page.getByRole('complementary', { name: 'Agent files', exact: true });
+        const openFiles = page.getByRole('button', { name: 'Show Agent files', exact: true });
+        await openFiles.focus();
+        await page.keyboard.press('Enter');
+        const files = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         await expect(files.getByRole('button', { name: 'README.md' })).toBeVisible();
         await expect(page.getByRole('dialog', { name: 'Files' })).toHaveCount(0);
         if (width === 1600) {
           const separator = page.getByRole('separator', { name: 'Resize the details column' });
+          const initialWidth = Number(await separator.getAttribute('aria-valuenow'));
           await separator.focus();
           await page.keyboard.press('ArrowLeft');
-          await expect(separator).toHaveAttribute('aria-valuenow', '316');
+          await expect
+            .poll(async () => Number(await separator.getAttribute('aria-valuenow')))
+            .toBeGreaterThan(initialWidth);
+          const keyboardWidth = Number(await separator.getAttribute('aria-valuenow'));
           const bounds = (await separator.boundingBox())!;
           await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 100);
           await page.mouse.down();
@@ -94,7 +95,7 @@ for (const width of [1600, 390]) {
           await page.mouse.up();
           await expect
             .poll(async () => Number(await separator.getAttribute('aria-valuenow')))
-            .toBeGreaterThan(380);
+            .toBeGreaterThan(keyboardWidth);
         }
         await expect
           .poll(() =>
@@ -114,16 +115,17 @@ for (const width of [1600, 390]) {
           '# Notes\n',
         );
         await page.screenshot({ path: info.outputPath(`toolbar-files-${width}-${theme}.png`) });
-        await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+        await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+        await expect(openFiles).toBeFocused();
         await expect(message).toHaveValue(
           'Keep this message and conversation while browsing files.',
         );
         expect(await message.evaluate((node, original) => node === original, field)).toBe(true);
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        await openFiles.click();
         await expect(files.getByRole('textbox', { name: 'Contents of README.md' })).toHaveValue(
           '# Notes\n',
         );
-        await page.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+        await page.getByRole('button', { name: 'Close computer', exact: true }).click();
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);

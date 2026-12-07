@@ -31,6 +31,7 @@
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  scroll-padding-block: 4px;
 }
 
 .agent-quick-messages {
@@ -171,11 +172,11 @@
 }
 
 .message--user .message__body > p {
-  max-width: min(525px, 100%);
-  padding: 10px 16px;
+  max-width: min(560px, 100%);
+  padding: 11px 16px;
   margin-left: auto;
   background: var(--dsw-specific-bubble);
-  border-radius: 22px;
+  border-radius: 18px 18px 6px 18px;
 }
 
 .message--assistant {
@@ -311,15 +312,6 @@
   text-align: center;
 }
 
-@media (max-width: 30rem) {
-  .message-stream {
-    padding: 20px 14px 32px;
-  }
-
-  .message {
-    max-width: 96%;
-  }
-}
 .agent-channel-pending__message {
   padding: 12px 14px;
   color: var(--dsw-alias-workspace-secondary);
@@ -345,17 +337,14 @@
 }
 
 /* Use the space left by the sidebar, not only the browser viewport. */
-@container agent-conversation (max-width: 48rem) {
-  .agent-surface__conversation > section,
-  .message-stream {
-    padding-inline: 24px;
-  }
-}
-
 @container agent-conversation (max-width: 30rem) {
   .agent-surface__conversation > section,
   .message-stream {
-    padding-inline: 14px;
+    padding: 18px 16px 32px;
+  }
+
+  .message--user .message__body > p {
+    max-width: 92%;
   }
 }
 
@@ -378,9 +367,6 @@
 }
 .message__timestamp {
   font-variant-numeric: tabular-nums;
-}
-.message-footer__actions {
-  flex-wrap: nowrap;
 }
 /* Icons are always visible. Supplemental time reveals without moving controls. */
 .message__timestamp {

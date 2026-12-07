@@ -1,10 +1,9 @@
 .agent-settings__summary {
-  grid-area: settings;
-  justify-self: start;
+  flex: 1 1 auto;
 }
 
 .agent-settings__panel {
-  grid-area: settings-panel;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -44,7 +43,7 @@
 }
 
 .agent-settings__loading {
-  grid-area: settings;
+  flex: 1;
   min-width: 0;
   margin: 0;
   padding: 0 8px;
@@ -58,7 +57,7 @@
 }
 
 .agent-settings__status {
-  grid-area: status;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -255,11 +254,6 @@
 }
 
 @container agent-conversation (max-width: 30rem) {
-  .agent-settings__summary {
-    justify-content: flex-start;
-    width: 100%;
-  }
-
   .agent-settings__model {
     max-width: 160px;
   }

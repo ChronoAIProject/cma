@@ -270,7 +270,6 @@ body {
   --dsw-alias-workspace-selected: var(--dsw-alias-interactive-bg-active);
   --dsw-alias-workspace-accent: var(--dsw-alias-brand-primary);
   --dsw-alias-workspace-link: var(--dsw-alias-brand-text);
-  --dsw-alias-workspace-success: var(--dsw-alias-label-tertiary);
   --dsw-alias-workspace-danger: var(--dsw-alias-state-error-primary);
   --dsw-alias-workspace-ready-text: var(--dsw-alias-state-warn-label);
   --dsw-alias-workspace-ready-bg: var(--dsw-alias-state-warn-tertiary);
