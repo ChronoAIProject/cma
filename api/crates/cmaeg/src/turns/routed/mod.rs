@@ -251,6 +251,14 @@ mod guard_equality_tests;
 mod ordering_authority_tests;
 
 #[cfg(test)]
+mod deferred_arming_settlement_tests;
+#[cfg(test)]
+mod deferred_arming_tests;
+#[cfg(test)]
+mod deferred_test_hooks;
+#[cfg(test)]
+mod readiness_convergence_tests;
+#[cfg(test)]
 mod wire_keys_answer_tool_tests;
 #[cfg(test)]
 mod wire_keys_lanes_tests;

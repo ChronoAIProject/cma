@@ -305,17 +305,19 @@ impl Handler {
             channel_version: current.version,
             deadline: tokio::time::Instant::now() + Duration::from_secs(20),
             boundary: Default::default(),
+            arm_guard: root.answer.is_some().then(Default::default),
         });
         let cancel = Cancel(gate.clone());
-        let receipt = scope
-            .run(
-                "delayed_reply",
-                tokio::time::timeout(
-                    Duration::from_secs(20),
-                    self.send_reply(current, plan, &root, payload, gate.clone()),
-                ),
-            )
-            .await?;
+        let send = self.send_reply(current, plan, &root, payload, gate.clone());
+        #[cfg(not(test))]
+        let timed = tokio::time::timeout(Duration::from_secs(20), send);
+        #[cfg(test)]
+        let timed = super::super::deferred_test_hooks::send_with_deadline(
+            &root.operation,
+            Duration::from_secs(20),
+            send,
+        );
+        let receipt = scope.run("delayed_reply", timed).await?;
         let claim = scope.reply();
         *token = claim.partition.clone().ok_or(ExecutionError::LostLease)?;
         let receipt = receipt.unwrap_or_else(|_| {
@@ -323,11 +325,21 @@ impl Handler {
                 reason: "delayed_reply_deadline".into(),
             })
         });
-        let dispatch = gate.boundary.close();
+        let dispatch = if root.answer.is_some() {
+            gate.boundary.close_deferred()
+        } else {
+            gate.boundary.close()
+        };
         drop(cancel);
         super::super::live_scope::receipt(async {
-            replies.finish_observed(&claim, &receipt, dispatch).await?;
-            self.settle(&store, &mut root, token, receipt).await
+            let stored = if root.answer.is_some() {
+                replies.finish_deferred(&claim, &receipt, dispatch).await?.1
+            } else {
+                replies.finish_observed(&claim, &receipt, dispatch).await?
+            };
+            #[cfg(test)]
+            super::super::deferred_test_hooks::after_reply_settled(&root.operation).await;
+            self.settle_stored(&store, &mut root, token, stored).await
         })
         .await
     }
@@ -374,6 +386,18 @@ impl Handler {
             .retain(&receipt)
             .await
             .map_err(|_| ExecutionError::Unavailable)?;
+        self.settle_stored(store, root, token, stored).await
+    }
+
+    async fn settle_stored(
+        &self,
+        store: &Store,
+        root: &mut Root,
+        token: &PartitionLease,
+        stored: crate::delivery::retained_receipt::StoredReceipt,
+    ) -> Result<EffectDisposition, ExecutionError> {
+        self.0.journal.guard_partition(&Some(token.clone())).await?;
+        let kind = stored.delivery.kind();
         let no_send = is_no_send(&stored.delivery);
         let unknown = stored.requires_reconciliation();
         let next = if unknown {
@@ -384,7 +408,7 @@ impl Handler {
             State::Settled { receipt: stored }
         };
         store.transition(root, token, next).await?;
-        metrics::counter!("cmaeg_replica_delayed_reply_total", "outcome" => receipt.delivery.kind()).increment(1);
+        metrics::counter!("cmaeg_replica_delayed_reply_total", "outcome" => kind).increment(1);
         if unknown {
             tracing::warn!(
                 effect_sha256 = super::super::storage::hash(root.id.as_bytes()),

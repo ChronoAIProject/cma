@@ -217,7 +217,7 @@ mod tests {
             .unwrap()
             .is_none());
         store
-            .finish_observed(
+            .finish_deferred(
                 &claim,
                 &receipt_for(DeliveryOutcome::Rejected {
                     reason: "private_fixture_detail".into(),

@@ -1,4 +1,4 @@
-use super::answer_dispatch::{AnswerDispatch, DispatchBoundary};
+use super::answer_dispatch::{AnswerDispatch, ArmGuard, DispatchBoundary};
 use super::live_scope::Scope;
 use super::{dispatcher::current_target, Authority, ExecutionError, Journal, Lease};
 use crate::{
@@ -73,14 +73,20 @@ impl DeliveryGate {
             .acknowledgement_attempt = Some(AcknowledgementAttempt {
             id,
             kind,
-            claimed: tokio::sync::OnceCell::new(),
+            guard: ArmGuard::default(),
         });
         self
+    }
+    pub(super) fn boundary(&self) -> &DispatchBoundary {
+        &self.boundary
     }
     pub(super) fn close_dispatch(&self) -> AnswerDispatch {
         self.boundary.close()
     }
-    fn live(&self) -> bool {
+    pub(super) fn close_deferred(&self) -> AnswerDispatch {
+        self.boundary.close_deferred()
+    }
+    pub(super) fn live(&self) -> bool {
         let lease = self
             .scope
             .as_ref()
@@ -145,8 +151,11 @@ impl SendGate for DeliveryGate {
             self.check().await?;
             if let Some(attempt) = &self.acknowledgement_attempt {
                 attempt
-                    .claimed
-                    .get_or_try_init(|| async {
+                    .guard
+                    .arm_once(refused, || async {
+                        if !self.live() {
+                            return Err(refused());
+                        }
                         // A fresh nonce distinguishes a lost write receipt
                         // from a marker already claimed by another worker.
                         self.journal
@@ -169,6 +178,9 @@ impl SendGate for DeliveryGate {
                             })
                     })
                     .await?;
+                if !self.live() {
+                    return Err(refused());
+                }
             }
             Ok(AttemptPermit::empty())
         })
@@ -178,7 +190,7 @@ impl SendGate for DeliveryGate {
             && self
                 .acknowledgement_attempt
                 .as_ref()
-                .is_none_or(|attempt| attempt.claimed.initialized())
+                .is_none_or(|attempt| attempt.guard.is_armed())
             && self.boundary.commit()
     }
     fn progress(&self) {}
@@ -204,7 +216,7 @@ impl SendGate for DeliveryGate {
 struct AcknowledgementAttempt {
     id: String,
     kind: &'static str,
-    claimed: tokio::sync::OnceCell<()>,
+    guard: ArmGuard,
 }
 fn refused() -> GateRefusal {
     GateRefusal {

@@ -1,5 +1,7 @@
 //! Delayed replies have distinct FIFO work IDs and retain original capability
 //! authority. A completed parent target is never reopened for a later effect.
+#[cfg(test)]
+mod deferred_gate_tests;
 mod executor;
 mod gate;
 mod model;
@@ -7,6 +9,10 @@ mod model;
 mod mongo_answer_receipt_tests;
 #[cfg(test)]
 mod mongo_arbitration_tests;
+#[cfg(test)]
+mod mongo_deferred_arming_tests;
+#[cfg(test)]
+mod mongo_deferred_crash_tests;
 #[cfg(test)]
 mod mongo_failure_tests;
 #[cfg(test)]

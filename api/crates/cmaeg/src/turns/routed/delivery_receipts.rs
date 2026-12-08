@@ -248,27 +248,34 @@ impl RoutedDelivery {
         lease: &mut Lease,
         operation: &str,
         automatic: Option<&ReplyClaim>,
-        receipt: Option<&IntentReceipt>,
+        receipt: &mut Option<IntentReceipt>,
         dispatch: AnswerDispatch,
     ) -> Result<bool, ExecutionError> {
-        let normalized = receipt.and_then(normalize_partial_refusal);
-        let receipt = normalized.as_ref().or(receipt);
-        let stored = match (automatic, receipt) {
-            (Some(claim), Some(receipt)) => Some(
-                ReplyStore(self.journal.clone(), lease.partition.clone())
-                    .finish_observed(claim, receipt, dispatch)
-                    .await?,
-            ),
-            (None, Some(receipt)) => Some(
+        if let Some(normalized) = receipt.as_ref().and_then(normalize_partial_refusal) {
+            *receipt = Some(normalized);
+        }
+        let stored = match (automatic, receipt.as_ref()) {
+            (Some(claim), Some(current)) => {
+                let store = ReplyStore(self.journal.clone(), lease.partition.clone());
+                if claim.is_accepted_answer() {
+                    let (effective, stored) =
+                        store.finish_deferred(claim, current, dispatch).await?;
+                    *receipt = Some(effective);
+                    Some(stored)
+                } else {
+                    Some(store.finish_observed(claim, current, dispatch).await?)
+                }
+            }
+            (None, Some(current)) => Some(
                 self.journal
                     .receipts(operation, &lease.state.owner, lease.state.retained_until)
-                    .retain(receipt)
+                    .retain(current)
                     .await
                     .map_err(|_| ExecutionError::Unavailable)?,
             ),
             (_, None) => None,
         };
-        let status = receipt_status(stored, receipt);
+        let status = receipt_status(stored, receipt.as_ref());
         let settled = status.settled();
         self.record(lease, status).await?;
         Ok(settled)
@@ -279,12 +286,9 @@ impl RoutedDelivery {
         lease: &mut Lease,
         scope: &Scope<'_>,
         automatic: Option<&ReplyClaim>,
-        receipt: Option<&IntentReceipt>,
+        receipt: &mut Option<IntentReceipt>,
         dispatch: AnswerDispatch,
     ) -> Result<bool, ExecutionError> {
-        if let Some(receipt) = receipt {
-            crate::telemetry::routed_turn::delivery_outcome(&receipt.delivery);
-        }
         let result = super::live_scope::receipt(self.record_receipt(
             lease,
             scope.operation,
@@ -293,6 +297,9 @@ impl RoutedDelivery {
             dispatch,
         ))
         .await;
+        if let Some(receipt) = receipt.as_ref() {
+            crate::telemetry::routed_turn::delivery_outcome(&receipt.delivery);
+        }
         if dispatch == AnswerDispatch::Attempted {
             let observation = match &result {
                 Err(ExecutionError::Unavailable | ExecutionError::Uncertain) => {

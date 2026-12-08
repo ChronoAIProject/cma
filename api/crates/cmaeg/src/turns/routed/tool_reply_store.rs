@@ -99,6 +99,12 @@ pub(super) struct ReplyClaim {
     pub(super) partition: Option<PartitionLease>,
 }
 impl ReplyClaim {
+    pub fn is_accepted_answer(&self) -> bool {
+        self.attempt().answer.is_some()
+    }
+    pub(super) fn operation_parts(&self) -> (&Option<PartitionLease>, &Record, &Attempt) {
+        (&self.partition, &self.record, self.attempt())
+    }
     pub fn live_partition(&self) -> bool {
         self.partition.as_ref().is_none_or(PartitionLease::live)
     }
@@ -408,9 +414,12 @@ impl ReplyStore {
         record.version = self.save(&record).await?;
         // Only the CAS winner creates a retained key record; failed competing
         // admissions cannot consume records outside the 64-operation bound.
-        operations
-            .prepare(&self.1, &record, record.keyed_attempt(&operation)?)
-            .await?;
+        // Accepted-answer admissions defer Operation creation to dispatch arming.
+        if answer.is_none() {
+            operations
+                .prepare(&self.1, &record, record.keyed_attempt(&operation)?)
+                .await?;
+        }
         Ok(Admission::Claimed(Box::new(ReplyClaim {
             record,
             kind,
