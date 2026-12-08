@@ -59,23 +59,16 @@ export async function readServiceBuilds(signal: AbortSignal): Promise<ServiceBui
   return { am, eg };
 }
 
-export function describeBuilds(builds: ServiceBuilds | undefined) {
+export function formatBuildVersions(builds: ServiceBuilds | undefined) {
   const components = [
     ['AM', builds?.am],
     ['EG', builds?.eg],
   ] as const;
-  const label = [
-    `Web ${BUILD_INFO.label}`,
-    ...components.map(
-      ([name, build]) => `${name} ${build?.version ?? (builds ? 'unavailable' : 'checking…')}`,
-    ),
-  ].join(' · ');
   const { version, revision, local } = BUILD_INFO;
-  const copyText = [
+  return [
     `Web ${version} (${revision || 'local'})${local && revision ? ' (local)' : ''}`,
     ...components.map(([name, build]) =>
       build ? `${name} ${build.version} (${build.source_sha})` : `${name} unavailable`,
     ),
   ].join(' · ');
-  return { label, copyText };
 }

@@ -20,6 +20,37 @@ test('restores Artifact ownership and exact search text on Back', async ({ page,
   await expect(page).toHaveURL(/\/artifacts$/);
 });
 
+test('LOCAL Artifact ownership has separate selection and focus and an attached empty well', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await new LocalDocuments().route(page, baseURL!);
+  await page.goto('/artifacts');
+  const filters = page.getByRole('group', { name: 'Artifact ownership' });
+  const all = filters.getByRole('button', { name: 'All', exact: true });
+  const yours = filters.getByRole('button', { name: 'Yours', exact: true });
+  await all.focus();
+  await page.keyboard.press('Tab');
+  await expect(yours).toBeFocused();
+  await expect(yours).not.toHaveCSS('box-shadow', 'none');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(all).toHaveCSS('border-bottom-width', '2px');
+  await yours.press('Enter');
+  await expect(yours).toHaveAttribute('aria-pressed', 'true');
+  await expect(yours).toBeFocused();
+
+  await page.getByRole('searchbox', { name: 'Search artifacts' }).fill('missing');
+  const well = page.locator('.documents-page__empty');
+  await expect(well).toContainText('No matching documents');
+  await expect(well).toHaveCSS('border-radius', '14px');
+  const heading = page.getByRole('heading', { name: 'Search results' });
+  const headingBounds = (await heading.boundingBox())!;
+  expect(
+    (await well.boundingBox())!.y - headingBounds.y - headingBounds.height,
+  ).toBeLessThanOrEqual(16);
+});
+
 test('restores the filtered library on Forward before opening a document', async ({
   page,
   baseURL,
