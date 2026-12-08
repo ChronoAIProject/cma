@@ -40,7 +40,7 @@ interface Props {
   readonly detail: SharedAgentDetail;
   readonly onAccessChanged: () => void;
   readonly filesOpen?: boolean;
-  readonly onFilesOpenChange?: (open: boolean) => void;
+  readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
   readonly detailsOpen: boolean;
   readonly onDetailsOpenChange: (open: boolean) => void;
 }

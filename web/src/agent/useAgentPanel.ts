@@ -55,16 +55,6 @@ export function useAgentPanel(
     (opener?: HTMLButtonElement) => openComputerView('activity', opener),
     [openComputerView],
   );
-  const setComputerOpen = useCallback(
-    (open: boolean) =>
-      setSelection((current) => {
-        if (current.scope !== scope) return current;
-        const computerOpen = current.panel !== undefined && current.panel !== 'details';
-        if (computerOpen === open) return current;
-        return { scope, panel: open ? 'browser' : undefined };
-      }),
-    [scope],
-  );
   const setComputerExpanded = useCallback(
     (expanded: boolean) =>
       setSelection((current) =>
@@ -110,7 +100,6 @@ export function useAgentPanel(
     openFiles: (opener: HTMLButtonElement) => openComputerView('files', opener),
     setScreenOpen: (open: boolean, opener: HTMLButtonElement) =>
       open ? openComputerView('browser', opener) : setPanel(undefined),
-    setComputerOpen,
     computerExpanded,
     setComputerExpanded,
     closePanel,
