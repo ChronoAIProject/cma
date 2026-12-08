@@ -248,6 +248,21 @@ for (const theme of ['light', 'dark']) {
           }),
         ).toBe(true);
       }
+      expect(
+        await failedSummary.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          const inset = -parseFloat(getComputedStyle(button).outlineOffset);
+          const range = document.createRange();
+          const labels = button.querySelectorAll(':scope > span:not([aria-hidden])');
+          return Array.from(labels, (label) => {
+            range.selectNodeContents(label);
+            return Array.from(range.getClientRects()).every(
+              (line) => line.left >= bounds.left + inset && line.right <= bounds.right - inset,
+            );
+          });
+        }),
+      ).toEqual([true, true, true]);
+      await page.screenshot({ path: info.outputPath('failed-summary-focus.png') });
     } finally {
       await fixture.close(page);
     }
