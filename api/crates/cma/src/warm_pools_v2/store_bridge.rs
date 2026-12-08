@@ -112,12 +112,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
         .await
         {
             Ok(outcome) => {
-                tracing::debug!(
-                    lane = %outcome.lane.release.lane,
-                    pool_id = %outcome.candidate_target.target.pool_id,
-                    preempted = ?outcome.preempted_pool_id,
-                    "warm pool v2 lane candidate staged"
-                );
+                tracing::debug!(lane = %outcome.lane.release.lane, pool_id = %outcome.candidate_target.target.pool_id, preempted = ?outcome.preempted_pool_id, "warm pool v2 lane candidate staged");
                 Ok(true)
             }
             Err(
@@ -169,7 +164,13 @@ impl PoolStore for WarmPoolV2StoreBridge {
             cooldown_ms,
             now_ms,
         };
-        match timed_txn("promote", self.store.tx_promote_lane_candidate(&input)).await {
+        match timed_txn(
+            "promote",
+            self.store
+                .tx_promote_lane_candidate_with_hint(&input, Some(&lane_doc)),
+        )
+        .await
+        {
             Ok(outcome) => {
                 commit_events::promotion_committed(&outcome);
                 let superseded_pool_id = outcome
@@ -469,22 +470,11 @@ impl PoolStore for WarmPoolV2StoreBridge {
             .map_err(map_store_err)?
         {
             AdminAdmitOutcome::Accepted { target, is_replay } => {
-                tracing::debug!(
-                    pool_id = %target.target.pool_id,
-                    is_replay,
-                    "warm pool v2 admin write admitted"
-                );
+                tracing::debug!(pool_id = %target.target.pool_id, is_replay, "warm pool v2 admin write admitted");
                 Ok(AdminAdmission::Accepted(self.project_target(target)?))
             }
             AdminAdmitOutcome::SettledReplay { target, outcome } => {
-                tracing::debug!(
-                    pool_id = %outcome.pool_id,
-                    status_code = outcome.status_code,
-                    status = %outcome.status,
-                    target_replicas = outcome.target_replicas,
-                    settled_at_ms = outcome.settled_at_ms,
-                    "warm pool v2 admin write settled replay"
-                );
+                tracing::debug!(pool_id = %outcome.pool_id, status_code = outcome.status_code, status = %outcome.status, target_replicas = outcome.target_replicas, settled_at_ms = outcome.settled_at_ms, "warm pool v2 admin write settled replay");
                 Ok(AdminAdmission::Settled(self.project_target(target)?))
             }
             AdminAdmitOutcome::PayloadMismatch => Ok(AdminAdmission::PayloadMismatch),

@@ -102,6 +102,12 @@ async fn sparse_callers_cache_minimum_high_limit_credits_while_low_limits_stay_e
     demand(&table, "tiny", u32::MAX).await;
     table.check(&store, "tiny", 1).await.unwrap();
     assert_eq!(store.calls.lock().unwrap().last(), Some(&1));
+    table.check(&store, "burst-input", 1_200).await.unwrap();
+    assert_eq!(store.calls.lock().unwrap().last(), Some(&16));
+    assert_eq!(
+        table.entry("burst-input").unwrap().lock().await.remaining,
+        15
+    );
 }
 
 #[tokio::test(start_paused = true)]

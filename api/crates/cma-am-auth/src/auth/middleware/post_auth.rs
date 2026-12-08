@@ -26,6 +26,7 @@ pub(super) struct PostAuthInput {
     owner_session: bool,
     personal_sandbox_list: bool,
     deferred_sandbox_delete: bool,
+    deferred_direct_command: bool,
 }
 
 impl PostAuthInput {
@@ -43,12 +44,26 @@ impl PostAuthInput {
         let personal_sandbox_list = request.method() == Method::GET
             && matched_path.as_deref() == Some("/api/v1/sandboxes")
             && super::is_personal_inventory(request);
+        let valid_idempotency = has_valid_idempotency_key(request.headers());
         let deferred_sandbox_delete = auth.defer_personal_sandbox_list_standing
             && request.method() == Method::DELETE
             && matched_path.as_deref() == Some("/api/v1/sandboxes/{id}")
             && resolved.binding.is_none()
             && resolved.authorization.allows(Capability::DeleteOwnSandbox)
-            && has_valid_delete_idempotency_key(request.headers());
+            && valid_idempotency;
+        let deferred_direct_command = auth.defer_personal_sandbox_list_standing
+            && is_agent_command_admission_route(request.method(), matched_path.as_deref())
+            && resolved.binding.is_none()
+            && resolved.authorization.allows(Capability::UseOwnSandboxes)
+            && matches!(
+                resolved.credential_source,
+                CredentialSource::Independent { .. }
+            )
+            && resolved
+                .delegated_credential
+                .as_deref()
+                .is_some_and(|token| auth.permits_oauth_or_key_commands(token))
+            && valid_idempotency;
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
@@ -57,6 +72,7 @@ impl PostAuthInput {
             owner_session,
             personal_sandbox_list,
             deferred_sandbox_delete,
+            deferred_direct_command,
         }
     }
 }
@@ -74,8 +90,34 @@ pub(super) async fn verify(
         owner_session,
         personal_sandbox_list,
         deferred_sandbox_delete,
+        deferred_direct_command,
     } = input;
     let matched_path = matched_path.as_deref();
+    if deferred_direct_command {
+        if auth.standing_cached_denial(&resolved.subject) {
+            return Err(super::super::account_standing::deletion_problem());
+        }
+        let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
+        if let Some(actor) = audit_actor {
+            if request_audit::bind(actor).await.is_err() {
+                let _ = auth
+                    .check_account_standing(
+                        &method,
+                        &path,
+                        matched_path,
+                        &resolved.subject,
+                        owner_session,
+                        false,
+                    )
+                    .await?;
+                return Err(super::store_failure());
+            }
+        }
+        return Ok(PostAuthEvidence {
+            opening_standing: None,
+            api_bearer_custody: PostAuthDeferred::spawned_custody(custody_task),
+        });
+    }
     if is_agent_command_admission_route(&method, matched_path) && resolved.binding.is_none() {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(super::super::account_standing::deletion_problem());
@@ -159,7 +201,7 @@ fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>)
         )
 }
 
-fn has_valid_delete_idempotency_key(headers: &axum::http::HeaderMap) -> bool {
+fn has_valid_idempotency_key(headers: &axum::http::HeaderMap) -> bool {
     let mut values = headers.get_all("idempotency-key").iter();
     let Some(value) = values.next() else {
         return false;

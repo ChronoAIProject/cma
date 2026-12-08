@@ -261,7 +261,10 @@ async fn maintain_lifecycle_leases(
                 };
             }
             _ = ticks.tick() => {
-                if let Err(error) = coordinator.renew_tracked_lifecycle_leases().await {
+                if let Err(error) = coordinator
+                    .renew_due_lifecycle_leases(Duration::from_secs(3))
+                    .await
+                {
                     tracing::warn!(%error, "Lifecycle lease renewal remains unconfirmed");
                 }
             }

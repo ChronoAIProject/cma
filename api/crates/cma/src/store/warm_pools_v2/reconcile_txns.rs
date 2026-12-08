@@ -267,12 +267,13 @@ impl MongoWarmPoolV2Store {
                         expected_status.as_str(),
                         Document::new(),
                     )?;
+                    let mut update = doc! { "$set": set_doc };
+                    if expected_status != WarmPoolStatus::Draining {
+                        update.insert("$inc", doc! { "revision": 1_i64 });
+                    }
                     let res = self
                         .targets
-                        .update_one(
-                            filter,
-                            doc! { "$set": set_doc, "$inc": { "revision": 1_i64 } },
-                        )
+                        .update_one(filter, update)
                         .session(&mut *tx)
                         .await?;
                     if res.matched_count == 1 {
@@ -447,17 +448,19 @@ impl MongoWarmPoolV2Store {
             return Ok(Vec::new());
         }
         let shard_list: Vec<i64> = shards.iter().copied().map(i64::from).collect();
+        let filter =
+            doc! { "shard_id": { "$in": shard_list }, "status": { "$in": NON_RETIRED_STATUSES } };
         let mut cursor = self
             .targets
-            .find(doc! {
-                "shard_id": { "$in": shard_list },
-                "status": { "$in": NON_RETIRED_STATUSES },
-            })
+            .find(filter)
             .sort(doc! { "shard_id": 1, "status": 1, "_id": 1 })
             .await?;
         let mut rows = Vec::new();
         while let Some(doc) = cursor.try_next().await? {
             rows.push(decode_target(&doc)?);
+            if rows.len().is_multiple_of(4) {
+                tokio::task::yield_now().await;
+            }
         }
         Ok(rows)
     }
@@ -466,10 +469,8 @@ impl MongoWarmPoolV2Store {
         &self,
         pool_id: &str,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        let Some(raw) = self.targets.find_one(doc! { "_id": pool_id }).await? else {
-            return Ok(None);
-        };
-        Ok(Some(decode_target(&raw)?))
+        let raw = self.targets.find_one(doc! { "_id": pool_id }).await?;
+        raw.as_ref().map(decode_target).transpose()
     }
 
     pub(super) async fn list_targets_for_admin_impl(

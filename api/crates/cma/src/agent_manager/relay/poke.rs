@@ -355,17 +355,23 @@ impl Peer {
     ) {
         let key = (target, bucket, kind);
         let now = Instant::now();
-        {
+        let delay_until = {
             let mut queue = self.queue.lock().unwrap();
             queue.recent.retain(|_, until| *until > now);
             if queue.pending.contains(&key) {
                 record("coalesced");
                 return;
             }
-            if queue.recent.contains_key(&key) {
-                record("rate_limited");
-                return;
-            }
+            let delay_until = match queue.recent.get(&key).copied() {
+                Some(until) if matches!(kind, inbound::PokeKind::Lane(WorkKind::WarmPool)) => {
+                    Some(until)
+                }
+                Some(_) => {
+                    record("rate_limited");
+                    return;
+                }
+                None => None,
+            };
             if queue.pending.len() == MAX_PENDING
                 || queue.pending.len() + queue.recent.len() >= MAX_RECENT
                 || queue
@@ -379,7 +385,8 @@ impl Peer {
                 return;
             }
             queue.pending.insert(key.clone());
-        }
+            delay_until
+        };
         let mut request = Queued {
             peer: self.clone(),
             key,
@@ -387,6 +394,9 @@ impl Peer {
             attempted: false,
         };
         if !self.tasks.spawn(async move {
+            if let Some(until) = delay_until {
+                tokio::time::sleep_until(until).await;
+            }
             let peer = request.peer.clone();
             record(peer.deliver(&wake, &mut request).await);
         }) {

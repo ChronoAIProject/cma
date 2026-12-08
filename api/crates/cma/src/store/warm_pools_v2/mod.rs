@@ -1,8 +1,5 @@
 //! Durable MongoDB store for Warm Pool v2 (`lane_releases`, `warm_pool_targets_v2`, `pool_claim_leases`).
-//!
-//! Multi-document mutations run in guarded snapshot transactions with the
-//! `cma-am-mongo-primitives::guarded` fences, and `operation_claims` for 3-state admin
-//! idempotency. Provider mutation permits are single-row writes (`mutation_permits`).
+//! Multi-document mutations use guarded snapshot transactions; mutation permits are single-row writes.
 
 pub(crate) mod adapter_contract;
 mod admin_ledger;
@@ -21,20 +18,18 @@ mod qualification;
 mod reconcile_txns;
 mod release_queries;
 mod release_txns;
+mod release_txns_fast;
 mod snapshot_tx;
 pub(crate) mod types;
 
+use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2};
+use layer2_core::warm_pool::{PoolOpKind, WarmPoolLane, WarmPoolStatus};
+use mongodb::{bson::Document, Client, Collection, Database};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex as StdMutex},
 };
-
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
-use cma_service_migrations::warm_pool_v2::{
-    LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2,
-};
-use layer2_core::warm_pool::{PoolOpKind, WarmPoolLane, WarmPoolStatus};
-use mongodb::{bson::Document, Client, Collection, Database};
 
 use crate::{
     sandbox::worker::fenced_timeout::OperationContext,
@@ -99,8 +94,7 @@ impl MongoWarmPoolV2Store {
     }
 }
 
-/// Durable Warm Pool v2 storage for provisioning, prepared-buffer workers,
-/// reconciliation, operator administration, and runtime release.
+/// Durable Warm Pool v2 storage trait.
 #[async_trait::async_trait]
 pub(crate) trait WarmPoolV2Store: Send + Sync {
     async fn bootstrap_seed_lane_releases(
@@ -109,12 +103,10 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         machine_image: Option<&str>,
         now_ms: i64,
     ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError>;
-
     async fn tx_select_pool_and_guard_claim(
         &self,
         input: &Op1BClaimGuardInput,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError>;
-
     async fn tx_select_pool_for_prepared_refill(
         &self,
         input: &PreparedRefillGuardInput,
@@ -168,6 +160,14 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         &self,
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError>;
+
+    async fn tx_promote_lane_candidate_with_hint(
+        &self,
+        input: &PromoteLaneCandidateInput,
+        _hint: Option<&LaneReleaseDoc>,
+    ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
+        self.tx_promote_lane_candidate(input).await
+    }
 
     #[cfg(test)]
     async fn tx_abort_expired_candidate(
@@ -350,6 +350,14 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
         self.tx_promote_lane_candidate_impl(input).await
+    }
+    async fn tx_promote_lane_candidate_with_hint(
+        &self,
+        input: &PromoteLaneCandidateInput,
+        hint: Option<&LaneReleaseDoc>,
+    ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
+        self.tx_promote_lane_candidate_with_hint_impl(input, hint)
+            .await
     }
 
     #[cfg(test)]
