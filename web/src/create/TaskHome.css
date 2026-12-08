@@ -163,13 +163,15 @@
   height: 36px;
   border-radius: var(--radius-pill);
 }
-.task-crew h2 {
+.task-home__section-label {
   margin: 0;
-  font-size: var(--text-body);
+  color: var(--dsw-alias-label-secondary);
+  font: 500 12.5px/19px var(--dsw-font-family);
 }
 .task-crew {
   display: grid;
-  gap: var(--space-2);
+  gap: 10px;
+  margin-block-start: 10px;
   min-width: 0;
 }
 .task-crew__cards {
@@ -253,7 +255,11 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
   gap: var(--space-2);
-  margin-block-start: var(--space-4);
+  margin-block-start: 12px;
+}
+.task-home__templates > .task-home__section-label {
+  grid-column: 1 / -1;
+  margin-block-end: 2px;
 }
 .task-home__templates .task-home__template {
   flex-direction: column;
@@ -261,16 +267,18 @@
   justify-content: flex-start;
   height: auto;
   min-height: 80px;
-  padding: 12px;
-  gap: var(--space-2);
+  padding: 13px 13px 11px;
+  gap: 10px;
   border-color: var(--dsw-alias-border-l1);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
   font-size: 13.5px;
+  font-weight: 550;
   line-height: 18px;
   text-align: start;
 }
 .task-home__template small {
+  margin-block-start: -6px;
   color: var(--dsw-alias-label-tertiary);
   font: 12px/16px var(--dsw-font-family);
 }
@@ -348,8 +356,25 @@
   .task-home__input {
     min-height: 84px;
   }
-  .task-home[data-overview] .task-home__toolbar {
-    flex-basis: 100%;
+  .task-home[data-overview] .task-home__composer {
+    padding: 0 8px 6px;
+  }
+  .task-home[data-overview] .task-home__input {
+    padding-inline: 8px;
+  }
+  .task-home[data-overview] .task-home__tool {
+    padding-inline: 8px;
+  }
+  .task-home[data-overview] .task-home__tool[aria-haspopup='menu'] > :not(:first-child),
+  .task-home[data-overview] .task-home__shortcut {
+    display: none;
+  }
+  .task-home[data-overview] .task-home__send {
+    background-clip: content-box;
+    padding: 2px;
+  }
+  .task-home__templates {
+    margin-block-start: 16px;
   }
   .task-home__templates .task-home__template:last-child {
     grid-column: 1 / -1;
@@ -357,6 +382,12 @@
     flex-wrap: wrap;
     align-items: center;
     min-height: 44px;
+  }
+  .task-home__template:last-child small {
+    margin-block-start: 0;
+  }
+  .task-crew {
+    margin-block-start: 16px;
   }
 }
 @media (max-width: 280px) {

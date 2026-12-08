@@ -67,7 +67,7 @@ it('places attention before crew in ordinary personal Home and hides it in other
   };
   const view = render(<TaskHomeLayout {...props} />);
   const banner = screen.getByRole('alert');
-  const crew = screen.getByRole('heading', { name: 'Your crew' });
+  const crew = screen.getByRole('heading', { name: 'Pick up where you left off' });
   expect(banner.compareDocumentPosition(crew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Review' }));
   expect(onReviewRuntime).toHaveBeenCalledTimes(1);

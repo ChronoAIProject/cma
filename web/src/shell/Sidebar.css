@@ -436,12 +436,12 @@
     overflow-y: auto;
   }
   .sidebar:not(.sidebar--collapsed) .sidebar__services {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
     padding-block: 4px;
   }
   .sidebar__services .sidebar__link {
     justify-content: center;
+    min-height: 44px;
     padding-inline: 0;
   }
   .sidebar__services .sidebar__link span {

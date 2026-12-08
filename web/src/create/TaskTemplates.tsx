@@ -94,6 +94,7 @@ export function TaskTemplates({
     );
   return (
     <div className="task-home__templates" role="group" aria-label="Task templates">
+      <p className="task-home__section-label">Start from</p>
       {taskTemplates.map(({ id, name }) => (
         <Button
           key={name}

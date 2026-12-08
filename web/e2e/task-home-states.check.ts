@@ -144,18 +144,34 @@ for (const theme of ['light', 'dark']) {
       await settle(page, width);
       await expect(page.getByRole('button', { name: 'Add git repo' })).toBeEnabled();
       if (width === 390) {
+        const masthead = page.locator('.frame__topbar');
+        await expect(masthead).toContainText('New agent');
+        await expect(masthead.locator('img')).toHaveCSS('width', '24px');
+        const themeButton = masthead.getByRole('button', { name: /^Switch to .* theme$/ });
+        await themeButton.press('Enter');
+        await expect(page.locator('html')).toHaveCSS(
+          'color-scheme',
+          theme === 'light' ? 'dark' : 'light',
+        );
+        await expect(themeButton).toBeFocused();
+        await themeButton.press('Enter');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         const composer = page.locator('.task-home__composer');
         const cloud = await composer.getByRole('button', { name: /^Cloud computer/ }).boundingBox();
         const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
         const model = await composer.getByText('Default model', { exact: true }).boundingBox();
-        const shortcut = await composer.locator('.task-home__shortcut').boundingBox();
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
-        expect((await composer.boundingBox())!.height).toBeLessThanOrEqual(192);
+        expect((await composer.boundingBox())!.height).toBe(136);
         expect(repo!.y).toBe(cloud!.y);
-        expect(model!.y).toBe(shortcut!.y);
+        expect(start!.y).toBe(cloud!.y);
+        expect(start!.width).toBe(44);
+        expect(start!.height).toBe(44);
         expect(model!.y).toBeGreaterThanOrEqual(start!.y);
         expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y + start!.height);
-        expect(start!.y).toBeGreaterThanOrEqual(cloud!.y + cloud!.height);
+        await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
+          'aria-keyshortcuts',
+          /^(Meta|Control)\+Enter$/,
+        );
       }
       await capture('empty');
       await page.getByRole('button', { name: /^Cloud computer/ }).click();
