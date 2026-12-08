@@ -1,8 +1,44 @@
 import { test, expect } from '@playwright/test';
+import { metricRow } from '../src/usage/metrics/fixtures.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
+
+test('LOCAL closing Sandbox usage details brings the focused row back into view', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.presentationRows = Array.from({ length: 20 }, (_, index) => ({
+    ...metricRow,
+    sandbox_id: `sbx-${index + 1}`,
+    name: `Sandbox ${index + 1}`,
+  }));
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/usage');
+  const dialog = page.getByRole('dialog', { name: 'Your usage' });
+  const close = dialog.getByRole('button', { name: 'Close usage details' });
+
+  for (const [name, key] of [
+    ['Sandbox 19', 'Enter'],
+    ['Sandbox 20', 'Escape'],
+  ] as const) {
+    const trigger = dialog.getByRole('button', { name, exact: true });
+    await trigger.click();
+    await expect(close).toBeFocused();
+    await close.scrollIntoViewIfNeeded();
+    await expect(trigger).not.toBeInViewport();
+    await page.keyboard.press(key);
+    await expect(close).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+  }
+});
 
 test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', async ({
   page,
