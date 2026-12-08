@@ -20,14 +20,8 @@ const NONE: &[&str] = &[];
 
 /// Each graduated gate, and the gates that must be on for its unset default
 /// to be on.
-pub(crate) const GRADUATED: &[(&str, &[&str])] = &[
-    ("CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED", NONE),
-    ("CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED", NONE),
-    ("CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED", NONE),
-    ("CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED", NONE),
-    ("CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED", NONE),
-    ("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", NONE),
-];
+pub(crate) const GRADUATED: &[(&str, &[&str])] =
+    &[("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", NONE)];
 
 /// The prerequisites of a graduated gate, or `None` for a gate that is still
 /// default-off.

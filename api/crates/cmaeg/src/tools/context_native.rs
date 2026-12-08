@@ -22,12 +22,10 @@ impl super::ToolsState {
         event: &cmaeg_core::seal::EventRefPayload,
     ) -> Option<Vec<String>> {
         use cmaeg_core::seal::ReplyAddress;
-        let enabled = match event.reply {
-            ReplyAddress::Telegram { .. } => true,
-            ReplyAddress::Whatsapp { .. } => self.native_whatsapp_structured_replies_enabled,
-            _ => false,
-        };
-        if !enabled {
+        if !matches!(
+            event.reply,
+            ReplyAddress::Telegram { .. } | ReplyAddress::Whatsapp { .. }
+        ) {
             return None;
         }
         tokio::time::timeout(std::time::Duration::from_secs(2), async {

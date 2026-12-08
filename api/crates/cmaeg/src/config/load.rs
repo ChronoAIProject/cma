@@ -94,23 +94,8 @@ impl Config {
             managed_telegram_setup_enabled: routing::write_flag(
                 "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
             )?,
-            native_whatsapp_forms_enabled: routing::write_flag(
-                "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
-            )?,
             native_discord_voice_enabled: routing::write_flag(
                 "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
-            )?,
-            native_whatsapp_structured_replies_enabled: routing::write_flag(
-                "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
-            )?,
-            native_whatsapp_interactions_enabled: routing::write_flag(
-                "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
-            )?,
-            native_whatsapp_reactions_enabled: routing::write_flag(
-                "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
-            )?,
-            native_whatsapp_media_enabled: routing::write_flag(
-                "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
             )?,
             outbound_messages_writes_enabled: routing::write_flag(
                 "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",

@@ -359,8 +359,8 @@ async fn native_whatsapp_reaction_source_age_and_event_expiry_are_independent_bo
 }
 
 #[tokio::test]
-async fn native_whatsapp_reaction_discovery_uses_its_own_issuance_flag() {
-    let (mut app, graph) = fixture().await;
+async fn native_whatsapp_reaction_discovery_requires_the_reaction_client() {
+    let (mut app, _) = fixture().await;
     app.state.lark_effects_issuance_enabled = false;
     let tools = crate::mcp::catalog::view(&app.state);
     let effect = tools
@@ -373,12 +373,7 @@ async fn native_whatsapp_reaction_discovery_uses_its_own_issuance_flag() {
     assert!(tools
         .iter()
         .any(|tool| tool.name == "readMessageCapabilities"));
-    app.state.whatsapp_reactions = Some(Arc::new(WhatsappReactionsClient::new(
-        crate::whatsapp::Client::production()
-            .unwrap()
-            .with_transport(graph),
-        false,
-    )));
+    app.state.whatsapp_reactions = None;
     assert!(!crate::mcp::catalog::view(&app.state)
         .iter()
         .any(|tool| tool.name == "setMessageReaction"));

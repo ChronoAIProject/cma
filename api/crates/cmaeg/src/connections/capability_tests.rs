@@ -204,9 +204,8 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
 #[tokio::test]
 async fn native_whatsapp_capabilities_reflect_admission_and_flow_storage() {
     let fixture = Fixture::new().await;
-    for bits in 0..8 {
+    for bits in 0..4 {
         let mut service = fixture.service();
-        service.management.native_whatsapp_forms_enabled = bits & 4 != 0;
         service.management.whatsapp_flows_readiness = if bits & 1 != 0 {
             crate::records::WhatsappFlowsReadiness::Ready
         } else {
@@ -233,7 +232,7 @@ async fn native_whatsapp_capabilities_reflect_admission_and_flow_storage() {
             authoring["native_whatsapp_flow_writes_enabled"],
             bits & 3 == 3
         );
-        assert_eq!(authoring["native_whatsapp_forms_enabled"], bits == 7);
+        assert_eq!(authoring["native_whatsapp_forms_enabled"], bits == 3);
         assert_eq!(
             authoring["native_whatsapp_auto_activation_enabled"],
             bits & 2 != 0
@@ -241,7 +240,6 @@ async fn native_whatsapp_capabilities_reflect_admission_and_flow_storage() {
         assert_eq!(value["platforms"][0]["id"], "telegram");
     }
     let mut unavailable = fixture.service();
-    unavailable.management.native_whatsapp_forms_enabled = true;
     unavailable.management.native_whatsapp_admission_enabled = true;
     unavailable.management.whatsapp_flows_readiness =
         crate::records::WhatsappFlowsReadiness::Unavailable;

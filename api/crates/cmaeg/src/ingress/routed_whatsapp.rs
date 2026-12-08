@@ -187,7 +187,7 @@ impl IngressState {
             let body = match existing_plan {
                 None => {
                     if matches!(verified.message.content, Content::Media { .. })
-                        && !(self.media_enabled && self.native_whatsapp_media_enabled)
+                        && !self.media_enabled
                     {
                         return refusal(422, "native_whatsapp_media_disabled");
                     }

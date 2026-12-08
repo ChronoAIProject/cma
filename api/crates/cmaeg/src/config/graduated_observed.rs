@@ -132,32 +132,10 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         .map_err(error)?;
     crate::channels::mutation::enabled_from_env().map_err(error)?;
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
-    let observed = BTreeMap::from([
-        (
-            "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
-            config.native_whatsapp_forms_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
-            config.native_whatsapp_structured_replies_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
-            config.native_whatsapp_interactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
-            config.native_whatsapp_reactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
-            config.native_whatsapp_media_enabled,
-        ),
-        (
-            "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
-            config.outbound_messages_writes_enabled,
-        ),
-    ]);
+    let observed = BTreeMap::from([(
+        "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+        config.outbound_messages_writes_enabled,
+    )]);
     Ok(observed)
 }
 
@@ -276,6 +254,11 @@ pub(super) fn check_retired_discord_inputs() {
 }
 
 const RETIRED_WHATSAPP_SWITCHES: &[&str] = &[
+    "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
     "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
     "CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED",
     "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
@@ -324,12 +307,7 @@ pub(super) fn check_retired_whatsapp_inputs() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
 
     let check_config = || {
-        let config = crate::Config::from_env().unwrap();
-        assert!(config.native_whatsapp_forms_enabled);
-        assert!(config.native_whatsapp_interactions_enabled);
-        assert!(config.native_whatsapp_media_enabled);
-        assert!(config.native_whatsapp_reactions_enabled);
-        assert!(config.native_whatsapp_structured_replies_enabled);
+        crate::Config::from_env().unwrap();
         assert!(!crate::config::whatsapp_templates_from_env().unwrap());
     };
     check_config();

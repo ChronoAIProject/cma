@@ -46,18 +46,15 @@ async fn native_whatsapp_group_ingress_replay_and_original_consumer_custody() {
     );
 }
 #[tokio::test]
-async fn native_whatsapp_group_media_keeps_independent_issuance_gates() {
-    for (media, native) in [(false, true), (true, false), (true, true)] {
+async fn native_whatsapp_group_media_requires_the_parent_media_gate() {
+    for media in [false, true] {
         let mut setup = Setup::new().await;
         Arc::make_mut(&mut setup.channel).definition.sources = vec![source_group()];
-        setup.state = setup
-            .state
-            .with_media_enabled(media)
-            .with_whatsapp_media(native);
+        setup.state = setup.state.with_media_enabled(media);
         let mut message = crate::whatsapp::media_tests::message("document", "wamid.pdf", b"hello");
         message["group_id"] = GROUP.into();
         let outcome = setup.launch(setup.verified(message, vec![])).await;
-        if media && native {
+        if media {
             admitted(outcome);
         } else {
             assert!(matches!(outcome,LaunchOutcome::Refused(p) if p.status==422));
