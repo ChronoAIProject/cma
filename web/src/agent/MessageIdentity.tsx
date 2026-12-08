@@ -15,11 +15,7 @@ export function messageAuthor(
 
 export function AssistantAvatar({ continued }: { readonly continued?: boolean }) {
   return (
-    <span
-      className="message__avatar"
-      data-continued={continued ? '' : undefined}
-      aria-hidden="true"
-    >
+    <span className="message__avatar" aria-hidden="true">
       {continued ? null : (
         <AgentMascot visual={{ action: 'ready', label: 'Chrono Agent' }} size={32} decorative />
       )}

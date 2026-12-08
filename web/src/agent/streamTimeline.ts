@@ -61,7 +61,7 @@ function layout(entries: readonly Entry[]) {
       for (const tool of item.items) positions.set(`tool:${tool.id}`, index);
     else positions.set(`${item.kind}:${item.item.id}`, index);
   });
-  return { items, positions, finalReply, continued, previousRole };
+  return { items, positions, finalReply, continued };
 }
 
 export function createStreamTimeline() {
