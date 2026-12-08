@@ -82,7 +82,9 @@ export function SourceFields({
                 const updated = {
                   ...without(
                     value,
-                    platform !== value.platform ? ['lark_resources', 'member_join_chat_ids'] : [],
+                    platform !== value.platform
+                      ? ['lark_message_effects', 'lark_resources', 'member_join_chat_ids']
+                      : [],
                   ),
                   platform,
                   ...(['discord', 'whatsapp'].includes(platform) &&
