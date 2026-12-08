@@ -116,6 +116,7 @@ pub(super) async fn send(sender: &Sender, f: &Fixture, message: &OutboundMessage
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             },
             &f.event,
             message,

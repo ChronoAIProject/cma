@@ -249,3 +249,8 @@ mod guard_equality_tests;
 
 #[cfg(test)]
 mod ordering_authority_tests;
+
+#[cfg(test)]
+mod wire_keys_answer_tool_tests;
+#[cfg(test)]
+mod wire_keys_lanes_tests;

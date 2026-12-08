@@ -9,6 +9,7 @@ use crate::{
     delivery::{
         durable::receipt_for,
         intents::{DeliveryOutcome, ReplySource},
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, StoredTarget},
     replicas::{
@@ -31,6 +32,28 @@ fn is_no_send(outcome: &DeliveryOutcome) -> bool {
 
 pub(super) struct Handler(pub Arc<RoutedToolReplies>);
 impl Handler {
+    async fn send_reply(
+        &self,
+        current: Arc<crate::channels::resolver::ResolvedChannel>,
+        plan: &AdmittedPlan,
+        root: &Root,
+        payload: super::model::Payload,
+        gate: Arc<dyn crate::delivery::gate::SendGate>,
+    ) -> crate::delivery::intents::IntentReceipt {
+        let wire = WireIdentity::new(root.operation.clone(), Some(plan.admitted_at));
+        self.0
+            .coordinator
+            .reply_for_response(
+                current,
+                payload.capability.event,
+                payload.message,
+                gate,
+                None,
+                (ReplySource::Tool, None),
+                Some(wire),
+            )
+            .await
+    }
     async fn run(
         &self,
         plan: &AdmittedPlan,
@@ -289,13 +312,7 @@ impl Handler {
                 "delayed_reply",
                 tokio::time::timeout(
                     Duration::from_secs(20),
-                    self.0.coordinator.reply_from(
-                        current,
-                        payload.capability.event,
-                        payload.message,
-                        gate.clone(),
-                        ReplySource::Tool,
-                    ),
+                    self.send_reply(current, plan, &root, payload, gate.clone()),
                 ),
             )
             .await?;
@@ -447,3 +464,7 @@ impl EffectExecutor for Handler {
         Box::pin(self.repair(after))
     }
 }
+
+#[cfg(test)]
+#[path = "wire_identity_tests.rs"]
+mod wire_identity_tests;

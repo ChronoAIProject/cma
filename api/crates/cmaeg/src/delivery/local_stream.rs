@@ -222,31 +222,18 @@ impl CustomDelivery {
         data: Value,
         destination: &WebhookDestination,
         gate: &dyn SendGate,
+        wire: (&str, i64, u32),
     ) -> DeliveryOutcome {
-        if !webhook_authorized(channel, destination) {
-            return DeliveryOutcome::Rejected {
-                reason: "webhook_destination_revoked".into(),
-            };
-        }
-        let Some((_, key)) = channel
-            .definition
-            .secrets
-            .hmac_secrets
-            .iter()
-            .find(|(id, _)| id == &destination.hmac_key_id)
-        else {
-            return DeliveryOutcome::Rejected {
-                reason: "webhook_key_missing".into(),
-            };
-        };
-        let _ticket = match gate.enter_route(NO_CHAT_ROUTE).await {
-            Ok(ticket) => ticket,
-            Err(refusal) => return refusal.outcome(),
-        };
-        let envelope = custom::result(&self.public_origin, event, "cmaeg.media.response", data);
-        self.webhooks
-            .send_gated(&destination.url, key, &envelope, gate)
-            .await
+        self.send_frozen_webhook(
+            channel,
+            event,
+            "cmaeg.media.response",
+            data,
+            destination,
+            gate,
+            wire,
+        )
+        .await
     }
     pub(crate) fn lost_local_stream(&self, event: &EventRefPayload) {
         if let ReplyAddress::Sync { waiter } = &event.reply {
@@ -286,8 +273,33 @@ impl CustomDelivery {
         effect: &CustomStreamEffect,
         destination: &WebhookDestination,
         gate: &dyn SendGate,
+        wire: (&str, i64, u32),
     ) -> DeliveryOutcome {
-        if !effect.webhook() || !webhook_authorized(channel, destination) {
+        if !effect.webhook() {
+            return DeliveryOutcome::Rejected {
+                reason: "webhook_destination_revoked".into(),
+            };
+        }
+        let kind = effect
+            .effect_kind()
+            .webhook_name()
+            .expect("delta refused before send");
+        let (_, data) = effect.frame(event);
+        self.send_frozen_webhook(channel, event, kind, data, destination, gate, wire)
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn send_frozen_webhook(
+        &self,
+        channel: &ResolvedChannel,
+        event: &EventRefPayload,
+        kind: &str,
+        data: Value,
+        destination: &WebhookDestination,
+        gate: &dyn SendGate,
+        (operation, event_time, sink_ordinal): (&str, i64, u32),
+    ) -> DeliveryOutcome {
+        if !webhook_authorized(channel, destination) {
             return DeliveryOutcome::Rejected {
                 reason: "webhook_destination_revoked".into(),
             };
@@ -303,18 +315,24 @@ impl CustomDelivery {
                 reason: "webhook_key_missing".into(),
             };
         };
-        let _ticket = match gate.enter_route(super::gate::NO_CHAT_ROUTE).await {
+        let Some(time) = super::wire_keys::format_rfc3339_utc(event_time) else {
+            return DeliveryOutcome::Rejected {
+                reason: "webhook_event_time_invalid".into(),
+            };
+        };
+        let envelope = custom::result_for(
+            &self.public_origin,
+            event,
+            kind,
+            data,
+            Some((operation, &destination.url, sink_ordinal, &time)),
+        );
+        let _ticket = match gate.enter_route(NO_CHAT_ROUTE).await {
             Ok(ticket) => ticket,
             Err(refusal) => return refusal.outcome(),
         };
-        let kind = effect
-            .effect_kind()
-            .webhook_name()
-            .expect("delta refused before send");
-        let (_, data) = effect.frame(event);
-        let envelope = custom::result(&self.public_origin, event, kind, data);
         self.webhooks
-            .send_gated(&destination.url, key, &envelope, gate)
+            .send_gated_mode(&destination.url, key, &envelope, gate, true)
             .await
     }
 }

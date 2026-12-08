@@ -42,6 +42,7 @@ pub(super) async fn send(
         channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     sender.reply(&ctx, event, message).await.0
 }

@@ -104,6 +104,7 @@ async fn send(
         channel,
         first_send_done: false,
         gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, event, message).await;
     assert!(!effects.first_send_done);

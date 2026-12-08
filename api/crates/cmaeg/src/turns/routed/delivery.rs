@@ -17,6 +17,7 @@ use crate::{
     delivery::{
         durable::{receipt_for, DeliveryCoordinator},
         intents::{DeliveryOutcome, IntentReceipt},
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, EventIdentity, PlanStore, StoredTarget},
     providers::{RecoveryEvent, ResponsesEvent},
@@ -183,6 +184,7 @@ impl RoutedDelivery {
                                         frame,
                                         body,
                                         effect,
+                                        operation_id: operation.as_str(),
                                     },
                                     true,
                                 )
@@ -225,6 +227,7 @@ impl RoutedDelivery {
                         frame,
                         body,
                         effect,
+                        operation_id: operation.as_str(),
                     },
                     false,
                 )
@@ -318,6 +321,7 @@ impl RoutedDelivery {
                         reply_gate,
                         destination,
                         super::delivery_receipts::reply_source(frame, answer_response_id),
+                        Some(WireIdentity::new(operation.clone(), Some(plan.admitted_at))),
                     );
                     let result = scope
                         .run("automatic_reply", tokio::time::timeout(SEND_WINDOW, send))

@@ -44,6 +44,7 @@ async fn update(
         channel: &f.channel,
         first_send_done: false,
         gate: &Ungated,
+        wire: None,
     };
     f.sender.native_update(&ctx, reference, message).await.0
 }

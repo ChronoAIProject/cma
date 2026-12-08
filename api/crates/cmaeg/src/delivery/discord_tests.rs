@@ -93,6 +93,7 @@ async fn native_discord_delivery_uses_gate_and_sends_files_without_relay_media_f
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, &event, &message).await;
     assert!(matches!(
@@ -119,6 +120,7 @@ async fn native_discord_denied_commit_and_revoked_source_never_send() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender.reply(&ctx, &event, &message).await;
     assert!(
@@ -134,6 +136,7 @@ async fn native_discord_denied_commit_and_revoked_source_never_send() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender.reply(&ctx, &event, &message).await;
     assert!(
@@ -154,6 +157,7 @@ async fn native_discord_long_unicode_response_is_split_without_losing_content() 
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     assert!(matches!(
         sender.reply(&ctx, &event, &message).await.0.delivery,
@@ -187,6 +191,7 @@ async fn native_discord_keeps_markdown_links_and_neutralizes_mentions() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     assert!(matches!(
         sender.reply(&ctx, &event, &message).await.0.delivery,
@@ -224,6 +229,7 @@ async fn native_discord_delimits_urls_at_ascii_and_cjk_punctuation() {
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         assert!(matches!(
             sender.reply(&ctx, &event, &message).await.0.delivery,

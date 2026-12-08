@@ -13,6 +13,7 @@ use super::{
     gate::SendGate,
     intents::{DeliveryOutcome, IntentReceipt},
     send::{SendContext, Sender},
+    wire_keys::WireContext,
 };
 use crate::{
     channels::resolver::ResolvedChannel,
@@ -55,6 +56,10 @@ impl SideMessageDelivery {
                 channel,
                 first_send_done: true,
                 gate,
+                wire: Some(WireContext {
+                    operation: effect_id,
+                    event_time: None,
+                }),
             };
             let mut notice = message.clone();
             if let Some(text) = notice.text.take() {
