@@ -13,6 +13,7 @@ use crate::{
     delivery::{
         durable::{receipt_for, DeliveryCoordinator},
         intents::{DeliveryOutcome, IntentReceipt, ReplySource},
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, PlanStore, StoredTarget},
     replicas::partition::PartitionFence,
@@ -301,6 +302,9 @@ impl RoutedToolReplies {
             }
             _ => None,
         };
+        let wire = idempotency_key
+            .is_some()
+            .then(|| WireIdentity::new(operation.clone(), Some(plan.admitted_at)));
         let admission = match retained {
             Some(retained) => retained,
             None => match content_hash {
@@ -404,12 +408,14 @@ impl RoutedToolReplies {
                         "immediate_tool",
                         tokio::time::timeout(
                             SEND_WINDOW,
-                            self.coordinator.reply_from(
+                            self.coordinator.reply_for_response(
                                 current,
                                 addressed,
                                 message,
                                 gate,
-                                ReplySource::Tool,
+                                None,
+                                (ReplySource::Tool, None),
+                                wire,
                             ),
                         ),
                     )

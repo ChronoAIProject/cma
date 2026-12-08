@@ -179,12 +179,13 @@ impl Client {
         token: &Secret,
         reply: &NativeLarkReply,
         text: &str,
+        uuid: Option<&str>,
     ) -> Result<String, Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
         protocol::check_text(text)?;
         let (kind, content) = crate::delivery::render::lark::content(text, None);
         protocol::check_text_content(&content)?;
-        self.send_content(token, reply, kind.as_str(), content)
+        self.send_content(token, reply, kind.as_str(), content, uuid)
             .await
     }
     pub(super) async fn send_content(
@@ -193,9 +194,13 @@ impl Client {
         reply: &NativeLarkReply,
         kind: &str,
         content: Value,
+        uuid: Option<&str>,
     ) -> Result<String, Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
-        let (path, body) = protocol::send_request(reply, kind, &content);
+        if uuid.is_some_and(|value| value.is_empty() || value.len() > 50) {
+            return Err(Error::Invalid);
+        }
+        let (path, body) = protocol::send_request_with_uuid(reply, kind, &content, uuid);
         let value = self
             .call(
                 &reply.identity,

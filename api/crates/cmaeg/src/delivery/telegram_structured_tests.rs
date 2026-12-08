@@ -27,6 +27,7 @@ async fn static_replies_fail_closed_without_gate_retained_proof_or_original_nati
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (result, _) = sender.reply(&context, &event, &message).await;
         assert_eq!(

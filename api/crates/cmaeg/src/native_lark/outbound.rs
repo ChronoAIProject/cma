@@ -207,6 +207,7 @@ impl Client {
         token: &Secret,
         reply: &NativeLarkReply,
         media: UploadedMedia,
+        uuid: Option<&str>,
     ) -> Result<String, Error> {
         if media.destination != *reply {
             return Err(Error::Invalid);
@@ -216,7 +217,8 @@ impl Client {
         } else {
             json!({"file_key":media.key})
         };
-        self.send_content(token, reply, media.kind, content).await
+        self.send_content(token, reply, media.kind, content, uuid)
+            .await
     }
 }
 

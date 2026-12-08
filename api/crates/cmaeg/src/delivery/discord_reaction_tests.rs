@@ -63,6 +63,7 @@ async fn discord_reactions_on_confirmed_split_replies_keep_only_the_sending_cons
         trace: &trace,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let message: OutboundMessage =
         serde_json::from_value(json!({"text":"😀".repeat(1001),"native_attachments":[{"kind":"file","source":{"type":"base64","data":"AQIDBA=="},"filename":"file.bin"}]})).unwrap();
@@ -163,6 +164,7 @@ async fn discord_reaction_receipt_failure_is_unknown_and_unconfirmed_sends_grant
             trace: &trace,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let message: OutboundMessage = serde_json::from_value(json!({"text":"hello"})).unwrap();
         assert!(matches!(

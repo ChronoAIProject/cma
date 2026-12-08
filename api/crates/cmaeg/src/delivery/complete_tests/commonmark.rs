@@ -40,6 +40,7 @@ async fn commonmark_relay_for_lark_feishu_and_discord_is_independent_of_telegram
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let source = "[booking](https://example.test/link#share=_original) \\*literal\\*";
         let (receipt, _) = sender.reply(&ctx, &event, &message(source.into())).await;
@@ -79,6 +80,7 @@ async fn commonmark_relay_keeps_url_boundaries_and_markdown_labels() {
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let source = format!("{url} [预约]({url})（{url}），See ({url}). @everyone");
         let expected = format!("{url} [预约]({url})（<{url}>），See (<{url}>). @\u{200b}everyone");
@@ -109,6 +111,7 @@ async fn commonmark_validates_bytes_and_obeys_durable_barrier_before_token_claim
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (oversized, effects) = sender
             .reply(&ctx, &event, &message("*".repeat(REQUEST_MAX_BYTES)))

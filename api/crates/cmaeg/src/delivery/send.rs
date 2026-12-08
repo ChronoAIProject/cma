@@ -28,6 +28,7 @@ pub(super) struct SendContext<'a> {
     pub first_send_done: bool,
     /// Called at every send path's first side effect; the legacy lane passes `Ungated`.
     pub gate: &'a dyn SendGate,
+    pub wire: Option<super::wire_keys::WireContext<'a>>,
 }
 /// State changes a finished send asks its scheduler to apply.
 #[derive(Debug, Default)]
@@ -182,7 +183,7 @@ impl Sender {
         let ReplyAddress::NyxidRelay { platform, .. } = &event.reply else {
             let result = self
                 .custom
-                .reply(ctx.gate, ctx.channel, event, message)
+                .reply_with_wire(ctx.gate, ctx.channel, event, message, ctx.wire)
                 .await;
             return (result, SendEffects::default());
         };

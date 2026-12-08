@@ -261,15 +261,21 @@ impl RelayClient {
             Ok(secret) => secret,
             Err(outcome) => return (outcome, None),
         };
+        let Some(headers) = headers(secret) else {
+            return (unknown("response_lost"), None);
+        };
+        let Ok(body) = serialize_reply(message_id, text, markup, *thread_reply) else {
+            return (unknown("response_lost"), None);
+        };
         tokio::time::timeout(
             self.timeout,
-            self.post(
+            self.post_serialized(
                 message_id,
-                secret,
-                text,
-                markup,
+                headers,
+                body,
                 *thread_reply,
                 self.commonmark_for(address),
+                self.timeout,
             ),
         )
         .await
@@ -324,9 +330,22 @@ impl RelayClient {
         } else {
             self.timeout
         };
-        let result = tokio::time::timeout(timeout, self.post_prepared(secret, prepared, timeout))
-            .await
-            .unwrap_or_else(|_| (unknown("response_lost"), None));
+        let Some(headers) = headers(secret) else {
+            return (unknown("response_lost"), None);
+        };
+        let result = tokio::time::timeout(
+            timeout,
+            self.post_serialized(
+                &prepared.message_id,
+                headers,
+                prepared.body.clone(),
+                prepared.thread_reply,
+                prepared.commonmark,
+                timeout,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| (unknown("response_lost"), None));
         if prepared.native_media
             && matches!(
                 result.0,
@@ -339,50 +358,6 @@ impl RelayClient {
         } else {
             result
         }
-    }
-    async fn post(
-        &self,
-        message_id: &str,
-        secret: &Secret,
-        text: &str,
-        markup: Option<&serde_json::Value>,
-        thread_reply: bool,
-        commonmark: bool,
-    ) -> (DeliveryOutcome, Option<String>) {
-        let Some(headers) = headers(secret) else {
-            return (unknown("response_lost"), None);
-        };
-        let Ok(body) = serialize_reply(message_id, text, markup, thread_reply) else {
-            return (unknown("response_lost"), None);
-        };
-        self.post_serialized(
-            message_id,
-            headers,
-            body,
-            thread_reply,
-            commonmark,
-            self.timeout,
-        )
-        .await
-    }
-    async fn post_prepared(
-        &self,
-        secret: &Secret,
-        prepared: &PreparedReply,
-        timeout: Duration,
-    ) -> (DeliveryOutcome, Option<String>) {
-        let Some(headers) = headers(secret) else {
-            return (unknown("response_lost"), None);
-        };
-        self.post_serialized(
-            &prepared.message_id,
-            headers,
-            prepared.body.clone(),
-            prepared.thread_reply,
-            prepared.commonmark,
-            timeout,
-        )
-        .await
     }
     async fn post_serialized(
         &self,

@@ -107,10 +107,15 @@ impl Sender {
             }
             Some(operations)
         };
-        let Ok(Some(mut operations)) = timeout_at(deadline, prepared).await else {
+        let Ok(Some(operations)) = timeout_at(deadline, prepared).await else {
             result.delivery = rejected("native_lark_media_invalid").delivery;
             return (result, effects);
         };
+        let mut operations: VecDeque<(u32, NativePart)> = operations
+            .into_iter()
+            .enumerate()
+            .map(|(index, part)| (index as u32, part))
+            .collect();
         let route = format!(
             "native-lark:{}:{}:{}:{}",
             reply.identity.region.as_str(),
@@ -132,7 +137,7 @@ impl Sender {
         let mut confirmed = 0;
         let mut first = None;
         let mut retained = None;
-        while let Some(operation) = operations.pop_front() {
+        while let Some((ordinal, operation)) = operations.pop_front() {
             let Ok(Some(_pace)) = timeout_at(deadline, self.pacing.acquire(&route)).await else {
                 result.delivery = rejected("pacing_capacity").delivery;
                 break;
@@ -173,18 +178,21 @@ impl Sender {
                 break;
             }
             let upload = matches!(&operation, NativePart::Upload(_));
+            let uuid = ctx
+                .wire
+                .map(|wire| super::wire_keys::lark_uuid(wire.operation, ordinal));
             let send = async {
                 match operation {
                     NativePart::ReceivedSticker(proved) => self
                         .relay
                         .native_lark
-                        .send_received_sticker(&token, proved)
+                        .send_received_sticker(&token, proved, uuid.as_deref())
                         .await
                         .map(Some),
                     NativePart::Text(text) => self
                         .relay
                         .native_lark
-                        .send_text(&token, reply, &text)
+                        .send_text(&token, reply, &text, uuid.as_deref())
                         .await
                         .map(Some),
                     NativePart::Upload(upload) => {
@@ -193,13 +201,13 @@ impl Sender {
                             .native_lark
                             .upload_media(&token, reply, upload)
                             .await?;
-                        operations.push_front(NativePart::Media(uploaded));
+                        operations.push_front((ordinal, NativePart::Media(uploaded)));
                         Ok(None)
                     }
                     NativePart::Media(uploaded) => self
                         .relay
                         .native_lark
-                        .send_media(&token, reply, uploaded)
+                        .send_media(&token, reply, uploaded, uuid.as_deref())
                         .await
                         .map(Some),
                 }

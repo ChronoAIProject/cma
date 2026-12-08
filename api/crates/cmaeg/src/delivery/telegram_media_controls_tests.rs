@@ -352,6 +352,7 @@ async fn telegram_media_controls_reject_a_native_media_patch_without_mutating_th
         channel: &f.channel,
         first_send_done: false,
         gate: &Ungated,
+        wire: None,
     };
     let update =
         serde_json::from_value(json!({"native_media_update":{"caption":"Updated caption"}}))

@@ -65,6 +65,7 @@ async fn native_discord_multiselect_gate_blocks_new_cards_but_preserves_consumpt
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender
             .reply(&ctx, &f.original, &multiselect_message())
@@ -131,6 +132,7 @@ async fn native_discord_controls_are_explicit_and_confirmed_messages_bind_one_ca
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message(false)).await;
         assert!(matches!(
@@ -193,6 +195,7 @@ async fn native_discord_controls_require_send_commit_and_do_not_bind_uncertain_d
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message(true)).await;
         assert!(receipt.message_ref.is_none());
@@ -226,6 +229,7 @@ async fn native_discord_named_controls_also_require_the_consumer_issuance_gate()
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message(true)).await;
         if consumer_enabled {
@@ -285,6 +289,7 @@ async fn native_controls_without_retained_thread_metadata_require_exact_ordinary
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message(false)).await;
         assert!(matches!(receipt.delivery, DeliveryOutcome::Rejected { .. }));
@@ -321,6 +326,7 @@ async fn native_controls_accept_an_exact_ordinary_server_channel_without_retaine
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender.reply(&ctx, &f.original, &message(true)).await;
     assert!(matches!(
@@ -359,6 +365,7 @@ async fn native_thread_controls_require_retained_and_authenticated_existing_thre
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             };
             let (receipt, _) = sender.reply(&ctx, &f.original, &outbound).await;
             assert!(matches!(
@@ -421,6 +428,7 @@ async fn native_thread_controls_refuse_missing_or_mismatched_current_metadata_be
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender.reply(&ctx, &f.original, &message(false)).await;
         assert!(matches!(receipt.delivery, DeliveryOutcome::Rejected { .. }));

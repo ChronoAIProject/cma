@@ -23,10 +23,30 @@ pub fn report(message: &OutboundMessage) -> RenderingReport {
     }
 }
 pub fn result(public_origin: &str, event: &EventRefPayload, kind: &str, data: Value) -> Value {
+    result_for(public_origin, event, kind, data, None)
+}
+pub(in crate::delivery) fn result_for(
+    public_origin: &str,
+    event: &EventRefPayload,
+    kind: &str,
+    data: Value,
+    keyed: Option<(&str, &str, u32, &str)>,
+) -> Value {
     let channel = format!("{:x}", Sha256::digest(event.channel_id.as_str().as_bytes()));
+    let (id, time) = match keyed {
+        Some((op, url, ord, time)) => (
+            super::super::wire_keys::custom_webhook_id(op, url, ord),
+            time.to_owned(),
+        ),
+        None => (
+            uuid::Uuid::new_v4().to_string(),
+            time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap(),
+        ),
+    };
     json!({"specversion":"1.0","type":kind,"source":format!("{public_origin}/channels/{}", &channel[..16]),
-        "id":uuid::Uuid::new_v4().to_string(), "subject":event.event_id,
-        "time":time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap(),
+        "id":id, "subject":event.event_id, "time":time,
         "datacontenttype":"application/json", "data":data })
 }
 pub fn data(

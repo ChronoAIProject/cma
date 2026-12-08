@@ -51,6 +51,7 @@ async fn native_lark_multiple_images_keep_order_custody_edits_and_callback_repla
                         channel: &f.channel,
                         first_send_done: false,
                         gate: &gate,
+                        wire: None,
                     };
                     let sent = sender.reply(&ctx, &f.event, &request).await.0;
                     assert_eq!(sent.delivery.kind(), "confirmed");
@@ -278,6 +279,7 @@ async fn native_lark_multiple_images_validate_all_sources_and_gates_before_any_p
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &request).await.0;
         assert!(
@@ -303,6 +305,7 @@ async fn native_lark_partial_multiple_image_upload_and_lost_send_never_split_or_
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &message(4, false)).await.0;
         assert!(sent.message_ref.is_none());
@@ -361,6 +364,7 @@ async fn native_lark_multiple_images_stop_after_first_upload_when_source_or_bot_
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &message(4, false)).await.0;
         assert!(sent.message_ref.is_none());
@@ -390,6 +394,7 @@ async fn native_lark_multiple_image_failed_patch_is_fenced_without_reupload_or_r
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let sent = sender.reply(&ctx, &f.event, &message(2, false)).await.0;
     let reference = sent

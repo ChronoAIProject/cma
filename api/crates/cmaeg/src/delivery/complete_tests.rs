@@ -172,6 +172,7 @@ async fn exact_serialized_boundary_is_accepted_and_one_more_byte_is_refused_befo
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, effects) = sender
         .reply(&ctx, &event, &message(format!("{text}x")))
@@ -210,6 +211,7 @@ async fn a_cancelled_commit_refuses_before_token_claim_and_http() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, &event, &message("x".repeat(9000))).await;
     assert_eq!(
@@ -244,6 +246,7 @@ async fn complete_replies_keep_thread_choice_and_sealed_target_independent() {
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let mut message = message("long complete response ".repeat(1000));
         message.thread_reply = requested;
