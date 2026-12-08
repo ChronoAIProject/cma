@@ -348,7 +348,9 @@ impl MongoReleasedRuntimes {
                 || writer.build_digest != build
                 || !pods.insert(&writer.pod_uid)
                 || writer.ready_since.is_none_or(|since| {
-                    now.saturating_sub(since.timestamp_millis()) < RELEASE_SETTLE.as_millis() as i64
+                    required_holder.is_some()
+                        && now.saturating_sub(since.timestamp_millis())
+                            < RELEASE_SETTLE.as_millis() as i64
                 })
             {
                 return Err(SandboxStoreError::Conflict);

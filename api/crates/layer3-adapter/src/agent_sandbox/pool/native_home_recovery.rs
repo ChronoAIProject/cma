@@ -1,4 +1,5 @@
 //! Recovery and verification share Claim → Sandbox → PVC validation order.
+use super::super::watch_read;
 use super::{
     api_error, model, rejected, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin, Result,
     NATIVE_HOME_ANNOTATION,
@@ -13,9 +14,8 @@ impl AgentSandboxPools {
         original: &NativePoolClaim,
     ) -> Result<Option<HomeVolumeAttachment>> {
         let desired = self.native_recovery_claim(original)?;
-        let claim = self
-            .claims
-            .get_opt(&original.name)
+        let use_watch = self.has_reflector();
+        let claim = watch_read::get_opt(&self.claims, &original.name, use_watch)
             .await
             .map_err(api_error)?;
         let Some(origin) = recovery_origin(original, &desired, claim)? else {
@@ -26,12 +26,12 @@ impl AgentSandboxPools {
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox missing"))?;
-        let (member, volume) = tokio::join!(self.members.get_opt(name), async {
-            self.volumes
-                .get_opt(&origin.storage_reference()?)
-                .await
-                .map_err(api_error)
-        });
+        let (member, volume) =
+            tokio::join!(watch_read::get_opt(&self.members, name, use_watch), async {
+                watch_read::get_opt(&self.volumes, &origin.storage_reference()?, use_watch)
+                    .await
+                    .map_err(api_error)
+            });
         self.recovered_native_attachment(&origin, member, volume)
     }
 
@@ -49,10 +49,11 @@ impl AgentSandboxPools {
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox missing"))?;
+        let use_watch = self.has_reflector();
         let (claim, member, volume) = tokio::join!(
-            self.claims.get_opt(&original.name),
-            self.members.get_opt(name),
-            self.volumes.get_opt(&storage),
+            watch_read::get_opt(&self.claims, &original.name, use_watch),
+            watch_read::get_opt(&self.members, name, use_watch),
+            watch_read::get_opt(&self.volumes, &storage, use_watch),
         );
         let Some(origin) = recovery_origin(original, &desired, claim.map_err(api_error)?)? else {
             return Ok(None);

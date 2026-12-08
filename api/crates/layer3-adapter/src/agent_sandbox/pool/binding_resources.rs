@@ -83,9 +83,14 @@ impl AgentSandboxPools {
         {
             return Err(rejected("native pool binding has another configuration"));
         }
+        let use_watch = self.has_reflector();
         let (template, pool) = tokio::join!(
-            self.templates.get_opt(&binding.template_name),
-            self.pools.get_opt(&binding.name),
+            crate::agent_sandbox::watch_read::get_opt(
+                &self.templates,
+                &binding.template_name,
+                use_watch,
+            ),
+            crate::agent_sandbox::watch_read::get_opt(&self.pools, &binding.name, use_watch),
         );
         let template = template.map_err(api_error)?;
         if let Some(template) = &template {

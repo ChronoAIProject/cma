@@ -44,8 +44,11 @@ use crate::{
 };
 
 fn real_spec(lane: WarmPoolLane, version: u32) -> NativePoolSpec {
-        let mut pool_spec = spec(&image(lane, version), 1000, 1024);
+    let mut pool_spec = spec(&image(lane, version), 1000, 1024);
     pool_spec.image = layer3_adapter::released_image(pool_spec.image.uri);
+    pool_spec.home.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
+    pool_spec.home.template_name.clear();
+    pool_spec.home.template_generation.clear();
     pool_spec
 }
 

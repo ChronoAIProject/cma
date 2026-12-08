@@ -11,6 +11,7 @@ use kube::ResourceExt;
 use sha2::{Digest, Sha256};
 
 use super::super::allocation_dispatch::send_once;
+use super::super::watch_read;
 use super::reflector_cache::CachedStaticNetPol;
 use super::v2_trace::{PoolReconcileTrace, ProviderWrite};
 use super::{
@@ -228,9 +229,8 @@ impl AgentSandboxPools {
             }
         }
         let name = desired.name_any();
-        let actual = match self
-            .network_policies
-            .get_opt(&name)
+        let use_watch = self.has_reflector();
+        let actual = match watch_read::get_opt(&self.network_policies, &name, use_watch)
             .await
             .map_err(api_error)?
         {
@@ -241,15 +241,15 @@ impl AgentSandboxPools {
                 trace.create_answered(ProviderWrite::NetworkPolicyCreate, &created);
                 match created {
                     Ok(created) => created,
-                    Err(error) => match self
-                        .network_policies
-                        .get_opt(&name)
-                        .await
-                        .map_err(api_error)?
-                    {
-                        Some(existing) => existing,
-                        None => return Err(api_error(error)),
-                    },
+                    Err(error) => {
+                        match watch_read::get_opt(&self.network_policies, &name, use_watch)
+                            .await
+                            .map_err(api_error)?
+                        {
+                            Some(existing) => existing,
+                            None => return Err(api_error(error)),
+                        }
+                    }
                 }
             }
         };
@@ -287,9 +287,7 @@ impl AgentSandboxPools {
             }
         }
         let name = desired.name_any();
-        let Some(actual) = self
-            .network_policies
-            .get_opt(&name)
+        let Some(actual) = watch_read::get_opt(&self.network_policies, &name, self.has_reflector())
             .await
             .map_err(api_error)?
         else {

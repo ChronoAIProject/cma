@@ -254,7 +254,7 @@ where
     binding
 }
 
-fn validated_binding(
+pub(super) fn validated_binding(
     observed: Sample,
     previous: &mut Option<(String, i32)>,
 ) -> Result<Option<PodBinding>> {
@@ -340,6 +340,9 @@ impl AgentSandboxClient {
     ) -> Result<PodBinding> {
         if !self.config.native_claim_guard_enabled {
             return self.wait_ready(runtime, Duration::from_secs(180)).await;
+        }
+        if self.has_reflector() {
+            return self.watch_ready_for_create(runtime).await;
         }
         wait("bind", || async {
             let (name, _) = model::parse_handle(runtime)?;

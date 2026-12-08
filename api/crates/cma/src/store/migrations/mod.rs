@@ -246,7 +246,9 @@ fn migration_database_name() -> Result<String> {
 }
 
 async fn migration_client(database: &str) -> Result<Client> {
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let uri = std::env::var("CHRONO_MIGRATION_MONGODB_URI")
+        .or_else(|_| std::env::var("CHRONO_MONGODB_URI"))
+        .map_err(|_| "database URI is required")?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

@@ -27,7 +27,16 @@ impl ProviderHostedControlTransport {
         lane: native_pool::NativeHttpLane,
     ) -> (tokio::io::DuplexStream, tokio::sync::watch::Receiver<bool>) {
         let endpoint = self.endpoint(handle).await.unwrap();
+        let _existing_lanes: Vec<_> = self
+            .state
+            .lock()
+            .await
+            .native_http
+            .values()
+            .cloned()
+            .collect();
         let slot = self.native_slot_for(&endpoint, lane).await.unwrap();
+        drop(_existing_lanes);
         let cancelled = slot.cancellation();
         let mut lease = self.native_checkout(&endpoint, slot).await.unwrap();
         let (client, server) = tokio::io::duplex(64 * 1024);

@@ -113,12 +113,12 @@ impl AgentSandboxPools {
     ) -> Result<NativeHomeSnapshotObservation> {
         request.validate()?;
         self.require_native_namespace(request)?;
+        let use_watch = self.has_reflector();
         let name = request.deterministic_name();
-        let existing = self
-            .native_snapshots
-            .get_opt(&name)
-            .await
-            .map_err(super::api_error)?;
+        let existing =
+            crate::agent_sandbox::watch_read::get_opt(&self.native_snapshots, &name, use_watch)
+                .await
+                .map_err(super::api_error)?;
         let (snapshot, source_guard) = match existing {
             Some(snapshot) => {
                 let source_guard = !object_reports_cut(&snapshot)?;
@@ -142,11 +142,10 @@ impl AgentSandboxPools {
                     Err(error) if is_already_exists(&error) => {}
                     Err(error) => return Err(super::api_error(error)),
                 }
-                let snapshot = self
-                    .native_snapshots
-                    .get(&name)
-                    .await
-                    .map_err(super::api_error)?;
+                let snapshot =
+                    crate::agent_sandbox::watch_read::get(&self.native_snapshots, &name, use_watch)
+                        .await
+                        .map_err(super::api_error)?;
                 self.verify_native_source(request).await?;
                 (snapshot, true)
             }
@@ -157,6 +156,7 @@ impl AgentSandboxPools {
             &self.config.deployment,
             request,
             &snapshot,
+            use_watch,
         )
         .await?;
         if source_guard {
@@ -183,17 +183,21 @@ impl AgentSandboxPools {
         if source_guard {
             self.verify_native_source(&previous.request).await?;
         }
-        let snapshot = self
-            .native_snapshots
-            .get(&previous.snapshot_name)
-            .await
-            .map_err(super::api_error)?;
+        let use_watch = self.has_reflector();
+        let snapshot = crate::agent_sandbox::watch_read::get(
+            &self.native_snapshots,
+            &previous.snapshot_name,
+            use_watch,
+        )
+        .await
+        .map_err(super::api_error)?;
         let observed = observe_snapshot(
             &self.native_snapshot_contents,
             &self.config.namespace,
             &self.config.deployment,
             &previous.request,
             &snapshot,
+            use_watch,
         )
         .await?;
         if source_guard {
@@ -213,11 +217,13 @@ impl AgentSandboxPools {
     }
 
     async fn verify_native_source(&self, request: &NativeHomeSnapshotRequest) -> Result<()> {
-        let pvc = self
-            .volumes
-            .get(&request.source.pvc_name)
-            .await
-            .map_err(super::api_error)?;
+        let pvc = crate::agent_sandbox::watch_read::get(
+            &self.volumes,
+            &request.source.pvc_name,
+            self.has_reflector(),
+        )
+        .await
+        .map_err(super::api_error)?;
         if pvc.namespace().as_deref() != Some(request.source.namespace.as_str())
             || pvc.uid().as_deref() != Some(request.source.pvc_uid.as_str())
             || pvc.metadata.deletion_timestamp.is_some()

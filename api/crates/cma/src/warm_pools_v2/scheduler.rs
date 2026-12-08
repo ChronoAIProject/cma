@@ -19,7 +19,7 @@ use super::ports::{
     now_ms, OwnedShards, PoolStore, PoolTargetRecord, ShardOwnership, WarmPoolV2Error,
 };
 use super::reconciler::{PoolStep, PoolTargetReconciler};
-use super::ArmedWake;
+use super::{metrics, ArmedWake};
 use crate::agent_manager::shard_router::DispatchRouting;
 
 /// Concurrent target reconciles one member keeps in flight at once.
@@ -65,12 +65,13 @@ impl ReconcileScheduler {
         &self,
     ) -> Result<Option<(OwnedShards, Vec<PoolTargetRecord>, Arc<[LaneRelease]>)>, WarmPoolV2Error>
     {
-        let Some(owned) = self.shards.owned() else {
+        let Some(owned) = self
+            .shards
+            .owned()
+            .filter(|owned| !owned.buckets.is_empty())
+        else {
             return Ok(None);
         };
-        if owned.buckets.is_empty() {
-            return Ok(None);
-        }
         let targets = self.store.pool_targets(&owned.buckets).await?;
         let owned_targets: Vec<PoolTargetRecord> = targets
             .into_iter()
@@ -99,11 +100,7 @@ impl ReconcileScheduler {
                     let lanes = &lanes;
                     let owned: &OwnedShards = &owned;
                     async move {
-                        let busy_until = record
-                            .target
-                            .op_lease
-                            .as_ref()
-                            .map(|lease| lease.lease_until_ms);
+                        let busy_until = record.target.op_lease.as_ref().map(|l| l.lease_until_ms);
                         let step = self
                             .reconciler
                             .reconcile(&record, lanes, &owned.member_id, now_ms)
@@ -115,6 +112,12 @@ impl ReconcileScheduler {
                 .buffer_unordered(MAX_CONCURRENT_RECONCILES)
                 .collect()
                 .await;
+        if outcomes
+            .iter()
+            .any(|(_, _, step)| matches!(step, Ok(PoolStep::Steady)))
+        {
+            metrics::controller_step("pool_target", PoolStep::Steady.label());
+        }
         let next_due_ms = outcomes
             .iter()
             .filter_map(|(_, retry_at, _)| *retry_at)
@@ -135,6 +138,7 @@ impl ReconcileScheduler {
     ) {
         let mut in_flight = InFlight::new(MAX_CONCURRENT_RECONCILES);
         let mut reason = WakeReason::Initial;
+        let mut next_pass_id: u64 = 0;
         while !*stop.borrow() {
             // Armed before reading durable state so a watch delta or post-commit
             // pool wake that lands while loading or dispatching still wakes below.
@@ -145,15 +149,16 @@ impl ReconcileScheduler {
             // dispatched as fresh work after that task settles.
             let reaped_due = in_flight.reap_ready();
             let started_ms = now_ms();
-            let mut pass_ctx: Option<(Arc<[LaneRelease]>, Arc<str>, i64)> = None;
+            let mut pass_ctx: Option<PassContext> = None;
             let mut next_due_ms = match self.load_pass_inputs().await {
                 Ok(Some((owned, targets, lanes))) => {
-                    let member_id: Arc<str> = owned.member_id.into();
-                    let ctx = DispatchContext {
-                        reconciler: &self.reconciler,
-                        lanes: &lanes,
-                        member_id: &member_id,
+                    next_pass_id += 1;
+                    let mut ctx = PassContext {
+                        reconciler: self.reconciler.clone(),
+                        lanes,
+                        member_id: owned.member_id.into(),
                         now_ms: started_ms,
+                        pass_id: next_pass_id,
                         recheck_active: matches!(
                             reason,
                             WakeReason::ProviderChanged | WakeReason::PoolWake
@@ -161,9 +166,10 @@ impl ReconcileScheduler {
                     };
                     in_flight.clear_queued();
                     for record in targets {
-                        in_flight.dispatch(&ctx, record);
+                        in_flight.dispatch(&ctx, ctx.pass_id, record);
                     }
-                    pass_ctx = Some((lanes, member_id, started_ms));
+                    ctx.recheck_active = false;
+                    pass_ctx = Some(ctx);
                     None
                 }
                 Ok(None) => None,
@@ -202,8 +208,8 @@ impl ReconcileScheduler {
                         if reaped.trigger_pass {
                             break WakeReason::TaskCompleted;
                         }
-                        if let Some((lanes, member_id, pass_now_ms)) = &pass_ctx {
-                            in_flight.drain_queued(&self.reconciler, lanes, member_id, *pass_now_ms);
+                        if let Some(ctx) = &pass_ctx {
+                            in_flight.drain_queued(ctx);
                         }
                     }
                     () = &mut pool_notified => break WakeReason::PoolWake,
@@ -246,11 +252,12 @@ impl TargetKey {
     }
 }
 
-struct DispatchContext<'a> {
-    reconciler: &'a Arc<PoolTargetReconciler>,
-    lanes: &'a Arc<[LaneRelease]>,
-    member_id: &'a Arc<str>,
+struct PassContext {
+    reconciler: Arc<PoolTargetReconciler>,
+    lanes: Arc<[LaneRelease]>,
+    member_id: Arc<str>,
     now_ms: i64,
+    pass_id: u64,
     recheck_active: bool,
 }
 
@@ -267,12 +274,13 @@ struct Reaped {
 struct InFlight {
     permits: Arc<Semaphore>,
     tasks: JoinSet<TaskOutcome>,
-    by_id: HashMap<Id, TargetKey>,
+    by_id: HashMap<Id, (TargetKey, u64)>,
     /// Active `(pool_id, revision, status)` -> whether a provider watch delta
     /// arrived while this exact attempt was already running.
     active: HashMap<TargetKey, bool>,
-    queued: VecDeque<PoolTargetRecord>,
+    queued: VecDeque<(u64, PoolTargetRecord)>,
     recheck_pools: HashSet<String>,
+    steady_passes: HashSet<u64>,
 }
 
 impl InFlight {
@@ -284,6 +292,7 @@ impl InFlight {
             active: HashMap::new(),
             queued: VecDeque::new(),
             recheck_pools: HashSet::new(),
+            steady_passes: HashSet::new(),
         }
     }
 
@@ -295,26 +304,13 @@ impl InFlight {
         self.queued.clear();
     }
 
-    fn drain_queued(
-        &mut self,
-        reconciler: &Arc<PoolTargetReconciler>,
-        lanes: &Arc<[LaneRelease]>,
-        member_id: &Arc<str>,
-        now_ms: i64,
-    ) {
-        let ctx = DispatchContext {
-            reconciler,
-            lanes,
-            member_id,
-            now_ms,
-            recheck_active: false,
-        };
-        while let Some(record) = self.queued.pop_front() {
+    fn drain_queued(&mut self, ctx: &PassContext) {
+        while let Some((pass_id, record)) = self.queued.pop_front() {
             if self.permits.available_permits() == 0 {
-                self.queued.push_front(record);
+                self.queued.push_front((pass_id, record));
                 break;
             }
-            self.dispatch(&ctx, record);
+            self.dispatch(ctx, pass_id, record);
         }
     }
 
@@ -325,7 +321,7 @@ impl InFlight {
             .count()
     }
 
-    fn dispatch(&mut self, ctx: &DispatchContext<'_>, record: PoolTargetRecord) {
+    fn dispatch(&mut self, ctx: &PassContext, pass_id: u64, record: PoolTargetRecord) {
         let key = TargetKey::of(&record);
         if let Some(recheck) = self.active.get_mut(&key) {
             if ctx.recheck_active {
@@ -338,7 +334,7 @@ impl InFlight {
             return;
         }
         let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-            self.queued.push_back(record);
+            self.queued.push_back((pass_id, record));
             return;
         };
         self.active.insert(key.clone(), false);
@@ -349,18 +345,14 @@ impl InFlight {
         let now_ms = ctx.now_ms;
         let handle = self.tasks.spawn(async move {
             let _permit = permit;
-            let busy_until = record
-                .target
-                .op_lease
-                .as_ref()
-                .map(|lease| lease.lease_until_ms);
+            let busy_until = record.target.op_lease.as_ref().map(|l| l.lease_until_ms);
             let step = reconciler
                 .reconcile(&record, &lanes, &member_id, now_ms)
                 .await;
             let retry_at_ms = retry_at_for(&step, busy_until);
             TaskOutcome { retry_at_ms, step }
         });
-        self.by_id.insert(handle.id(), key);
+        self.by_id.insert(handle.id(), (key, pass_id));
     }
 
     async fn join_next(&mut self) -> Option<Result<(Id, TaskOutcome), JoinError>> {
@@ -374,6 +366,10 @@ impl InFlight {
                 earliest = Some(earliest.map_or(due_ms, |prev| prev.min(due_ms)));
             }
         }
+        self.steady_passes.retain(|id| {
+            self.by_id.values().any(|(_, active)| active == id)
+                || self.queued.iter().any(|(queued, _)| queued == id)
+        });
         earliest
     }
 
@@ -382,7 +378,7 @@ impl InFlight {
             Ok((id, outcome)) => (id, Ok(outcome)),
             Err(error) => (error.id(), Err(error)),
         };
-        let Some((key, recheck)) = self.release(id) else {
+        let Some((key, pass_id, recheck)) = self.release(id) else {
             if let Err(error) = outcome {
                 tracing::warn!(%error, "warm pool target reconcile task terminated abnormally");
             }
@@ -394,6 +390,11 @@ impl InFlight {
         let trigger_pass = recheck || self.recheck_pools.remove(&key.pool_id);
         let retry_at_ms = match outcome {
             Ok(outcome) => {
+                if matches!(outcome.step, Ok(PoolStep::Steady))
+                    && self.steady_passes.insert(pass_id)
+                {
+                    metrics::controller_step("pool_target", PoolStep::Steady.label());
+                }
                 log_step(&key.pool_id, &outcome.step);
                 let may_involve_permit = matches!(
                     outcome.step,
@@ -425,10 +426,10 @@ impl InFlight {
         }
     }
 
-    fn release(&mut self, id: Id) -> Option<(TargetKey, bool)> {
-        let key = self.by_id.remove(&id)?;
+    fn release(&mut self, id: Id) -> Option<(TargetKey, u64, bool)> {
+        let (key, pass_id) = self.by_id.remove(&id)?;
         let recheck = self.active.remove(&key).unwrap_or(false);
-        Some((key, recheck))
+        Some((key, pass_id, recheck))
     }
 
     async fn shutdown(&mut self) {
@@ -456,12 +457,8 @@ fn retry_at_for(step: &Result<PoolStep, WarmPoolV2Error>, busy_until: Option<i64
 fn log_step(pool_id: &str, step: &Result<PoolStep, WarmPoolV2Error>) {
     match step {
         Ok(PoolStep::Steady | PoolStep::IdleUntil(_)) => {}
-        Ok(step) => {
-            tracing::debug!(%pool_id, ?step, "warm pool target reconcile step");
-        }
-        Err(error) => {
-            tracing::warn!(%pool_id, %error, "warm pool target reconcile failed");
-        }
+        Ok(step) => tracing::debug!(%pool_id, ?step, "warm pool target reconcile step"),
+        Err(error) => tracing::warn!(%pool_id, %error, "warm pool target reconcile failed"),
     }
 }
 

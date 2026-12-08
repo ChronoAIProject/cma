@@ -17,8 +17,8 @@ use super::commit_events;
 use super::failpoints;
 use super::metrics;
 use super::ports::{
-    now_ms, CandidateStage, LanePromotion, PoolControl, PoolStore, PoolWake, ShardOwnership,
-    WarmPoolV2Error,
+    now_ms, CandidateStage, LanePromotion, PoolControl, PoolStore, PoolTargetRecord, PoolWake,
+    ShardOwnership, WarmPoolV2Error,
 };
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 use super::ArmedWake;
@@ -156,17 +156,16 @@ impl LaneReleaseController {
         }
         if let Some(active_id) = lane.active_default_pool_id.as_deref() {
             if active_id == desired.pool_id {
-                return self.keep_current(lane, active_id, &desired, now_ms).await;
+                return self
+                    .keep_current(lane, active_id, None, &desired, now_ms)
+                    .await;
             }
-            if self
-                .store
-                .pool_target(active_id)
-                .await?
-                .is_some_and(|record| {
-                    record.target.status.accepts_claims() && desired.matches_target(&record)
-                })
-            {
-                return self.keep_current(lane, active_id, &desired, now_ms).await;
+            if let Some(record) = self.store.pool_target(active_id).await?.filter(|record| {
+                record.target.status.accepts_claims() && desired.matches_target(record)
+            }) {
+                return self
+                    .keep_current(lane, active_id, Some(record), &desired, now_ms)
+                    .await;
             }
         }
         self.stage(lane, &desired, member, now_ms).await
@@ -311,11 +310,16 @@ impl LaneReleaseController {
         &self,
         lane: &LaneRelease,
         active_pool_id: &str,
+        loaded: Option<PoolTargetRecord>,
         desired: &DesiredLaneRelease,
         now_ms: i64,
     ) -> Result<LaneStep, WarmPoolV2Error> {
         let replicas = desired.effective_replicas(lane);
-        let Some(record) = self.store.pool_target(active_pool_id).await? else {
+        let record = match loaded {
+            Some(record) => Some(record),
+            None => self.store.pool_target(active_pool_id).await?,
+        };
+        let Some(record) = record else {
             return Ok(LaneStep::Current);
         };
         if record.target.target_replicas == replicas || !record.target.status.accepts_claims() {

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::AdapterError;
 
+use super::super::super::watch_read;
 use super::super::OWNER_LABEL;
 use super::{
     api_error, rejected, unavailable, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
@@ -104,6 +105,7 @@ pub(super) async fn patch_home_origin(
     encoded: &str,
     origin: &NativePoolHomeOrigin,
     target: HomeAnnotationTarget<'_>,
+    use_watch: bool,
     verify: impl Fn(&DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
     let mut retries_left = 2;
@@ -205,7 +207,9 @@ pub(super) async fn patch_home_origin(
                 if response.code == 409 && response.reason == "Conflict" && retries_left > 0 =>
             {
                 retries_left -= 1;
-                current = api.get(&name).await.map_err(api_error)?;
+                current = watch_read::get(api, &name, use_watch)
+                    .await
+                    .map_err(api_error)?;
             }
             Err(error) => return Err(api_error(error)),
         }
@@ -242,6 +246,7 @@ pub(super) async fn watch_object_until<T>(
     initial: DynamicObject,
     timeout: Duration,
     messages: WatchMessages,
+    use_watch: bool,
     check: impl Fn(&DynamicObject) -> Result<Option<T>>,
 ) -> Result<T> {
     let name = initial.name_any();
@@ -291,8 +296,11 @@ pub(super) async fn watch_object_until<T>(
                 Err(kube::Error::Api(status)) if status.code == 410 => last_rv.clear(),
                 Err(_) => {}
             }
-            // Single-object GET reconciliation before re-opening the field-selected Watch.
-            let Some(current) = api.get_opt(&name).await.map_err(api_error)? else {
+            // Single-object reconciliation before re-opening the field-selected Watch.
+            let Some(current) = watch_read::get_opt(api, &name, use_watch)
+                .await
+                .map_err(api_error)?
+            else {
                 return Err(unavailable(messages.disappeared));
             };
             verify_binding_uid(&current, &expected_uid, messages)?;
@@ -319,23 +327,37 @@ pub(super) async fn wait_volume_created(
     api: &Api<PersistentVolumeClaim>,
     name: &str,
     timeout: Duration,
+    use_watch_only: bool,
 ) -> Result<PersistentVolumeClaim> {
     let field_selector = format!("metadata.name={name}");
     let timeout_secs = timeout.as_secs().clamp(1, 60) as u32;
     let wait_fut = async {
         loop {
-            let wp = WatchParams::default()
-                .fields(&field_selector)
-                .timeout(timeout_secs);
+            let wp = if use_watch_only {
+                WatchParams::streaming_lists()
+                    .fields(&field_selector)
+                    .timeout(timeout_secs)
+            } else {
+                WatchParams::default()
+                    .fields(&field_selector)
+                    .timeout(timeout_secs)
+            };
             match api.watch(&wp, "").await {
                 Ok(stream) => {
                     tokio::pin!(stream);
-                    if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
-                        return Ok(pvc);
+                    if !use_watch_only {
+                        if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
+                            return Ok(pvc);
+                        }
                     }
                     while let Some(item) = stream.next().await {
                         match item {
                             Ok(WatchEvent::Added(pvc) | WatchEvent::Modified(pvc)) => {
+                                if pvc.name_any() != name {
+                                    return Err(rejected(
+                                        "native v2 PVC watch returned unexpected metadata.name",
+                                    ));
+                                }
                                 return Ok(pvc);
                             }
                             Ok(WatchEvent::Bookmark(_)) => {}
@@ -344,8 +366,10 @@ pub(super) async fn wait_volume_created(
                     }
                 }
                 Err(_) => {
-                    if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
-                        return Ok(pvc);
+                    if !use_watch_only {
+                        if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
+                            return Ok(pvc);
+                        }
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }

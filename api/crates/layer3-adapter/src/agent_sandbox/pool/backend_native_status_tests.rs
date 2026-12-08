@@ -291,7 +291,7 @@ async fn native_status_separate_client_keeps_original_dispatch_authority_reads()
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(reads(&fixture), 10);
+    assert_eq!(reads(&fixture), 8);
     assert_eq!(fixture.stream.requests.load(Ordering::SeqCst), 1);
 }
 

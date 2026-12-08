@@ -1,4 +1,5 @@
 //! Bind logical runtime authority to an adopted pool member without replacing its Pod template.
+use super::super::watch_read;
 use super::runtime_upgrade::{RuntimeUpgradeProof, UPGRADE_ANNOTATION};
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
@@ -42,6 +43,7 @@ impl AgentSandboxPools {
                 "native runtime must retain its original Sandbox name",
             ));
         }
+        let use_watch = self.has_reflector();
         if origin.claim.request.home.policy.is_native_vct() {
             let storage = origin.storage_reference()?;
             // The validated persisted origin supplies all three names. Read
@@ -50,8 +52,8 @@ impl AgentSandboxPools {
             // suspension observation or fresh transition CAS.
             let (claim, volume, member) = tokio::join!(
                 self.observe_claim(&origin.claim),
-                self.volumes.get(&storage),
-                self.members.get(name),
+                watch_read::get(&self.volumes, &storage, use_watch),
+                watch_read::get(&self.members, name, use_watch),
             );
             claim?;
             let volume = volume.map_err(api_error)?;
@@ -68,9 +70,7 @@ impl AgentSandboxPools {
         // The claim must still own the admitted member; disappearance or a
         // replacement claim cannot authorize a different runtime incarnation.
         self.observe_claim(&origin.claim).await?;
-        let volume = self
-            .volumes
-            .get(&origin.storage_reference()?)
+        let volume = watch_read::get(&self.volumes, &origin.storage_reference()?, use_watch)
             .await
             .map_err(api_error)?;
         self.volume_candidate(&volume, origin, true)?;

@@ -72,8 +72,7 @@ impl AgentSandboxClient {
         let desired = model::desired_at(&self.config, request, &self.control_token(name), name)?;
         for volume in &request.volumes {
             let claim = self
-                .claims
-                .get(&volume.pvc.claim_name)
+                .pvc_get(&volume.pvc.claim_name)
                 .await
                 .map_err(api_error)?;
             if let Some(origin) = self.pools.volume_origin(&claim).await? {
@@ -185,6 +184,7 @@ impl AgentSandboxClient {
                 &self.sandboxes,
                 &desired,
                 post,
+                self.has_reflector(),
                 async |desired| {
                     super::allocation_dispatch::send_once(&self.sandboxes, desired).await
                 },
@@ -200,7 +200,7 @@ impl AgentSandboxClient {
             let identity = crate::hosted::provider_request_identity(request)?;
             model::allocation_sandbox_id(key, &identity.sandbox_id)?;
         }
-        let object = match self.sandboxes.get_opt(&name).await.map_err(api_error)? {
+        let object = match self.sandbox_get_opt(&name).await.map_err(api_error)? {
             Some(object) => object,
             None => match self
                 .sandboxes
@@ -209,8 +209,7 @@ impl AgentSandboxClient {
             {
                 Ok(object) => object,
                 Err(error) => self
-                    .sandboxes
-                    .get_opt(&name)
+                    .sandbox_get_opt(&name)
                     .await
                     .map_err(api_error)?
                     .ok_or_else(|| api_error(error))?,
@@ -276,24 +275,8 @@ impl AgentSandboxClient {
         target: Option<&super::TargetStartupExpectation>,
         resumed_generation: Option<u64>,
     ) -> Result<super::WaitReadyOutcome> {
-        tokio::time::timeout(timeout, async {
-            let started = tokio::time::Instant::now();
-            loop {
-                match self
-                    .poll_binding_for_target(runtime, target, resumed_generation)
-                    .await
-                {
-                    Ok(Some(outcome)) => return Ok(outcome),
-                    Ok(None) | Err(crate::AdapterError::Unavailable(_)) => {
-                        tokio::time::sleep(super::observation::refresh_delay(started.elapsed()))
-                            .await
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        })
-        .await
-        .map_err(|_| unavailable("Sandbox readiness is still pending"))?
+        self.wait_ready_for_target_generation(runtime, timeout, target, resumed_generation)
+            .await
     }
 
     /// The caller coordinates its Agent writers before changing operating mode.
@@ -365,8 +348,7 @@ impl AgentSandboxClient {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
         if self
-            .sandboxes
-            .get_opt(&name)
+            .sandbox_get_opt(&name)
             .await
             .map_err(api_error)?
             .is_some()
@@ -459,7 +441,7 @@ impl AgentSandboxClient {
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
             loop {
-                let observed = self.sandboxes.get_opt(name).await.map_err(api_error)?;
+                let observed = self.sandbox_get_opt(name).await.map_err(api_error)?;
                 let original_exists = observed
                     .as_ref()
                     .is_some_and(|object| object.uid().as_deref() == Some(uid));

@@ -63,8 +63,7 @@ impl AgentSandboxClient {
         object: &DynamicObject,
     ) -> Result<(String, Option<super::PodBinding>)> {
         let pod = self
-            .pods
-            .get_opt(&object.name_any())
+            .pod_get_opt(&object.name_any())
             .await
             .map_err(api_error)?;
         let pod = self.owned_pod_from_opt(object, pod)?;
@@ -294,8 +293,7 @@ impl AgentSandboxClient {
             None
         };
         let volume = self
-            .claims
-            .get_opt(&home.receipt.storage_reference)
+            .pvc_get_opt(&home.receipt.storage_reference)
             .await
             .map_err(api_error)?;
         let Some(volume) = volume else {

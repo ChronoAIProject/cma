@@ -5,7 +5,7 @@ use layer2_core::StoreError;
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const LEASE_DURATION: Duration = Duration::from_secs(30);
+const LEASE_DURATION: Duration = Duration::from_secs(90);
 const HIGH_LIMIT_BATCH_FLOOR_THRESHOLD: u32 = 60;
 const MAX_KEYS: usize = 16_384;
 
