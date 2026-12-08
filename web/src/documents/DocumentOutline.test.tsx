@@ -34,6 +34,37 @@ function details(summary: string, content: JSONContent[]): JSONContent {
 }
 
 it.each([true, false])(
+  'names mixed and date-only headings after save (editable=%s)',
+  (editable) => {
+    const props = { source: '', editable, onChange: vi.fn(), onSave: vi.fn() };
+    const { rerender } = render(<RichDocumentEditor {...props} />);
+    const date = { type: 'date', attrs: { value: '2026-12-07' } };
+    act(() => {
+      contentEditor().editor.commands.setContent({
+        type: 'doc',
+        content: [
+          { ...heading(''), content: [{ type: 'text', text: 'Meeting ' }, date] },
+          { ...heading(''), content: [date] },
+        ],
+      });
+    });
+    rerender(
+      <RichDocumentEditor
+        key="reopened"
+        {...props}
+        source={contentEditor().editor.getMarkdown()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'On this page' }));
+    const outline = screen.getByRole('navigation', { name: 'On this page' });
+    for (const name of ['Meeting 2026-12-07', '2026-12-07']) {
+      expect(within(contentEditor()).getByRole('heading', { name })).toBeVisible();
+      expect(within(outline).getByRole('button', { name })).toHaveAttribute('title', name);
+    }
+  },
+);
+
+it.each([true, false])(
   'names empty and Unicode whitespace headings in the outline, including after reload (editable=%s)',
   (editable) => {
     expect('\u3000'.trim()).toBe('');
