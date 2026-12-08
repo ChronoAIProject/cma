@@ -21,6 +21,7 @@ mod binding;
 mod computer_recovery;
 mod custody;
 mod delegated;
+mod direct_api_bearer;
 mod human_verification;
 #[cfg(test)]
 mod human_verification_tests;
@@ -50,6 +51,14 @@ impl AgentCommandAdmissionAuthority for AuthState {
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         self.read_control_receipt_authority(context, credential, owner)
             .await
+    }
+
+    fn prepare_direct_personal_authority(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+    ) -> Option<layer2_core::sandbox::agent_io::DirectPersonalAuthority> {
+        self.prepare_direct_independent_authority(context, credential)
     }
 
     async fn command_admission_authority(

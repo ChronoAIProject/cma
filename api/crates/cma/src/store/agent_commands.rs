@@ -404,6 +404,14 @@ impl AgentCommandStore for MongoSandboxStore {
     fn supports_folded_outer_claim(&self) -> bool {
         true
     }
+
+    async fn reserve_direct_personal_command(
+        &self,
+        request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
+    ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
+    {
+        reserve::direct::run(self, request).await
+    }
 }
 
 #[cfg(test)]

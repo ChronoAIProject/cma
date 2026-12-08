@@ -68,18 +68,41 @@ impl AuthState {
     }
 
     /// Spawn a pure read-only prefetch of an immutable API bearer custody row
-    /// so it overlaps with downstream middleware, body extraction, and
-    /// initial resource authorization.
+    /// (and binding-key exclusion for agent keys) so it overlaps with
+    /// downstream middleware, body extraction, and direct reservation reads.
     pub(in crate::auth) fn spawn_api_bearer_custody_prefetch(
         &self,
         resolved: &RequestAuth,
         method: &axum::http::Method,
         matched_path: Option<&str>,
-    ) -> Option<tokio::task::JoinHandle<Option<ApiBearerCustody>>> {
+    ) -> Option<tokio::task::JoinHandle<super::super::identity_lifetime::PrefetchedApiBearerCheck>>
+    {
         let id = self.prefetchable_api_bearer_id(resolved, method, matched_path)?;
         let store = self.store.clone();
+        let binding_check = resolved
+            .delegated_credential
+            .as_deref()
+            .filter(|token| crate::auth::agent_keys::is_agent_key(token))
+            .and_then(|token| {
+                let bindings = self.bindings.clone()?;
+                let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+                Some((bindings, hash))
+            });
         Some(tokio::spawn(async move {
-            store.api_bearer(&id).await.ok().flatten()
+            match binding_check {
+                Some((bindings, hash)) => {
+                    let (custody, known_binding_key) =
+                        tokio::join!(store.api_bearer(&id), bindings.contains_key_hash(&hash),);
+                    super::super::identity_lifetime::PrefetchedApiBearerCheck {
+                        custody: custody.map_err(|_| ()),
+                        known_binding_key: known_binding_key.map_err(|_| ()),
+                    }
+                }
+                None => super::super::identity_lifetime::PrefetchedApiBearerCheck {
+                    custody: store.api_bearer(&id).await.map_err(|_| ()),
+                    known_binding_key: Ok(false),
+                },
+            }
         }))
     }
 
@@ -331,7 +354,7 @@ impl AuthState {
     }
 }
 
-fn api_authority(
+pub(super) fn api_authority(
     record: &ApiBearerCustody,
 ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
     let expiry = record

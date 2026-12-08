@@ -457,4 +457,11 @@ pub trait ResourceAccessStore: Send + Sync {
         }
         Ok(snapshots)
     }
+
+    /// Whether this store shares durability with the command ledger and can
+    /// verify personal-owner lineage, policy, and standing inside a single
+    /// command reservation transaction.
+    fn supports_direct_personal_command_admission(&self) -> bool {
+        false
+    }
 }

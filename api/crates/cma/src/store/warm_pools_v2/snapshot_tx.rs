@@ -183,11 +183,13 @@ impl MongoWarmPoolV2Store {
     }
 
     /// Run a speculative fast-path snapshot transaction without the extra
-    /// `aggregate: 1` barrier RTT. Returning `Ok(None)` cleanly aborts the
-    /// transaction with zero committed state so the caller may run its
-    /// sequential fallback path.
+    /// `aggregate: 1` barrier RTT. When `folded_work_fence` is true, the caller
+    /// folded `work_publication::folded_sandbox_fence` directly into its
+    /// `bulk_write` so no separate `fence_current` RTT is needed. Returning
+    /// `Ok(None)` cleanly aborts the transaction with zero committed state.
     pub(super) async fn run_snapshot_tx_fast<'env, T, F>(
         &'env self,
+        folded_work_fence: bool,
         mut body: F,
     ) -> Result<Option<T>, WarmPoolV2StoreError>
     where
@@ -200,7 +202,15 @@ impl MongoWarmPoolV2Store {
     {
         for attempt in 0..WARM_POOL_TXN_ATTEMPTS {
             let mut session = self.client.start_session().await?;
-            start_read_first_transaction(&mut session).await?;
+            if folded_work_fence {
+                session
+                    .start_transaction()
+                    .read_concern(mongodb::options::ReadConcern::snapshot())
+                    .write_concern(mongodb::options::WriteConcern::majority())
+                    .await?;
+            } else {
+                start_read_first_transaction(&mut session).await?;
+            }
             let cleanup = KillOnDrop::arm(&session);
             let outcome = body(&mut session, &&()).await;
             cleanup.disarm();

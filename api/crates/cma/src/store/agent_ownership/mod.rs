@@ -4,7 +4,7 @@ use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
     Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
-    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
+    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, MEMBER_LEASE_MS, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{sandbox_shard_id, AgentId, SandboxId};

@@ -424,6 +424,14 @@ async fn dispatch(
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {
                     Ok(DispatchOutcome::AlreadySettledInTx(disposition))
                 }
+                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
+                    if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+                {
+                    Ok(DispatchOutcome::Finish(AttemptResult::Retry {
+                        next_attempt_at_ms: add_duration(now_ms(), POLL_PERIOD),
+                        error: AttemptError::Unavailable,
+                    }))
+                }
                 PoolClaimCleanupOutcome::Retry(error) => Err(Failure::Retry(error)),
                 PoolClaimCleanupOutcome::Permanent(error) => Err(Failure::Permanent(error)),
                 PoolClaimCleanupOutcome::CustodyLost => Err(Failure::CustodyLost),

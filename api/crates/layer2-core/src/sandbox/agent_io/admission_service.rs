@@ -18,6 +18,8 @@ const ADMISSION_ATTEMPTS: usize = 3;
 
 #[path = "admission_authority.rs"]
 mod authority;
+#[path = "admission_direct.rs"]
+mod direct;
 #[path = "admission_ownership.rs"]
 mod ownership;
 #[path = "admission_prepare.rs"]
@@ -30,6 +32,7 @@ mod recovery;
 #[path = "admission_refresh.rs"]
 mod refresh;
 
+pub use direct::{DirectPersonalAdmission, DirectPersonalRequest};
 use refresh::RevisionRefresh;
 
 /// Selected by a trusted interface adapter, separately from client intent.
