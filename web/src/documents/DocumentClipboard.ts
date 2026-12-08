@@ -36,7 +36,12 @@ export const DocumentStarterKit = StarterKit.extend({
                   );
                 },
               })
-            : extension,
+            : extension.name === 'hardBreak'
+              ? extension.extend({
+                  // Consecutive Markdown break lines can terminate an ordered-list item.
+                  renderMarkdown: () => '<br>',
+                })
+              : extension,
       ) ?? []
     );
   },

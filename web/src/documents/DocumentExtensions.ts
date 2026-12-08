@@ -2,6 +2,7 @@ import { Mark, Node, createInlineMarkdownSpec, generateHTML, type Extensions } f
 import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
 import { OrderedList } from '@tiptap/extension-list';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import Image from '@tiptap/extension-image';
 import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
@@ -64,6 +65,7 @@ export const DocumentFont = Mark.create({
   renderMarkdown: (node, helpers) =>
     `[font family="${font(node.attrs?.family)}"]${helpers.renderChildren(node)}[/font]`,
 });
+const dateLabel = (node: ProseMirrorNode) => String(node.attrs.value);
 export const DocumentDate = Node.create({
   name: 'date',
   group: 'inline',
@@ -73,28 +75,14 @@ export const DocumentDate = Node.create({
     value: { default: '', parseHTML: (element) => element.getAttribute('datetime') },
   }),
   parseHTML: () => [{ tag: 'time[datetime]' }],
-  renderHTML: ({ node }) => [
-    'time',
-    { datetime: String(node.attrs.value) },
-    String(node.attrs.value),
-  ],
+  extendNodeSchema: (extension) => (extension.name === 'date' ? { leafText: dateLabel } : {}),
+  renderHTML: ({ node }) => ['time', { datetime: dateLabel(node) }, dateLabel(node)],
   ...createInlineMarkdownSpec({
     nodeName: 'date',
     selfClosing: true,
     allowedAttributes: ['value'],
   }),
 });
-const DocumentParagraph = Paragraph.extend({
-  renderMarkdown(node, helpers, context) {
-    // Tiptap escapes inline syntax. Only paragraph text needs protection from block markers.
-    const rendered = this.parent?.(node, helpers, context) ?? '';
-    return rendered.replace(
-      /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
-      '$1\\$2',
-    );
-  },
-});
-
 const SafeImage = Image.extend({
   parseHTML: () => [
     {
@@ -146,7 +134,30 @@ export function documentExtensions(): Extensions {
         return html.replaceAll('\n', '&#10;');
       },
     }),
-    DocumentParagraph,
+    Paragraph.extend({
+      renderMarkdown(node, helpers, context) {
+        // Markdown emphasis delimiters can be ambiguous next to punctuation within a word.
+        if (
+          node.content?.some(
+            ({ text, marks }) =>
+              text &&
+              /^\s*[\p{P}\p{S}]|[\p{P}\p{S}]\s*$/u.test(text) &&
+              marks?.some(({ type }) => type === 'bold' || type === 'italic'),
+          )
+        ) {
+          return generateHTML({ type: 'doc', content: [node] }, extensions)
+            .replace(/^<p>/, '<p style="white-space: pre-wrap">')
+            .replaceAll('\n', '&#10;');
+        }
+        // Protect literal paragraph text from Markdown's block syntax.
+        return (this.parent?.(node, helpers, context) ?? '')
+          .replace(/^ (?= {3})/gm, '&#32;')
+          .replace(
+            /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
+            '$1\\$2',
+          );
+      },
+    }),
     DocumentCodeBlock,
     DocumentLink,
     DocumentClipboard,
