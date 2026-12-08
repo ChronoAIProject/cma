@@ -533,15 +533,33 @@ impl OutboxDebtStore {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn inventory(
         &self,
         buckets: &[u16],
     ) -> Result<Vec<OutboxInventory>, WriterError> {
+        self.inventory_for_statuses(
+            buckets,
+            &["pending", "guard_pending", "settled", "dead_letter"],
+        )
+        .await
+    }
+
+    pub(crate) async fn unsettled_inventory(
+        &self,
+        buckets: &[u16],
+    ) -> Result<Vec<OutboxInventory>, WriterError> {
+        self.inventory_for_statuses(buckets, &["pending", "guard_pending", "dead_letter"])
+            .await
+    }
+
+    async fn inventory_for_statuses(
+        &self,
+        buckets: &[u16],
+        statuses: &[&str],
+    ) -> Result<Vec<OutboxInventory>, WriterError> {
         let mut scope = bucket_filter(buckets)?;
-        scope.insert(
-            "status",
-            doc! {"$in": ["pending", "guard_pending", "settled", "dead_letter"]},
-        );
+        scope.insert("status", doc! {"$in": statuses});
         let mut cursor = self
             .rows
             .aggregate([

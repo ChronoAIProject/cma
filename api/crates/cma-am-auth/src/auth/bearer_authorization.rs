@@ -100,7 +100,7 @@ async fn verify_with_timeout(
     credential: &str,
     timeout: Duration,
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, Some(metadata), credential, timeout, false)
+    verify_optional_metadata(auth, Some(metadata), credential, timeout, true)
         .await
         .map_err(|failure| failure.error)
 }

@@ -50,7 +50,6 @@ const USER: &str = "acct:erasure-claim-user";
 const USER_SANDBOX: &str = "sbx-erasure-user-1";
 const USER_SANDBOX_NAME: &str = "asbx-erasure-user-1";
 const SYSTEM_SANDBOXES: [&str; 2] = ["prep-erasure-sys-1", "prep-erasure-sys-2"];
-const EVIDENCE: &str = "ev-absent-erasure-user";
 const ERASURE_NOW: &str = "2026-11-14T00:00:00Z";
 
 /// Rows of one collection, read with majority read concern in `_id` order.
@@ -352,7 +351,7 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
             .tx_activate_pool_claim_cleanup_on_abort(
                 &receipt.debt_key,
                 Some(USER_SANDBOX_NAME),
-                now
+                now.saturating_sub(5_000)
             )
             .await
             .unwrap(),
@@ -378,10 +377,13 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
     else {
         panic!("expected claim");
     };
+    let k8s_claim =
+        crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(&receipt.claim_name);
+    let evidence = format!("k8s-claim-absent:{k8s_claim}:uid:erasure-user");
     let (_router, wake) = standalone_wake("member-a");
     let port = Arc::new(ScriptedCleanupPort::new(vec![Ok(
         AbortedClaimAbsence::ConfirmedAbsent {
-            evidence_id: EVIDENCE.into(),
+            evidence_id: evidence.clone(),
         },
     )]));
     let effects = PoolClaimCleanupEffects {
@@ -417,7 +419,7 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
     assert_user_debt(&settled[0], &receipt, "settled", Some(USER_SANDBOX_NAME));
     assert_eq!(
         settled[0].get_document("settlement").unwrap(),
-        &doc! {"at_ms": settled_at, "evidence_id": EVIDENCE}
+        &doc! {"at_ms": settled_at, "evidence_id": &evidence}
     );
     assert_eq!(settled[0].get_i64("attempts").unwrap(), 1);
     assert!(!settled[0].contains_key("claim"));
