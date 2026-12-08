@@ -3,18 +3,18 @@ use crate::sandbox::store::SandboxMutationGuard;
 
 use super::*;
 
-const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
+pub(super) const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 
-struct ValidatedSubmission {
-    started_at: SystemTime,
-    command: AgentCommand,
-    key_sha256: String,
-    capability: ResourceCapability,
-    target: ResourceTarget,
-    submission: CommandSubmission,
+pub(super) struct ValidatedSubmission {
+    pub(super) started_at: SystemTime,
+    pub(super) command: AgentCommand,
+    pub(super) key_sha256: String,
+    pub(super) capability: ResourceCapability,
+    pub(super) target: ResourceTarget,
+    pub(super) submission: CommandSubmission,
 }
 
-fn validate_submission(
+pub(super) fn validate_submission(
     context: &CallerContext,
     source: CommandSubmissionSource,
     submission: CommandSubmission,

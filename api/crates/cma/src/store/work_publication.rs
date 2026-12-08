@@ -324,6 +324,34 @@ pub(super) fn is_scoped() -> bool {
     STORE.try_with(|_| ()).is_ok()
 }
 
+/// When the active `work_publication` scope covers exactly `sandbox_id`, return
+/// the identical `sandboxes` predicate that `fence_transaction` enforces so a
+/// single-`bulk_write` transaction can fold `$inc: { work_publication_fence: 1 }`
+/// into its `sandboxes` write without paying two extra RTTs.
+pub(super) fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
+    if !is_scoped() {
+        return None;
+    }
+    let chain = WorkAuthority::current().ok()?;
+    let [authority] = chain.as_slice() else {
+        return None;
+    };
+    let ClaimedWork::Sandbox(row) = authority.claimed() else {
+        return None;
+    };
+    if row.id.as_str() != sandbox_id {
+        return None;
+    }
+    let identity = super::work_claim_authority::sandbox_claim(row).ok()?;
+    Some(doc! { "$and": [identity, {
+        "document_schema_version": super::work_schema::versions(),
+        "$or": [
+            {"work_publication_fence": {"$exists": false}},
+            {"work_publication_fence": {"$type": "long", "$lt": i64::MAX}},
+        ],
+    }] })
+}
+
 /// The shared transaction entry point covers dependent Agent, event, metering
 /// and parent writers invoked by a worker, including nested service calls.
 pub(super) async fn fence_current(

@@ -140,9 +140,10 @@ impl ReconcileScheduler {
         let mut in_flight = InFlight::new(MAX_CONCURRENT_RECONCILES);
         let mut reason = WakeReason::Initial;
         while !*stop.borrow() {
-            // Armed before reading durable state so a watch delta that lands
-            // while loading or dispatching still wakes the wait below.
+            // Armed before reading durable state so a watch delta or post-commit
+            // pool wake that lands while loading or dispatching still wakes below.
             let provider = ArmedWake::arm(provider_changed.as_deref());
+            let pool = ArmedWake::arm(Some(&*pool_wake));
             // Reap finished tasks strictly before reading durable state so a
             // snapshot read while a task was still running can never be
             // dispatched as fresh work after that task settles.
@@ -156,7 +157,10 @@ impl ReconcileScheduler {
                         lanes: &lanes,
                         member_id: &member_id,
                         now_ms: started_ms,
-                        provider_woke: reason == WakeReason::ProviderChanged,
+                        recheck_active: matches!(
+                            reason,
+                            WakeReason::ProviderChanged | WakeReason::PoolWake
+                        ),
                     };
                     in_flight.clear_global_deferral();
                     for record in targets {
@@ -175,7 +179,7 @@ impl ReconcileScheduler {
             }
             let mut deadline = next_deadline(now_ms(), next_due_ms, Instant::now());
             let provider_wait = provider.wait();
-            let pool_notified = pool_wake.notified();
+            let pool_notified = pool.wait();
             let sleep = tokio::time::sleep_until(deadline);
             tokio::pin!(provider_wait, pool_notified, sleep);
 
@@ -246,7 +250,7 @@ struct DispatchContext<'a> {
     lanes: &'a Arc<[LaneRelease]>,
     member_id: &'a Arc<str>,
     now_ms: i64,
-    provider_woke: bool,
+    recheck_active: bool,
 }
 
 struct TaskOutcome {
@@ -300,7 +304,7 @@ impl InFlight {
     fn dispatch(&mut self, ctx: &DispatchContext<'_>, record: PoolTargetRecord) {
         let key = TargetKey::of(&record);
         if let Some(recheck) = self.active.get_mut(&key) {
-            if ctx.provider_woke {
+            if ctx.recheck_active {
                 *recheck = true;
             }
             return;

@@ -115,17 +115,54 @@ impl PoolClaimCleanupEffects {
             return PoolClaimCleanupOutcome::CustodyLost;
         }
         let checkpoint = payload.checkpoint();
-        let evidence_id = match self
+        let mut absence = self
             .adapter
             .delete_aborted_claim_and_confirm_absent(
                 &payload.claim_name,
                 &payload.claim_key,
                 &checkpoint,
             )
-            .await
-        {
+            .await;
+        if let Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) = absence {
+            if !current() {
+                return PoolClaimCleanupOutcome::CustodyLost;
+            }
+            match store.checkpoint_pool_claim_cleanup(claim, &next).await {
+                Ok(true) => {
+                    if !current() {
+                        return PoolClaimCleanupOutcome::CustodyLost;
+                    }
+                    // Checkpoint is durable with majority write concern; issue
+                    // the provider delete immediately instead of waiting a poll tick.
+                    absence = self
+                        .adapter
+                        .delete_aborted_claim_and_confirm_absent(
+                            &payload.claim_name,
+                            &payload.claim_key,
+                            &next,
+                        )
+                        .await;
+                }
+                Err(WriterError::Mongo(_)) => {
+                    return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
+                }
+                Ok(false) => {
+                    return PoolClaimCleanupOutcome::AlreadySettledInTx(
+                        WriteDisposition::Superseded,
+                    );
+                }
+                Err(WriterError::Invalid(_)) => {
+                    return PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload);
+                }
+                Err(_) => {
+                    return PoolClaimCleanupOutcome::AlreadySettledInTx(
+                        WriteDisposition::Superseded,
+                    );
+                }
+            }
+        }
+        let evidence_id = match absence {
             Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => evidence_id,
-            // Persist observed Claim and descendant UIDs BEFORE allowing deletion.
             Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) => {
                 if !current() {
                     return PoolClaimCleanupOutcome::CustodyLost;

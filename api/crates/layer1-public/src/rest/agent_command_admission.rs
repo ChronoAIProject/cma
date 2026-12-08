@@ -27,6 +27,9 @@ use super::{
 };
 use crate::AuthenticatedResourceCaller;
 
+#[path = "agent_command_admission_fast.rs"]
+mod fast;
+
 #[cfg(test)]
 #[path = "agent_command_admission_tests.rs"]
 mod tests;
@@ -47,7 +50,19 @@ pub(super) async fn with_body<T>(
 ) -> Response {
     let (body, fingerprint) = match body {
         Ok(body) => body.into_parts(),
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            if let (Some(resource), Some(service)) =
+                (caller.resource.as_ref(), state.commands.as_ref())
+            {
+                if let Err(standing_error) = service
+                    .require_opening_standing(&resource.context.caller.subject, caller.opening)
+                    .await
+                {
+                    return admission_problem(CommandAdmissionError::Access(standing_error));
+                }
+            }
+            return error.into_response();
+        }
     };
     execute(
         state,
@@ -122,6 +137,40 @@ async fn execute(
         } => CommandSubmissionSource::Api,
         _ => return InstanceProblem::Forbidden.into_response(),
     };
+    if service.supports_direct_personal_admission()
+        && state.operation_records.supports_folded_command_claim()
+    {
+        if let (Ok(cmd), Some(sub)) = (&command, &submission) {
+            if let Some(key_sha256) = fast::command_prevalidates(cmd)
+                .then(|| layer2_core::sandbox::agent_io::command_key_digest(&sub.idempotency_key))
+                .and_then(Result::ok)
+            {
+                let claim = OperationClaim::new(
+                    resource.context.caller.subject.clone(),
+                    operation.clone(),
+                    key.value().expect("required key").to_owned(),
+                    fingerprint,
+                    SystemTime::now() + COMMAND_EXECUTION_LEASE,
+                    super::idempotency::RETENTION,
+                );
+                if let Some(response) = Box::pin(fast::try_direct_personal_admission(
+                    fast::DirectPersonalAttempt {
+                        service,
+                        context: &resource.context,
+                        credential: credential.value(),
+                        source,
+                        submission: sub.clone(),
+                        claim,
+                        key_sha256,
+                    },
+                ))
+                .await
+                {
+                    return response;
+                }
+            }
+        }
+    }
     let mut authorized = match &submission {
         Some(submission) => match Box::pin(service.authorize_intent_opening(
             &resource.context,
@@ -136,10 +185,8 @@ async fn execute(
             Err(error) => return admission_problem(error),
         },
         None => {
-            if let Err(error) =
-                layer2_core::resource_access::ResourceAccessService::require_deferred_opening_standing(
-                    &resource.context.caller.subject,
-                )
+            if let Err(error) = service
+                .require_opening_standing(&resource.context.caller.subject, opening)
                 .await
             {
                 return admission_problem(CommandAdmissionError::Access(error));
@@ -151,7 +198,7 @@ async fn execute(
         && state.operation_records.supports_folded_command_claim()
     {
         if let (Ok(cmd), Some(sub)) = (&command, &submission) {
-            if let Some(key_sha256) = command_prevalidates(cmd)
+            if let Some(key_sha256) = fast::command_prevalidates(cmd)
                 .then(|| layer2_core::sandbox::agent_io::command_key_digest(&sub.idempotency_key))
                 .and_then(Result::ok)
             {
@@ -164,7 +211,7 @@ async fn execute(
                     super::idempotency::RETENTION,
                 );
                 let fast_authorized = authorized.take().expect("valid command was authorized");
-                if let Some(response) = Box::pin(try_folded_admission(FoldedAttempt {
+                if let Some(response) = Box::pin(fast::try_folded_admission(fast::FoldedAttempt {
                     service,
                     authorized: fast_authorized,
                     context: &resource.context,
@@ -316,69 +363,6 @@ async fn execute(
         // An authority fence can fail after durable reservation. Keep the outer
         // intent recoverable; never seal that uncertainty as a failed receipt.
         Err(error) => admission_problem(error),
-    }
-}
-
-struct FoldedAttempt<'a> {
-    service: &'a layer2_core::sandbox::agent_io::AgentCommandService,
-    authorized: layer2_core::resource_access::AuthorizedResource,
-    context: &'a layer2_core::resource_access::CallerContext,
-    credential: &'a str,
-    source: CommandSubmissionSource,
-    submission: CommandSubmission,
-    claim: OperationClaim,
-    key_sha256: String,
-}
-
-async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<Response> {
-    let (response, outcome) =
-        match super::idempotency::encode_response(accepted(&attempt.submission.command)).await {
-            Ok(recorded) => recorded,
-            Err(error) => return Some(super::RequestFailure::from(error).into_response()),
-        };
-    let completion = layer2_core::sandbox::agent_io::OuterOperationCompletion::new_fresh_insert(
-        attempt.claim,
-        outcome,
-        attempt.key_sha256,
-    );
-    let admit = Box::pin(attempt.service.admit_authorized(
-        attempt.authorized,
-        attempt.context,
-        attempt.credential,
-        attempt.source,
-        attempt.submission,
-        false,
-    ));
-    let result =
-        layer2_core::sandbox::agent_io::scope_outer_operation_completion(completion.clone(), admit)
-            .await;
-    match result {
-        Ok(_) if completion.is_sealed() => Some(response),
-        Ok(_) => None,
-        Err(_) if completion.needs_fallback() => None,
-        Err(
-            CommandAdmissionError::Authority(_)
-            | CommandAdmissionError::Input(_)
-            | CommandAdmissionError::ModelMismatch,
-        ) if !completion.was_reservation_attempted() => None,
-        Err(error) => Some(admission_problem(error)),
-    }
-}
-
-fn command_prevalidates(command: &AgentCommand) -> bool {
-    let Ok(canonical) = command.canonical() else {
-        return false;
-    };
-    match canonical {
-        AgentCommand::Message { input, .. } | AgentCommand::Steer { input } => {
-            !input.content.iter().any(|item| {
-                matches!(
-                    item,
-                    layer2_core::sandbox::agent_io::AgentContent::Attachment { .. }
-                )
-            })
-        }
-        AgentCommand::Interrupt | AgentCommand::AnswerApproval { .. } => true,
     }
 }
 

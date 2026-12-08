@@ -207,11 +207,16 @@ impl Drop for DeferredStandingTask {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct PrefetchedApiBearerCheck {
+    pub(super) custody: Result<Option<super::persistence::ApiBearerCustody>, ()>,
+    pub(super) known_binding_key: Result<bool, ()>,
+}
+
 pub(super) struct PrefetchedApiBearerCustody {
-    resolved: tokio::sync::OnceCell<Option<super::persistence::ApiBearerCustody>>,
-    task: tokio::sync::Mutex<
-        Option<tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>>,
-    >,
+    binding_checked: bool,
+    resolved: tokio::sync::OnceCell<PrefetchedApiBearerCheck>,
+    task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<PrefetchedApiBearerCheck>>>,
 }
 
 impl Drop for PrefetchedApiBearerCustody {
@@ -225,31 +230,46 @@ impl Drop for PrefetchedApiBearerCustody {
 impl PrefetchedApiBearerCustody {
     fn ready(custody: super::persistence::ApiBearerCustody) -> Arc<Self> {
         Arc::new(Self {
-            resolved: tokio::sync::OnceCell::new_with(Some(Some(custody))),
+            binding_checked: false,
+            resolved: tokio::sync::OnceCell::new_with(Some(PrefetchedApiBearerCheck {
+                custody: Ok(Some(custody)),
+                known_binding_key: Ok(false),
+            })),
             task: tokio::sync::Mutex::new(None),
         })
     }
 
-    fn spawned(
-        handle: tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>,
-    ) -> Arc<Self> {
+    fn spawned(handle: tokio::task::JoinHandle<PrefetchedApiBearerCheck>) -> Arc<Self> {
         Arc::new(Self {
+            binding_checked: true,
             resolved: tokio::sync::OnceCell::new(),
             task: tokio::sync::Mutex::new(Some(handle)),
         })
     }
 
-    async fn resolve(&self) -> Option<super::persistence::ApiBearerCustody> {
+    pub(super) async fn resolve_check(&self) -> PrefetchedApiBearerCheck {
         self.resolved
             .get_or_init(|| async {
                 let mut guard = self.task.lock().await;
-                let handle = guard.as_mut()?;
+                let Some(handle) = guard.as_mut() else {
+                    return PrefetchedApiBearerCheck {
+                        custody: Err(()),
+                        known_binding_key: Err(()),
+                    };
+                };
                 let output = handle.await;
                 *guard = None;
-                output.ok().flatten()
+                output.unwrap_or(PrefetchedApiBearerCheck {
+                    custody: Err(()),
+                    known_binding_key: Err(()),
+                })
             })
             .await
             .clone()
+    }
+
+    async fn resolve(&self) -> Option<super::persistence::ApiBearerCustody> {
+        self.resolve_check().await.custody.ok().flatten()
     }
 }
 
@@ -268,11 +288,20 @@ impl PostAuthDeferred {
 
     pub(super) fn spawned(
         standing: DeferredStandingTask,
-        custody: Option<tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>>,
+        custody: Option<tokio::task::JoinHandle<PrefetchedApiBearerCheck>>,
     ) -> Self {
         Self {
             api_bearer_custody: custody.map(PrefetchedApiBearerCustody::spawned),
             standing: Some(standing),
+        }
+    }
+
+    pub(super) fn spawned_custody_only(
+        custody: Option<tokio::task::JoinHandle<PrefetchedApiBearerCheck>>,
+    ) -> Self {
+        Self {
+            api_bearer_custody: custody.map(PrefetchedApiBearerCustody::spawned),
+            standing: None,
         }
     }
 }
@@ -410,6 +439,36 @@ pub(super) async fn request_api_bearer_custody(
         .flatten()?;
     let custody = prefetched.resolve().await?;
     (current(auth, &evidence) && custody.id == *id).then_some(custody)
+}
+
+pub(super) fn request_direct_api_bearer(
+    auth: &AuthState,
+    credential: &str,
+) -> Option<(
+    Arc<AuthState>,
+    Arc<VerifiedSubject>,
+    Arc<PrefetchedApiBearerCustody>,
+)> {
+    let key = auth.identity_store.key(credential);
+    REQUEST_EVIDENCE
+        .try_with(|entry| {
+            let owner = entry.auth.upgrade()?;
+            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
+                return None;
+            }
+            let (stored_key, evidence) = entry.bearer.as_ref()?;
+            if *stored_key != key || !current(auth, evidence) {
+                return None;
+            }
+            let prefetched = entry
+                .api_bearer_custody
+                .as_ref()
+                .filter(|prefetched| prefetched.binding_checked)?
+                .clone();
+            Some((owner, evidence.clone(), prefetched))
+        })
+        .ok()
+        .flatten()
 }
 
 pub(super) fn request_opening_standing_covers(

@@ -58,7 +58,7 @@ impl DeferredOpeningStanding {
         }
     }
 
-    fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
+    pub(super) fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
         &self.subject == subject && Arc::ptr_eq(&self.source, source)
     }
 
@@ -101,6 +101,12 @@ pub(super) fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<Deferre
         })
         .ok()
         .flatten()
+}
+
+pub(super) async fn resolve_deferred_standing(
+    deferred: Arc<DeferredOpeningStanding>,
+) -> Result<(), ResourceAccessError> {
+    map_deferred_standing(deferred.resolve().await)
 }
 
 fn map_deferred_standing(outcome: DeferredStandingOutcome) -> Result<(), ResourceAccessError> {

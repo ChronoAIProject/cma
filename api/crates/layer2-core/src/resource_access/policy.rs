@@ -342,7 +342,7 @@ impl AccessDecision {
         }
     }
 
-    pub(super) fn audit_observations(&self) -> &[super::ResourceAuthorityObservation] {
+    pub fn audit_observations(&self) -> &[super::ResourceAuthorityObservation] {
         &self.observations
     }
 

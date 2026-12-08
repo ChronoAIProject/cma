@@ -168,4 +168,121 @@ pub trait AgentCommandStore: Send + Sync {
     fn supports_folded_outer_claim(&self) -> bool {
         false
     }
+
+    /// Single-transaction personal-owner command reservation folding lineage,
+    /// policy absence, account-deletion standing, outer claim insert, and
+    /// command reservation into one snapshot transaction.
+    async fn reserve_direct_personal_command(
+        &self,
+        _request: DirectPersonalCommandRequest,
+    ) -> Result<DirectPersonalCommandOutcome, CommandLedgerError> {
+        Ok(DirectPersonalCommandOutcome::Fallback)
+    }
+}
+
+/// Inputs for single-transaction personal-owner command reservation.
+pub struct DirectPersonalCommandRequest {
+    pub caller: crate::Caller,
+    pub actor: super::AgentActor,
+    pub source_kind: super::AgentSourceKind,
+    pub agent_id: crate::AgentId,
+    pub command: super::AgentCommand,
+    pub command_id: AgentCommandId,
+    pub response_id: Option<AgentResponseId>,
+    pub request_fingerprint: String,
+    pub authorization: super::AgentAuthorizationRevision,
+    pub key_sha256: String,
+    pub admitted_at: String,
+    pub queue_deadline: String,
+    pub queue_capacity: u16,
+    pub authority_deadline: Option<tokio::time::Instant>,
+    pub claim: crate::OperationClaim,
+    pub outcome: Vec<u8>,
+    pub confirm_authority: std::sync::Mutex<Option<super::DirectAuthorityConfirmation>>,
+    pub authority_is_current: super::DirectAuthorityCurrentCheck,
+}
+
+impl DirectPersonalCommandRequest {
+    pub fn scope(&self) -> String {
+        self.authorization
+            .idempotency_scope(&self.agent_id, self.command.kind())
+    }
+
+    pub fn authority_is_live(&self) -> bool {
+        !self
+            .authority_deadline
+            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+            && (self.authority_is_current)()
+    }
+
+    pub fn build_reservation(
+        &self,
+        agent: &crate::sandbox::Agent,
+        parent: &crate::sandbox::Sandbox,
+    ) -> Result<CommandReservation, CommandLedgerError> {
+        let target = crate::resource_access::ResourceTarget::Agent {
+            agent_id: self.agent_id.clone(),
+        };
+        let capability = super::admission_service::command_capability(&self.command);
+        let decision =
+            crate::resource_access::AccessDecision::personal(&self.caller, &parent.owner);
+        decision
+            .require(capability)
+            .map_err(|_| CommandLedgerError::NotFound)?;
+        let owner = super::AgentOwner::Person {
+            subject: parent.owner.clone(),
+        };
+        let command_ref = self.command_id.to_string();
+        let audit = crate::resource_access::ResourceAuthorizationAudit {
+            target,
+            sandbox_id: parent.id.clone(),
+            sandbox_created_at: parent.created_at.clone(),
+            owner: owner.clone(),
+            actor: self.actor.clone(),
+            policy_revision: 0,
+            capability,
+            captured_at: crate::now_rfc3339(),
+            observations: decision.audit_observations().to_vec(),
+        };
+        Ok(CommandReservation {
+            binding: None,
+            envelope: super::AgentCommandEnvelope {
+                continuation: None,
+                schema_version: super::AGENT_IO_SCHEMA_VERSION,
+                command_id: self.command_id.clone(),
+                agent_id: agent.id.clone(),
+                owner,
+                actor: self.actor.clone(),
+                source: super::AgentCommandSource {
+                    kind: self.source_kind,
+                    reference: command_ref.clone(),
+                },
+                correlation_id: command_ref,
+                request_fingerprint: self.request_fingerprint.clone(),
+                authorization: self.authorization.clone(),
+                command: self.command.clone(),
+            },
+            key_sha256: self.key_sha256.clone(),
+            response_id: self.response_id.clone(),
+            admitted_at: self.admitted_at.clone(),
+            queue_deadline: self.queue_deadline.clone(),
+            queue_capacity: self.queue_capacity,
+            expected_agent_revision: agent.revision,
+            parent: crate::sandbox::store::SandboxMutationGuard::capture(parent),
+            policy: crate::resource_access::ResourcePolicyFence {
+                sandbox_id: parent.id.clone(),
+                sandbox_created_at: parent.created_at.clone(),
+                policy_revision: 0,
+            },
+            authority_deadline: self.authority_deadline,
+            admission_audit: Some(audit),
+        })
+    }
+}
+
+/// Outcome of single-transaction personal-owner command reservation.
+pub enum DirectPersonalCommandOutcome {
+    Committed(Box<AdmittedAgentCommand>),
+    AccountDeletionInProgress,
+    Fallback,
 }

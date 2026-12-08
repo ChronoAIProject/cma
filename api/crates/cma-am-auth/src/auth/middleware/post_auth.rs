@@ -26,6 +26,7 @@ pub(super) struct PostAuthInput {
     owner_session: bool,
     personal_sandbox_list: bool,
     deferred_sandbox_delete: bool,
+    deferred_agent_command: bool,
 }
 
 impl PostAuthInput {
@@ -49,6 +50,19 @@ impl PostAuthInput {
             && resolved.binding.is_none()
             && resolved.authorization.allows(Capability::DeleteOwnSandbox)
             && has_valid_delete_idempotency_key(request.headers());
+        let deferred_agent_command = auth.defer_personal_sandbox_list_standing
+            && is_agent_command_admission_route(request.method(), matched_path.as_deref())
+            && resolved.binding.is_none()
+            && matches!(
+                resolved.credential_source,
+                CredentialSource::Independent { .. }
+            )
+            && resolved.authorization.allows(Capability::UseOwnSandboxes)
+            && resolved
+                .delegated_credential
+                .as_deref()
+                .is_some_and(|token| auth.permits_oauth_or_key_commands(token))
+            && has_valid_delete_idempotency_key(request.headers());
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
@@ -57,6 +71,7 @@ impl PostAuthInput {
             owner_session,
             personal_sandbox_list,
             deferred_sandbox_delete,
+            deferred_agent_command,
         }
     }
 }
@@ -74,8 +89,34 @@ pub(super) async fn verify(
         owner_session,
         personal_sandbox_list,
         deferred_sandbox_delete,
+        deferred_agent_command,
     } = input;
     let matched_path = matched_path.as_deref();
+    if deferred_agent_command {
+        if auth.standing_cached_denial(&resolved.subject) {
+            return Err(super::super::account_standing::deletion_problem());
+        }
+        let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
+        if let Some(actor) = audit_actor {
+            if request_audit::bind(actor).await.is_err() {
+                let _ = auth
+                    .check_account_standing(
+                        &method,
+                        &path,
+                        matched_path,
+                        &resolved.subject,
+                        owner_session,
+                        false,
+                    )
+                    .await?;
+                return Err(super::store_failure());
+            }
+        }
+        return Ok(PostAuthEvidence {
+            opening_standing: None,
+            api_bearer_custody: PostAuthDeferred::spawned_custody_only(custody_task),
+        });
+    }
     if is_agent_command_admission_route(&method, matched_path) && resolved.binding.is_none() {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(super::super::account_standing::deletion_problem());

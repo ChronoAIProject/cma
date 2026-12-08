@@ -18,6 +18,8 @@ use bulk_write::{OrderWrite, ReservationWrites};
 use fences::{read_reservation_parent, require_admission_fence};
 
 mod bulk_write;
+pub(super) mod direct;
+mod direct_snapshot;
 pub(super) mod fences;
 mod snapshot;
 mod snapshot_stages;
@@ -443,12 +445,14 @@ async fn apply_reservation(
     bulk_write::commit_writes(
         store,
         ReservationWrites {
+            standing_owner_fence: None,
             agent_id: agent.id.as_str(),
             agent_fence,
             parent_fence,
             order_write,
             audit_doc,
             command_doc: document,
+            direct_claim_doc: None,
             request,
             agent_revision: agent.revision,
             parent_revision: parent.revision,

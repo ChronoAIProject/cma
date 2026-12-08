@@ -127,6 +127,28 @@ impl ResourceAccessService {
         opening.covers(&self.standing, caller)
     }
 
+    pub(crate) fn supports_direct_personal_command_admission(&self) -> bool {
+        self.execution.is_none() && self.store.supports_direct_personal_command_admission()
+    }
+
+    pub(crate) async fn require_opening_standing(
+        &self,
+        subject: &crate::SubjectId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<(), ResourceAccessError> {
+        if opening.is_some_and(|proof| self.accepts_opening_standing(proof, subject)) {
+            return Ok(());
+        }
+        if let Some(deferred) = deferred_standing::claim_deferred_standing(subject) {
+            let covered = deferred.covers(&self.standing, subject);
+            deferred_standing::resolve_deferred_standing(deferred).await?;
+            if covered {
+                return Ok(());
+            }
+        }
+        self.require_account_available(subject, false).await
+    }
+
     pub(crate) async fn authorize_sandbox_detail(
         &self,
         context: &CallerContext,

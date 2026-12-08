@@ -143,7 +143,7 @@ impl MongoAgentOwnership {
             })
             .await?;
         let expires_at = now_ms
-            .checked_add(DEFAULT_LEASE_MS as i64)
+            .checked_add(MEMBER_LEASE_MS as i64)
             .ok_or_else(|| invalid("membership time overflow"))?;
         let incarnation = super::incarnation::claim_process_incarnation(&member.instance_id);
         let mut row = doc! {
@@ -173,9 +173,32 @@ impl MongoAgentOwnership {
             }
             super::incarnation::IncarnationClaim::Unavailable => None,
         };
-        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
-        let mut inserted = false;
+        // Supersede a proved-terminated prior incarnation first so surviving replicas
+        // observe its departure before this restarted pod enters the active ring.
         let mut superseded_prior = false;
+        if let Some((pod_uid, _, prior_id, prior_incarnation)) = prior_target {
+            superseded_prior = lifecycle::supersede_prior_incarnation(
+                self,
+                &member.instance_id,
+                pod_uid,
+                prior_id,
+                prior_incarnation,
+                now_ms,
+            )
+            .await?;
+            if superseded_prior {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                if let Ok(fresh_now) = self.server_now().await {
+                    if let Some(fresh_exp) = fresh_now.checked_add(MEMBER_LEASE_MS as i64) {
+                        row.insert(
+                            "expires_at",
+                            mongodb::bson::DateTime::from_millis(fresh_exp),
+                        );
+                    }
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         let mut attempt = 0usize;
         loop {
             if timeout_at(deadline, crate::store::contention::backoff(attempt))
@@ -186,7 +209,7 @@ impl MongoAgentOwnership {
                 return Err(unavailable("member registration timed out"));
             }
             let permits = self
-                .admit_member_writes(&target_members, deadline, "register")
+                .admit_member_writes(&[member.instance_id.as_str()], deadline, "register")
                 .await
                 .map_err(unavailable)?;
             let mut session = timeout_at(deadline, self.client.start_session())
@@ -196,57 +219,19 @@ impl MongoAgentOwnership {
             let admission =
                 (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
             let step = with_member_permit(admission, async {
-                if !inserted {
-                    let trace = MemberWrite::start(
-                        "register",
-                        &member.instance_id,
-                        None,
-                        None,
-                        Some(session.id()),
-                    );
-                    trace
-                        .observe_match(
-                            self.members.insert_one(row.clone()).session(&mut session),
-                            |_| 1,
-                        )
-                        .await?;
-                    inserted = true;
-                }
-                // Only when the kernel lock and pod mountinfo prove the exact prior
-                // container incarnation terminated, conditionally expire that single member.
-                if let Some((pod_uid, _, prior_id, prior_incarnation)) = prior_target {
-                    let trace = MemberWrite::start(
-                        "register_expire_prior",
-                        prior_id,
-                        None,
-                        None,
-                        Some(session.id()),
-                    );
-                    let superseded = trace
-                        .observe(
-                            self.members
-                                .update_one(
-                                    doc! {
-                                        "_id": prior_id,
-                                        "pod_uid": pod_uid,
-                                        "container_incarnation": prior_incarnation,
-                                        "terminated_by_incarnation": { "$exists": false },
-                                    },
-                                    doc! {
-                                        "$set": {
-                                            "expires_at": mongodb::bson::DateTime::from_millis(
-                                                now_ms.saturating_sub(1),
-                                            ),
-                                            "draining": true,
-                                            "terminated_by_incarnation": &member.instance_id,
-                                        }
-                                    },
-                                )
-                                .session(&mut session),
-                        )
-                        .await?;
-                    superseded_prior = superseded.modified_count == 1;
-                }
+                let trace = MemberWrite::start(
+                    "register",
+                    &member.instance_id,
+                    None,
+                    None,
+                    Some(session.id()),
+                );
+                trace
+                    .observe_match(
+                        self.members.insert_one(row.clone()).session(&mut session),
+                        |_| 1,
+                    )
+                    .await?;
                 Ok::<(), Error>(())
             })
             .await;
@@ -460,7 +445,7 @@ fn membership_update(instance_id: &str, draining: bool) -> (Document, Vec<Docume
         filter.insert("draining", false);
     }
     let change = vec![doc! {"$set": {
-        "expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]},
+        "expires_at": {"$add": ["$$NOW", MEMBER_LEASE_MS as i64]},
         "draining": draining,
     }}];
     (filter, change)

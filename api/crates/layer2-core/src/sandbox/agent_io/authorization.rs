@@ -46,6 +46,23 @@ pub trait PersonalCommandAdmissionAuthority: Send + Sync {
     }
 }
 
+/// Read-only custody verification future overlapped with the direct personal
+/// reservation snapshot read. Returning `Ok(true)` confirms immutable custody
+/// already exists and remains current; `Ok(false)` or `Err(_)` falls back.
+pub type DirectAuthorityConfirmation =
+    futures_util::future::BoxFuture<'static, Result<bool, CommandAuthorizationError>>;
+
+/// Pure in-memory liveness check re-run immediately before transaction commit.
+pub type DirectAuthorityCurrentCheck = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Deterministic personal-owner execution authority eligible for single-tx
+/// reservation with folded account-standing verification.
+pub struct DirectPersonalAuthority {
+    pub authorization: AgentAuthorizationRevision,
+    pub confirm: DirectAuthorityConfirmation,
+    pub is_current: DirectAuthorityCurrentCheck,
+}
+
 /// Select durable execution custody for a currently authorized resource. The
 /// actor remains the authenticated principal; resource access by itself cannot
 /// supply somebody else's credential or establish deferred execution custody.
@@ -67,6 +84,17 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
         _owner: &super::AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         Err(CommandAuthorizationError::Unavailable)
+    }
+
+    /// Preview deterministic personal-owner execution authority without
+    /// reading account standing or mutating durable custody. Returning `None`
+    /// selects the standard two-phase authorization and reservation path.
+    fn prepare_direct_personal_authority(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+    ) -> Option<DirectPersonalAuthority> {
+        None
     }
 }
 

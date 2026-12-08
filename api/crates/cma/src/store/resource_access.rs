@@ -320,6 +320,10 @@ impl ResourceAccessStore for MongoSandboxStore {
         }
         Err(ResourceAccessStoreError::Unavailable)
     }
+
+    fn supports_direct_personal_command_admission(&self) -> bool {
+        true
+    }
 }
 
 pub(super) async fn ensure_indexes(

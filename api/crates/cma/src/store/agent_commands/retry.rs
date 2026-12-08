@@ -33,7 +33,7 @@ pub(super) fn claim_id_bson(claim: &OperationClaim) -> Bson {
 }
 
 /// Completed `operation_claims` document matching `operation.rs` bit-for-bit.
-fn completed_claim_document(
+pub(super) fn completed_claim_document(
     claim: &OperationClaim,
     outcome: Vec<u8>,
 ) -> Result<Document, CommandLedgerError> {
@@ -401,7 +401,14 @@ async fn confirm_folded_claim_commit(
     else {
         return false;
     };
-    let claim = completion.claim();
+    confirm_claim_commit(store, completion.claim(), deadline).await
+}
+
+pub(super) async fn confirm_claim_commit(
+    store: &MongoSandboxStore,
+    claim: &OperationClaim,
+    deadline: Instant,
+) -> bool {
     let filter = doc! {
         "_id": claim_id_bson(claim),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,

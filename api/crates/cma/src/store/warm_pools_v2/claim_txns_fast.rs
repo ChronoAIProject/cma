@@ -1,11 +1,5 @@
 //! Single-`bulk_write` 2-RTT fast paths for Warm Pool v2 Txn-1 and Txn-2.
-//!
-//! Each fast path runs the steady-state active-pool writes inside one ordered
-//! MongoDB 8.0 `client.bulk_write` with `verbose_results()` and commits if and
-//! only if every precondition held atomically. Any mismatch (replay, `Preparing`
-//! promotion, `NotWritable`, stale fence, superseded, or pre-8.0 server) aborts
-//! the transaction cleanly with zero partial state so the caller immediately
-//! executes the exact sequential slow path.
+//! Any mismatch aborts with zero partial state so the sequential path handles it.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
@@ -69,9 +63,7 @@ impl GuardClaimParams<'_> {
 }
 
 impl MongoWarmPoolV2Store {
-    /// Speculative 2-RTT Txn-1 for Op 1B fresh active claims:
-    /// `bulk_write([sandboxes.update_one, claim_leases.insert_one,
-    /// outbox_debts.insert_one, targets.update_one])` + `commitTransaction`.
+    /// Speculative 2-RTT Txn-1 for Op 1B fresh active claims.
     pub(super) async fn try_fast_select_pool_and_guard_claim(
         &self,
         ctx: &OperationContext,
@@ -80,8 +72,10 @@ impl MongoWarmPoolV2Store {
         guard_record: &V2ClaimGuardRecord,
         params: &GuardClaimParams<'_>,
     ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
-        let (predicate, mutation) =
+        let (mut predicate, mut mutation) =
             claim_guard_sandbox_predicate_and_update(owner_id, fence, guard_record)?;
+        let folded_work_fence =
+            fold_work_fence(ctx.sandbox_id.as_str(), &mut predicate, &mut mutation);
         let filter = lifecycle_admission_filter(
             ctx.sandbox_id.as_str(),
             Some(ctx.lease.op_fence),
@@ -94,13 +88,24 @@ impl MongoWarmPoolV2Store {
             .update(mutation)
             .build()
             .into();
-        self.try_fast_guard_claim(Some(sandbox_write), params).await
+        self.try_fast_guard_claim_inner(Some(sandbox_write), folded_work_fence, params)
+            .await
     }
 
     /// Speculative 2-RTT Txn-1 for fresh active claims (Op 1B or prepared refill).
     pub(super) async fn try_fast_guard_claim(
         &self,
         sandbox_write: Option<WriteModel>,
+        params: &GuardClaimParams<'_>,
+    ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
+        self.try_fast_guard_claim_inner(sandbox_write, false, params)
+            .await
+    }
+
+    async fn try_fast_guard_claim_inner(
+        &self,
+        sandbox_write: Option<WriteModel>,
+        folded_work_fence: bool,
         params: &GuardClaimParams<'_>,
     ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
         let Some((debt_key, debt_doc, lease_doc)) = build_fast_claim_docs(params) else {
@@ -147,7 +152,7 @@ impl MongoWarmPoolV2Store {
         let models_ref = &models;
         let debt_key_ref = &debt_key;
 
-        self.run_snapshot_tx_fast(|tx, _| {
+        self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             Box::pin(async move {
                 match self
                     .client
@@ -184,9 +189,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    /// Speculative 2-RTT Txn-2 for steady-state adoption and detach:
-    /// `bulk_write([sandboxes.update_one, outbox_debts.update_one,
-    /// claim_leases.delete_one, targets.update_one])` + `commitTransaction`.
+    /// Speculative 2-RTT Txn-2 for steady-state adoption and detach.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn try_fast_commit_adoption_and_detach(
         &self,
@@ -201,18 +204,25 @@ impl MongoWarmPoolV2Store {
         if !is_valid_nonempty(debt_key) || !is_valid_nonempty(&authority.pool_id) {
             return Ok(None);
         }
+        let mut predicate = fence.clone();
+        let mut mutation = doc! { "$set": { DETACHED_AUTHORITY: authority_doc.clone() } };
+        let folded_work_fence = fold_work_fence(
+            sandbox_ctx.sandbox_id.as_str(),
+            &mut predicate,
+            &mut mutation,
+        );
         let sandbox_filter = lifecycle_admission_filter(
             sandbox_ctx.sandbox_id.as_str(),
             Some(sandbox_ctx.lease.op_fence),
             "provisioning",
-            fence.clone(),
+            predicate,
         )?;
         let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
         let models: Vec<WriteModel> = vec![
             UpdateOneModel::builder()
                 .namespace(self.sandboxes.namespace())
                 .filter(sandbox_filter)
-                .update(doc! { "$set": { DETACHED_AUTHORITY: authority_doc.clone() } })
+                .update(mutation)
                 .build()
                 .into(),
             UpdateOneModel::builder()
@@ -257,7 +267,7 @@ impl MongoWarmPoolV2Store {
         let models_ref = &models;
         let pool_id = authority.pool_id.as_str();
 
-        self.run_snapshot_tx_fast(|tx, _| {
+        self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             Box::pin(async move {
                 match self
                     .client
@@ -297,6 +307,16 @@ impl MongoWarmPoolV2Store {
         })
         .await
     }
+}
+
+fn fold_work_fence(sandbox_id: &str, predicate: &mut Document, mutation: &mut Document) -> bool {
+    let Some(work_fence) = crate::store::work_publication::folded_sandbox_fence(sandbox_id) else {
+        return false;
+    };
+    let prev = std::mem::take(predicate);
+    *predicate = doc! { "$and": [prev, work_fence] };
+    mutation.insert("$inc", doc! { "work_publication_fence": 1_i64 });
+    true
 }
 
 fn is_valid_nonempty(value: &str) -> bool {
