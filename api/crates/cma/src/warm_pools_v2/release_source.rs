@@ -70,6 +70,11 @@ pub(crate) trait ReleaseDesiredSource: Send + Sync {
         }
     }
 
+    /// Refresh any cached external release authority before promoting a ready
+    /// candidate so an already-committed pointer move supersedes it instead of
+    /// promoting a stale generation. Never called inside a transaction.
+    async fn refresh_before_promote(&self) {}
+
     /// Notified when the released runtime may have changed.
     fn changed(&self) -> Arc<Notify>;
 }
@@ -163,6 +168,10 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
             configuration: planned.configuration,
             isolation_profile_sha256: planned.isolation_profile_sha256,
         }))
+    }
+
+    async fn refresh_before_promote(&self) {
+        self.released.refresh_after_stale().await;
     }
 
     fn changed(&self) -> Arc<Notify> {

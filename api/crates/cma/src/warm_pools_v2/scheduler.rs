@@ -1,17 +1,10 @@
 //! Shard-filtered scheduling for the pool target reconciler.
 //!
-//! Each member reconciles only the targets whose `pool_shard_id` bucket it owns
-//! under the shared placement. Passes run on post-commit wakeups and provider
-//! cache changes; a bounded safety sweep and the earliest drain cooldown or
-//! cold idle TTL are the only timers, so a quiet deployment issues two indexed
-//! reads per sweep.
-//!
-//! Reconcile attempts run concurrently inside a bounded `JoinSet` keyed by
-//! `(pool_id, revision, status)` so a slow or held reconcile on one target
-//! never head-of-line blocks other targets or a superseding transition on the
-//! same target, while duplicate wakes for an identical durable state never
-//! spawn concurrent duplicate writes.
-use std::collections::{HashMap, HashSet};
+//! Each member reconciles only targets whose `pool_shard_id` bucket it owns.
+//! Passes run on post-commit wakeups, provider cache changes, and a bounded
+//! safety sweep; in-flight attempts are bounded in a `JoinSet` keyed by
+//! `(pool_id, revision, status)` so slow targets never head-of-line block others.
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,15 +72,18 @@ impl ReconcileScheduler {
             return Ok(None);
         }
         let targets = self.store.pool_targets(&owned.buckets).await?;
+        let owned_targets: Vec<PoolTargetRecord> = targets
+            .into_iter()
+            .filter(|record| owned.owns(record.target.shard_id))
+            .collect();
+        if owned_targets.is_empty() {
+            return Ok(Some((owned, owned_targets, Arc::from([]))));
+        }
         let lane_buckets: Vec<u16> = WarmPoolLane::ALL
             .into_iter()
             .map(WarmPoolLane::shard_id)
             .collect();
         let lanes: Arc<[LaneRelease]> = self.store.lane_releases(&lane_buckets).await?.into();
-        let owned_targets: Vec<PoolTargetRecord> = targets
-            .into_iter()
-            .filter(|record| owned.owns(record.target.shard_id))
-            .collect();
         Ok(Some((owned, owned_targets, lanes)))
     }
 
@@ -149,6 +145,7 @@ impl ReconcileScheduler {
             // dispatched as fresh work after that task settles.
             let reaped_due = in_flight.reap_ready();
             let started_ms = now_ms();
+            let mut pass_ctx: Option<(Arc<[LaneRelease]>, Arc<str>, i64)> = None;
             let mut next_due_ms = match self.load_pass_inputs().await {
                 Ok(Some((owned, targets, lanes))) => {
                     let member_id: Arc<str> = owned.member_id.into();
@@ -162,10 +159,11 @@ impl ReconcileScheduler {
                             WakeReason::ProviderChanged | WakeReason::PoolWake
                         ),
                     };
-                    in_flight.clear_global_deferral();
+                    in_flight.clear_queued();
                     for record in targets {
                         in_flight.dispatch(&ctx, record);
                     }
+                    pass_ctx = Some((lanes, member_id, started_ms));
                     None
                 }
                 Ok(None) => None,
@@ -203,6 +201,9 @@ impl ReconcileScheduler {
                         }
                         if reaped.trigger_pass {
                             break WakeReason::TaskCompleted;
+                        }
+                        if let Some((lanes, member_id, pass_now_ms)) = &pass_ctx {
+                            in_flight.drain_queued(&self.reconciler, lanes, member_id, *pass_now_ms);
                         }
                     }
                     () = &mut pool_notified => break WakeReason::PoolWake,
@@ -270,7 +271,7 @@ struct InFlight {
     /// Active `(pool_id, revision, status)` -> whether a provider watch delta
     /// arrived while this exact attempt was already running.
     active: HashMap<TargetKey, bool>,
-    deferred_global: bool,
+    queued: VecDeque<PoolTargetRecord>,
     recheck_pools: HashSet<String>,
 }
 
@@ -281,7 +282,7 @@ impl InFlight {
             tasks: JoinSet::new(),
             by_id: HashMap::new(),
             active: HashMap::new(),
-            deferred_global: false,
+            queued: VecDeque::new(),
             recheck_pools: HashSet::new(),
         }
     }
@@ -290,8 +291,31 @@ impl InFlight {
         self.tasks.is_empty()
     }
 
-    fn clear_global_deferral(&mut self) {
-        self.deferred_global = false;
+    fn clear_queued(&mut self) {
+        self.queued.clear();
+    }
+
+    fn drain_queued(
+        &mut self,
+        reconciler: &Arc<PoolTargetReconciler>,
+        lanes: &Arc<[LaneRelease]>,
+        member_id: &Arc<str>,
+        now_ms: i64,
+    ) {
+        let ctx = DispatchContext {
+            reconciler,
+            lanes,
+            member_id,
+            now_ms,
+            recheck_active: false,
+        };
+        while let Some(record) = self.queued.pop_front() {
+            if self.permits.available_permits() == 0 {
+                self.queued.push_front(record);
+                break;
+            }
+            self.dispatch(&ctx, record);
+        }
     }
 
     fn count_for_pool(&self, pool_id: &str) -> usize {
@@ -314,7 +338,7 @@ impl InFlight {
             return;
         }
         let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-            self.deferred_global = true;
+            self.queued.push_back(record);
             return;
         };
         self.active.insert(key.clone(), false);
@@ -364,12 +388,10 @@ impl InFlight {
             }
             return Reaped {
                 retry_at_ms: None,
-                trigger_pass: std::mem::take(&mut self.deferred_global),
+                trigger_pass: false,
             };
         };
-        let trigger_pass = recheck
-            || std::mem::take(&mut self.deferred_global)
-            || self.recheck_pools.remove(&key.pool_id);
+        let trigger_pass = recheck || self.recheck_pools.remove(&key.pool_id);
         let retry_at_ms = match outcome {
             Ok(outcome) => {
                 log_step(&key.pool_id, &outcome.step);

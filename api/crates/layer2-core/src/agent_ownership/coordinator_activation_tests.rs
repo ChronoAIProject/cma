@@ -396,3 +396,40 @@ async fn drain_releases_an_acquisition_that_committed_while_admission_closed() {
         assert!(inner.owner(&id).await.unwrap().is_none());
     }
 }
+
+#[tokio::test]
+async fn renew_due_lifecycle_leases_skips_fresh_five_second_lease_and_renews_due_claim() {
+    let store = Arc::new(HeldStore {
+        inner: Arc::new(MemoryOwnershipStore::default()),
+        hold: AtomicBool::new(false),
+        miss_lifecycle_renewal: true,
+        committed: Notify::new(),
+        resume: Notify::new(),
+    });
+    let coordinator = OwnershipCoordinator::register(store, member("serving"))
+        .await
+        .unwrap();
+    let wall_now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+
+    let mut fresh = startup_claim();
+    fresh.resource_id = "sbx-fresh".into();
+    fresh.lease.lease_until_ms = wall_now_ms + 4_800;
+    let fresh_reg = coordinator.track_lifecycle_lease(fresh.clone()).unwrap();
+
+    let mut due = startup_claim();
+    due.resource_id = "sbx-due".into();
+    due.lease.lease_until_ms = wall_now_ms + 2_000;
+    let due_reg = coordinator.track_lifecycle_lease(due.clone()).unwrap();
+
+    coordinator
+        .renew_due_lifecycle_leases(Duration::from_secs(3))
+        .await
+        .unwrap();
+    // Fresh 5s lease (>3s remaining) was skipped so it was never sent to the store.
+    assert_eq!(*fresh_reg.subscribe().borrow(), Some(fresh));
+    // Due lease (<=3s remaining) was submitted and withdrawn by miss_lifecycle_renewal.
+    assert!(due_reg.subscribe().borrow().is_none());
+}

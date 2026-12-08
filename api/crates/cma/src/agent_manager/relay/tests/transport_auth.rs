@@ -310,6 +310,32 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     }
 
     #[tokio::test]
+    async fn warm_pool_pokes_coalesce_trailing_edge_instead_of_dropping_inside_repeat_window() {
+        let (_, replicas) = cluster(2).await;
+        let (sender, _) = configure(&replicas[0]).await;
+        let (receiver, _) = configure(&replicas[1]).await;
+        let bucket = receiver.fixture_view().unwrap().my_assigned_buckets()[0];
+        let warm_pool_lane = receiver.lane_notify(WorkKind::WarmPool);
+
+        sender.committed_bucket(bucket, WorkKind::WarmPool);
+        timeout(Duration::from_secs(1), warm_pool_lane.notified())
+            .await
+            .unwrap();
+        let first_delivered = Instant::now();
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        // Burst of trailing detaches inside the 100ms repeat window must not be dropped.
+        for _ in 0..8 {
+            sender.committed_bucket(bucket, WorkKind::WarmPool);
+        }
+        assert!(warm_pool_lane.notified().now_or_never().is_none());
+        timeout(Duration::from_millis(400), warm_pool_lane.notified())
+            .await
+            .expect("trailing warm pool wake must arrive after repeat window");
+        assert!(first_delivered.elapsed() >= Duration::from_millis(80));
+    }
+
+    #[tokio::test]
     async fn command_poke_does_not_rate_limit_sandbox_poke_for_the_same_bucket() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

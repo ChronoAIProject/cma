@@ -23,7 +23,8 @@ use crate::HomeVolumeAttachment;
 mod home_annotation;
 use home_annotation::{
     decode_home_origin, home_authority_conflict, patch_home_origin, sandbox_identity_present,
-    watch_object_until, HomeAnnotationTarget, CLAIM_WATCH_MESSAGES, MEMBER_WATCH_MESSAGES,
+    wait_volume_created, watch_object_until, HomeAnnotationTarget, CLAIM_WATCH_MESSAGES,
+    MEMBER_WATCH_MESSAGES,
 };
 
 /// Copy the durable lease fence and deterministic claim key
@@ -214,7 +215,13 @@ impl AgentSandboxPools {
         );
         let member = member_res.map_err(api_error)?;
         self.verify_v2_member_owner(&member, &current)?;
-        let volume = volume_res.map_err(api_error)?;
+        let volume = match volume_res {
+            Ok(volume) => volume,
+            Err(kube::Error::Api(ref status)) if status.code == 404 => {
+                wait_volume_created(&self.volumes, &volume_name, req.bind_timeout).await?
+            }
+            Err(error) => return Err(api_error(error)),
+        };
 
         let observed_origin = NativePoolHomeOrigin::new(
             current.clone(),

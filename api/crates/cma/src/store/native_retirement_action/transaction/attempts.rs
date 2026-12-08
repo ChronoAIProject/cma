@@ -1,5 +1,10 @@
 use super::*;
 
+/// Concurrent same-owner retirements contend on `allocation_buckets`. Match
+/// admission retry headroom with tight low-millisecond initial backoff so
+/// bursts of 7-10 concurrent DELETEs resolve without 503s.
+const RETIRE_TRANSACTION_ATTEMPTS: usize = 16;
+
 pub(in crate::store::native_retirement_action) enum RetirementTransactionStart {
     Runner,
     CallerScope,
@@ -36,13 +41,16 @@ impl MongoSandboxStore {
         E: Into<RetirementAttemptError>,
     {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
+        for attempt in 0..RETIRE_TRANSACTION_ATTEMPTS {
             if attempt > 0 {
                 let jitter = uuid::Uuid::new_v4().as_u128() as u64;
                 let delay = match attempt {
                     1 => std::time::Duration::from_micros(500 + (jitter % 1_000)),
                     2 => std::time::Duration::from_micros(1_000 + (jitter % 2_000)),
-                    _ => crate::store::contention::delay(attempt, jitter),
+                    3 => std::time::Duration::from_micros(2_000 + (jitter % 3_000)),
+                    4 => std::time::Duration::from_micros(3_000 + (jitter % 4_000)),
+                    5 => std::time::Duration::from_micros(5_000 + (jitter % 5_000)),
+                    _ => crate::store::contention::delay(attempt - 3, jitter),
                 };
                 tokio::time::sleep(delay).await;
             }
@@ -58,7 +66,7 @@ impl MongoSandboxStore {
                     match error {
                         ApplyError::Driver(error)
                             if retryable_body_error(&error)
-                                && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                                && attempt + 1 < RETIRE_TRANSACTION_ATTEMPTS =>
                         {
                             aborted.map_err(unavailable)?;
                             continue;

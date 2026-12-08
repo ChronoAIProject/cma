@@ -62,7 +62,20 @@ pub(super) async fn try_direct_personal_admission(
             Some(account_deletion_in_progress_response())
         }
         Ok(DirectPersonalAdmission::Fallback) => None,
-        Err(error) => Some(super::admission_problem(error)),
+        Err(error) => {
+            if let Err(standing_error) = Box::pin(
+                attempt
+                    .service
+                    .require_opening_standing(&attempt.context.caller.subject, None),
+            )
+            .await
+            {
+                return Some(super::admission_problem(CommandAdmissionError::Access(
+                    standing_error,
+                )));
+            }
+            Some(super::admission_problem(error))
+        }
     }
 }
 

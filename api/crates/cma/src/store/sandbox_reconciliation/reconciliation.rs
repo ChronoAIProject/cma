@@ -270,11 +270,16 @@ pub(super) async fn authority_page(
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let mut items = Vec::new();
+    let mut seen = 0usize;
     while let Some(document) = cursor
         .try_next()
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
     {
+        seen += 1;
+        if seen.is_multiple_of(2) {
+            tokio::task::yield_now().await;
+        }
         if scoped {
             let id = document.get_str("_id").ok();
             let bucket = match document.get("shard_id") {
@@ -296,8 +301,7 @@ pub(super) async fn authority_page(
                 .map_err(SandboxStoreError::Unavailable)?
             {
                 Some(sandbox) => items.push(sandbox),
-                // Reissue this bounded page after the held row has been
-                // excluded. Its skipped identity cannot become a cursor.
+                // Reissue bounded page after held row is excluded.
                 None if scoped => return Err(SandboxStoreError::Conflict),
                 None => {}
             }
@@ -308,11 +312,8 @@ pub(super) async fn authority_page(
             items.push(read_sandbox(&document)?);
         }
     }
-    let has_more = items.len() > usize::from(page.limit);
-    if has_more {
+    let next = (items.len() > usize::from(page.limit)).then(|| {
         items.pop();
-    }
-    let next = has_more.then(|| {
         items
             .last()
             .expect("bounded runtime authority page has a last item")

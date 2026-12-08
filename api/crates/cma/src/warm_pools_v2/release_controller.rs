@@ -195,16 +195,14 @@ impl LaneReleaseController {
                 .abort(lane, candidate, AbortReason::Superseded, now_ms)
                 .await;
         }
-        let target = match target_record {
-            Some(record) => record.target.target_replicas,
-            None => {
-                return Ok(LaneStep::Waiting {
-                    pool_id: candidate.pool_id.clone(),
-                    ready: 0,
-                    target: 0,
-                })
-            }
+        let Some(target_record) = target_record else {
+            return Ok(LaneStep::Waiting {
+                pool_id: candidate.pool_id.clone(),
+                ready: 0,
+                target: 0,
+            });
         };
+        let target = target_record.target.target_replicas;
         let observation = self.control.observe(&candidate.pool_id);
         let ready = observation.map_or(0, |observed| observed.ready_replicas);
         let promotable = observation
@@ -215,6 +213,17 @@ impl LaneReleaseController {
                 ready,
                 target,
             });
+        }
+        self.source.refresh_before_promote().await;
+        if self
+            .source
+            .desired_for_lane(lane.lane)
+            .await?
+            .is_some_and(|fresh| !fresh.matches_target(&target_record))
+        {
+            return self
+                .abort(lane, candidate, AbortReason::Superseded, now_ms)
+                .await;
         }
         let fence = lane.op_lease.as_ref().map_or(0, |lease| lease.op_fence);
         // FP6: a qualification build may hold a ready candidate before its promotion.
@@ -447,7 +456,7 @@ impl LaneReleaseController {
             let provider = ArmedWake::arm(provider_changed.as_deref());
             let (steps, earliest_deadline_ms) =
                 self.pass_with_deadline(shards.as_ref(), now_ms()).await;
-            for (lane, step) in steps {
+            for (lane, step) in &steps {
                 match step {
                     Ok(LaneStep::Current | LaneStep::Unconfigured) => {}
                     Ok(step) => {
@@ -458,12 +467,15 @@ impl LaneReleaseController {
                     }
                 }
             }
+            let watch_provider = steps
+                .iter()
+                .any(|(_, step)| !matches!(step, Ok(LaneStep::Current | LaneStep::Unconfigured)));
             let sleep = next_sleep_duration(now_ms(), earliest_deadline_ms);
             tokio::select! {
                 changed = stop.changed() => if changed.is_err() { break },
                 () = lane_wake.notified() => {}
                 () = source.wait() => {}
-                () = provider.wait() => {}
+                () = provider.wait(), if watch_provider => {}
                 () = tokio::time::sleep(sleep) => {}
             }
         }

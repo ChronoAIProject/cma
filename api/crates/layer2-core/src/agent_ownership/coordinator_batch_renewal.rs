@@ -345,9 +345,35 @@ impl OwnershipCoordinator {
     /// Renew only operations still registered by their workers. The store
     /// returns the exact leases it confirmed, including the original deadline.
     pub async fn renew_tracked_lifecycle_leases(&self) -> Result<(), OwnershipError> {
+        self.renew_tracked_lifecycle_leases_inner(None).await
+    }
+
+    /// Renew only registered operations whose remaining lease TTL is at or
+    /// below `renew_below_remaining` (or when wall-clock skew exceeds the
+    /// lease duration, fail-safe to renewing). Avoids immediate write-lock
+    /// contention on freshly admitted 5s operations while preserving first-tick
+    /// renewal for operations claimed with <=3s remaining.
+    pub async fn renew_due_lifecycle_leases(
+        &self,
+        renew_below_remaining: Duration,
+    ) -> Result<(), OwnershipError> {
+        self.renew_tracked_lifecycle_leases_inner(Some(renew_below_remaining))
+            .await
+    }
+
+    async fn renew_tracked_lifecycle_leases_inner(
+        &self,
+        renew_below_remaining: Option<Duration>,
+    ) -> Result<(), OwnershipError> {
         if !self.is_ready() {
             return Err(OwnershipError::Stale);
         }
+        let wall_now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok());
+        let max_fresh_remaining_ms = ActiveOpLease::LEASE_DURATION.as_millis() as i64 + 500;
+        let threshold_ms = renew_below_remaining.and_then(|d| i64::try_from(d.as_millis()).ok());
         let captured: Vec<_> = {
             let mut active = self.lifecycle_claims.lock().unwrap();
             active.retain(|_, registration| registration.watch.strong_count() > 0);
@@ -356,6 +382,12 @@ impl OwnershipCoordinator {
                 .filter_map(|registration| registration.watch.upgrade())
                 .filter_map(|entry| {
                     let claim = entry.confirmed.borrow().clone()?;
+                    if let (Some(now_ms), Some(threshold)) = (wall_now_ms, threshold_ms) {
+                        let remaining = claim.lease.lease_until_ms.saturating_sub(now_ms);
+                        if remaining > threshold && remaining <= max_fresh_remaining_ms {
+                            return None;
+                        }
+                    }
                     Some((entry, claim))
                 })
                 .collect()

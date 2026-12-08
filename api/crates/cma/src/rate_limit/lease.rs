@@ -65,7 +65,9 @@ impl Lease {
 
     fn size(&self, limit: u32, in_flight: u32) -> u32 {
         let max_batch = (limit / 20).max(1);
-        let min_batch = if limit >= HIGH_LIMIT_BATCH_FLOOR_THRESHOLD {
+        let min_batch = if limit >= 1_000 {
+            (limit / 60).clamp(3, 16).min(max_batch)
+        } else if limit >= HIGH_LIMIT_BATCH_FLOOR_THRESHOLD {
             (limit / 60).clamp(2, 3).min(max_batch)
         } else {
             1

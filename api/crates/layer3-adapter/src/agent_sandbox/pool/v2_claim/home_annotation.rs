@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::api::{DynamicObject, Patch, PatchParams, WatchEvent, WatchParams};
 use kube::{Api, ResourceExt};
 use serde_json::json;
@@ -308,6 +309,52 @@ pub(super) async fn watch_object_until<T>(
     tokio::time::timeout(timeout, wait_fut)
         .await
         .map_err(|_| unavailable(messages.timed_out))?
+}
+
+/// Wait via a single-object field-selected Watch for a cold-claim PVC whose
+/// Sandbox CR was bound milliseconds before the operator finished creating its
+/// home PVC. Opens the Watch before re-checking `get_opt` so no creation race
+/// can be missed and zero `LIST` calls are issued.
+pub(super) async fn wait_volume_created(
+    api: &Api<PersistentVolumeClaim>,
+    name: &str,
+    timeout: Duration,
+) -> Result<PersistentVolumeClaim> {
+    let field_selector = format!("metadata.name={name}");
+    let timeout_secs = timeout.as_secs().clamp(1, 60) as u32;
+    let wait_fut = async {
+        loop {
+            let wp = WatchParams::default()
+                .fields(&field_selector)
+                .timeout(timeout_secs);
+            match api.watch(&wp, "").await {
+                Ok(stream) => {
+                    tokio::pin!(stream);
+                    if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
+                        return Ok(pvc);
+                    }
+                    while let Some(item) = stream.next().await {
+                        match item {
+                            Ok(WatchEvent::Added(pvc) | WatchEvent::Modified(pvc)) => {
+                                return Ok(pvc);
+                            }
+                            Ok(WatchEvent::Bookmark(_)) => {}
+                            Ok(WatchEvent::Deleted(_) | WatchEvent::Error(_)) | Err(_) => break,
+                        }
+                    }
+                }
+                Err(_) => {
+                    if let Some(pvc) = api.get_opt(name).await.map_err(api_error)? {
+                        return Ok(pvc);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    };
+    tokio::time::timeout(timeout, wait_fut)
+        .await
+        .map_err(|_| unavailable("native v2 PVC timed out waiting for creation"))?
 }
 
 fn verify_binding_uid(
