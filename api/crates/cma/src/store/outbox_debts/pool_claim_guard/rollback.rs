@@ -4,7 +4,7 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 use mongodb::{
     bson::{doc, Bson, Document},
-    options::WriteConcern,
+    options::ReturnDocument,
 };
 
 use super::{
@@ -34,10 +34,11 @@ pub(crate) enum RollbackClaimGuardState {
 
 impl OutboxDebtStore {
     /// Persist newly discovered Claim and descendant identities on the claimed
-    /// `PoolClaimCleanup` debt with majority write concern BEFORE any provider DELETE.
+    /// `PoolClaimCleanup` debt with majority write concern BEFORE any provider DELETE,
+    /// refreshing `claim.stored_effect` so subsequent `finish_claim` / settlement CAS matches.
     pub(crate) async fn checkpoint_pool_claim_cleanup(
         &self,
-        claim: &ClaimToken,
+        claim: &mut ClaimToken,
         checkpoint: &AbortedClaimCheckpoint,
     ) -> Result<bool, WriterError> {
         let mut filter = doc! {
@@ -64,12 +65,18 @@ impl OutboxDebtStore {
         if set_doc.is_empty() {
             return Ok(true);
         }
-        let updated = self
+        let Some(updated) = self
             .rows
-            .update_one(filter, doc! { "$set": set_doc })
-            .write_concern(WriteConcern::majority())
-            .await?;
-        Ok(updated.matched_count == 1)
+            .find_one_and_update(filter, doc! { "$set": set_doc })
+            .return_document(ReturnDocument::After)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if let Some(payload) = updated.get("payload").cloned() {
+            claim.stored_effect.insert("payload", payload);
+        }
+        Ok(true)
     }
 
     /// Under the current Phase R fence in ONE transaction, activate only the

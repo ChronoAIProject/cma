@@ -371,7 +371,7 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
         panic!("expected PoolClaimCleanup payload");
     };
     let claim_now = DateTime::now().timestamp_millis();
-    let ClaimOutcome::Claimed(claim) = debts
+    let ClaimOutcome::Claimed(mut claim) = debts
         .claim_in(&row, "member-a", claim_now, claim_now + 30_000)
         .await
         .unwrap()
@@ -395,7 +395,7 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
                 &debts,
                 payload,
                 row.origin.as_ref(),
-                &claim,
+                &mut claim,
                 &|| true,
                 settled_at
             )

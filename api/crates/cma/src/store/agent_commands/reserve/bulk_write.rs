@@ -25,7 +25,6 @@ pub(super) enum OrderWrite {
 }
 
 pub(super) struct ReservationWrites<'a> {
-    pub(super) standing_owner_fence: Option<&'a str>,
     pub(super) agent_id: &'a str,
     pub(super) agent_fence: Document,
     pub(super) parent_fence: Option<Document>,
@@ -113,22 +112,9 @@ fn build_models(
     Vec<usize>,
     Option<usize>,
 ) {
-    let mut models = Vec::with_capacity(7);
+    let mut models = Vec::with_capacity(6);
     let mut fenced_updates = Vec::with_capacity(3);
     let mut insert_indices = Vec::with_capacity(3);
-
-    // Lock `sandbox_admissions._id = owner` first (global lock order).
-    if let Some(owner) = writes.standing_owner_fence {
-        models.push(
-            UpdateOneModel::builder()
-                .namespace(store.sandbox_admissions.namespace())
-                .filter(doc! { "_id": owner })
-                .update(doc! { "$inc": { "fence": 1_i64 }, "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION } })
-                .upsert(true)
-                .build()
-                .into(),
-        );
-    }
 
     fenced_updates.push(FencedUpdate {
         index: models.len(),
@@ -380,20 +366,6 @@ async fn apply_sequential(
     operation_claim: Option<&OperationClaimWrite>,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    if let Some(owner) = writes.standing_owner_fence {
-        store
-            .sandbox_admissions
-            .update_one(
-                doc! { "_id": owner },
-                doc! {
-                    "$inc": { "fence": 1_i64 },
-                    "$setOnInsert": { "document_schema_version": DOCUMENT_SCHEMA_VERSION },
-                },
-            )
-            .upsert(true)
-            .session(&mut *session)
-            .await?;
-    }
     let result = store
         .agents
         .update_one(

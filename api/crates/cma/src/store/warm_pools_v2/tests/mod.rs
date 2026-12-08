@@ -5,7 +5,7 @@ mod claim_race_tests;
 mod claim_txn_tests;
 mod release_admin_txn_tests;
 
-use cma_service_migrations::{atomic_lifecycle, Release, Runner};
+use cma_service_migrations::{atomic_lifecycle, operator_role, Release, Runner};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     sandbox::lifecycle::{ActiveOpLease, MajorOpKind},
@@ -20,6 +20,7 @@ use layer3_adapter::{
 };
 use mongodb::{
     bson::{doc, Bson, Document},
+    options::{ClientOptions, Credential},
     Client, Database,
 };
 
@@ -62,7 +63,36 @@ pub(super) async fn open_migrated_test_db(prefix: &str) -> (Database, MongoWarmP
 }
 
 pub(crate) async fn migrate_test_db(db: &Database) {
-    let runner = atomic_lifecycle::runner(db).await.unwrap();
+    let fixture_password = "fixture-only";
+    db.run_command(operator_role(db.name(), atomic_lifecycle::LEDGER))
+        .await
+        .unwrap();
+    db.run_command(doc! {
+        "createUser": "fixture-operator",
+        "pwd": fixture_password,
+        "roles": [
+            {"role": format!("{}_operator", atomic_lifecycle::LEDGER), "db": db.name()},
+            {"role": "dbOwner", "db": db.name()},
+        ],
+    })
+    .await
+    .unwrap();
+    let mut options = ClientOptions::parse(
+        std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI pointing at a disposable replica set is required"),
+    )
+    .await
+    .unwrap();
+    options.credential = Some(
+        Credential::builder()
+            .username("fixture-operator".to_owned())
+            .password(fixture_password.to_owned())
+            .source(db.name().to_owned())
+            .build(),
+    );
+    let op_client = Client::with_options(options).unwrap();
+    let op_db = op_client.database(db.name());
+    let runner = atomic_lifecycle::runner(&op_db).await.unwrap();
     runner.activate("WP-2 store test").await.unwrap();
     let conv = runner
         .manifest(atomic_lifecycle::MIGRATION_ID)

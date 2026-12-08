@@ -60,7 +60,7 @@ pub enum WarmPoolArmError {
 
 #[path = "warm_pool_report.rs"]
 mod report;
-use report::{duration_ms, epoch_ms, mono_ms, start_clock};
+use report::{duration_ms, epoch_ms, mono_ms, start_clock, ActiveHolds};
 pub use report::{WarmPoolArrival, WarmPoolResume, WarmPoolResumeCause};
 
 pub type ReplayFuture<'a> = Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
@@ -80,6 +80,7 @@ struct ReplayRequest {
 pub struct WarmPoolRegistry {
     state: Arc<Mutex<State>>,
     next_id: Arc<AtomicU64>,
+    active_holds: ActiveHolds,
 }
 
 #[derive(Default)]
@@ -275,6 +276,7 @@ impl WarmPoolRegistry {
         if reached.send(arrival).is_err() {
             return None;
         }
+        let _active_hold = self.active_holds.enter(holder.sandbox_id);
         let deadline = arrived + hold;
         let resume = sleep_until(deadline);
         tokio::pin!(resume);
@@ -317,6 +319,10 @@ impl WarmPoolRegistry {
             held_ms: resumed_mono_ms.saturating_sub(reached_mono_ms),
         });
         Some(hold_id)
+    }
+
+    pub async fn wait_until_not_held(&self, sandbox_id: &str) {
+        self.active_holds.wait_until_clear(sandbox_id).await;
     }
 
     /// Teach the arms of `selector` that `aliases` name the same operation, as
