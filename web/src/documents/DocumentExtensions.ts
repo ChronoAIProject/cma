@@ -83,17 +83,6 @@ export const DocumentDate = Node.create({
     allowedAttributes: ['value'],
   }),
 });
-const DocumentParagraph = Paragraph.extend({
-  renderMarkdown(node, helpers, context) {
-    // Tiptap escapes inline syntax. Only paragraph text needs protection from block markers.
-    const rendered = this.parent?.(node, helpers, context) ?? '';
-    return rendered.replace(
-      /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
-      '$1\\$2',
-    );
-  },
-});
-
 const SafeImage = Image.extend({
   parseHTML: () => [
     {
@@ -145,7 +134,30 @@ export function documentExtensions(): Extensions {
         return html.replaceAll('\n', '&#10;');
       },
     }),
-    DocumentParagraph,
+    Paragraph.extend({
+      renderMarkdown(node, helpers, context) {
+        // Markdown emphasis delimiters can be ambiguous next to punctuation within a word.
+        if (
+          node.content?.some(
+            ({ text, marks }) =>
+              text &&
+              /^\s*[\p{P}\p{S}]|[\p{P}\p{S}]\s*$/u.test(text) &&
+              marks?.some(({ type }) => type === 'bold' || type === 'italic'),
+          )
+        ) {
+          return generateHTML({ type: 'doc', content: [node] }, extensions)
+            .replace(/^<p>/, '<p style="white-space: pre-wrap">')
+            .replaceAll('\n', '&#10;');
+        }
+        // Protect literal paragraph text from Markdown's block syntax.
+        return (this.parent?.(node, helpers, context) ?? '')
+          .replace(/^ (?= {3})/gm, '&#32;')
+          .replace(
+            /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
+            '$1\\$2',
+          );
+      },
+    }),
     DocumentCodeBlock,
     DocumentLink,
     DocumentClipboard,
