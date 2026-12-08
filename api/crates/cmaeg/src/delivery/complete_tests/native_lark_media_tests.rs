@@ -28,6 +28,7 @@ async fn native_lark_image_and_controls_share_one_exact_message_for_each_region_
                         channel: &f.channel,
                         first_send_done: false,
                         gate: &gate,
+                        wire: None,
                     };
                     let sent = sender.reply(&ctx, &f.event, &message).await.0;
                     assert_eq!(sent.delivery.kind(), "confirmed");
@@ -217,6 +218,7 @@ async fn native_lark_combination_refuses_disabled_gates_or_unsupported_shapes_be
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender.reply(&ctx, &f.event, &request).await.0;
         assert!(
@@ -240,6 +242,7 @@ async fn native_lark_uncertain_upload_send_or_receipt_never_issues_a_usable_card
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender
             .reply(&ctx, &f.event, &message(false, "image/png"))
@@ -306,6 +309,7 @@ async fn native_lark_revocation_between_upload_and_card_send_never_degrades_or_s
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             };
             let sent = sender
                 .reply(&ctx, &f.event, &message(false, "image/png"))
@@ -338,6 +342,7 @@ async fn native_lark_media_cards_preserve_callback_actor_and_current_provider_cu
             channel: &f.channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let sent = sender
             .reply(&ctx, &f.event, &message(false, "image/png"))
@@ -417,6 +422,7 @@ async fn native_lark_failed_image_card_patch_stays_fenced_without_reupload_or_re
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let sent = sender
         .reply(&ctx, &f.event, &message(false, "image/png"))

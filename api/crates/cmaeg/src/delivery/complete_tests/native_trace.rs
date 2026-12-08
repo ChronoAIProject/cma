@@ -48,6 +48,7 @@ async fn trace_compound_cards_separate_uploads_from_delivery_without_extra_write
                             channel: &f.channel,
                             first_send_done: false,
                             gate: &gate,
+                            wire: None,
                         },
                         &f.event,
                         &message,

@@ -24,6 +24,7 @@ async fn send(
                 channel,
                 first_send_done: false,
                 gate: &RecordingGate::new(true),
+                wire: None,
             },
             event,
             &serde_json::from_value(json!({"text":text})).unwrap(),
@@ -222,6 +223,7 @@ async fn discord_split_references_edit_exact_part_and_remain_scoped_when_issuanc
         channel: &channel,
         first_send_done: false,
         gate: &RecordingGate::new(true),
+        wire: None,
     };
     assert!(matches!(
         sender

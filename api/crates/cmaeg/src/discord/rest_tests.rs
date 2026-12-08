@@ -12,7 +12,15 @@ async fn native_text_uses_exact_bot_custody_and_never_mentions() {
     let token = Secret::new("native-local-fixture");
     assert_eq!(
         f.api
-            .send(&token, "77", "99", Some("700"), "@everyone <@123>", &[])
+            .send(
+                &token,
+                "77",
+                "99",
+                Some("700"),
+                "@everyone <@123>",
+                &[],
+                None
+            )
             .await,
         Ok("800".into())
     );
@@ -48,6 +56,7 @@ async fn native_multipart_preserves_bytes_names_captions_and_text() {
             None,
             "file attached",
             &[file],
+            None,
         )
         .await
         .unwrap();
@@ -72,11 +81,15 @@ async fn rate_limit_blocks_following_requests_without_retrying_a_write() {
     );
     let token = Secret::new("native-local-fixture");
     assert_eq!(
-        f.api.send(&token, "77", "99", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "99", None, "hello", &[], None)
+            .await,
         Err(RestError::RateLimited(3))
     );
     assert!(matches!(
-        f.api.send(&token, "77", "100", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "100", None, "hello", &[], None)
+            .await,
         Err(RestError::RateLimited(_))
     ));
     assert_eq!(f.memory.calls.lock().unwrap().len(), 1);
@@ -87,13 +100,17 @@ async fn response_loss_server_failure_and_unbound_success_are_unknown_not_retrie
     let token = Secret::new("native-local-fixture");
     *f.memory.broken.lock().unwrap() = true;
     assert_eq!(
-        f.api.send(&token, "77", "99", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "99", None, "hello", &[], None)
+            .await,
         Err(RestError::Unknown)
     );
     *f.memory.broken.lock().unwrap() = false;
     f.respond(StatusCode::BAD_GATEWAY, json!({}));
     assert_eq!(
-        f.api.send(&token, "77", "99", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "99", None, "hello", &[], None)
+            .await,
         Err(RestError::Unknown)
     );
     f.respond(
@@ -101,7 +118,9 @@ async fn response_loss_server_failure_and_unbound_success_are_unknown_not_retrie
         json!({"id":"800","channel_id":"other","author":{"id":"77"}}),
     );
     assert_eq!(
-        f.api.send(&token, "77", "99", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "99", None, "hello", &[], None)
+            .await,
         Err(RestError::Unknown)
     );
     assert_eq!(f.memory.calls.lock().unwrap().len(), 3);
@@ -112,14 +131,16 @@ async fn redirect_and_invalid_ids_are_refused_and_metadata_is_exact() {
     let token = Secret::new("native-local-fixture");
     assert_eq!(
         f.api
-            .send(&token, "77", "../users", None, "hello", &[])
+            .send(&token, "77", "../users", None, "hello", &[], None)
             .await,
         Err(RestError::Rejected)
     );
     assert!(f.memory.calls.lock().unwrap().is_empty());
     f.respond(StatusCode::TEMPORARY_REDIRECT, json!({}));
     assert_eq!(
-        f.api.send(&token, "77", "99", None, "hello", &[]).await,
+        f.api
+            .send(&token, "77", "99", None, "hello", &[], None)
+            .await,
         Err(RestError::Rejected)
     );
     f.respond(
@@ -151,11 +172,11 @@ async fn rotated_token_is_bound_to_the_exact_bot_before_any_message_write() {
     let f = Fixture::new().await;
     let original = Secret::new("native-original-fixture");
     f.api
-        .send(&original, "77", "99", None, "one", &[])
+        .send(&original, "77", "99", None, "one", &[], None)
         .await
         .unwrap();
     f.api
-        .send(&original, "77", "99", None, "two", &[])
+        .send(&original, "77", "99", None, "two", &[], None)
         .await
         .unwrap();
     assert_eq!(f.memory.identities.lock().unwrap().len(), 1);
@@ -164,7 +185,7 @@ async fn rotated_token_is_bound_to_the_exact_bot_before_any_message_write() {
     let rotated = Secret::new("native-rotated-fixture");
     assert_eq!(
         f.api
-            .send(&rotated, "77", "99", None, "wrong bot", &[])
+            .send(&rotated, "77", "99", None, "wrong bot", &[], None)
             .await,
         Err(RestError::Rejected)
     );
@@ -172,7 +193,7 @@ async fn rotated_token_is_bound_to_the_exact_bot_before_any_message_write() {
     assert_eq!(f.memory.identities.lock().unwrap().len(), 2);
     assert_eq!(
         f.api
-            .send(&rotated, "77", "99", None, "still wrong", &[])
+            .send(&rotated, "77", "99", None, "still wrong", &[], None)
             .await,
         Err(RestError::Rejected)
     );
@@ -186,7 +207,8 @@ async fn rotated_token_is_bound_to_the_exact_bot_before_any_message_write() {
                 "99",
                 None,
                 "not a bot",
-                &[]
+                &[],
+                None,
             )
             .await,
         Err(RestError::Rejected)

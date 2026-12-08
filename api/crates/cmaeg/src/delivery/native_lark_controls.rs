@@ -194,12 +194,15 @@ impl Sender {
             Ok(p) => p,
             Err(e) => return (refused(rendering, e.outcome()), effects),
         };
+        let uuid = ctx
+            .wire
+            .map(|wire| super::wire_keys::lark_uuid(wire.operation, 0));
         let sent = super::trace::native::part(
             0,
             false,
             self.relay
                 .native_lark
-                .send_card(&token, reply, &prepared.markup),
+                .send_card(&token, reply, &prepared.markup, uuid.as_deref()),
             super::trace::native::lark_write,
         )
         .await;

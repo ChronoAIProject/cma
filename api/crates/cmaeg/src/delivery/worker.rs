@@ -64,6 +64,10 @@ async fn handle(
                 // A replay never consumes a single-use ingress reply token.
                 first_send_done: true,
                 gate: reply.gate.as_ref(),
+                wire: reply
+                    .wire
+                    .as_ref()
+                    .map(super::wire_keys::WireIdentity::as_ref),
             };
             let (result, confirmed_part_ids) = match &reply.default_destination {
                 Some((destination, operation)) => (
@@ -126,6 +130,7 @@ async fn handle(
                 channel: &channel,
                 first_send_done: false,
                 gate: &Ungated,
+                wire: None,
             };
             let (result, _) = sender.update(&context, &message_ref, &message).await;
             let _ = receipt.send(result);

@@ -157,6 +157,7 @@ async fn sticker_requests_are_refused_before_native_or_relay_transports_other_th
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     // Existing setup's NyxID route and a native Discord route both refuse before
     // credentials, uploads or any transport-specific side effect can be reached.

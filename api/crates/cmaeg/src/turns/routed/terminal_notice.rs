@@ -4,6 +4,7 @@ use crate::{
     delivery::{
         durable::receipt_for,
         intents::{DeliveryOutcome, ReplySource},
+        wire_keys::WireIdentity,
     },
     ingress::routing_store::{AdmittedPlan, StoredTarget},
     turns::routed::{
@@ -153,8 +154,9 @@ impl Dispatcher {
             event,
             message,
             reply_gate,
-            destination.map(|destination| (destination, operation)),
+            destination.map(|destination| (destination, operation.clone())),
             (ReplySource::Failure, None),
+            Some(WireIdentity::new(operation, Some(plan.admitted_at))),
         );
         let result = scope
             .run("terminal_notice", tokio::time::timeout(SEND_WINDOW, send))

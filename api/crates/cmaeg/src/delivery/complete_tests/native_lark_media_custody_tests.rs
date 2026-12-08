@@ -18,6 +18,7 @@ async fn native_lark_image_card_reverifies_native_bot_custody_after_the_upload()
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let sent = sender
         .reply(&ctx, &f.event, &message(false, "image/png"))

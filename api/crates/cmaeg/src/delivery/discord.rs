@@ -177,6 +177,9 @@ impl Sender {
                 receipt.delivery = expired();
                 break;
             }
+            let nonce = ctx
+                .wire
+                .map(|wire| super::wire_keys::discord_nonce(wire.operation, index as u32));
             let send = async {
                 if seed.is_some() {
                     match self
@@ -190,6 +193,7 @@ impl Sender {
                             &part.text,
                             &files,
                             None,
+                            nonce.as_deref(),
                         )
                         .await
                     {
@@ -214,6 +218,7 @@ impl Sender {
                             (index == 0).then_some(message_id.as_str()),
                             &part.text,
                             if index == 0 { &files } else { &[] },
+                            nonce.as_deref(),
                         )
                         .await
                 }

@@ -7,7 +7,7 @@ use super::super::{
 use super::{Dispatcher, ExecutionError};
 use crate::{
     channels::resolver::ResolvedChannel,
-    delivery::{durable::DeliveryCoordinator, intents::ReplySource},
+    delivery::{durable::DeliveryCoordinator, intents::ReplySource, wire_keys::WireIdentity},
     ingress::routing_store::{AdmittedPlan, EventIdentity, StoredTarget},
 };
 use cmaeg_core::{
@@ -211,7 +211,7 @@ impl Dispatcher {
                 None,
             );
             let gate = if ack.during_preparation {
-                gate.with_acknowledgement_attempt(id, KIND)
+                gate.with_acknowledgement_attempt(id.clone(), KIND)
             } else {
                 gate
             };
@@ -238,7 +238,15 @@ impl Dispatcher {
             // original provider body and its answer delivery state intact.
             let receipt = ack
                 .delivery
-                .reply_from(channel, event, message, gate, ReplySource::Acknowledgement)
+                .reply_for_response(
+                    channel,
+                    event,
+                    message,
+                    gate,
+                    None,
+                    (ReplySource::Acknowledgement, None),
+                    Some(WireIdentity::new(id, Some(plan.admitted_at))),
+                )
                 .await;
             tracing::debug!(
                 outcome = receipt.delivery.kind(),

@@ -61,6 +61,7 @@ async fn native_whatsapp_delivery_requires_current_phone_and_persists_confirmed_
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, _) = sender
             .reply(&ctx, &event, &message("native reply".into()))
@@ -132,6 +133,7 @@ async fn native_whatsapp_delivery_never_resends_after_receipt_storage_loss() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender
         .reply(&ctx, &event, &message("native reply".into()))
@@ -191,6 +193,7 @@ pub(super) async fn send_media(
                 channel,
                 first_send_done: false,
                 gate,
+                wire: None,
             },
             event,
             message,

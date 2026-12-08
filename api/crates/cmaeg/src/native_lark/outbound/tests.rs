@@ -42,7 +42,7 @@ async fn native_lark_upload_contracts_cover_each_profile_region_and_thread() {
                     .await
                     .unwrap();
                 assert_eq!(
-                    client.send_media(&token, &destination, media).await,
+                    client.send_media(&token, &destination, media, None).await,
                     Ok("om_media".into())
                 );
                 let calls = io.writes.lock().unwrap();
@@ -202,7 +202,7 @@ async fn native_lark_upload_keys_are_exact_destination_bound_and_not_reusable_el
             _ => other.revision = "1".repeat(64),
         }
         assert_eq!(
-            client.send_media(&token, &other, media).await,
+            client.send_media(&token, &other, media, None).await,
             Err(Error::Invalid)
         );
         assert_eq!(io.writes.lock().unwrap().len(), 1);
@@ -288,7 +288,7 @@ async fn native_lark_media_receipts_require_exact_new_message_chat_and_thread_sh
                 .await
                 .unwrap();
             assert_eq!(
-                client.send_media(&token, &destination, media).await,
+                client.send_media(&token, &destination, media, None).await,
                 Err(Error::Unconfirmed),
                 "{thread} {defect}"
             );
@@ -317,7 +317,10 @@ async fn native_lark_upload_retains_documented_bare_and_bounded_resource_keys() 
             )
             .await
             .unwrap();
-        client.send_media(&token, &reply(), media).await.unwrap();
+        client
+            .send_media(&token, &reply(), media, None)
+            .await
+            .unwrap();
         let calls = io.writes.lock().unwrap();
         let body: Value = serde_json::from_slice(&calls[1].2).unwrap();
         assert_eq!(body["content"], json!({"file_key":key}).to_string());
