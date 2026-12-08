@@ -173,6 +173,10 @@
   .documents-page {
     padding: 16px;
   }
+  .documents-page__filters,
+  .documents-page__create {
+    margin-bottom: 16px;
+  }
   .documents-page__filters > input {
     max-width: none;
   }
