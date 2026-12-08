@@ -365,9 +365,9 @@
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( target , { preventScroll : true } )",
+    "anchor": "focusTarget ( target )",
     "owner": "caller",
-    "reason": "The dashboard chooses a focus target after its layout changes."
+    "reason": "Closing Sandbox details restores focus and scrolls the row button into view."
   },
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
