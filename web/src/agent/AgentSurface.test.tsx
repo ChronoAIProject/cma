@@ -295,7 +295,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
 });
 
-it('focuses the route heading while loading, then the composer for a usable Agent', async () => {
+it('leaves focus alone while loading, then focuses the composer for a usable Agent', async () => {
   const { rerender } = render(
     <AgentSurface
       agentId="agt_1"
@@ -305,7 +305,9 @@ it('focuses the route heading while loading, then the composer for a usable Agen
       onNavigate={vi.fn()}
     />,
   );
-  expect(screen.getByRole('heading', { name: 'Agent' })).toHaveFocus();
+  const heading = screen.getByRole('heading', { name: 'Agent' });
+  expect(heading.closest('section')).toHaveAttribute('aria-busy', 'true');
+  expect(heading).not.toHaveFocus();
 
   const conversation = { ...conversationFromTranscript(AGENT_TRANSCRIPT), usage: AGENT_USAGE };
   rerender(

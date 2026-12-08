@@ -1,7 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { PendingRequestPanel } from './PendingRequestPanel';
 import { AgentDetailFailure } from './AgentDetailFailure';
-import type { Ref } from 'react';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
@@ -152,11 +151,11 @@ export function AgentCommandNotices({
   );
 }
 
-/** The Agent surface before its Agent has loaded. The heading takes focus. */
-export function AgentOpening({ headingRef }: { readonly headingRef: Ref<HTMLHeadingElement> }) {
+/** The Agent surface before its Agent has loaded. */
+export function AgentOpening() {
   return (
     <section className="agent-surface agent-surface--loading" aria-busy="true">
-      <PageHeader placement="agent-header" title="Agent" headingRef={headingRef} />
+      <PageHeader placement="agent-header" title="Agent" />
       <div className="agent-loading">
         <SkeletonRows rows={4} label="Opening your agent" />
       </div>

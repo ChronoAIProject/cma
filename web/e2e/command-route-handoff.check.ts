@@ -107,6 +107,28 @@ for (const activation of ['keyboard', 'pointer'] as const) {
   });
 }
 
+test('LOCAL a command focuses the committed owned Agent heading', async ({ page, baseURL }) => {
+  const fixture = new LocalStartup();
+  await fixture.route(page, baseURL!);
+  await page.route('**/api/v1/documents?*', (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/artifacts');
+  await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Search', exact: true }).press('Enter');
+  const field = page.getByRole('combobox', { name: 'Search commands' });
+  await field.fill(fixture.agent.id);
+  await expect(page.getByRole('option', { name: /Untitled task/ })).toBeVisible();
+  await field.press('Enter');
+  await expect(page).toHaveURL(`/agents/${fixture.agent.id}`);
+  await expect(page).toHaveTitle('Untitled task · CMA');
+  await expect(page.getByRole('heading', { name: 'Untitled task', exact: true })).toBeFocused();
+  expect(fixture.writes).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+  expect(fixture.errors).toEqual([]);
+});
+
 for (const fails of [false, true]) {
   test(`LOCAL cold Gateway command exposes loading and handles module failure=${String(fails)}`, async ({
     page,

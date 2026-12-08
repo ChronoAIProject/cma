@@ -19,7 +19,7 @@ export function AgentAccessPending({
       />
     );
   return (
-    <section className="console__empty">
+    <section className="console__empty" aria-busy="true">
       <h1>Opening Agent</h1>
       <SkeletonRows rows={3} label="Opening Agent" />
     </section>

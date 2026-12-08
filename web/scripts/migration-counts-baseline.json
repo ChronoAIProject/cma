@@ -11,7 +11,7 @@
       "widgetRole": 0
     },
     "agent": {
-      "focus": 25,
+      "focus": 24,
       "statusRole": 5,
       "busyState": 2,
       "abortController": 20,
