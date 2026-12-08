@@ -22,6 +22,9 @@ export interface OutboundMediaDraft {
 }
 export const maxOutboundMedia = 4;
 const bytes = (value: string) => new TextEncoder().encode(value).length;
+export const outboundTextLimit = 'Use no more than 32,768 UTF-8 bytes.';
+export const outboundTextError = (value: string) =>
+  bytes(value) > 32768 ? outboundTextLimit : undefined;
 const forbidden = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 const mime = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 
