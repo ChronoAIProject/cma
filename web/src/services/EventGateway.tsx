@@ -142,7 +142,8 @@ function EventGatewayBody({
       return record ? [record.channel] : [];
     });
   const current = workspaces.find((row) => row.record_id === selected);
-  useDocumentTitle(creating ? 'New channel' : (current?.definition.name ?? 'Event Gateway'));
+  const title = active && (creating ? 'New channel' : current?.definition.name);
+  useDocumentTitle(title || 'Event Gateway', 'task');
   const retain = () => {
     if (current) setVisited((previous) => [...new Set([...previous, current.record_id])]);
   };
@@ -209,7 +210,7 @@ function EventGatewayBody({
   const welcomeHeading = useRef<HTMLHeadingElement>(null);
   const sidebarRoot = useRef<HTMLElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
-  const channelFocus = useTreeFocus(active && !channels.withdrawn, refreshButton);
+  const channelFocus = useTreeFocus(active, refreshButton);
   const welcomeRecovery = useFocusRecovery({
     rootRef: contentRoot,
     keys: welcomeError ? ['retry'] : [],
