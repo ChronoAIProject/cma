@@ -55,6 +55,7 @@ export function ReportSelector({
   const all = kind === 'owner' ? 'Everyone' : admin ? 'All Sandboxes' : 'All my Sandboxes';
   const reportId = selectedReport?.report_id;
   const principal = selectedReport?.scope.principal;
+  const sandboxCount = Number(selectedReport?.summary?.sandbox_count);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
       if (!reportId) throw new Error('No authorized report');
@@ -77,7 +78,7 @@ export function ReportSelector({
       selectedReport?.scope.admin === false &&
       selectedReport.status === 'ready' &&
       selectedReport.query.filters.sandbox_id === value &&
-      Number(selectedReport.summary?.sandbox_count) > 0,
+      sandboxCount > 0,
     scope: api,
   });
   const selectedName = !value
@@ -86,7 +87,10 @@ export function ReportSelector({
       ? value
       : unavailable || selected.error
         ? 'Selected Sandbox unavailable'
-        : (selected.name ?? 'Loading Sandbox…');
+        : (selected.name ??
+          (sandboxCount === 0 && selectedReport?.query.filters.sandbox_id === value
+            ? value
+            : 'Loading Sandbox…'));
   return (
     <div
       className="usage-metric-selector"
