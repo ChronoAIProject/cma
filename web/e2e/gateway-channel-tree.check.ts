@@ -52,6 +52,7 @@ for (const width of [390, 1600]) {
           .getByRole('tree', { name: 'Channels', exact: true, includeHidden: true })
           .getByRole('treeitem', { includeHidden: true }),
       ).toHaveCount(2);
+      await expect(page).toHaveTitle('Event Gateway · CMA');
       const toggle = page.getByRole('button', { name: 'Show navigation', exact: true });
       if (width === 390) await toggle.press('Enter');
       const tree = page.getByRole('tree', { name: 'Channels', exact: true });
@@ -65,6 +66,7 @@ for (const width of [390, 1600]) {
       await page.keyboard.press('Enter');
       const destination = page.getByRole('heading', { name: 'Review workspace', exact: true });
       await expect(destination).toBeVisible();
+      await expect(page).toHaveTitle('Review workspace · CMA');
       if (width === 390) {
         await expect(destination).toBeFocused();
         const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
