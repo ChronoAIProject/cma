@@ -14,7 +14,7 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_telegram_media: Option<super::telegram_media::Authority>,
     pub id: String,
-    pub(super) owner: String,
+    pub(crate) owner: String,
     pub(super) channel_id: ChannelId,
     pub(super) event_id: EventId,
     pub(super) route_id: String,
@@ -52,6 +52,9 @@ pub struct Card {
     /// Static Flow authority is exclusive of native and relay button/list cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_whatsapp_flow: Option<Box<super::whatsapp_flow::Authority>>,
+    /// Routed WhatsApp form reply still needs settlement into the shared reply guard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) whatsapp_flow_reply_pending: bool,
     /// Separate direct-app identity, receipt and recoverable click; absent on relay cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_lark: Option<super::native_lark::Authority>,

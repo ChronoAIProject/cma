@@ -2,7 +2,7 @@
 use super::*;
 
 impl RoutedTargetExecutor {
-    pub(super) async fn wait_for_tool(
+    pub(crate) async fn wait_for_tool(
         &self,
         work: &WorkItem,
         journal: &Journal,
@@ -11,10 +11,17 @@ impl RoutedTargetExecutor {
         let bound = Instant::now() + self.invocation_bound;
         let mut renew_at = Instant::now();
         loop {
-            let (status, until) = self
+            let (mut status, until) = self
                 .delivery
-                .retained_reply_observation(&work.identity, &work.target_id)
+                .retained_reply_observation(&work.identity, &work.target_id, None)
                 .await?;
+            if status == ToolReplyStatus::Unknown && journal.whatsapp_flow_cards.is_some() {
+                status = self
+                    .delivery
+                    .retained_reply_observation(&work.identity, &work.target_id, Some(lease))
+                    .await?
+                    .0;
+            }
             if status != ToolReplyStatus::Pending {
                 return Ok(status);
             }
@@ -53,7 +60,7 @@ impl RoutedTargetExecutor {
             }
             let (status, _) = self
                 .delivery
-                .retained_reply_observation(&context.plan().identity, &context.target().id)
+                .retained_reply_observation(&context.plan().identity, &context.target().id, None)
                 .await?;
             if status != ToolReplyStatus::Pending {
                 return result;

@@ -55,6 +55,10 @@ pub(super) async fn write(
         version
     };
     state.writes.fetch_add(1, Ordering::SeqCst);
+    let observe = state.after_write.lock().unwrap().take();
+    if let Some(observe) = observe {
+        observe();
+    }
     if let Some(f) = fault {
         if f.lose_read {
             state.unavailable_reads.store(1, Ordering::SeqCst);

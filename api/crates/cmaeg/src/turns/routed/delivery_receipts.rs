@@ -184,6 +184,7 @@ impl RoutedDelivery {
         &self,
         identity: &EventIdentity,
         target_id: &str,
+        reconcile: Option<&Lease>,
     ) -> Result<(ToolReplyStatus, Option<i64>), ExecutionError> {
         let plan = self
             .plans
@@ -196,8 +197,15 @@ impl RoutedDelivery {
             .iter()
             .find(|target| target.id == target_id)
             .ok_or(ExecutionError::Invalid)?;
-        let store = ReplyStore(self.journal.clone(), None);
-        store.observation(&plan, target).await
+        if let Some(lease) = reconcile {
+            let status = ReplyStore(self.journal.clone(), lease.partition.clone())
+                .status(&plan, target)
+                .await?;
+            return Ok((status, None));
+        }
+        ReplyStore(self.journal.clone(), None)
+            .observation(&plan, target)
+            .await
     }
 
     pub async fn tool_reply_status(

@@ -56,6 +56,7 @@ pub(crate) struct Deps {
     pub tracker: Arc<TurnTracker>,
     pub custom: CustomDelivery,
     pub partitions: Option<crate::replicas::partition::Partitions>,
+    pub whatsapp_forms: Option<Arc<crate::whatsapp::forms::service::Forms>>,
 }
 
 pub(crate) async fn compose(
@@ -88,6 +89,13 @@ pub(crate) async fn compose(
         )
         .with_activity(state.activity.clone())
         .with_execution_verifiers(state.providers.execution_verifiers.clone());
+    let routed_whatsapp_forms = (state.whatsapp_flows_readiness
+        != crate::records::WhatsappFlowsReadiness::Unprovisioned)
+        .then_some(deps.whatsapp_forms)
+        .flatten();
+    journal.whatsapp_flow_cards = routed_whatsapp_forms
+        .as_ref()
+        .map(|forms| Arc::new(forms.provisioner.cards.clone()));
     if config.routing.external_outcome_observation_enabled {
         journal.external_outcomes = Some(Default::default());
     }
@@ -195,7 +203,8 @@ pub(crate) async fn compose(
     };
     let sync_delivery = delivery.stream_relay_enabled();
     state.routed_custom_sync_enabled = sync_delivery;
-    let tools = delivery.tool_replies();
+    let mut tools = delivery.tool_replies();
+    tools.whatsapp_forms = routed_whatsapp_forms;
     let tool_replies = Arc::new(if deps.partitions.is_some() {
         tools
             .with_replica_relay()
@@ -303,4 +312,4 @@ pub(crate) async fn compose(
 
 #[cfg(test)]
 #[path = "serve_routed_tests.rs"]
-mod tests;
+pub(crate) mod tests;

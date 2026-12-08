@@ -147,7 +147,7 @@ pub(crate) async fn serve(
         effect(&registry::WHATSAPP_FORMS, state.whatsapp_forms_available()),
         effect(
             &registry::WHATSAPP_FLOW_WRITES,
-            state.whatsapp_flows_ready && state.native_whatsapp_admission_enabled,
+            state.whatsapp_flows_ready() && state.native_whatsapp_admission_enabled,
         ),
     ));
     let native_typing = source_settings::native_typing(&config, &state)?;
@@ -237,6 +237,7 @@ pub(crate) async fn serve(
             partitions: replica_runtime
                 .as_ref()
                 .map(|runtime| runtime.partitions.clone()),
+            whatsapp_forms: Some(whatsapp_forms.clone()),
         },
     )
     .await?;
@@ -361,16 +362,18 @@ pub(crate) async fn serve(
     let metrics =
         crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed).await?;
     let replica_routes = routed.replica_routes.clone();
+    let routed_tool_replies = routed.tool_replies.clone();
     let routed_workers = crate::serve_routed::start_workers(routed, state.readiness.clone());
     // Readers and recovery remain active when controls/forms issuance is disabled.
     let native_lark_controls = crate::native_lark::control_recovery::Worker::start(
         ingress.clone(),
         state.readiness.clone(),
     );
-    let whatsapp_form_worker = state.whatsapp_flows_ready.then(|| {
+    let whatsapp_form_worker = state.whatsapp_flows_ready().then(|| {
         crate::whatsapp::forms::worker::Worker::start(
             ingress.clone(),
             whatsapp_forms.provisioner.clone(),
+            Some(routed_tool_replies),
             state.readiness.clone(),
         )
     });

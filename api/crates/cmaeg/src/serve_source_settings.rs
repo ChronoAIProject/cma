@@ -58,7 +58,7 @@ pub(super) async fn configure(
     state.native_lark = Some(std::sync::Arc::new(
         crate::native_lark::Client::production()?
     ));
-    state.whatsapp_flows_ready = state.records.whatsapp_flows_ready().await;
+    state.whatsapp_flows_readiness = state.records.whatsapp_flows_readiness().await;
     state.native_whatsapp_forms_enabled = config.native_whatsapp_forms_enabled;
     state.native_whatsapp_admission_enabled = true;
     state.native_discord_writes_enabled = true;

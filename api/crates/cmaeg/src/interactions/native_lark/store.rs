@@ -65,6 +65,7 @@ impl InteractionStore {
         let mut card = Card {
             native_telegram_media: None,
             native_whatsapp_flow: None,
+            whatsapp_flow_reply_pending: false,
             id: uuid::Uuid::new_v4().to_string(),
             owner: channel.definition.owner.subject.clone(),
             channel_id: channel.id.clone(),

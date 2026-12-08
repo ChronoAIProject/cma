@@ -6,13 +6,28 @@ use mongodb::{
     Client,
 };
 
+fn authenticated_uri() -> String {
+    std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn optional_forms_storage_has_exact_grants_indexes_and_persistent_retention() {
-    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let uri = authenticated_uri();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_forms_contract_{}", uuid::Uuid::new_v4().simple());
     let result = exercise(&uri, &admin.database(&name)).await;
+    admin.database(&name).drop().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn optional_forms_storage_shared_schema_wildcard_preserves_retained_suppression() {
+    let uri = authenticated_uri();
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_forms_shared_{}", uuid::Uuid::new_v4().simple());
+    let result = shared_tests::exercise(&uri, &admin.database(&name)).await;
     admin.database(&name).drop().await.unwrap();
     result.unwrap();
 }
@@ -45,14 +60,26 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     };
     let runtime = connect("runtime").await?;
     let records = MongoRecords::open(runtime.database(name)).await?;
+    assert_eq!(
+        records.whatsapp_flows_readiness().await,
+        super::WhatsappFlowsReadiness::Unprovisioned
+    );
     assert!(records.whatsapp_flows_ready().await.is_err());
     db.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_whatsapp_forms_runtime","db":name}]}).await?;
     let runtime = connect("runtime").await?;
     let records = MongoRecords::open(runtime.database(name)).await?;
+    assert_eq!(
+        records.whatsapp_flows_readiness().await,
+        super::WhatsappFlowsReadiness::Unavailable
+    );
     assert!(records.whatsapp_flows_ready().await.is_err());
     let migrator = connect("forms-migrator").await?;
     migrate(&migrator.database(name)).await?;
     migrate(&migrator.database(name)).await?;
+    assert_eq!(
+        records.whatsapp_flows_readiness().await,
+        super::WhatsappFlowsReadiness::Ready
+    );
     records.whatsapp_flows_ready().await?;
     // Both optional stores must coexist through either migration order and base reruns.
     db.run_command(super::super::thread_fences_role(name, false))
@@ -139,16 +166,24 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     let client =
         RecordClient::new("https://records.example", "fixture")?.with_database(records.clone());
     assert!(client.whatsapp_flows_ready().await);
-    // Each partial migration state disables Forms without breaking base startup.
+    // Each partial migration state disables issuance while remaining Unavailable (not Unprovisioned).
     db.collection::<Document>(MIGRATIONS)
         .delete_one(doc! {"_id":"whatsapp_forms"})
         .await?;
+    assert_eq!(
+        client.whatsapp_flows_readiness().await,
+        super::WhatsappFlowsReadiness::Unavailable
+    );
     assert!(!client.whatsapp_flows_ready().await);
     MongoRecords::open(runtime.database(name)).await?;
     migrate(&migrator.database(name)).await?;
     db.collection::<Document>(WHATSAPP_FLOWS)
         .drop_index("owner_1__id_1")
         .await?;
+    assert_eq!(
+        client.whatsapp_flows_readiness().await,
+        super::WhatsappFlowsReadiness::Unavailable
+    );
     assert!(!client.whatsapp_flows_ready().await);
     migrate(&migrator.database(name)).await?;
     db.collection::<Document>(WHATSAPP_FLOWS)
@@ -180,3 +215,114 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     assert!(partial_records.whatsapp_flows_ready().await.is_err());
     Ok(())
 }
+
+#[test]
+fn grants_classifier_recognizes_wildcards_and_preserves_isolated_unprovisioned() {
+    let status = |privileges: Vec<Document>| {
+        doc! {"authInfo": {"authenticatedUserPrivileges": privileges}}
+    };
+    let grant = |resource: Document, actions: &[&str]| {
+        doc! {"resource": resource, "actions": actions.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>()}
+    };
+    // Exact collection grant (full or partial) covers WhatsApp flows.
+    assert_eq!(
+        super::grants_cover_whatsapp_flows(
+            &status(vec![grant(
+                doc! {"db": "gw", "collection": WHATSAPP_FLOWS},
+                &["find"]
+            )]),
+            "gw",
+        ),
+        Some(true)
+    );
+    // Same-database wildcard collection grant (shared-schema) covers WhatsApp flows.
+    assert_eq!(
+        super::grants_cover_whatsapp_flows(
+            &status(vec![grant(
+                doc! {"db": "gw", "collection": ""},
+                &["find", "insert", "update", "listIndexes"]
+            )]),
+            "gw",
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        super::grants_cover_whatsapp_flows(
+            &status(vec![grant(doc! {"db": "gw", "collection": ""}, &["find"])]),
+            "gw",
+        ),
+        Some(true)
+    );
+    // Metadata-only listCollections on collection "" preserves isolated Unprovisioned fast path.
+    assert_eq!(
+        super::grants_cover_whatsapp_flows(
+            &status(vec![
+                grant(
+                    doc! {"db": "gw", "collection": "eg_channel_records"},
+                    &["find"]
+                ),
+                grant(doc! {"db": "gw", "collection": ""}, &["listCollections"]),
+            ]),
+            "gw",
+        ),
+        Some(false)
+    );
+    // Cross-database and cluster-wide wildcards cover WhatsApp flows (never Unprovisioned).
+    for privs in [
+        vec![grant(doc! {"anyResource": true}, &["anyAction"])],
+        vec![grant(doc! {"db": "", "collection": ""}, &["find"])],
+        vec![grant(
+            doc! {"db": "", "collection": WHATSAPP_FLOWS},
+            &["find"],
+        )],
+    ] {
+        assert_eq!(
+            super::grants_cover_whatsapp_flows(&status(privs), "gw"),
+            Some(true)
+        );
+    }
+    // Isolated non-form collections, other databases, and cluster-only grants do not cover it.
+    assert_eq!(
+        super::grants_cover_whatsapp_flows(
+            &status(vec![
+                grant(
+                    doc! {"db": "gw", "collection": "eg_channel_records"},
+                    &["find"]
+                ),
+                grant(doc! {"db": "other", "collection": ""}, &["find"]),
+                grant(
+                    doc! {"db": "other", "collection": WHATSAPP_FLOWS},
+                    &["find"]
+                ),
+                grant(doc! {"cluster": true}, &["serverStatus"]),
+            ]),
+            "gw",
+        ),
+        Some(false)
+    );
+    // Malformed privilege payloads return None (fail-closed Unavailable).
+    for bad in [
+        doc! {},
+        doc! {"authInfo": {}},
+        doc! {"authInfo": {"authenticatedUserPrivileges": [1]}},
+        status(vec![doc! {"actions": ["find"]}]),
+        status(vec![doc! {"resource": {"db": "gw", "collection": ""}}]),
+        status(vec![
+            doc! {"resource": {"db": "gw", "collection": ""}, "actions": [42]},
+        ]),
+        status(vec![grant(doc! {"unknown": true}, &["find"])]),
+        status(vec![grant(
+            doc! {"db": "gw", "collection": "", "extra": 1},
+            &["find"],
+        )]),
+    ] {
+        assert_eq!(
+            super::grants_cover_whatsapp_flows(&bad, "gw"),
+            None,
+            "{bad:?}"
+        );
+    }
+}
+
+#[path = "mongo_whatsapp_flows_shared_tests.rs"]
+mod shared_tests;

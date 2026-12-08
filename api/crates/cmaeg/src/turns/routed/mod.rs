@@ -114,6 +114,7 @@ pub(crate) use received_message::{
     bind_received_message_fixture, bind_received_message_fixture_with_source,
 };
 pub use replay_context::ReplayPlan;
+pub(crate) use tool_replies::FormReplyError;
 pub use tool_replies::RoutedToolReplies;
 pub use tool_reply_store::ToolReplyStatus;
 

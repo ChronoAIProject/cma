@@ -45,11 +45,12 @@ impl ReplyStore {
     ) -> Result<ToolReplyStatus, ExecutionError> {
         if self.0.partitions.is_none()
             && self.1.is_none()
+            && self.0.whatsapp_flow_cards.is_none()
             && self.insert_closed(plan, target).await?
         {
             return Ok(ToolReplyStatus::None);
         }
-        let mut record = self.load(plan, target).await?;
+        let mut record = self.load_reconciled(plan, target).await?;
         if let Some(status) = self.unsettled(&record) {
             return Ok(status);
         }

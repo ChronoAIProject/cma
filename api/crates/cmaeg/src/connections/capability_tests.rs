@@ -207,7 +207,11 @@ async fn native_whatsapp_capabilities_reflect_admission_and_flow_storage() {
     for bits in 0..8 {
         let mut service = fixture.service();
         service.management.native_whatsapp_forms_enabled = bits & 4 != 0;
-        service.management.whatsapp_flows_ready = bits & 1 != 0;
+        service.management.whatsapp_flows_readiness = if bits & 1 != 0 {
+            crate::records::WhatsappFlowsReadiness::Ready
+        } else {
+            crate::records::WhatsappFlowsReadiness::Unprovisioned
+        };
         service.management.native_whatsapp_admission_enabled = bits & 2 != 0;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
@@ -236,6 +240,28 @@ async fn native_whatsapp_capabilities_reflect_admission_and_flow_storage() {
         );
         assert_eq!(value["platforms"][0]["id"], "telegram");
     }
+    let mut unavailable = fixture.service();
+    unavailable.management.native_whatsapp_forms_enabled = true;
+    unavailable.management.native_whatsapp_admission_enabled = true;
+    unavailable.management.whatsapp_flows_readiness =
+        crate::records::WhatsappFlowsReadiness::Unavailable;
+    let response =
+        crate::http::connections::capabilities(State(unavailable), owner("alice", false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        value["relay_authoring"]["native_whatsapp_flow_writes_enabled"],
+        false
+    );
+    assert_eq!(
+        value["relay_authoring"]["native_whatsapp_forms_enabled"],
+        false
+    );
 }
 
 #[tokio::test]

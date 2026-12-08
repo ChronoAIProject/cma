@@ -207,6 +207,17 @@ impl Handler {
             Ok(Admission::Replay(receipt)) => {
                 return self.settle(&store, &mut root, token, receipt).await
             }
+            Ok(Admission::Suppressed) if root.answer.is_some() => {
+                return self
+                    .refuse_accepted_answer(
+                        &store,
+                        &mut root,
+                        (plan, target),
+                        token,
+                        "whatsapp_form_confirmed",
+                    )
+                    .await;
+            }
             Ok(Admission::Unknown) => {
                 if root.answer.is_some() {
                     return self
