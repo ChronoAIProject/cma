@@ -89,6 +89,11 @@ for (const width of [390, 1600]) {
       });
       await page.goto('/triggers/manage');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const steps = page.getByRole('list', { name: 'Publishing steps' });
+      await expect(steps.getByRole('listitem')).toHaveCount(5);
+      await expect(steps.locator('[aria-current="step"]')).toContainText('What it opens');
+      await expect(steps).toHaveCSS('column-gap', '8px');
+      await expect(steps.getByRole('listitem').first()).toHaveCSS('font-size', '13px');
       const model = page.getByRole('textbox', { name: 'Model', exact: true });
       const modelError = 'Enter a model or leave it at the deployment default.';
       const next = page.getByRole('button', { name: 'Next', exact: true });

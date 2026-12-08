@@ -92,10 +92,7 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
       const initialLayout = await footerLayout();
       await account.click();
       const copy = page.getByRole('menuitem', { name: /Copy build version/ });
-      const webLabel = identity.version + (identity.local ? ' (local)' : '');
-      await expect(copy).toHaveAccessibleName(
-        `Copy build version · Web ${webLabel} · AM ${am.version} · EG ${eg.version}`,
-      );
+      await expect(copy).toHaveAccessibleName('Copy build version');
       await expect(copy).toBeEnabled();
       await copy.focus();
       await page.keyboard.press('Enter');

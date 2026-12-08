@@ -158,7 +158,8 @@
   .agent-toolbar__identity {
     flex-basis: 100%;
     align-items: flex-start;
-    padding-inline-start: 44px;
+    gap: 4px;
+    padding-inline-start: 32px;
   }
   .agent-toolbar__identity > button,
   .agent-toolbar__pill[data-sandbox-status='active'] {
@@ -170,7 +171,7 @@
   .agent-toolbar__repository {
     /* Start the metadata below the opener, mascot slot and identity gap. */
     margin-block-start: 14px;
-    margin-inline-start: calc(-44px - 36px - var(--space-3));
+    margin-inline-start: -72px;
   }
   .agent-toolbar__status {
     flex: 1 1 min-content;

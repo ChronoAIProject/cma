@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppearance } from '../theme/appearance';
@@ -30,7 +30,7 @@ const amPath = '/api/v1/build-info';
 const egPath = '/event-gateway/v1/readyz';
 const amBuild = { version: '0.22.34', source_sha: 'b'.repeat(40) };
 const egBuild = { version: '0.11.16', source_sha: 'c'.repeat(40) };
-const buildLabel = 'Copy build version · Web 0.20.22 · AM 0.22.34 · EG 0.11.16';
+const buildLabel = 'Copy build version';
 const copiedBuilds = `Web 0.20.22 (${'a'.repeat(40)}) · AM 0.22.34 (${'b'.repeat(40)}) · EG 0.11.16 (${'c'.repeat(40)})`;
 
 function mockBuilds() {
@@ -372,11 +372,9 @@ it.each([
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
-  await actor.click(
-    await screen.findByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM unavailable · EG 0.11.16',
-    }),
-  );
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  await waitFor(() => expect(copy).toHaveAttribute('aria-disabled', 'false'));
+  await actor.click(copy);
   expect(writeText).toHaveBeenCalledWith(
     `Web 0.20.22 (${'a'.repeat(40)}) · AM unavailable · EG 0.11.16 (${'c'.repeat(40)})`,
   );
@@ -389,13 +387,16 @@ it('accepts a matching Agent Manager git version when the Gateway proxy returns 
       : Response.json({ error: 'unavailable' }, { status: 503 }),
   );
   const actor = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
-  expect(
-    await screen.findByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM git-bbbbbbbbbbbb · EG unavailable',
-    }),
-  ).toHaveAttribute('aria-disabled', 'false');
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  await waitFor(() => expect(copy).toHaveAttribute('aria-disabled', 'false'));
+  await actor.click(copy);
+  expect(writeText).toHaveBeenCalledWith(
+    `Web 0.20.22 (${'a'.repeat(40)}) · AM git-bbbbbbbbbbbb (${'b'.repeat(40)}) · EG unavailable`,
+  );
 });
 
 it('bounds a slow Gateway lookup and preserves the healthy Agent Manager result', async () => {
@@ -409,17 +410,18 @@ it('bounds a slow Gateway lookup and preserves the healthy Agent Manager result'
   });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
-  expect(screen.getByRole('menuitem', { name: /Copy build version.*checking/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  expect(copy).toHaveAttribute('aria-disabled', 'true');
   await act(async () => vi.advanceTimersByTimeAsync(BUILD_LOOKUP_TIMEOUT_MS));
   await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(copy).toHaveAttribute('aria-disabled', 'false');
+  Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  fireEvent.click(copy);
   expect(
-    screen.getByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM 0.22.34 · EG unavailable',
-    }),
-  ).toHaveAttribute('aria-disabled', 'false');
+    screen.getByText(
+      `Web 0.20.22 (${'a'.repeat(40)}) · AM 0.22.34 (${'b'.repeat(40)}) · EG unavailable`,
+    ),
+  ).toBeVisible();
 });
 
 it('replaces Settings with Usage and focuses the retained trigger before navigation', async () => {

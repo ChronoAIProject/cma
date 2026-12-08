@@ -20,13 +20,10 @@ import {
 import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
+import { HomeMasthead } from './HomeMasthead';
 
 /**
  * The page — the shared style contracts
- *
- * Three columns filling the viewport, and nothing above or below them. There
- * is no app bar and no footer: every band that used to hold chrome is column
- * width that the surface now has.
  *
  * Widths are **preferences, not settings**. They are not remembered across a
  * reload, deliberately: a width is a response to the window somebody has open
@@ -75,6 +72,7 @@ interface AppFrameProps {
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
   readonly phoneTitle?: string;
+  readonly homeMasthead?: boolean;
 }
 
 export function AppFrame({
@@ -94,6 +92,7 @@ export function AppFrame({
   sidebarLocked = false,
   onSidebarCollapsedChange,
   phoneTitle = 'CMA',
+  homeMasthead = false,
 }: AppFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
@@ -408,7 +407,7 @@ export function AppFrame({
                 <IconPanelLeftOutline16 />
               </button>
             )}
-            <span className="frame__title">{phoneTitle}</span>
+            {homeMasthead ? <HomeMasthead /> : <span className="frame__title">{phoneTitle}</span>}
           </header>
         ) : null}
         {center}

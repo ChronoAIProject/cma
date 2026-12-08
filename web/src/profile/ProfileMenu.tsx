@@ -16,7 +16,7 @@ import {
   setAppearance,
   useAppearance,
 } from '../theme/appearance';
-import { describeBuilds, readServiceBuilds } from './buildVersions';
+import { formatBuildVersions, readServiceBuilds } from './buildVersions';
 import { ServiceAuthorizationDialog } from './ServiceAuthorizationDialog';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useProfileRead } from '../data/profileReads';
@@ -74,7 +74,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     readServiceBuilds,
     open,
   );
-  const buildInfo = describeBuilds(builds);
+  const buildVersions = formatBuildVersions(builds);
   const fallbackRef = useRef<HTMLElement>(null);
   const copyAttempt = useRef(0);
   const clearCopy = () => {
@@ -152,13 +152,11 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       disabled: builds === undefined,
       label: (
         <span className="profile__build">
-          {copyState === 'copied'
-            ? 'Build version copied'
-            : `Copy build version · ${buildInfo.label}`}
+          {copyState === 'copied' ? 'Build version copied' : 'Copy build version'}
           {copyState === 'failed' && (
             <span className="profile__build-fallback">
               Could not copy. Select the build version to copy it manually.
-              <code ref={fallbackRef}>{buildInfo.copyText}</code>
+              <code ref={fallbackRef}>{buildVersions}</code>
             </span>
           )}
         </span>
@@ -210,7 +208,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       const copy = async () => {
         try {
           if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-          await navigator.clipboard.writeText(buildInfo.copyText);
+          await navigator.clipboard.writeText(buildVersions);
           if (attempt === copyAttempt.current) setCopyState('copied');
         } catch {
           if (attempt === copyAttempt.current) setCopyState('failed');

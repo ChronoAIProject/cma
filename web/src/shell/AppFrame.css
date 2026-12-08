@@ -120,6 +120,23 @@
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-base);
 }
+.frame__topbar:has(.frame__title--home) {
+  padding-inline: 4px 6px;
+}
+.frame__title--home {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+}
+.frame__topbar:has(.frame__title--home) > .frame__theme {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+}
 
 .frame__center:has([data-agent-toolbar]) {
   position: relative;
@@ -129,6 +146,7 @@
   inset: 0 auto auto 0;
   z-index: 1;
   border: 0;
+  padding-inline-start: 4px;
   background: transparent;
 }
 .frame__center:has([data-agent-toolbar]) .frame__title {

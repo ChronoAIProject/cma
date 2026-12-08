@@ -90,8 +90,25 @@ export function registerNavigationFocusCases() {
       };
       await fixture.route(page, baseURL!);
       await routePolicy(page);
+      await page.route('**/auth/session', (route) =>
+        route.fulfill({
+          json: {
+            authenticated: true,
+            subject: 'local-owner',
+            display_name: 'Local owner',
+            capabilities: [
+              'use_own_sandboxes',
+              'create_sandbox',
+              'publish_triggers',
+              'read_activity_log',
+            ],
+          },
+        }),
+      );
       await page.goto('/agents/agt_contract');
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+      const title = page.locator('.agent-toolbar__title');
+      expect((await title.boundingBox())!.x).toBe(88);
       const opener = page.getByRole('button', { name: 'Show navigation', exact: true });
       await opener.press('Enter');
       const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
@@ -118,6 +135,14 @@ export function registerNavigationFocusCases() {
       await page.screenshot({ path: info.outputPath('selected-agent-focus.png') });
 
       await page.setViewportSize({ width: 195, height: 422 });
+      const services = drawer.getByRole('navigation', { name: 'Services' }).getByRole('link');
+      await expect(services).toHaveCount(4);
+      for (const service of await services.all()) {
+        const { width, height } = (await service.boundingBox())!;
+        expect(width).toBeGreaterThanOrEqual(44);
+        expect(height).toBeGreaterThanOrEqual(44);
+        await expect(service).toBeInViewport({ ratio: 1 });
+      }
       const environments = drawer.getByRole('button', { name: 'Environments', exact: true });
       const filter = drawer.getByRole('button', { name: 'Filter', exact: true });
       await insideViewport(environments);

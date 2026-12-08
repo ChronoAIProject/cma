@@ -1,17 +1,10 @@
-import {
-  IconDarkOutline16,
-  IconLightOutline16,
-  IconPanelLeftOutline16,
-  IconPlusOutline16,
-  IconSearchOutline16,
-} from '../ui/icons';
+import { IconPanelLeftOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
 import type { ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
-import { setAppearance } from '../theme/appearance';
-import { Button } from '../ui/Button';
+import { ThemeButton } from '../theme/ThemeButton';
 import './Sidebar.css';
 
 /** A service destination in the sidebar footer. */
@@ -74,7 +67,6 @@ export function Sidebar({
 }: SidebarProps) {
   const appearance = useBrandTheme();
   const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
-  const nextAppearance = appearance === 'light' ? 'dark' : 'light';
   const unavailableId = 'sidebar-new-agent-reason';
   return (
     <aside
@@ -184,16 +176,7 @@ export function Sidebar({
       )}
       <div className="sidebar__account">
         {account}
-        {showTheme ? (
-          <Button
-            size="sm"
-            placement="sidebar__theme"
-            aria-label={`Switch to ${nextAppearance} theme`}
-            title={`Switch to ${nextAppearance} theme`}
-            icon={appearance === 'light' ? <IconDarkOutline16 /> : <IconLightOutline16 />}
-            onClick={() => setAppearance(nextAppearance)}
-          />
-        ) : null}
+        {showTheme ? <ThemeButton placement="sidebar__theme" /> : null}
       </div>
     </aside>
   );

@@ -9,6 +9,32 @@ import {
   teamChannel,
 } from '../build/fixtures/eventGateway';
 
+test('LOCAL Gateway illustration wraps the complete channel detail on mobile', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/event-gateway/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/event-gateway');
+  const diagram = page.getByRole('figure', { name: 'Illustrative event journey' });
+  const detail = diagram.getByText('Route each event to its agent', { exact: true });
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveCSS('white-space', 'normal');
+  await expect
+    .poll(() => detail.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBe(0);
+  expect(boundary.writes).toEqual([]);
+});
+
 test('LOCAL viewing channel Activity permits switching services', async ({ page, baseURL }) => {
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL!);
