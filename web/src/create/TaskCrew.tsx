@@ -33,7 +33,7 @@ export function TaskCrew({
     <section className="task-crew" aria-label="Your crew">
       {cards.length ? (
         <div className="task-crew__heading">
-          <h2>Your crew</h2>
+          <h2 className="task-home__section-label">Pick up where you left off</h2>
           {commonStatus ? <span>{commonStatus}</span> : null}
         </div>
       ) : null}
