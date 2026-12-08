@@ -59,7 +59,6 @@
     "recharts": "3.10.1",
     "remark-cjk-friendly": "2.3.4",
     "remark-gfm": "^4.0.1",
-    "three": "0.184.0",
     "zustand": "5.1.0"
   },
   "devDependencies": {
@@ -75,7 +74,6 @@
     "@types/node": "^22.20.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@types/three": "0.184.0",
     "@vitejs/plugin-react": "^5.1.0",
     "@vitest/coverage-v8": "4.1.12",
     "axe-core": "4.14.1",

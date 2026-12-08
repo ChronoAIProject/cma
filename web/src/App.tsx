@@ -3,7 +3,6 @@ import { Console } from './Console';
 import { Operations } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
-import { BrandLoading } from './landing/LandingCharacter';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf, type LegalTerms } from './auth/types';
@@ -149,7 +148,7 @@ function AppContent({
         owner={identity.user.id}
         client={client.legalConsent}
         onTermsResolved={resolveDocuments}
-        checkingFallback={publicJourney ? <BrandLoading label="Checking the terms" /> : undefined}
+        checkingFallback={publicJourney ? <RouteLoading label="Checking the terms" /> : undefined}
         onSignOut={() => {
           if (browserRouter.route.kind === 'public_trigger') {
             const intent = readIntent(routePath(browserRouter.route));
@@ -292,7 +291,7 @@ function AppContent({
 }
 function HomeLanding() {
   const { state, signIn } = useAuth();
-  if (state.status === 'checking') return <BrandLoading />;
+  if (state.status === 'checking') return <RouteLoading label="Loading" />;
   return (
     <SignInLanding legalTerms={legalTermsOf(state)} onSignIn={() => signIn('/agent-manager')} />
   );
@@ -341,7 +340,7 @@ function AgentApp({
         key={state.status === 'authenticated' ? state.user.id : 'anonymous'}
         onNavigate={router.navigate}
       >
-        <RouteBoundary route={router.route} fallback={<BrandLoading />}>
+        <RouteBoundary route={router.route} fallback={<RouteLoading label="Loading" />}>
           <PublicJourney client={publicClient} route={router.route} onNavigate={router.navigate} />
         </RouteBoundary>
       </ReferenceProvider>

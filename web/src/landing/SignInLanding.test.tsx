@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
-import { LandingCharacter } from './LandingCharacter';
 import { SignInLanding } from './SignInLanding';
 import { setAppearance } from '../theme/appearance';
 
@@ -122,18 +121,6 @@ describe('the signed-out landing', () => {
     expect(hero?.querySelector('.agent-mascot__fallback')).toBeInTheDocument();
     expect(hero?.querySelector('canvas')).toBeNull();
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
-  });
-
-  it('does not add invitations or activation to signed-in characters', () => {
-    vi.useFakeTimers();
-    render(<LandingCharacter autoRotate />);
-    const character = screen.getByRole('button', { name: 'Spin CMA character' });
-    fireEvent.pointerEnter(character);
-    fireEvent.focus(character);
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(character).not.toHaveAttribute('data-invitation');
-    expect(character).not.toHaveAttribute('data-activation');
-    expect(screen.queryByText('Click to start...')).not.toBeInTheDocument();
   });
 
   it('announces sign-in once while keeping the destination in view', async () => {

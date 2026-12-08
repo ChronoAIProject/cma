@@ -47,7 +47,7 @@ import { Landing } from './Landing';
 import { Progress } from './Progress';
 import { RepeatChoice } from './RepeatChoice';
 import './Public.css';
-import { BrandLoading } from '../landing/LandingCharacter';
+import { RouteLoading } from '../routing/RouteBoundary';
 
 export type PublicRoute = Extract<AppRoute, { kind: 'public_trigger' | 'launch' }>;
 
@@ -86,7 +86,7 @@ export function PublicJourney({
               {publicCopy.signIn}
             </Button>
           ) : (
-            <BrandLoading label={publicCopy.loading} />
+            <RouteLoading label={publicCopy.loading} />
           )}
         </main>
       </div>
@@ -405,7 +405,7 @@ function Entry({
     <>
       {preview === undefined ? (
         error === undefined ? (
-          <BrandLoading label={publicCopy.loading} />
+          <RouteLoading label={publicCopy.loading} />
         ) : (
           <h1>{publicCopy.pageUnavailable}</h1>
         )
@@ -414,7 +414,7 @@ function Entry({
           <header className="public-heading">
             <h1>{preview.title}</h1>
           </header>
-          <BrandLoading
+          <RouteLoading
             label={
               state.status === 'anonymous' || state.status === 'checking'
                 ? 'Signing you in'

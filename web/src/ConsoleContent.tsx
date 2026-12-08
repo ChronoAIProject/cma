@@ -26,7 +26,6 @@ import { DeliverablePreviewFrame as AppFrame } from './agent/DeliverablePreviewF
 import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
 import { navigationAgent, useNavigation } from './shell/navigation';
-import { CharacterColorContext } from './character/characterColor';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks } from './ConsoleLinks';
@@ -209,38 +208,36 @@ export function ConsoleContent({
     ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
     ) : route.kind === 'agent' ? (
-      <CharacterColorContext value={located?.sandbox.color}>
-        <AgentSurface
-          selectedRetired={selectedRetired}
-          computerObservation={computerObservation}
-          key={route.agentId}
-          user={user}
-          lifecycleClient={client}
-          openingSetupOperation={taskPreparation.operation}
-          draft={draft}
-          agentId={route.agentId}
-          viewerId={user.id}
-          controller={agent}
-          viewPosition={viewPosition}
-          accessUncertain={accessUncertain}
-          accessAuthorized={agentAccess.personalReady && !accessUncertain}
-          firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
-          filesOpen={panel !== undefined && panel !== 'details'}
-          onFilesOpenChange={setComputerOpen}
-          onOpenFiles={client.files ? panels.openFiles : undefined}
-          detailsOpen={detailsOpen}
-          onDetailsOpenChange={setDetailsOpen}
-          onNavigate={onNavigate}
-          onPersonalHome={() => {
-            setNavigationScope('');
-            onNavigate({ kind: 'home' });
-          }}
-          permissions={permissions}
-          actionsBusy={actions.pending}
-          onAgentAction={actions.select}
-          onViewDeletionStatus={actions.viewDeletionStatus}
-        />
-      </CharacterColorContext>
+      <AgentSurface
+        selectedRetired={selectedRetired}
+        computerObservation={computerObservation}
+        key={route.agentId}
+        user={user}
+        lifecycleClient={client}
+        openingSetupOperation={taskPreparation.operation}
+        draft={draft}
+        agentId={route.agentId}
+        viewerId={user.id}
+        controller={agent}
+        viewPosition={viewPosition}
+        accessUncertain={accessUncertain}
+        accessAuthorized={agentAccess.personalReady && !accessUncertain}
+        firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
+        filesOpen={panel !== undefined && panel !== 'details'}
+        onFilesOpenChange={setComputerOpen}
+        onOpenFiles={client.files ? panels.openFiles : undefined}
+        detailsOpen={detailsOpen}
+        onDetailsOpenChange={setDetailsOpen}
+        onNavigate={onNavigate}
+        onPersonalHome={() => {
+          setNavigationScope('');
+          onNavigate({ kind: 'home' });
+        }}
+        permissions={permissions}
+        actionsBusy={actions.pending}
+        onAgentAction={actions.select}
+        onViewDeletionStatus={actions.viewDeletionStatus}
+      />
     ) : route.kind === 'sandbox' ? (
       <SandboxAccessPage
         key={route.sandboxId}

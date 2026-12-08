@@ -1,4 +1,4 @@
-import { LandingCharacter } from './landing/LandingCharacter';
+import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
 import { Presence } from './ui/Presence';
@@ -107,9 +107,7 @@ export function WelcomeView({
 }) {
   return (
     <section className="console__empty" aria-labelledby="empty-title">
-      <div className="brand-home brand-home--compact">
-        <LandingCharacter autoRotate />
-      </div>
+      <AgentMascot visual={{ action: 'ready', label: heading }} size={96} decorative />
       <h1 id="empty-title">{heading}</h1>
       {description === undefined ? null : <p>{description}</p>}
       {onNewAgent === undefined ? null : (
