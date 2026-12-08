@@ -92,9 +92,11 @@ impl Client {
         reply: &NativeLarkReply,
         known_thread: Option<&str>,
         text: &str,
+        uuid: Option<&str>,
     ) -> Result<NativeLarkReply, Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
         if reply.thread_id.is_some()
+            || uuid.is_some_and(|value| value.is_empty() || value.len() > 50)
             || text.is_empty()
             || text.chars().count() > 4000
             || text.len() > 28 * 1024
@@ -106,13 +108,17 @@ impl Client {
         if encoded.len() > 28 * 1024 {
             return Err(Error::Invalid);
         }
+        let mut body = json!({"msg_type":kind.as_str(), "content":encoded, "reply_in_thread":true});
+        if let Some(uuid) = uuid {
+            body["uuid"] = json!(uuid);
+        }
         let value = self
             .call(
                 &reply.identity,
                 Method::POST,
                 &format!("/open-apis/im/v1/messages/{}/reply", reply.message_id),
                 Some(token),
-                Some(json!({"msg_type":kind.as_str(), "content":encoded, "reply_in_thread":true})),
+                Some(body),
             )
             .await?;
         let row = &value["data"];

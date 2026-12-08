@@ -44,6 +44,7 @@ async fn single_confirmed_native_upload_issues_effects_only_with_exact_topic() {
                     channel: &channel,
                     first_send_done: false,
                     gate: &gate,
+                    wire: None,
                 },
                 &reference,
                 &serde_json::from_value(json!({"text":"replacement"})).unwrap(),

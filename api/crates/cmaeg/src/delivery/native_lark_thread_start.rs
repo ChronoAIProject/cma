@@ -133,10 +133,14 @@ impl Sender {
         if !ctx.gate.commit() {
             return refused(rendering, super::gate::expired());
         }
+        let uuid = ctx
+            .wire
+            .map(|w| super::wire_keys::lark_uuid(w.operation, 0));
+        let u = uuid.as_deref();
         let sent = self
             .relay
             .native_lark
-            .start_thread_text(&token, reply, known_thread.as_deref(), &part.text)
+            .start_thread_text(&token, reply, known_thread.as_deref(), &part.text, u)
             .await;
         drop(permit);
         ctx.gate.progress();

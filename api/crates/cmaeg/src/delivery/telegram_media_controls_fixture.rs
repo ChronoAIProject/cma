@@ -167,6 +167,7 @@ impl Fixture {
             channel: &self.channel,
             first_send_done: false,
             gate: &Ungated,
+            wire: None,
         };
         self.sender.reply(&ctx, &self.event, message).await.0
     }

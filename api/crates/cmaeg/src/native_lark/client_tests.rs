@@ -40,7 +40,7 @@ async fn native_lark_and_feishu_send_clickable_links_with_exact_labels() {
             Client::production()
                 .unwrap()
                 .with_transport(io.clone())
-                .send_text(&Secret::new("fixture-token"), &destination, &source)
+                .send_text(&Secret::new("fixture-token"), &destination, &source, None)
                 .await
                 .unwrap();
             let calls = io.calls.lock().unwrap();
@@ -96,7 +96,7 @@ async fn native_lark_posts_clean_decoded_link_labels_at_each_write() {
         Client::production()
             .unwrap()
             .with_transport(io.clone())
-            .send_text(&token, &reply, text)
+            .send_text(&token, &reply, text, None)
             .await
             .unwrap();
         assert_post(&io, Method::POST, &expected);
@@ -109,7 +109,7 @@ async fn native_lark_posts_clean_decoded_link_labels_at_each_write() {
         Client::production()
             .unwrap()
             .with_transport(io.clone())
-            .start_thread_text(&token, &reply, None, text)
+            .start_thread_text(&token, &reply, None, text, None)
             .await
             .unwrap();
         assert_post(&io, Method::POST, &expected);
@@ -264,7 +264,7 @@ async fn native_text_receipts_require_exact_chat_thread_and_new_message_without_
         let io = fake(response);
         let client = Client::production().unwrap().with_transport(io.clone());
         let result = client
-            .send_text(&Secret::new("fixture-token"), &reply(), "hello")
+            .send_text(&Secret::new("fixture-token"), &reply(), "hello", None)
             .await;
         assert_eq!(result.is_ok(), mutation == "good");
         let calls = io.calls.lock().unwrap();
@@ -281,7 +281,12 @@ async fn native_text_receipts_require_exact_chat_thread_and_new_message_without_
     Client::production()
         .unwrap()
         .with_transport(io.clone())
-        .send_text(&Secret::new("fixture-token"), &destination, "thread reply")
+        .send_text(
+            &Secret::new("fixture-token"),
+            &destination,
+            "thread reply",
+            None,
+        )
         .await
         .unwrap();
     let calls = io.calls.lock().unwrap();
@@ -305,7 +310,7 @@ async fn redirect_rate_limit_and_malformed_success_never_trigger_a_second_write(
         let result = Client::production()
             .unwrap()
             .with_transport(io.clone())
-            .send_text(&Secret::new("fixture-token"), &reply(), "hello")
+            .send_text(&Secret::new("fixture-token"), &reply(), "hello", None)
             .await;
         assert!(result.is_err());
         assert_eq!(io.calls.lock().unwrap().len(), 1);

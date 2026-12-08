@@ -211,6 +211,7 @@ pub(super) async fn reply(
         channel: &state.channel,
         first_send_done: state.first_send_done,
         gate: &Ungated,
+        wire: None,
     };
     let (result, effects) = sender.reply(&context, &state.event, message).await;
     state.first_send_done |= effects.first_send_done;

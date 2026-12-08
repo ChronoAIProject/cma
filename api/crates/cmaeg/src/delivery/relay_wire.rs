@@ -18,12 +18,15 @@ pub(super) fn credential_secret(credential: Credential<'_>) -> Result<&Secret, D
 pub(super) use cmaeg_delivery::relay_wire::{serialize_reply, valid_id};
 /// The bearer and JSON headers reqwest's `bearer_auth` and `json` set, with the
 /// credential marked sensitive. `None` when the credential is not a header value.
-pub(super) fn headers(secret: &Secret) -> Option<HeaderMap> {
+pub(super) fn headers(secret: &Secret, idempotency_key: Option<&str>) -> Option<HeaderMap> {
     let mut authorization = HeaderValue::try_from(format!("Bearer {}", secret.as_str())).ok()?;
     authorization.set_sensitive(true);
     let mut headers = HeaderMap::new();
     headers.insert(AUTHORIZATION, authorization);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if let Some(key) = idempotency_key {
+        headers.insert("idempotency-key", HeaderValue::try_from(key).ok()?);
+    }
     Some(headers)
 }
 pub(super) fn retry_after(headers: &HeaderMap) -> u64 {

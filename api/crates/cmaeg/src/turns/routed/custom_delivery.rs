@@ -25,6 +25,7 @@ pub(super) struct CustomFrame<'a> {
     pub frame: &'a RecoveryEvent,
     pub body: &'a FrozenTurn,
     pub effect: &'a CustomStreamEffect,
+    pub operation_id: &'a str,
 }
 pub(super) fn sends_webhook(plan: &AdmittedPlan, effect: &CustomStreamEffect) -> bool {
     effect.webhook() && (!plan.is_compatibility() || effect.terminal())
@@ -85,6 +86,7 @@ impl RoutedDelivery {
             frame,
             body,
             effect,
+            operation_id,
         } = context;
         let custom = self
             .coordinator
@@ -277,7 +279,14 @@ impl RoutedDelivery {
                     "custom_webhook",
                     tokio::time::timeout(
                         SEND_WINDOW,
-                        custom.send_webhook(&current, &event, effect, &destination, gate.as_ref()),
+                        custom.send_webhook(
+                            &current,
+                            &event,
+                            effect,
+                            &destination,
+                            gate.as_ref(),
+                            (operation_id, plan.admitted_at, index as u32),
+                        ),
                     ),
                 )
                 .await?;

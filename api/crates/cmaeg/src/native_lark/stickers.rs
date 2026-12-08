@@ -85,12 +85,14 @@ impl Client {
         &self,
         token: &Secret,
         proved: RetainedSticker,
+        uuid: Option<&str>,
     ) -> Result<String, Error> {
         self.send_content(
             token,
             &proved.reply,
             "sticker",
             json!({"file_key":proved.sticker.file_key()}),
+            uuid,
         )
         .await
     }

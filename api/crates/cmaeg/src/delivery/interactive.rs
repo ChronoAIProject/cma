@@ -201,21 +201,26 @@ impl Sender {
             Err(refusal) => return (refused(rendering, refusal.outcome()), effects),
         };
         effects.first_send_done = true;
+        let idem = ctx
+            .wire
+            .map(|w| super::wire_keys::relay_idempotency_key(w.operation, 0));
+        let k = idem.as_deref();
         let (mut delivery, mut outbound) = if lark {
             self.relay
-                .send_lark_card(&event.reply, key, &prepared.markup)
+                .send_lark_card(&event.reply, key, &prepared.markup, k)
                 .await
         } else if whatsapp {
             self.relay
-                .send_whatsapp_interactive(&event.reply, key, &prepared.markup)
+                .send_whatsapp_interactive(&event.reply, key, &prepared.markup, k)
                 .await
         } else {
             self.relay
-                .send_rich(
+                .send_rich_with_key(
                     &event.reply,
                     Credential::ChannelKey(key),
                     &parts[0].text,
                     Some(&prepared.markup),
+                    k,
                 )
                 .await
         };
@@ -232,7 +237,7 @@ impl Sender {
                 };
                 (delivery, outbound) = self
                     .relay
-                    .send_whatsapp_interactive(&event.reply, key, &prepared.markup)
+                    .send_whatsapp_interactive(&event.reply, key, &prepared.markup, k)
                     .await;
                 if let DeliveryOutcome::RateLimited { retry_after } = delivery {
                     slot.cooldown(retry_after);

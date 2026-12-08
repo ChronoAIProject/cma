@@ -126,9 +126,13 @@ impl Sender {
             );
         };
         effects.first_send_done = true;
+        let idempotency_key = ctx
+            .wire
+            .map(|wire| super::wire_keys::relay_idempotency_key(wire.operation, 0));
         let (mut delivery, outbound) = within_deadline(
             ctx.gate,
-            self.relay.send_prepared(credential, &prepared),
+            self.relay
+                .send_prepared(credential, &prepared, idempotency_key.as_deref()),
             (unknown("side_message_delivery_timeout"), None),
         )
         .await;

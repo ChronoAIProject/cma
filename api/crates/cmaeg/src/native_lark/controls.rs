@@ -10,9 +10,10 @@ impl Client {
         token: &Secret,
         reply: &NativeLarkReply,
         card: &Value,
+        uuid: Option<&str>,
     ) -> Result<String, Error> {
         cards::check_send(reply, card)?;
-        self.send_content(token, reply, "interactive", card.clone())
+        self.send_content(token, reply, "interactive", card.clone(), uuid)
             .await
     }
     pub(crate) async fn card_message(

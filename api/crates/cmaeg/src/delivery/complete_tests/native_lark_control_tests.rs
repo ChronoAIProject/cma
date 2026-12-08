@@ -82,6 +82,7 @@ async fn native_send_and_patch_bind_one_exact_message_and_preserve_thread_owner_
                 channel: &f.channel,
                 first_send_done: false,
                 gate: &gate,
+                wire: None,
             };
             let sent = sender.reply(&ctx, &f.event, &message).await.0;
             assert_eq!(sent.delivery.kind(), "confirmed");
@@ -145,6 +146,7 @@ async fn uncertain_native_patch_never_activates_replacement_or_retries_through_a
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let first = sender.update(&ctx, &reference, &outbound(false)).await.0;
     assert_eq!(first.delivery.kind(), "unknown");
@@ -171,6 +173,7 @@ async fn native_form_gate_is_independent_and_disabled_forms_never_create_a_messa
         channel: &f.channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     assert_eq!(
         sender

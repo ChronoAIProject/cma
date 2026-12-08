@@ -82,6 +82,7 @@ mod trace;
 pub mod webhook_client;
 mod whatsapp;
 mod whatsapp_controls;
+pub(crate) mod wire_keys;
 mod worker;
 
 mod lark_effects;
@@ -95,3 +96,11 @@ mod split_text_tests;
 mod discord_opus_voice_tests;
 #[cfg(test)]
 mod discord_voice_tests;
+#[cfg(test)]
+mod wire_keys_discord_tests;
+#[cfg(test)]
+mod wire_keys_lark_side_tests;
+#[cfg(test)]
+mod wire_keys_relay_tests;
+#[cfg(test)]
+mod wire_keys_webhook_tests;

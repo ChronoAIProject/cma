@@ -142,6 +142,9 @@ impl Sender {
             Ok(permit) => permit,
             Err(refusal) => return (refused(rendering, refusal.outcome()), effects),
         };
+        let nonce = ctx
+            .wire
+            .map(|wire| super::wire_keys::discord_nonce(wire.operation, 0));
         let sent = self
             .relay
             .discord
@@ -153,6 +156,7 @@ impl Sender {
                 &parts[0].text,
                 &files,
                 Some(&card.markup),
+                nonce.as_deref(),
             )
             .await;
         drop(permit);
