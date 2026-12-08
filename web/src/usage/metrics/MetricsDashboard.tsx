@@ -174,6 +174,9 @@ function MetricsDashboardContent({
     setDetail(undefined);
   }
   const currentFailure = state.error ?? failure;
+  const settledReport = !state.busy && !state.stale && !preview ? report : undefined;
+  const sandboxReport =
+    !currentFailure && settledReport?.scope.admin === false ? settledReport : undefined;
   const usageBusy = state.busy && !preview;
   const refreshReport = state.refresh;
   const settledCount = state.settledCount;
@@ -324,38 +327,21 @@ function MetricsDashboardContent({
           admin={admin}
           active={visible}
           onApply={onSelection}
-          sandboxReport={
-            !state.busy &&
-            !state.stale &&
-            !preview &&
-            !state.error &&
-            !failure &&
-            report?.scope.admin === false
-              ? report
-              : undefined
-          }
+          sandboxReport={sandboxReport}
           selectionUnavailable={Boolean(
-            state.error ||
-            failure ||
-            (!state.busy &&
-              !state.stale &&
-              !preview &&
-              report &&
-              (report.query.filters.sandbox_id !== effectiveSelection.sandbox ||
-                Number(report.summary?.sandbox_count) === 0)),
+            currentFailure ||
+            (settledReport &&
+              (settledReport.query.filters.sandbox_id !== effectiveSelection.sandbox ||
+                (!settledReport.query.filters.search &&
+                  Number(settledReport.summary?.sandbox_count) === 0))),
           )}
           agentPicker={
             agentPicker
               ? (draft, update) => {
                   const ownsSelection =
                     !admin &&
-                    !state.busy &&
-                    !state.stale &&
-                    !preview &&
-                    !state.error &&
-                    report?.scope.admin === false &&
-                    report.query.filters.sandbox_id === draft.sandbox &&
-                    Number(report.summary?.sandbox_count) > 0;
+                    sandboxReport?.query.filters.sandbox_id === draft.sandbox &&
+                    Number(sandboxReport.summary?.sandbox_count) > 0;
                   return ownsSelection ? (
                     agentPicker(draft, update)
                   ) : (

@@ -37,6 +37,7 @@ export function ReportSelector({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const applySearch = () => setAppliedSearch(search.trim());
   const discovery = useMemo(
     () => ({
       ...selection,
@@ -54,6 +55,7 @@ export function ReportSelector({
   const all = kind === 'owner' ? 'Everyone' : admin ? 'All Sandboxes' : 'All my Sandboxes';
   const reportId = selectedReport?.report_id;
   const principal = selectedReport?.scope.principal;
+  const sandboxCount = Number(selectedReport?.summary?.sandbox_count);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
       if (!reportId) throw new Error('No authorized report');
@@ -76,7 +78,7 @@ export function ReportSelector({
       selectedReport?.scope.admin === false &&
       selectedReport.status === 'ready' &&
       selectedReport.query.filters.sandbox_id === value &&
-      Number(selectedReport.summary?.sandbox_count) > 0,
+      sandboxCount > 0,
     scope: api,
   });
   const selectedName = !value
@@ -85,7 +87,10 @@ export function ReportSelector({
       ? value
       : unavailable || selected.error
         ? 'Selected Sandbox unavailable'
-        : (selected.name ?? 'Loading Sandbox…');
+        : (selected.name ??
+          (sandboxCount === 0 && selectedReport?.query.filters.sandbox_id === value
+            ? value
+            : 'Loading Sandbox…'));
   return (
     <div
       className="usage-metric-selector"
@@ -129,10 +134,15 @@ export function ReportSelector({
             aria-label={`Search ${label.toLowerCase()} choices`}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              applySearch();
+            }}
             maxLength={200}
             placeholder={kind === 'owner' ? 'Owner subject prefix' : 'Sandbox name or ID'}
           />
-          <Button size="sm" onClick={() => setAppliedSearch(search.trim())}>
+          <Button size="sm" onClick={applySearch}>
             Search {label.toLowerCase()} choices
           </Button>
           <Button

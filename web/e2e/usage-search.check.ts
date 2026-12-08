@@ -73,6 +73,75 @@ test('LOCAL empty personal Sandbox search keeps the query available for keyboard
   expect(boundary.writes).toEqual([]);
 });
 
+test('LOCAL Sandbox choice search keeps report filter changes pending', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+  await page.goto('/usage');
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const originalUrl = page.url();
+  await usage.getByRole('button', { name: 'Usage time range' }).click();
+  await page.getByRole('option', { name: 'Last hour', exact: true }).click();
+  const notice = usage.getByText('Changes apply when you select Apply filters.');
+  await expect(notice).toBeVisible();
+  await usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' }).click();
+  const search = usage.getByRole('textbox', { name: 'Search sandbox choices', exact: true });
+  await search.fill('empty');
+  await search.press('Enter');
+  await expect(page).toHaveURL(originalUrl);
+  await expect(notice).toBeVisible();
+  await expect(usage.getByText('No matching sandbox choices.')).toBeVisible();
+
+  await search.clear();
+  await usage.getByRole('button', { name: 'Search sandbox choices', exact: true }).click();
+  await expect(usage.getByRole('button', { name: 'Choose sandbox', exact: true })).toBeEnabled();
+  await expect(page).toHaveURL(originalUrl);
+  await expect(notice).toBeVisible();
+  await usage.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect(page).toHaveURL(/\?range=1h$/);
+});
+
+test('LOCAL an empty report search retains the chosen Sandbox name', async ({ page, baseURL }) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.presentationRows = [target];
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+  await page.goto('/usage');
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  const selected = usage.getByRole('button', { name: `Sandbox: ${sandboxName}`, exact: true });
+  const search = usage.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  const apply = usage.getByRole('button', { name: 'Apply usage filters' });
+  const row = usage.getByRole('row').filter({ hasText: sandboxName });
+  await usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' }).click();
+  await usage.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
+  await page.getByRole('option', { name: `${sandboxName} (${sandboxId})`, exact: true }).click();
+  await apply.click();
+  await expect(row).toBeVisible();
+  await expect(selected).toBeVisible();
+  await search.fill('empty');
+  await apply.click();
+  await expect(usage.getByText('No Sandboxes match this selection.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(selected).toBeVisible();
+
+  await page.reload();
+  await expect(usage.getByText('No Sandboxes match this selection.')).toBeVisible();
+  await expect(
+    usage.getByRole('button', { name: `Sandbox: ${sandboxId}`, exact: true }),
+  ).toBeVisible();
+  await search.clear();
+  await apply.click();
+  await expect(row).toBeVisible();
+  await expect(selected).toBeVisible();
+});
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [375, 812],
