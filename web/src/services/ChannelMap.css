@@ -135,7 +135,8 @@
   min-width: 0;
   gap: 4px;
 }
-.channel-map__text > * {
+.channel-map__node:not(.channel-map__node--illustration) .channel-map__text > *,
+.channel-map__text > :not(small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -403,12 +403,8 @@
   .trigger-field-pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .trigger-steps {
-    gap: 4px;
-  }
   .trigger-steps li {
-    font-size: 11px;
-    overflow-wrap: anywhere;
+    flex-basis: min-content;
   }
   .trigger-placements > li {
     flex-wrap: wrap;

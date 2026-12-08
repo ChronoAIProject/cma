@@ -75,7 +75,8 @@
 }
 
 .operator-tabs,
-.trigger-tabs {
+.trigger-tabs,
+.documents-page__tabs {
   display: flex;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
@@ -87,13 +88,17 @@
   padding-block: 4px;
 }
 
+.documents-page__tabs,
 .trigger-tabs {
   flex-wrap: wrap;
+}
+
+.trigger-tabs {
   gap: 8px;
   margin-bottom: 16px;
 }
 
-:is(.operator-tabs, .trigger-tabs) button {
+:is(.operator-tabs, .trigger-tabs, .documents-page__tabs) button {
   flex-shrink: 0;
   min-height: 40px;
   padding: 8px 12px;
@@ -105,7 +110,8 @@
   cursor: pointer;
 }
 
-:is(.operator-tabs, .trigger-tabs) button[aria-selected='true'] {
+:is(.operator-tabs, .trigger-tabs, .documents-page__tabs)
+  button:is([aria-selected='true'], [aria-pressed='true']) {
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
   border-bottom-color: var(--dsw-alias-brand-primary);
@@ -115,7 +121,7 @@
   .operator-tabs {
     padding-inline: 16px;
   }
-  :is(.operator-tabs, .trigger-tabs) button {
+  :is(.operator-tabs, .trigger-tabs, .documents-page__tabs) button {
     min-height: 44px;
   }
 }
