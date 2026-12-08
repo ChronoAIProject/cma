@@ -90,9 +90,9 @@ async fn separate_text_uploads_and_partial_batches_never_gain_one_aggregate_refe
         if case == "text" {
             media.text = Some("separate text".into());
         } else {
-            media
-                .native_attachments
-                .push(media.native_attachments[0].clone());
+            let mut image = media.native_attachments[0].clone();
+            image.kind = cmaeg_core::message::NativeMediaKind::Image;
+            media.native_attachments.push(image);
         }
         if case == "partial" {
             f.answer(Answer::ok());
@@ -108,7 +108,11 @@ async fn separate_text_uploads_and_partial_batches_never_gain_one_aggregate_refe
             }
         );
         assert!(sent.message_ref.is_none());
-        assert_eq!(f.calls().len(), 2);
+        let calls = f.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls
+            .iter()
+            .all(|call| !call.path.ends_with("sendMediaGroup")));
     }
 }
 

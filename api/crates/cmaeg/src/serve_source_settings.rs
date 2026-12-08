@@ -91,12 +91,8 @@ impl crate::delivery::relay_client::RelayClient {
     /// Compose native media presentations while preserving each independent issuance gate.
     pub(super) fn with_native_presentation_config(self, config: &Config) -> Self {
         self.with_native_discord_voice(config.native_discord_voice_enabled)
-            .with_native_telegram_albums(config.native_telegram_albums_enabled)
             .with_native_whatsapp_structured_replies(
                 config.native_whatsapp_structured_replies_enabled,
-            )
-            .with_native_telegram_structured_replies(
-                config.native_telegram_structured_replies_enabled,
             )
     }
 
