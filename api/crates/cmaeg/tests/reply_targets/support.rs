@@ -127,7 +127,6 @@ impl App {
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
             native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,

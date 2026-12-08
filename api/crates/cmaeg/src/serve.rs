@@ -150,7 +150,7 @@ pub(crate) async fn serve(
             state.whatsapp_flows_ready() && state.native_whatsapp_admission_enabled,
         ),
     ));
-    let native_typing = source_settings::native_typing(&config, &state)?;
+    let native_typing = source_settings::native_typing(&state)?;
     let (native_lark_controls, native_lark_thread_start) = source_settings::lark_issuance(&state);
     let tool_providers = Arc::new(config.media.tool_providers.clone());
     // The recorder is installed before the Console registers its gauge.
@@ -185,7 +185,6 @@ pub(crate) async fn serve(
             )),
         )
         .with_whatsapp(whatsapp, whatsapp_receipts.clone())
-        .with_native_split_text_refs(config.native_split_text_refs_enabled)
         .with_native_media_edits(
             true,
             Arc::new(crate::native_media::store::Store::new(
@@ -263,7 +262,7 @@ pub(crate) async fn serve(
     .with_routed(Some(routed.ingress.clone()))
     .with_activity_observer(observers.activity.clone());
     let tools_state = tools::ToolsState {
-        native_typing,
+        native_typing: Some(native_typing),
         native_lark_conversation_history: source_settings::lark_history()?,
         discord_conversation_history: Some(source_settings::discord_history()?),
         telegram_topics: source_settings::telegram_topics(&state, telegram.clone()),
@@ -314,7 +313,6 @@ pub(crate) async fn serve(
         ),
         native_lark_multi_image_controls_enabled: true,
         native_lark_media_card_replacements_enabled: true,
-        native_media_presentations_enabled: config.native_media_presentations_enabled,
         native_discord_voice_enabled: config.native_discord_voice_enabled,
         native_telegram_structured_replies_enabled: config
             .native_telegram_structured_replies_enabled,

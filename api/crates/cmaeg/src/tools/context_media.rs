@@ -116,10 +116,7 @@ impl NativeMediaCapabilities {
             })
         } else if matches!(activity.source, SourceKind::Whatsapp { .. }) {
             let mut capabilities = Self::native_whatsapp();
-            if verified
-                && state.native_media_presentations_enabled
-                && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
-            {
+            if verified && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. }) {
                 capabilities.kinds.push("voice".into());
                 capabilities.presentation_profiles =
                     Some(vec![NativePresentationProfile::voice(false)]);
@@ -155,10 +152,7 @@ impl NativeMediaCapabilities {
                         }
                         capabilities.presentation_profiles = Some(profiles);
                     }
-                    if verified
-                        && state.native_media_presentations_enabled
-                        && telegram_album_destination(channel, event, activity)
-                    {
+                    if verified && telegram_album_destination(channel, event, activity) {
                         capabilities
                             .kinds
                             .extend(["voice", "animation", "sticker"].map(String::from));

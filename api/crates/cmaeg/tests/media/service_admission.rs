@@ -233,11 +233,8 @@ fn config(media: MediaConfig) -> Config {
     Config {
         profile_revisions_enabled: false,
         managed_telegram_setup_enabled: false,
-        native_split_text_refs_enabled: false,
-        native_typing_enabled: false,
         native_whatsapp_forms_enabled: false,
         native_whatsapp_media_enabled: false,
-        native_media_presentations_enabled: false,
         native_discord_voice_enabled: false,
         native_telegram_structured_replies_enabled: false,
         native_whatsapp_structured_replies_enabled: false,

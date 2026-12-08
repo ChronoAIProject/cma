@@ -73,13 +73,10 @@ impl ConsumerGateway {
         let platform_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let config = cmaeg::Config {
             profile_revisions_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_split_text_refs_enabled: false,
             native_telegram_member_joins_enabled: false,
             relay_telegram_member_joins_enabled: false,
             managed_telegram_setup_enabled: true,
-        native_typing_enabled: false,
         native_whatsapp_forms_enabled: false,
             native_whatsapp_media_enabled: false,
             native_telegram_structured_replies_enabled: false,
@@ -121,7 +118,6 @@ impl ConsumerGateway {
         let (delivery, _receiver) = tokio::sync::mpsc::channel(1);
         let tools = cmaeg::tools::ToolsState {
             commonmark_relay: Default::default(),
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
             discord_thread_history: None,
             telegram_topics: None,

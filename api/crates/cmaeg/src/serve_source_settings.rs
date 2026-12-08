@@ -90,8 +90,7 @@ pub(super) async fn configure(
 impl crate::delivery::relay_client::RelayClient {
     /// Compose native media presentations while preserving each independent issuance gate.
     pub(super) fn with_native_presentation_config(self, config: &Config) -> Self {
-        self.with_native_media_presentations(config.native_media_presentations_enabled)
-            .with_native_discord_voice(config.native_discord_voice_enabled)
+        self.with_native_discord_voice(config.native_discord_voice_enabled)
             .with_native_telegram_albums(config.native_telegram_albums_enabled)
             .with_native_whatsapp_structured_replies(
                 config.native_whatsapp_structured_replies_enabled,
@@ -126,20 +125,16 @@ pub(super) fn telegram_topics(
         .then(|| Arc::new(crate::tools::TelegramTopics::new(api)))
 }
 
-/// Typing is an explicit, short-lived native write, separately activated for rollout.
+/// Build clients for explicit, short-lived native typing writes.
 pub(super) fn native_typing(
-    config: &Config,
     state: &ManagementState,
-) -> Result<Option<Arc<crate::tools::NativeTyping>>, crate::ConfigError> {
-    if !config.native_typing_enabled {
-        return Ok(None);
-    }
-    Ok(Some(Arc::new(crate::tools::NativeTyping::new(
+) -> Result<Arc<crate::tools::NativeTyping>, crate::ConfigError> {
+    Ok(Arc::new(crate::tools::NativeTyping::new(
         crate::whatsapp::Client::production()?,
         crate::discord::DiscordRest::new()?,
         state.native_whatsapp_admission_enabled,
         state.native_discord_admission_enabled && state.native_discord_writes_enabled,
-    ))))
+    )))
 }
 
 impl crate::ingress::IngressState {

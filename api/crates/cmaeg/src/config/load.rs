@@ -94,18 +94,11 @@ impl Config {
             managed_telegram_setup_enabled: routing::write_flag(
                 "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
             )?,
-            native_split_text_refs_enabled: routing::write_flag(
-                "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
-            )?,
             native_whatsapp_forms_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
             )?,
-            native_typing_enabled: routing::write_flag("CMAEG_NATIVE_TYPING_ENABLED")?,
             native_discord_voice_enabled: routing::write_flag(
                 "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
-            )?,
-            native_media_presentations_enabled: routing::write_flag(
-                "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
             )?,
             native_telegram_structured_replies_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
