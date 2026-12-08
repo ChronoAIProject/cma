@@ -65,23 +65,25 @@ it.each([
   expect(result.current.panel).toBeUndefined();
 });
 
-it('keeps the newest tab when an earlier open or automatic fallback is applied', () => {
+it('selects Screen explicitly and ignores a fallback for a different tab', () => {
   const { result } = renderHook(() => useAgentPanel('owner', 'agent-one'));
-  const { setComputerOpen, setPanel } = result.current;
-  act(() => setComputerOpen(true));
+  const opener = document.createElement('button');
+  const { setScreenOpen, setPanel } = result.current;
+  act(() => setScreenOpen(true, opener));
   expect(result.current.panel).toBe('browser');
   act(() => setPanel('files'));
-  act(() => setComputerOpen(true));
   act(() => setPanel('browser', 'activity'));
   expect(result.current.panel).toBe('files');
+  act(() => setScreenOpen(true, opener));
+  expect(result.current.panel).toBe('browser');
 
   act(() => setPanel('activity'));
   act(() => setPanel('browser', 'activity'));
   expect(result.current.panel).toBe('browser');
 
-  act(() => setComputerOpen(false));
+  act(() => setScreenOpen(false, opener));
   expect(result.current.panel).toBeUndefined();
-  act(() => setComputerOpen(true));
+  act(() => setScreenOpen(true, opener));
   expect(result.current.panel).toBe('browser');
 });
 
@@ -122,7 +124,8 @@ it.each([true, false])(
   (hasMenu) => {
     function Conversation() {
       const main = useRef<HTMLElement>(null);
-      const { panel, closePanel, setComputerOpen } = useAgentPanel('owner', 'agent', main);
+      const [showOpener, setShowOpener] = useState(true);
+      const { panel, closePanel, setScreenOpen } = useAgentPanel('owner', 'agent', main);
       return (
         <>
           <main ref={main} tabIndex={-1}>
@@ -131,7 +134,16 @@ it.each([true, false])(
                 Computer
               </button>
               {hasMenu && <button aria-haspopup="menu">More Agent actions</button>}
-              <button onClick={() => setComputerOpen(true)}>Open Screen</button>
+              {showOpener && (
+                <button
+                  onClick={(event) => {
+                    setScreenOpen(true, event.currentTarget);
+                    setShowOpener(false);
+                  }}
+                >
+                  Open Screen
+                </button>
+              )}
             </header>
           </main>
           {panel && <button onClick={closePanel}>Close computer</button>}

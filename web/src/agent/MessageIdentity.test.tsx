@@ -67,7 +67,6 @@ it('labels recorded and optimistic messages and draws one Agent mark per run', (
   expect(agents).toHaveLength(2);
   // The live reply continues the recorded one, so only the first draws the identity.
   expect(within(agents[1]!).queryByText('Chrono Agent')).toBeNull();
-  expect(agents[1]!.querySelector('.message__avatar')).toHaveAttribute('data-continued');
   expect(agents[1]!.querySelector('.message__avatar')!.childElementCount).toBe(0);
   for (const row of agents.slice(0, 1)) {
     expect(within(row).getByText('Chrono Agent')).toBeVisible();

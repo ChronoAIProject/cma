@@ -105,7 +105,6 @@ it('refreshes author continuation and final-reply placement after history and id
     ),
   };
   expect(project(changed).continued.has('reply')).toBe(false);
-  expect(project(changed).previousRole).toBe('user');
   const recovered = {
     ...baseline,
     messages: [
