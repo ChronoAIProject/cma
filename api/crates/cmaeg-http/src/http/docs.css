@@ -44,5 +44,6 @@ section h4 { font-size: 17px; }
 .diagram { margin: 24px 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: #fffbf2; }
 @media screen { .diagram { overflow-x: auto; } }
 .diagram img { display: block; width: 100%; min-width: 640px; height: auto; }
+@media print { .diagram img { min-width: 0; max-height: 240mm; object-fit: contain; } }
 .diagram a { display: block; }
 .diagram figcaption { margin-top: 12px; color: #716248; font-size: 12px; }
