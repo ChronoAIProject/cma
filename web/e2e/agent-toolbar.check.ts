@@ -9,8 +9,26 @@ for (const width of [1600, 390]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      fixture.append({ type: 'turn_started', turn_sequence: 1 });
+      fixture.append({ type: 'message', role: 'user', content: 'Review the recorded output.' });
+      fixture.append({
+        type: 'tool_started',
+        call_id: 'check',
+        title: 'Check the result',
+        kind: 'execute',
+        status: 'running',
+      });
+      fixture.append({
+        type: 'tool_updated',
+        call_id: 'check',
+        title: null,
+        status: 'completed',
+        output: { text: 'Recorded check output', truncated: false },
+      });
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       try {
-        await page.setViewportSize({ width, height: 1000 });
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await fixture.route(page, baseURL!);
         await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
           route.fulfill({
@@ -74,9 +92,40 @@ for (const width of [1600, 390]) {
         await message.fill('Keep this message and conversation while browsing files.');
         const field = await message.elementHandle();
         const openFiles = page.getByRole('button', { name: 'Show Agent files', exact: true });
+        const desktop = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+        const terminal = page.getByRole('button', { name: 'Terminal output', exact: true });
+        const header = page.locator('.agent-toolbar');
+        await expect(header.locator('.agent-toolbar__identity > span')).toHaveCSS('width', '36px');
+        for (const [control, label] of [
+          [openFiles, 'Files'],
+          [desktop, 'Desktop'],
+          [terminal, 'Terminal'],
+        ] as const) {
+          const text = control.getByText(label, { exact: true });
+          if (width === 1600) await expect(text).toBeVisible();
+          else await expect(text).toBeHidden();
+        }
+        const bubble = page.locator('.message--user .message__body > p');
+        const stream = page.locator('.message-stream');
+        const bubbleBox = (await bubble.boundingBox())!;
+        const axisRight = await stream.evaluate(
+          (node) =>
+            node.getBoundingClientRect().right - parseFloat(getComputedStyle(node).paddingRight),
+        );
+        expect(bubbleBox.x + bubbleBox.width).toBeCloseTo(axisRight, 0);
+        await message.focus();
+        await expect(message).toHaveCSS('outline-style', 'none');
+        await expect(page.locator('.agent-composer__box')).toHaveCSS('outline-width', '3px');
+        const files = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+        await terminal.press('Enter');
+        await expect(files.getByRole('tab', { name: 'Operations' })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await files.getByRole('button', { name: 'Close computer' }).click();
+        await expect(terminal).toBeFocused();
         await openFiles.focus();
         await page.keyboard.press('Enter');
-        const files = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         await expect(files.getByRole('button', { name: 'README.md' })).toBeVisible();
         await expect(page.getByRole('dialog', { name: 'Files' })).toHaveCount(0);
         if (width === 1600) {

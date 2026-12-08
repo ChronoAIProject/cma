@@ -45,7 +45,7 @@ describe('conversation geometry with readable labels', () => {
     expect(field.getPropertyValue('min-height')).toBe('48px');
     expect(field.getPropertyValue('max-height')).toBe('min(240px, 40dvh)');
     expect(field.getPropertyValue('overflow-y')).toBe('auto');
-    expect(field.getPropertyValue('padding')).toBe('8px 16px');
+    expect(field.getPropertyValue('padding')).toBe('12px var(--space-4) 6px');
     expect(field.getPropertyValue('font-size')).toBe('15px');
     expect(field.getPropertyValue('line-height')).toBe('24px');
     expect(
@@ -64,7 +64,7 @@ describe('conversation geometry with readable labels', () => {
     expect(submit.getPropertyValue('height')).toBe('34px');
     expect(submit.getPropertyValue('border-radius')).toBe('50%');
     const empty = declaration(rules, '.agent-composer .agent-composer__submit:disabled');
-    expect(empty.getPropertyValue('background')).toBe('var(--dsw-alias-bg-layer-3)');
+    expect(empty.getPropertyValue('background')).toBe('var(--dsw-alias-bg-layer-2)');
     expect(empty.getPropertyValue('opacity')).toBe('1');
     const media = Array.from(rules).find(
       (rule) => rule instanceof CSSMediaRule && rule.conditionText === '(max-width: 30rem)',

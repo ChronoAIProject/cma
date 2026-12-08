@@ -239,6 +239,10 @@ export function ActiveAgentSurface({
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
   const canReadFiles = accessAuthorized && !readOnly;
+  const showTerminal =
+    canReadFiles &&
+    currentHistory &&
+    conversation.toolCalls.some((tool) => tool.kind === 'execute' && tool.output?.text);
   const uploadAttachment = agentAttachmentUploader(
     agentId,
     canUseConnection ? lifecycleClient : undefined,
@@ -263,6 +267,7 @@ export function ActiveAgentSurface({
           filesOpen={filesOpen}
           onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
+          onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={title}
           status={status}
           activityStatus={state.activityStatus}

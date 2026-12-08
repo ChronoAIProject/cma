@@ -13,7 +13,9 @@ import { Menu, type MenuEntry } from '../ui/Menu';
 import type { Crumb } from '../ui/PageHeader';
 import { elapsedTime } from './workspaceTime';
 import {
+  IconBranchOutline16,
   IconChevronDownOutline14,
+  IconCodeBracketsOutline16,
   IconEllipsisOutline16,
   IconPanelLeftOutline16,
   IconComputerOutline16,
@@ -48,6 +50,7 @@ export function AgentHeader({
   filesOpen = false,
   onFilesOpenChange,
   onOpenFiles,
+  onOpenTerminal,
   onShare,
   onViewDeletionStatus,
   onReviewEnvironment,
@@ -76,6 +79,7 @@ export function AgentHeader({
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean) => void;
   readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
+  readonly onOpenTerminal?: (opener: HTMLButtonElement) => void;
   readonly onShare?: () => void;
   readonly onViewDeletionStatus?: () => void;
   readonly onReviewEnvironment?: () => void;
@@ -161,7 +165,7 @@ export function AgentHeader({
   const taskItemIds = new Set(taskItems.map(({ id }) => id));
   const suppliedItems = menu.filter(({ id }) => !taskItemIds.has(id));
   return (
-    <header className="agent-toolbar">
+    <header className="agent-toolbar" data-agent-toolbar="">
       <div className="agent-toolbar__identity">
         {sidebar?.collapsed ? (
           <Button
@@ -172,6 +176,7 @@ export function AgentHeader({
             onClick={sidebar.toggle}
           />
         ) : null}
+        <AgentMascot visual={visual} size={32} decorative />
         <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
           <button
             type="button"
@@ -189,14 +194,16 @@ export function AgentHeader({
               className="agent-toolbar__repository"
               title={[repository, branch].filter(Boolean).join(' · ')}
             >
-              {repository}
-              {branch ? ` · ${branch}` : ''}
+              <IconBranchOutline16 size={13} />
+              <span>
+                {repository}
+                {branch ? ` · ${branch}` : ''}
+              </span>
             </small>
           ) : null}
         </h1>
       </div>
       <div className="agent-toolbar__status" title={visual.detail}>
-        <AgentMascot visual={visual} size={32} decorative />
         <span className="agent-toolbar__pill" data-tone={tone}>
           {toneDot(tone)}
           <span>{visual.label}</span>
@@ -218,16 +225,6 @@ export function AgentHeader({
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
       </div>
       <div className="agent-toolbar__actions">
-        {onShare ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<IconShareOutline16 />}
-            aria-label="Share"
-            title="Share"
-            onClick={onShare}
-          />
-        ) : null}
         {onOpenFiles ? (
           <Button
             size="sm"
@@ -236,7 +233,9 @@ export function AgentHeader({
             aria-label="Show Agent files"
             title="Files"
             onClick={(event) => onOpenFiles(event.currentTarget)}
-          />
+          >
+            <span className="agent-toolbar__tool-label">Files</span>
+          </Button>
         ) : null}
         {onFilesOpenChange ? (
           <Button
@@ -248,6 +247,28 @@ export function AgentHeader({
             aria-expanded={filesOpen}
             aria-controls="agent-files-panel"
             onClick={() => onFilesOpenChange(!filesOpen)}
+          >
+            <span className="agent-toolbar__tool-label">Desktop</span>
+          </Button>
+        ) : null}
+        {onOpenTerminal ? (
+          <Button
+            size="sm"
+            icon={<IconCodeBracketsOutline16 />}
+            aria-label="Terminal output"
+            title="Terminal"
+            onClick={(event) => onOpenTerminal(event.currentTarget)}
+          >
+            <span className="agent-toolbar__tool-label">Terminal</span>
+          </Button>
+        ) : null}
+        {onShare ? (
+          <Button
+            size="sm"
+            icon={<IconShareOutline16 />}
+            aria-label="Share"
+            title="Share"
+            onClick={onShare}
           />
         ) : null}
         <Menu

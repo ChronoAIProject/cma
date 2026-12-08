@@ -98,7 +98,7 @@ it('opens actions by keyboard and preserves navigation, Details and destructive 
   expect(onMoreAction).toHaveBeenCalledWith('delete_agent');
 });
 
-it('places Computer after Share and before More and reports its actual expanded state', async () => {
+it('places Desktop before Share and More and reports its actual expanded state', async () => {
   const user = userEvent.setup();
   const onShare = vi.fn();
   const onFilesOpenChange = vi.fn();
@@ -107,7 +107,7 @@ it('places Computer after Share and before More and reports its actual expanded 
     screen
       .getAllByRole('button')
       .map((item) => item.getAttribute('aria-label') ?? item.textContent),
-  ).toEqual(['Show Agent details', 'Share', 'Show Agent computer', 'More Agent actions']);
+  ).toEqual(['Show Agent details', 'Show Agent computer', 'Share', 'More Agent actions']);
   await user.click(screen.getByRole('button', { name: 'Share' }));
   expect(onShare).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: 'Show Agent computer' }));

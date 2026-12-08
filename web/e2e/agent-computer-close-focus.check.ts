@@ -72,6 +72,7 @@ for (const [width, height] of [
       await page.goto(`/agents/${boundary.agent.id}`);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      const share = page.getByRole('button', { name: 'Share', exact: true });
       const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
       const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
@@ -100,7 +101,11 @@ for (const [width, height] of [
           path: info.outputPath(`focus-after-${view.toLowerCase()}-close.png`),
         });
         await page.keyboard.press('Tab');
+        await expect(share).toBeFocused();
+        await page.keyboard.press('Tab');
         await expect(more).toBeFocused();
+        await page.keyboard.press('Shift+Tab');
+        await expect(share).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(opener).toBeFocused();
       }

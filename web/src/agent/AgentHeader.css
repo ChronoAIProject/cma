@@ -1,4 +1,3 @@
-/* Compact conversation toolbar — the shared style contracts*/
 .agent-header {
   grid-row: 1;
   padding: 16px 20px 14px;
@@ -10,10 +9,10 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
   min-width: 0;
   min-height: 60px;
-  padding: 8px 20px 8px 24px;
+  padding: 10px 20px 10px 24px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-base);
 }
@@ -21,11 +20,16 @@
 .agent-toolbar__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
   min-width: 0;
 }
 .agent-toolbar__identity {
-  flex: 1 1 min(12rem, 100%);
+  flex: 1 1 min(13rem, 100%);
+  gap: var(--space-3);
+}
+.agent-toolbar__identity > span {
+  justify-content: center;
+  flex: 0 0 36px;
+  height: 36px;
 }
 .agent-toolbar__status {
   display: flex;
@@ -41,11 +45,14 @@
 .agent-toolbar__pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-height: 26px;
-  padding: 2px 8px;
+  padding: 0 10px 0 var(--space-2);
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
 }
 .agent-toolbar__pill[data-tone='active'] {
   color: var(--dsw-alias-brand-text);
@@ -63,17 +70,30 @@
   font: var(--dsw-alias-workspace-tool-font);
 }
 .agent-toolbar__repository {
-  display: block;
-  overflow: hidden;
-  margin-inline-start: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 1px;
   color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
   line-height: 16px;
+}
+.agent-toolbar__repository > span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .agent-toolbar__actions {
   flex: 0 1 auto;
   flex-wrap: wrap;
+  gap: 2px;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--dsw-alias-border-l1);
+}
+.agent-toolbar__actions > button {
+  border-radius: var(--radius);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
 }
 .agent-toolbar__heading {
   min-width: 0;
@@ -87,8 +107,8 @@
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  min-height: 32px;
-  padding: 4px 8px;
+  min-height: 20px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -106,7 +126,8 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.agent-toolbar__title svg {
+.agent-toolbar__title svg,
+.agent-toolbar__repository svg {
   flex: none;
 }
 .agent-toolbar__title:hover {
@@ -117,13 +138,12 @@
   box-shadow: var(--focus-ring);
 }
 @container agent-conversation (max-width: 40rem) {
-  .agent-toolbar {
-    min-height: 85px;
-    padding: 2px 16px;
-    gap: 0 4px;
+  .agent-toolbar__tool-label {
+    display: none;
   }
-  .agent-toolbar__identity {
-    flex-basis: min(10rem, 100%);
+  .agent-toolbar {
+    padding: var(--space-1) var(--space-4) var(--space-2);
+    gap: var(--space-2);
   }
   .agent-toolbar__identity > button,
   .agent-toolbar__actions button,
@@ -131,9 +151,26 @@
     min-height: 44px;
     min-width: 44px;
   }
-  .agent-toolbar__status {
-    order: 1;
+  .agent-toolbar__actions > button:has(.agent-toolbar__tool-label) {
+    padding: 0;
+  }
+  .agent-toolbar__actions {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+@media (width < 640px) {
+  .agent-toolbar__identity {
     flex-basis: 100%;
+    align-items: flex-start;
+    padding-inline-start: 44px;
+  }
+  .agent-toolbar__identity > button {
+    display: none;
+  }
+  .agent-toolbar__repository,
+  .agent-toolbar__identity > span {
+    margin-block-start: var(--space-1);
   }
 }
 @container agent-conversation (max-width: 16rem) {

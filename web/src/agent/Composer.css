@@ -55,6 +55,18 @@
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 18px;
   box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
+  transition:
+    border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    outline-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+}
+
+.agent-composer__box:focus-within {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2));
+  outline: 3px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+}
+
+.agent-composer__box:has(textarea:focus-visible) {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l2));
 }
 
 .agent-composer textarea {
@@ -65,7 +77,7 @@
   height: 48px;
   min-height: 48px;
   max-height: min(240px, 40dvh);
-  padding: 8px 16px;
+  padding: 12px var(--space-4) 6px;
   overflow-y: auto;
   resize: none;
   color: var(--dsw-alias-label-primary);
@@ -82,10 +94,14 @@
 }
 
 .agent-composer textarea:focus-visible {
-  border-radius: 17px 17px 0 0;
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: -4px;
+  outline: none;
   box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .agent-composer__box:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+  }
 }
 
 .agent-composer textarea::placeholder {
@@ -123,8 +139,8 @@
 
 /* Nothing to send yet: a neutral circle, not a faded accent. */
 .agent-composer .agent-composer__submit:disabled {
-  color: var(--dsw-alias-label-dimmed);
-  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
   box-shadow: none;
   opacity: 1;
 }
@@ -232,6 +248,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .agent-composer__box,
   .composer-chip {
     transition: none;
   }

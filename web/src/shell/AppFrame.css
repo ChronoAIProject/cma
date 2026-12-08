@@ -121,6 +121,20 @@
   background: var(--dsw-alias-bg-base);
 }
 
+.frame__center:has([data-agent-toolbar]) {
+  position: relative;
+}
+.frame__center:has([data-agent-toolbar]) > .frame__topbar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+}
+.frame__center:has([data-agent-toolbar]) .frame__title {
+  display: none;
+}
+
 .frame__menu {
   display: inline-flex;
   flex: none;
