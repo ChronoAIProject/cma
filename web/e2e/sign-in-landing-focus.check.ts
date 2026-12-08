@@ -63,6 +63,72 @@ test('LOCAL signed-out controls keep a keyboard focus outline in forced colors',
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL the landing auth check stays quiet at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
+      await page.addInitScript((value) => {
+        localStorage.setItem('cma:appearance', value);
+        const obsolete = 'canvas, .landing__character, .character-avatar';
+        new MutationObserver((changes) => {
+          for (const { addedNodes } of changes) {
+            for (const node of addedNodes) {
+              if (
+                node instanceof Element &&
+                (node.matches(obsolete) || node.querySelector(obsolete))
+              )
+                document.documentElement.dataset.legacyCharacter = '';
+            }
+          }
+        }).observe(document, { childList: true, subtree: true });
+      }, theme);
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      let releaseSession!: () => void;
+      const session = new Promise<void>((resolve) => {
+        releaseSession = resolve;
+      });
+      await page.route('**/auth/session', async (route) => {
+        await session;
+        await route.fulfill({ json: { authenticated: false } });
+      });
+
+      try {
+        await page.goto('/');
+        const loading = page.getByRole('status').filter({ hasText: /^Loading$/ });
+        await expect(loading).toBeInViewport({ ratio: 1 });
+        await expect(loading.locator('img, canvas')).toHaveCount(0);
+        expect(await loading.evaluate((node) => node.getAnimations({ subtree: true }))).toEqual([]);
+        await page.screenshot({ path: info.outputPath('auth-check.png') });
+      } finally {
+        releaseSession();
+      }
+      await expect(page.getByRole('button', { name: 'Get Started' })).toBeEnabled();
+      await expect(page.locator('html')).not.toHaveAttribute('data-legacy-character');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const hero = page.locator('.sign-in-landing__brand');
+      await expect(hero.locator('.agent-mascot__poster')).toBeVisible();
+      await expect(hero.locator('.agent-mascot__sprite')).toHaveCount(0);
+
+      await page.route('**/auth/session', (route) =>
+        route.fulfill({
+          json: { authenticated: true, subject: 'local-owner', capabilities: [] },
+        }),
+      );
+      await page.goto('/agent-manager');
+      const welcome = page.getByRole('region', { name: 'Welcome to CMA' });
+      await expect(welcome.getByRole('heading')).toBeInViewport({ ratio: 1 });
+      const poster = welcome.locator('.agent-mascot__poster');
+      await expect(poster).toBeInViewport({ ratio: 1 });
+      await expect(poster).toHaveAttribute('src', new RegExp(`poster-${theme}`));
+      await expect(welcome.locator('.agent-mascot__sprite')).toHaveCount(0);
+      await expect(page.locator('html')).not.toHaveAttribute('data-legacy-character');
+      await page.screenshot({ path: info.outputPath('welcome.png') });
+      expect(boundary.errors).toEqual([]);
+    });
+
     test(`LOCAL the landing shortcut focuses its heading at ${width}px in ${theme}`, async ({
       page,
       baseURL,
