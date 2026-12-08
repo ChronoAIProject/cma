@@ -349,25 +349,23 @@ impl MongoWarmPoolV2Store {
         if claim_key.is_empty() || debt_key.is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("adopt_detach_keys"));
         }
-        let authority_doc = mongodb::bson::serialize_to_document(authority)
-            .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
-        let authority_ref = &authority_doc;
-        // Adoption fails once rollback fences the Create. The cleanup guard retains custody.
-        let fence = cold_claim_fence(sandbox_ctx)?;
         if let Some(pool_id) = self
             .try_fast_commit_adoption_and_detach(
                 claim_key,
                 debt_key,
                 sandbox_ctx,
                 authority,
-                authority_ref,
-                &fence,
                 now_ms,
             )
             .await?
         {
             return Ok(Some(pool_id));
         }
+        let authority_doc = mongodb::bson::serialize_to_document(authority)
+            .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
+        let authority_ref = &authority_doc;
+        // Adoption fails once rollback fences the Create. The cleanup guard retains custody.
+        let fence = cold_claim_fence(sandbox_ctx)?;
         let fence_ref = &fence;
 
         self.run_snapshot_tx(|tx, _| {

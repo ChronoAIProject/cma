@@ -31,7 +31,10 @@ mod cold;
 use cleanup::activate_abort_cleanup;
 #[cfg(test)]
 use cold::deterministic_cold_pool_id;
-use cold::{await_cold_pool_ready, ensure_cold_pool_ready, resolve_or_ensure_pool};
+use cold::{
+    await_cold_pool_ready, classify_cached_hit, ensure_cold_pool_ready, resolve_or_ensure_pool,
+    wait_for_cached_pool,
+};
 
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_REROUTE_ATTEMPTS: usize = 3;
@@ -140,9 +143,13 @@ impl ProvisionPoolV2Request {
                 let initial = if let (false, Some(cold)) = (active, &deps.cold_pools) {
                     Some(await_cold_pool_ready(deps, &self, cold, &pool_id).await?)
                 } else if deps.adapter.get_cached(&pool_id).is_none() {
-                    return Err(ProvisionPoolV2Error::Retryable(format!(
-                        "writable warm pool `{pool_id}` not yet observed in reflector cache"
-                    )));
+                    let view = wait_for_cached_pool(deps, &self, &pool_id).await?;
+                    let label = if view.mode == layer2_core::warm_pool::WarmPoolMode::OnDemandCold {
+                        "cold_pool_created"
+                    } else {
+                        classify_cached_hit(&view)
+                    };
+                    Some((view, label))
                 } else {
                     None
                 };

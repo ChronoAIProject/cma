@@ -41,6 +41,7 @@ use crate::{
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(60);
 const DEFAULT_MAX_REFILLS_PER_PASS: usize = 4;
 
+#[derive(Debug)]
 enum RefillOutcome {
     Refilled,
     Aborted,

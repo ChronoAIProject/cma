@@ -35,6 +35,7 @@ impl MongoAgentOwnership {
         let rows: Vec<Document> = self
             .members
             .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
+            .hint(mongodb::options::Hint::Name("_id_".into()))
             .read_concern(ReadConcern::majority())
             .selection_criteria(ReadPreference::Primary.into())
             .await

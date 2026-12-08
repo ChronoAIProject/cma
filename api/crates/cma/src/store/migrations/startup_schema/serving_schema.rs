@@ -1,11 +1,12 @@
 //! Complete serving namespaces under the migration lease without changing the original schema receipt.
 use super::*;
 use crate::store::{
-    agent_lifecycle_operations, agent_observation, allocation_buckets,
+    account_deletions, agent_lifecycle_operations, agent_observation, allocation_buckets,
     legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
     released_runtimes, schema,
     usage_reports::{ReportingStore, CONTROL},
 };
+use cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2;
 use mongodb::options::IndexOptions;
 
 const MEMBER_CLAIM_INDEX: &str = "agent_lifecycle_member_claim";
@@ -49,6 +50,54 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
             )
             .await
             .map_err(|_| "declare Agent lifecycle member claim index")?;
+            schema::startup_indexes(
+                &db.collection::<Document>(account_deletions::DRAIN_EVIDENCE),
+                [IndexModel::builder()
+                    .keys(doc! { "published": 1 })
+                    .options(
+                        IndexOptions::builder()
+                            .name("account_erasure_drain_evidence_unpublished".to_owned())
+                            .partial_filter_expression(doc! { "published": false })
+                            .build(),
+                    )
+                    .build()],
+            )
+            .await
+            .map_err(|_| "declare account erasure drain evidence index")?;
+            schema::startup_indexes(
+                &db.collection::<Document>(WARM_POOL_TARGETS_V2),
+                [
+                    IndexModel::builder()
+                        .keys(doc! { "status": 1, "lane_machine": 1, "release_seq": -1, "_id": 1 })
+                        .options(
+                            IndexOptions::builder()
+                                .name("warm_pool_targets_v2_non_retired_admin".to_owned())
+                                .partial_filter_expression(doc! {
+                                    "status": { "$in": ["preparing", "active", "draining", "removing"] },
+                                })
+                                .build(),
+                        )
+                        .build(),
+                    IndexModel::builder()
+                        .keys(doc! { "lane_machine": 1, "release_seq": -1, "_id": 1 })
+                        .options(
+                            IndexOptions::builder()
+                                .name("warm_pool_targets_v2_admin_sort".to_owned())
+                                .build(),
+                        )
+                        .build(),
+                    IndexModel::builder()
+                        .keys(doc! { "image": 1, "status": 1 })
+                        .options(
+                            IndexOptions::builder()
+                                .name("warm_pool_targets_v2_image_status".to_owned())
+                                .build(),
+                        )
+                        .build(),
+                ],
+            )
+            .await
+            .map_err(|_| "declare warm pool v2 query indexes")?;
             Ok(DECLARATION.with(|plan| std::mem::take(&mut *plan.lock().unwrap())))
         })
         .await
@@ -77,6 +126,7 @@ pub(super) struct Requirements {
     pub(super) shared_observation: bool,
     pub(super) runtime_release: bool,
     pub(super) cold_pool_retirement: bool,
+    pub(super) warm_pool_v2: bool,
 }
 
 impl Requirements {
@@ -88,6 +138,7 @@ impl Requirements {
                 self.runtime_release
             }
             NATIVE_COLD_POOL_RETIREMENTS => self.cold_pool_retirement,
+            WARM_POOL_TARGETS_V2 => self.warm_pool_v2,
             _ => true,
         }
     }

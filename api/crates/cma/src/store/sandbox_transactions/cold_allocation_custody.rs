@@ -42,6 +42,12 @@ pub(crate) struct V2ClaimGuardRollback {
     pub(crate) post_finality: V2ClaimPostFinality,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum V2ExecutingHomeRecovery {
+    Detached(Box<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>),
+    GuardedPool(String),
+}
+
 impl MongoSandboxStore {
     /// Qualify the exact cold operation for its first provider dispatch or undispatched rollback.
     pub(crate) async fn confirm_unbound_cold_create(
@@ -106,7 +112,10 @@ impl MongoSandboxStore {
             .get_str("owner")
             .map_err(|_| SandboxStoreError::Corrupt("sandbox owner missing".into()))?;
         // Never mistake a pre-upgrade PoolClaimCleanup guard or claim lease for an unsent POST.
-        if self.has_existing_v2_claim_guard_or_lease(ctx, owner_id).await? {
+        if self
+            .has_existing_v2_claim_guard_or_lease(ctx, owner_id)
+            .await?
+        {
             return Ok(false);
         }
         Ok(true)
@@ -119,9 +128,7 @@ impl MongoSandboxStore {
     ) -> Result<bool, SandboxStoreError> {
         let claim_key = ctx.keys().pool_claim_lease_key();
         let debt_key = v2_claim_debt_key(ctx, owner_id)?;
-        let db = self
-            .client
-            .database(&self.sandboxes.namespace().db);
+        let db = self.client.database(&self.sandboxes.namespace().db);
         let lease_exists = db
             .collection::<Document>(POOL_CLAIM_LEASES)
             .find_one(doc! { "_id": claim_key.as_str() })
@@ -153,6 +160,48 @@ impl MongoSandboxStore {
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .is_some();
         Ok(guard_exists)
+    }
+
+    pub(crate) async fn read_executing_v2_home_recovery(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<V2ExecutingHomeRecovery>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Ok(None);
+        }
+        let phase = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(phase)
+            .projection(doc! { DETACHED_AUTHORITY: 1, V2_CLAIM_GUARD: 1 })
+            .read_concern(ReadConcern::majority())
+            .max_time(std::time::Duration::from_secs(2))
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        if let Ok(raw_authority) = row.get_document(DETACHED_AUTHORITY) {
+            let authority =
+                bson::deserialize_from_document(raw_authority.clone()).map_err(|_| {
+                    SandboxStoreError::Corrupt("invalid v2 detached home authority".into())
+                })?;
+            return Ok(Some(V2ExecutingHomeRecovery::Detached(Box::new(authority))));
+        }
+        if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
+            let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
+                .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
+            if guard.op_id == ctx.lease.op_id
+                && guard.origin_fence == ctx.lease.originating_fence()
+                && guard.runtime_generation == ctx.runtime_generation
+                && guard.claim_key == ctx.keys().pool_claim_lease_key().as_str()
+            {
+                return Ok(Some(V2ExecutingHomeRecovery::GuardedPool(guard.pool_id)));
+            }
+        }
+        Ok(None)
     }
 
     /// Read a pre-adoption v2 Claim guard for Phase R rollback (supports both
@@ -211,7 +260,9 @@ impl MongoSandboxStore {
             let owner_id = row
                 .get_str("owner")
                 .map_err(|_| SandboxStoreError::Corrupt("sandbox owner missing".into()))?;
-            let Some(recovered) = self.recover_pre_upgrade_v2_claim_guard(ctx, owner_id).await?
+            let Some(recovered) = self
+                .recover_pre_upgrade_v2_claim_guard(ctx, owner_id)
+                .await?
             else {
                 return Ok(None);
             };
@@ -268,11 +319,13 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let payload_doc = debt_row
-            .get_document("payload")
-            .map_err(|_| SandboxStoreError::Corrupt("pre-upgrade pool claim guard payload missing".into()))?;
+        let payload_doc = debt_row.get_document("payload").map_err(|_| {
+            SandboxStoreError::Corrupt("pre-upgrade pool claim guard payload missing".into())
+        })?;
         let payload: PoolClaimCleanupPayload = bson::deserialize_from_document(payload_doc.clone())
-            .map_err(|_| SandboxStoreError::Corrupt("invalid pre-upgrade pool claim guard payload".into()))?;
+            .map_err(|_| {
+                SandboxStoreError::Corrupt("invalid pre-upgrade pool claim guard payload".into())
+            })?;
         if payload.claim_key != claim_key.as_str()
             || payload.sandbox_id != ctx.sandbox_id.as_str()
             || payload.is_prepared_refill
@@ -319,11 +372,9 @@ impl MongoSandboxStore {
                     V2ClaimPostFinality::Observed { claim_uid } => {
                         evidence_id == format!("{exact_uid_prefix}{claim_uid}")
                     }
-                    V2ClaimPostFinality::Ambiguous => {
-                        evidence_id
-                            .strip_prefix(&exact_uid_prefix)
-                            .is_some_and(|uid| !uid.is_empty())
-                    }
+                    V2ClaimPostFinality::Ambiguous => evidence_id
+                        .strip_prefix(&exact_uid_prefix)
+                        .is_some_and(|uid| !uid.is_empty()),
                 };
                 Ok(certified)
             }
@@ -383,10 +434,7 @@ impl MongoSandboxStore {
 }
 
 fn v2_claim_debt_key(ctx: &OperationContext, owner_id: &str) -> Result<String, SandboxStoreError> {
-    if owner_id.is_empty()
-        || ctx.lease.op_id.is_empty()
-        || ctx.lease.originating_fence() == 0
-    {
+    if owner_id.is_empty() || ctx.lease.op_id.is_empty() || ctx.lease.originating_fence() == 0 {
         return Err(SandboxStoreError::Corrupt(
             "invalid v2 claim debt origin".into(),
         ));

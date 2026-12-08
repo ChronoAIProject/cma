@@ -64,7 +64,14 @@ pub(crate) async fn bootstrap_warm_pools_v2(
     deps: WarmPoolV2Deps,
     stop: watch::Receiver<bool>,
 ) -> WarmPoolV2Runtime {
-    match timeout(SEED_BUDGET, deps.store.seed_lane_releases(now_ms())).await {
+    let (seeded, synced) = tokio::join!(
+        timeout(SEED_BUDGET, deps.store.seed_lane_releases(now_ms())),
+        timeout(
+            INITIAL_SYNC_BUDGET,
+            deps.control.wait_initial_sync(INITIAL_SYNC_BUDGET),
+        ),
+    );
+    match seeded {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
             tracing::warn!(%error, "warm pool lane seed failed; the lane controller reseeds");
@@ -111,11 +118,6 @@ pub(crate) async fn bootstrap_warm_pools_v2(
             tokio::spawn(scheduler.run(target_wake, deps.control.changed(), stop)),
         ),
     ];
-    let synced = timeout(
-        INITIAL_SYNC_BUDGET,
-        deps.control.wait_initial_sync(INITIAL_SYNC_BUDGET),
-    )
-    .await;
     let initial_sync = if matches!(synced, Ok(true)) {
         InitialSync::Synced
     } else {

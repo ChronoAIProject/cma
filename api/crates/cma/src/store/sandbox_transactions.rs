@@ -24,7 +24,7 @@ use mongodb::options::ReadConcern;
 pub(in crate::store) mod atomic_retire;
 pub(in crate::store) mod atomic_update;
 mod channel_reuse;
-mod cold_allocation_custody;
+pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
 mod create_allocation_dispatch;

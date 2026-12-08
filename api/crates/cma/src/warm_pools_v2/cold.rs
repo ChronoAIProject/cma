@@ -20,7 +20,7 @@ use super::ports::{
 use super::ArmedWake;
 
 /// Re-read the durable status at this interval once the provider observes the pool.
-const ACTIVATION_RECHECK: Duration = Duration::from_millis(250);
+const ACTIVATION_RECHECK: Duration = Duration::from_millis(25);
 
 pub(crate) struct ColdPools {
     store: Arc<dyn PoolStore>,

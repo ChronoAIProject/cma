@@ -53,6 +53,7 @@ pub(crate) async fn verify(
                 shared_observation: config.features.agent_shared_observation,
                 runtime_release,
                 cold_pool_retirement,
+                warm_pool_v2: config.runtime.warm_pool_v2_enabled(),
             },
         )
         .await?
