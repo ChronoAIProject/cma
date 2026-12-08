@@ -139,7 +139,7 @@ function MetricsDashboardContent({
             dashboardRef.current?.querySelectorAll<HTMLElement>('[data-usage-sandbox-trigger]') ??
               [],
           ).find((element) => element.dataset.usageSandboxTrigger === sandboxId) ?? null);
-    focusTarget(target, { preventScroll: true });
+    focusTarget(target);
   }, [detail?.sandbox]);
   const preview = state.report ? undefined : state.fallback;
   const displayedReport = state.report ?? preview?.report;
