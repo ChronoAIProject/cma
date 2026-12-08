@@ -2,6 +2,7 @@ import { registerDeletionStatusCases } from './redesign-deletion.cases';
 import { expect, test, type Page } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { LocalStartup } from './agent-startup-fixtures';
+import { navigation } from './resource-lifecycle.fixture';
 
 const names = [
   'Synthetic research environment with a descriptive name '.repeat(4),
@@ -390,13 +391,11 @@ for (const theme of ['light', 'dark']) {
           },
           { theme, zoom },
         );
+        await navigation(page, true);
         const sidebar = page.getByRole('complementary', {
           name: 'Application navigation',
           exact: true,
-          includeHidden: true,
         });
-        if (await sidebar.evaluate((element) => element.classList.contains('sidebar--collapsed')))
-          await page.getByRole('button', { name: 'Show sidebar', exact: true }).click();
         const summary = sidebar.getByText('Cleaning up 3 sandboxes', { exact: true });
         await summary.focus();
         await page.keyboard.press('Enter');
