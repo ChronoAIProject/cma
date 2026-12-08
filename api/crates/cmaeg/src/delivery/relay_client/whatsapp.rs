@@ -35,7 +35,6 @@ impl RelayClient {
         address: &ReplyAddress,
         secret: &cmaeg_core::channel::Secret,
         interactive: &serde_json::Value,
-        idempotency_key: Option<&str>,
     ) -> (DeliveryOutcome, Option<String>) {
         let ReplyAddress::NyxidRelay {
             platform: Platform::Whatsapp,
@@ -68,11 +67,7 @@ impl RelayClient {
             commonmark: false,
         };
         let result = self
-            .send_prepared(
-                super::Credential::ChannelKey(secret),
-                &prepared,
-                idempotency_key,
-            )
+            .send_prepared(super::Credential::ChannelKey(secret), &prepared)
             .await;
         if matches!(
             &result,

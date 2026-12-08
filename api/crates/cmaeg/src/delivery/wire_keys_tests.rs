@@ -28,16 +28,6 @@ fn golden_vectors_and_rfc4122_v4_variant_bits_are_stable() {
         4
     );
 
-    let relay = relay_idempotency_key(op, 0);
-    assert_eq!(
-        relay,
-        "882cecaa391a2059adb27fed5ddfebb84c50812e089c017f897e9a68faf06c17"
-    );
-    assert_eq!(relay.len(), 64);
-    assert!(relay
-        .bytes()
-        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-
     // Restart/repeat determinism across calls.
     assert_eq!(discord, discord_nonce(op, 0));
     assert_eq!(lark, lark_uuid(op, 0));
@@ -45,7 +35,6 @@ fn golden_vectors_and_rfc4122_v4_variant_bits_are_stable() {
         webhook,
         custom_webhook_id(op, "https://receiver.example/events", 0)
     );
-    assert_eq!(relay, relay_idempotency_key(op, 0));
 }
 
 #[test]
@@ -63,20 +52,13 @@ fn framing_boundaries_domains_parts_targets_and_duplicate_sink_ordinals_separate
     // Provider domains separate keys for identical operation + ordinal.
     let lark = lark_uuid("shared-op", 0);
     let webhook = custom_webhook_id("shared-op", "https://a.example/hook", 0);
-    let discord = discord_nonce("shared-op", 0);
-    let relay = relay_idempotency_key("shared-op", 0);
     assert_ne!(lark, webhook);
-    assert_ne!(discord, &relay[..25]);
 
     // Distinct parts, targets, URLs, and duplicate URLs at different sink ordinals.
     assert_ne!(discord_nonce("op", 0), discord_nonce("op", 1));
     assert_ne!(discord_nonce("target-a", 0), discord_nonce("target-b", 0));
     assert_ne!(lark_uuid("op", 0), lark_uuid("op", 1));
     assert_ne!(lark_uuid("target-a", 0), lark_uuid("target-b", 0));
-    assert_ne!(
-        relay_idempotency_key("op", 0),
-        relay_idempotency_key("op", 1)
-    );
     assert_ne!(
         custom_webhook_id("op", "https://a.example/hook", 0),
         custom_webhook_id("op", "https://b.example/hook", 0)

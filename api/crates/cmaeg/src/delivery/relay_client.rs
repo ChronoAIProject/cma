@@ -249,17 +249,6 @@ impl RelayClient {
         text: &str,
         markup: Option<&serde_json::Value>,
     ) -> (DeliveryOutcome, Option<String>) {
-        self.send_rich_with_key(address, credential, text, markup, None)
-            .await
-    }
-    pub(super) async fn send_rich_with_key(
-        &self,
-        address: &ReplyAddress,
-        credential: Credential<'_>,
-        text: &str,
-        markup: Option<&serde_json::Value>,
-        idempotency_key: Option<&str>,
-    ) -> (DeliveryOutcome, Option<String>) {
         let ReplyAddress::NyxidRelay {
             message_id,
             thread_reply,
@@ -272,7 +261,7 @@ impl RelayClient {
             Ok(secret) => secret,
             Err(outcome) => return (outcome, None),
         };
-        let Some(headers) = headers(secret, idempotency_key) else {
+        let Some(headers) = headers(secret) else {
             return (unknown("response_lost"), None);
         };
         let Ok(body) = serialize_reply(message_id, text, markup, *thread_reply) else {
@@ -329,7 +318,6 @@ impl RelayClient {
         &self,
         credential: Credential<'_>,
         prepared: &PreparedReply,
-        idempotency_key: Option<&str>,
     ) -> (DeliveryOutcome, Option<String>) {
         let secret = match credential_secret(credential) {
             Ok(secret) => secret,
@@ -342,7 +330,7 @@ impl RelayClient {
         } else {
             self.timeout
         };
-        let Some(headers) = headers(secret, idempotency_key) else {
+        let Some(headers) = headers(secret) else {
             return (unknown("response_lost"), None);
         };
         let result = tokio::time::timeout(

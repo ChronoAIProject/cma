@@ -4,7 +4,7 @@ use super::{
     gate::{recording::RecordingGate, Ungated},
     intents::DeliveryOutcome,
     pacing::Pacing,
-    relay_client::{RelayClient, RelayTransport},
+    relay_client::RelayClient,
     send::{SendContext, Sender},
     wire_keys::{self, WireContext},
 };
@@ -26,9 +26,9 @@ use crate::{
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg_core::{
-    channel::{LarkRegion, Platform, Secret, Source},
+    channel::{LarkRegion, Source},
     message::OutboundMessage,
-    seal::{MasterKeyRing, ReplyAddress},
+    seal::MasterKeyRing,
 };
 use futures_util::future::BoxFuture;
 use reqwest::{header::HeaderMap, Method, Url};
@@ -362,56 +362,18 @@ async fn native_lark_card_sticker_and_thread_start_carry_part_zero_uuid_or_omit_
     }
 }
 
-#[derive(Default)]
-struct RecordingRelay(Mutex<Vec<HeaderMap>>);
-impl RelayTransport for RecordingRelay {
-    fn post(
-        &self,
-        _: Url,
-        headers: HeaderMap,
-        _: Vec<u8>,
-        _: Duration,
-    ) -> BoxFuture<'_, Result<HttpReply, TransportError>> {
-        self.0.lock().unwrap().push(headers);
-        Box::pin(async {
-            Ok(HttpReply::new(
-                StatusCode::OK,
-                br#"{"message_id":"out-side","platform_message_id":"p-side"}"#.to_vec(),
-            ))
-        })
-    }
-}
-
 #[tokio::test]
 async fn side_message_delivery_propagates_identical_wire_key_across_reconstructed_instances() {
     let effect_id = "side-effect-deterministic-1";
-    let mut keys_captured = Vec::new();
+    let mut nonces_captured = Vec::new();
     for _ in 0..2 {
         let f = DiscordFixture::new().await;
-        let (sender, mut channel, mut event) = discord_setup(&f);
-        Arc::get_mut(&mut channel)
-            .unwrap()
-            .definition
-            .secrets
-            .channel_key = Some(Secret::new("side-channel-key"));
-        event.reply = ReplyAddress::NyxidRelay {
-            thread_reply: false,
-            message_id: "in-1".into(),
-            route_id: "route-1".into(),
-            platform: Platform::Telegram,
-            reply_token: Secret::new("tok"),
-            reply_token_expires_at: i64::MAX,
-        };
-        let transport = Arc::new(RecordingRelay::default());
-        let relay = RelayClient::new("https://nyx.example", Duration::from_secs(5))
-            .unwrap()
-            .with_complete_replies(true)
-            .with_transport(transport.clone());
+        let (sender, channel, event) = discord_setup(&f);
         let (_tx, rx) = tokio::sync::mpsc::channel(2);
         let engine = DeliveryEngine::start(
             rx,
             Arc::new(MasterKeyRing::parse(&format!("1:{}", STANDARD.encode([7; 32]))).unwrap()),
-            relay,
+            sender.relay,
             crate::DeliveryConfig::default(),
             crate::turns::TurnTracker::new(Default::default()),
             sender.custom,
@@ -425,14 +387,13 @@ async fn side_message_delivery_propagates_identical_wire_key_across_reconstructe
             receipt.delivery,
             DeliveryOutcome::Confirmed { .. }
         ));
-        let hdr = transport.0.lock().unwrap()[0]
-            .get("idempotency-key")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        assert_eq!(hdr, wire_keys::relay_idempotency_key(effect_id, 0));
-        keys_captured.push(hdr);
+        let calls = f.memory.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        let nonce = body["nonce"].as_str().unwrap().to_owned();
+        assert_eq!(nonce, wire_keys::discord_nonce(effect_id, 0));
+        assert_eq!(body["enforce_nonce"], true);
+        nonces_captured.push(nonce);
     }
-    assert_eq!(keys_captured[0], keys_captured[1]);
+    assert_eq!(nonces_captured[0], nonces_captured[1]);
 }

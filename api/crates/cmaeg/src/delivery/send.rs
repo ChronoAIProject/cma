@@ -313,18 +313,9 @@ impl Sender {
                 break;
             };
             first_send_done = true;
-            let idempotency_key = ctx
-                .wire
-                .map(|wire| super::wire_keys::relay_idempotency_key(wire.operation, index as u32));
             let (mut outcome, mut outbound) = within_deadline(
                 ctx.gate,
-                self.relay.send_rich_with_key(
-                    &address,
-                    credential,
-                    &part.text,
-                    None,
-                    idempotency_key.as_deref(),
-                ),
+                self.relay.send_rich(&address, credential, &part.text, None),
                 (unknown("side_message_delivery_timeout"), None),
             )
             .await;
@@ -344,12 +335,11 @@ impl Sender {
                     Some(key) => {
                         within_deadline(
                             ctx.gate,
-                            self.relay.send_rich_with_key(
+                            self.relay.send_rich(
                                 &address,
                                 Credential::ChannelKey(key),
                                 &part.text,
                                 None,
-                                idempotency_key.as_deref(),
                             ),
                             (unknown("side_message_delivery_timeout"), None),
                         )

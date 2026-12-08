@@ -45,12 +45,6 @@ pub(crate) fn lark_uuid(operation: &str, part: u32) -> String {
 pub(crate) fn custom_webhook_id(op: &str, url: &str, ordinal: u32) -> String {
     format_uuid(&digest(&("cmaeg-custom-webhook-v1", op, url, ordinal)))
 }
-pub(crate) fn relay_idempotency_key(operation: &str, part: u32) -> String {
-    format!(
-        "{:x}",
-        digest(&("cmaeg-relay-idempotency-v1", operation, part))
-    )
-}
 pub(crate) fn format_rfc3339_utc(unix_secs: i64) -> Option<String> {
     let dt = time::OffsetDateTime::from_unix_timestamp(unix_secs).ok()?;
     dt.format(&time::format_description::well_known::Rfc3339)

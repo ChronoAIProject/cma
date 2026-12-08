@@ -82,7 +82,7 @@ impl RelayClient {
         } else {
             "/api/v1/channel-relay/reply/update"
         });
-        let Some(headers) = headers(secret, None) else {
+        let Some(headers) = headers(secret) else {
             return unknown("edit_unconfirmed");
         };
         if body.len() > REQUEST_MAX_BYTES {
@@ -140,7 +140,7 @@ impl RelayClient {
         let Ok(endpoint) = self.endpoint.join("reply/update") else {
             return DeliveryOutcome::Unsupported;
         };
-        let Some(headers) = headers(secret, None) else {
+        let Some(headers) = headers(secret) else {
             return unknown("edit_unconfirmed");
         };
         let Ok(body) = serde_json::to_vec(

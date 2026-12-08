@@ -25,7 +25,6 @@ impl RelayClient {
         address: &ReplyAddress,
         secret: &Secret,
         card: &Value,
-        idempotency_key: Option<&str>,
     ) -> (DeliveryOutcome, Option<String>) {
         let ReplyAddress::NyxidRelay {
             message_id,
@@ -61,7 +60,7 @@ impl RelayClient {
             commonmark: false,
         };
         let result = self
-            .send_prepared(Credential::ChannelKey(secret), &prepared, idempotency_key)
+            .send_prepared(Credential::ChannelKey(secret), &prepared)
             .await;
         if matches!(
             result.0,
@@ -89,7 +88,7 @@ impl RelayClient {
         let Ok(endpoint) = self.endpoint.join("reply/update") else {
             return DeliveryOutcome::Unsupported;
         };
-        let Some(headers) = headers(secret, None) else {
+        let Some(headers) = headers(secret) else {
             return unknown("edit_unconfirmed");
         };
         let body = match serde_json::to_vec(&json!({"message_id":destination.platform_id,

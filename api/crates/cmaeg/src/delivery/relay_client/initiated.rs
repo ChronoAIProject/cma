@@ -121,7 +121,7 @@ impl RelayClient {
         secret: &Secret,
         prepared: PreparedInitiated,
     ) -> DeliveryOutcome {
-        let Some(headers) = headers(secret, None) else {
+        let Some(headers) = headers(secret) else {
             return DeliveryOutcome::Rejected {
                 reason: "no_credential".into(),
             };

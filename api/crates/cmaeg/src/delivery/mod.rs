@@ -101,6 +101,4 @@ mod wire_keys_discord_tests;
 #[cfg(test)]
 mod wire_keys_lark_side_tests;
 #[cfg(test)]
-mod wire_keys_relay_tests;
-#[cfg(test)]
 mod wire_keys_webhook_tests;
