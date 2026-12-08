@@ -228,6 +228,41 @@ for (const theme of ['light', 'dark']) {
         .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
         .toBe(0);
       await expect(improve).toBeInViewport({ ratio: 1 });
+      for (const control of [improve, helpful, copy, failedSummary]) {
+        await control.focus();
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toHaveCSS('outline-width', '2px');
+        await expect(control).toHaveCSS('outline-offset', '-4px');
+        await expect(control).toHaveCSS('box-shadow', 'none');
+        expect(
+          await control.evaluate((node) => {
+            const button = node.getBoundingClientRect();
+            const port = node.closest('.agent-surface__conversation')!.getBoundingClientRect();
+            const inset = 4;
+            return (
+              button.left + inset >= port.left &&
+              button.right - inset <= port.right &&
+              button.top + inset >= port.top &&
+              button.bottom - inset <= port.bottom
+            );
+          }),
+        ).toBe(true);
+      }
+      expect(
+        await failedSummary.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          const inset = -parseFloat(getComputedStyle(button).outlineOffset);
+          const range = document.createRange();
+          const labels = button.querySelectorAll(':scope > span:not([aria-hidden])');
+          return Array.from(labels, (label) => {
+            range.selectNodeContents(label);
+            return Array.from(range.getClientRects()).every(
+              (line) => line.left >= bounds.left + inset && line.right <= bounds.right - inset,
+            );
+          });
+        }),
+      ).toEqual([true, true, true]);
+      await page.screenshot({ path: info.outputPath('failed-summary-focus.png') });
     } finally {
       await fixture.close(page);
     }

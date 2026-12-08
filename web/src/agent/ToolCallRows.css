@@ -22,6 +22,7 @@
   .tool-calls__toggle {
     flex-wrap: wrap;
     gap: 0 8px;
+    padding-inline: var(--space-2);
     line-height: var(--dsw-font-xxs-12-line-height);
     overflow-wrap: anywhere;
   }

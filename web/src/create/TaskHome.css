@@ -51,8 +51,8 @@
 .task-home__footer {
   justify-content: flex-end;
 }
-.task-home__toolbar {
-  margin-right: auto;
+.task-home__model {
+  margin-inline-end: auto;
 }
 .task-home__tool,
 .task-home__repo-name {
@@ -347,6 +347,9 @@
   }
   .task-home__input {
     min-height: 84px;
+  }
+  .task-home[data-overview] .task-home__toolbar {
+    flex-basis: 100%;
   }
   .task-home__templates .task-home__template:last-child {
     grid-column: 1 / -1;

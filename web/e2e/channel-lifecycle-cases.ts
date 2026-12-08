@@ -280,6 +280,52 @@ export function channelLifecycleCases() {
   });
 
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL channel lifecycle badges wrap at 200% mobile zoom in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width: 195, height: 422 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { state, writes } = await setup(page, baseURL!);
+      const openDrawer = () => page.getByRole('button', { name: 'Show navigation' }).click();
+      await openDrawer();
+      const drawer = page.getByRole('complementary', { name: 'Application navigation' });
+      const warning = drawer.locator('.badge__word');
+      const fits = async (label: string) => {
+        await expect(warning).toHaveText(label);
+        return warning.evaluate((element) => {
+          const text = element.firstChild!;
+          const range = document.createRange();
+          const bounds = element.getBoundingClientRect();
+          for (const word of (text.textContent ?? '').matchAll(/\S+/g)) {
+            range.setStart(text, word.index!);
+            range.setEnd(text, word.index! + word[0].length);
+            const rects = range.getClientRects();
+            if (rects.length !== 1 || rects[0]!.right > bounds.right + 0.5) return 0;
+          }
+          return Math.round(bounds.height / parseFloat(getComputedStyle(element).lineHeight));
+        });
+      };
+      await expect.poll(() => fits('Creation incomplete')).toBe(2);
+      await page.screenshot({ path: info.outputPath('drawer-incomplete.png') });
+      state.row = {
+        ...state.row,
+        version: state.row.version + 1,
+        definition: { ...state.row.definition, creation: {} },
+      };
+      const refresh = drawer.getByRole('button', { name: 'Refresh channels' });
+      await refresh.click();
+      await expect.poll(() => fits('Creation status unconfirmed')).toBeGreaterThan(0);
+      state.readStatus = 503;
+      await refresh.click();
+      await expect
+        .poll(() => fits('Creation status unconfirmed — status stale'))
+        .toBeGreaterThan(0);
+      expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(writes).toEqual([]);
+    });
+
     test(`LOCAL lifecycle readiness preserves drafts and rejects writes in ${theme}`, async ({
       page,
       baseURL,

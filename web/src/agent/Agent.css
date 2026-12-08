@@ -304,27 +304,6 @@
   line-height: 19px;
 }
 
-.message-stream__usage {
-  margin-top: 28px;
-  color: var(--dsw-alias-label-tertiary);
-  font-family: var(--ds-font-family-code);
-  font-size: 11px;
-  text-align: center;
-}
-
-.agent-channel-pending__message {
-  padding: 12px 14px;
-  color: var(--dsw-alias-workspace-secondary);
-  background: var(--dsw-alias-bg-layer-1);
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.agent-channel-pending__text {
-  margin: 6px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .message--queued .message__body {
   border: 1px dashed var(--dsw-alias-border-l2);
   border-radius: 12px;
@@ -345,6 +324,14 @@
 
   .message--user .message__body > p {
     max-width: 92%;
+  }
+}
+
+@container agent-conversation (max-width: 16rem) {
+  .agent-surface__conversation :is(button, [tabindex='0']):focus-visible {
+    outline: 2px solid var(--dsw-alias-state-business-primary);
+    outline-offset: calc(-1 * var(--space-1));
+    box-shadow: none;
   }
 }
 
