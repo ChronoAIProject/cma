@@ -123,7 +123,7 @@ export function Tree({
         icon={agentSignal(
           agentListAction(status, sandbox, task),
           observation?.label ?? statusLabel(effectiveStatus),
-          16,
+          32,
           sandbox.color,
         )}
         route={{ kind: 'agent', agentId: agent.id }}

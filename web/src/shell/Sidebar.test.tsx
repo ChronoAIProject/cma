@@ -1,17 +1,22 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { consoleLinks } from '../ConsoleLinks';
+import { setAppearance, storedAppearance } from '../theme/appearance';
 import { Sidebar } from './Sidebar';
 import { IconGoalOutline16 } from '../ui/icons';
 
+afterEach(() => setAppearance('system'));
+
 it.each([true, false])(
-  'retains the home link, service menu and account across collapse with creation %s',
+  'retains the home link, services and account across collapse with creation %s',
   (creates) => {
     const draw = (collapsed: boolean, status: string) => (
       <Sidebar
         collapsed={collapsed}
         onToggleCollapsed={vi.fn()}
         account={<span>Account</span>}
+        links={consoleLinks({ kind: 'agent_manager' }, {})}
         navigation={<span>{status}</span>}
         newAgent={creates ? { onCreate: vi.fn() } : undefined}
       />
@@ -23,8 +28,9 @@ it.each([true, false])(
       [false, 'Active'],
     ] as const) {
       rerender(draw(collapsed, status));
-      expect(screen.getByRole('link', { name: 'CMA home' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Service: Agent Manager' })).toBeInTheDocument();
+      const home = screen.getByRole('link', { name: 'CMA home' });
+      expect(home.querySelector('img')).toHaveAttribute('width', collapsed ? '32' : '128');
+      expect(screen.getByRole('link', { name: 'Event Gateway' })).toBeInTheDocument();
       expect(screen.getByText('Account')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'New agent' }) !== null).toBe(creates);
     }
@@ -235,21 +241,62 @@ it('styles an active New agent action without aria-current and renders the platf
 });
 
 it('keeps current page links highlighted without adding a Settings destination', async () => {
-  const { consoleLinks } = await import('../ConsoleLinks');
   const onNavigate = vi.fn();
   render(
     <Sidebar
       collapsed={false}
       account="Account"
       onNavigate={onNavigate}
-      links={consoleLinks({ kind: 'artifacts' }, true, true)}
+      links={consoleLinks({ kind: 'artifacts' }, { triggers: true, artifacts: true })}
     />,
   );
   const artifacts = screen.getByRole('link', { name: 'Artifacts' });
   expect(artifacts).toHaveAttribute('aria-current', 'page');
   expect(artifacts).toHaveClass('sidebar__link');
   expect(artifacts.querySelector('svg')).not.toBeNull();
+  expect(screen.queryByRole('link', { name: 'Operations' })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
   await userEvent.click(artifacts);
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'artifacts' });
+});
+
+it('places allowed services between the Agent list and Account', () => {
+  render(
+    <Sidebar
+      collapsed={false}
+      account={<button type="button">Account</button>}
+      navigation={<button type="button">Example Agent</button>}
+      links={consoleLinks(
+        { kind: 'operations' },
+        { operations: true, artifacts: true, triggers: true },
+      )}
+    />,
+  );
+  const services = screen.getByRole('navigation', { name: 'Services' });
+  const agent = screen.getByRole('button', { name: 'Example Agent' });
+  const account = screen.getByRole('button', { name: 'Account' });
+  expect(agent.compareDocumentPosition(services) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(services.compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual([
+    'CMA home',
+    'Artifacts',
+    'Triggers',
+    'Operations',
+    'Event Gateway',
+  ]);
+  expect(screen.getByRole('link', { name: 'Operations' })).toHaveAttribute('aria-current', 'page');
+});
+
+it('switches the applied appearance in one click and persists the choice', async () => {
+  setAppearance('light');
+  render(<Sidebar collapsed={false} account="Account" />);
+  const dark = screen.getByRole('button', { name: 'Switch to dark theme' });
+  await userEvent.click(dark);
+  expect(storedAppearance()).toBe('dark');
+  expect(document.body).toHaveAttribute('data-ds-dark-theme');
+  const light = screen.getByRole('button', { name: 'Switch to light theme' });
+  expect(light).toHaveFocus();
+  await userEvent.click(light);
+  expect(storedAppearance()).toBe('light');
+  expect(document.body).not.toHaveAttribute('data-ds-dark-theme');
 });

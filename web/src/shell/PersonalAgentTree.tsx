@@ -187,7 +187,7 @@ export function PersonalAgentTree({
         icon={agentSignal(
           agentListAction(agent.status, sandbox, presentation),
           label,
-          16,
+          32,
           sandbox.color ?? taskColor(agent.id),
         )}
         route={{ kind: 'agent', agentId: agent.id }}
@@ -325,7 +325,7 @@ export function RetiredAgentRow({
       level={1}
       label={taskTitle(detail)}
       accessibleLabel={`${taskTitle(detail)}, Retired`}
-      icon={agentSignal('rest', 'Retired', 16)}
+      icon={agentSignal('rest', 'Retired', 32)}
       route={{ kind: 'agent', agentId: detail.id }}
       selected
       meta={<span>Shown because you’re viewing it.</span>}

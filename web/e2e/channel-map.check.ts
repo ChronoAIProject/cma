@@ -30,11 +30,13 @@ test('LOCAL viewing channel Activity permits switching services', async ({ page,
 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/agent-manager');
-  const switchService = async (from: string, to: string) => {
-    await page.getByRole('button', { name: `Service: ${from}`, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: to, exact: true }).click();
+  const switchService = async (to: string) => {
+    await page
+      .getByRole('navigation', { name: 'Services' })
+      .getByRole('link', { name: to, exact: true })
+      .click();
   };
-  await switchService('Agent Manager', 'Event Gateway');
+  await switchService('Event Gateway');
   await page.getByRole('treeitem', { name: /^Team workspace/ }).click();
   const map = page.getByRole('region', { name: 'Delivery map' });
   const settings = page.getByRole('dialog', { name: 'Channel settings', exact: true });
@@ -46,24 +48,24 @@ test('LOCAL viewing channel Activity permits switching services', async ({ page,
   await map.getByRole('button', { name: /^Channel: Team workspace/ }).click();
   await name.fill('Retained channel draft');
   await close.click();
-  await switchService('Event Gateway', 'Agent Manager');
+  await switchService('Agent Manager');
   await warning.getByRole('button', { name: 'Leave without saving', exact: true }).click();
   await expect(page).toHaveURL(/\/agent-manager$/);
-  await switchService('Agent Manager', 'Event Gateway');
+  await switchService('Event Gateway');
 
   await activity.click();
   await expect(settings.getByText('Delivery confirmed')).toBeVisible();
   await close.click();
-  await switchService('Event Gateway', 'Agent Manager');
+  await switchService('Agent Manager');
   await expect(warning).toBeHidden();
   await expect(page).toHaveURL(/\/agent-manager$/);
 
-  await switchService('Agent Manager', 'Event Gateway');
+  await switchService('Event Gateway');
   await activity.click();
   await expect(name).toHaveValue('Retained channel draft');
   await name.fill('New channel edit');
   await close.click();
-  await switchService('Event Gateway', 'Agent Manager');
+  await switchService('Agent Manager');
   await expect(warning).toBeVisible();
   expect(boundary.writes).toEqual([]);
   expect(boundary.errors).toEqual([]);

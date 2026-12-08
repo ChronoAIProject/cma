@@ -2,7 +2,6 @@ import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
-import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import {
@@ -39,7 +38,6 @@ interface ProfileMenuProps {
 
 const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
-  operations: { kind: 'operations' },
   usage: { kind: 'usage' },
   'account-deletion': { kind: 'account_deletion' },
 };
@@ -92,7 +90,6 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     selection?.addRange(range);
   }, [copyState]);
   const textSize = useSystemTextSize();
-  const canOperate = canOpenOperations(user.capabilities);
   const items: MenuEntry[] = [
     { id: 'docs', icon: <IconBrowseOutline16 />, label: 'Docs' },
     { id: 'usage', icon: <IconSettingsOutline16 />, label: 'Usage' },
@@ -126,9 +123,6 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(!user.visitor && onNavigate
       ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
-      : []),
-    ...(canOperate
-      ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
       : []),
     { type: 'separator', id: 'before-preferences' },
     {

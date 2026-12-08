@@ -5,7 +5,8 @@ import { App } from '../App';
 import { AuthContextProvider } from '../auth/context';
 import { createMockAuthProvider } from '../auth/mock';
 import { ServicePage } from './ServicePage';
-import { ServiceMenu } from './ServiceMenu';
+import { consoleLinks } from '../ConsoleLinks';
+import { Sidebar } from '../shell/Sidebar';
 import { teamChannel } from '../../build/fixtures/eventGateway';
 import { ChannelEditor } from './ChannelEditor';
 import { parseRoute, routePath } from '../routing/routes';
@@ -134,26 +135,31 @@ describe('independent CMA service navigation', () => {
       </AuthContextProvider>,
     );
     await screen.findByRole('button', { name: /account menu/i });
-    fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
-    expect(screen.queryByRole('menuitemradio', { name: /^Image Manager/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Image Manager/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Create an image')).not.toBeInTheDocument();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('uses enabled service URLs, and preserves modified clicks', () => {
     const navigate = vi.fn();
-    render(<ServiceMenu route={{ kind: 'event_gateway' }} onNavigate={navigate} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Service: Event Gateway' }));
-    expect(screen.getByRole('menuitemradio', { name: 'Event Gateway' })).toHaveAttribute(
-      'aria-checked',
-      'true',
+    render(
+      <Sidebar
+        collapsed={false}
+        account="Account"
+        links={consoleLinks({ kind: 'bots' }, {})}
+        onNavigate={navigate}
+      />,
     );
-    expect(screen.getByRole('menuitemradio', { name: 'Event Gateway' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Event Gateway' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Event Gateway' })).toHaveAttribute(
       'href',
       '/event-gateway',
     );
-    expect(screen.queryByRole('menuitemradio', { name: /^Image Manager/ })).not.toBeInTheDocument();
-    const agent = screen.getByRole('menuitemradio', { name: 'Agent Manager' });
+    expect(screen.queryByRole('link', { name: /^Image Manager/ })).not.toBeInTheDocument();
+    const agent = screen.getByRole('link', { name: 'Agent Manager' });
     expect(agent).toHaveAttribute('href', '/agent-manager');
     fireEvent.click(agent, { ctrlKey: true });
     expect(navigate).not.toHaveBeenCalled();
@@ -162,11 +168,6 @@ describe('independent CMA service navigation', () => {
     for (const kind of ['agent_manager', 'event_gateway'] as const)
       expect(parseRoute(routePath({ kind }))).toEqual({ kind });
     expect(parseRoute('/image-manager')).toEqual({ kind: 'not_found', pathname: '/image-manager' });
-  });
-
-  it('names a consumer route as Event Gateway in the service menu', () => {
-    render(<ServiceMenu route={{ kind: 'bots' }} onNavigate={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Service: Event Gateway' })).toBeInTheDocument();
   });
 
   it('a gateway authorization failure remains local to the gateway', async () => {
