@@ -5,6 +5,7 @@ import { ChannelEditor, type Channel } from '../ChannelEditor';
 import {
   fitPartition,
   partitionIssue,
+  partitionKeyUnavailable,
   replyIssue,
   schemaIssue,
   validateAuthoringRules,
@@ -23,6 +24,72 @@ const extended = advertised(true);
 const unknown: RelayDiscovery = { status: 'failed' };
 const custom = defaultSource('custom');
 const relay = defaultSource('nyxid_relay');
+
+it.each(['nyxid_relay', 'telegram'])('disallows thread grouping with WhatsApp and %s', (type) => {
+  const chat = defaultSource(type);
+  const whatsapp = defaultSource('whatsapp');
+  for (const sources of [
+    [chat, whatsapp],
+    [whatsapp, chat],
+  ]) {
+    expect(partitionKeyUnavailable(extended, 'thread', sources)).toMatch(/WhatsApp/);
+    expect(partitionIssue(extended, { key: 'thread' }, sources)?.message).toMatch(/WhatsApp/);
+  }
+  expect(partitionKeyUnavailable(extended, 'thread', [chat])).toBeUndefined();
+});
+
+it.each(['relay', 'custom'])('adds a supported producer when starting with %s', (first) => {
+  newChannel(extended);
+  if (first === 'custom') choose('Producer 1 connection type', 'Custom event');
+  const add = screen.getByRole('button', { name: 'Add producer' });
+  fireEvent.click(add);
+  if (first === 'relay') fireEvent.click(add);
+  expect(
+    screen.getByRole('button', { name: `Producer ${first === 'relay' ? 3 : 2} connection type` }),
+  ).toHaveTextContent('Direct Telegram bot');
+});
+
+it('limits Direct Discord to one producer and allows the type after it is freed', () => {
+  newChannel({
+    ...extended,
+    authoring: {
+      ...extended.authoring!,
+      native_discord_writes_enabled: true,
+      native_discord_auto_activation_enabled: true,
+      multi_consumer_writes_enabled: true,
+    },
+  });
+  choose('Producer 1 connection type', 'Direct Discord bot');
+  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
+  const discord = () => screen.getByRole('option', { name: /Direct Discord bot/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Producer 2 connection type' }));
+  expect(discord()).toHaveAttribute('aria-disabled', 'true');
+  expect(discord()).toHaveTextContent('only one Direct Discord');
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  choose('Producer 1 connection type', 'Direct Telegram bot');
+  choose('Producer 2 connection type', 'Direct Discord bot');
+  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
+  expect(discord()).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove producer 2' }));
+  choose('Producer 1 connection type', 'Direct Discord bot');
+});
+
+it('explains why a retained synchronous reply does not serve Telegram', () => {
+  newChannel(extended);
+  choose('Producer 1 connection type', 'Custom event');
+  choose('Destination 1 type', 'Synchronous response');
+  const review = within(screen.getByRole('group', { name: 'Review' }));
+  expect(review.getByText('Final answers sent automatically')).toBeVisible();
+  choose('Producer 1 connection type', 'NyxID messaging connection');
+  expect(review.queryByText('Final answers sent automatically')).not.toBeInTheDocument();
+  expect(review.getByText(/Synchronous response requires a Custom event producer/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  expect(screen.getByRole('option', { name: /Synchronous response/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
 
 function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   const fetcher = vi.fn();
@@ -174,6 +241,7 @@ it('does not promise automatic answers once the last reply destination is remove
 
 it('offers each single-use reply destination once', () => {
   newChannel();
+  choose('Producer 1 connection type', 'Custom event');
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
   expect(screen.getByRole('button', { name: 'Destination 2 type' })).toHaveTextContent(
     'Synchronous response',

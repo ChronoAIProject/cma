@@ -5,6 +5,13 @@ import { Section } from './Fields';
 import { useHmacReferenceErrors } from './HmacCredentialsScope';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { ValidationScope } from './ValidationPath';
+import { useRelayCapabilities } from '../RelayCapabilities';
+import {
+  automaticRepliesRequired,
+  hasCustomSource,
+  requiresAutomaticReplies,
+} from './customExecution';
+import { synchronousReplyUnavailable } from './authoringRules';
 import { object, records, strings, text, type Fields } from './model';
 
 export function SetupSection({
@@ -34,6 +41,7 @@ export function SetupPolicy({
   value: Fields;
   onChange: (value: Fields) => void;
 }) {
+  const discovery = useRelayCapabilities();
   const sources = records(value.sources);
   return (
     <Section
@@ -68,20 +76,27 @@ export function SetupPolicy({
           ) : null,
         )
       )}
-      <ChannelPolicyFields value={value} onChange={onChange} part="policy" />
+      <ChannelPolicyFields
+        value={value}
+        onChange={onChange}
+        part="policy"
+        requireAutomaticReplies={requiresAutomaticReplies(discovery, value)}
+      />
     </Section>
   );
 }
 
 export function SetupReview({ value }: { value: Fields }) {
+  const discovery = useRelayCapabilities();
   const target = object(object(value.provider).target);
   const permission = object(object(value.profile).permission);
   const serviceScope = strings(permission.service_scope).filter((service) => service.trim());
   const reply = object(value.reply);
   const hmacErrors = useHmacReferenceErrors();
   const sinks = records(reply.sinks);
+  const supportsSync = hasCustomSource(value);
   const hasConfiguredDestination = sinks.some((sink, index) => {
-    if (sink.type === 'source' || sink.type === 'sync') return true;
+    if (sink.type === 'source' || (supportsSync && sink.type === 'sync')) return true;
     return (
       sink.type === 'result_webhook' &&
       Boolean(text(sink.url).trim() && text(sink.hmac_key_id).trim()) &&
@@ -128,12 +143,16 @@ export function SetupReview({ value }: { value: Fields }) {
           <dt>Replies</dt>
           <dd>
             {reply.auto_final !== true
-              ? 'Explicit reply tool calls only'
+              ? requiresAutomaticReplies(discovery, value)
+                ? automaticRepliesRequired
+                : 'Explicit reply tool calls only'
               : hasConfiguredDestination
                 ? 'Final answers sent automatically'
-                : sinks.length > 0
-                  ? 'Configure a reply destination or turn off automatic answers.'
-                  : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
+                : !supportsSync && sinks.some((sink) => sink.type === 'sync')
+                  ? `${synchronousReplyUnavailable} Choose Original conversation to reply to a chat producer.`
+                  : sinks.length > 0
+                    ? 'Configure a reply destination or turn off automatic answers.'
+                    : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
           </dd>
         </div>
       </dl>

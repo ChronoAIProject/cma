@@ -74,6 +74,9 @@ function expectCustomGrouping(label: string, sameGroupingDisabled: boolean) {
   } else {
     expect(same).not.toHaveAttribute('aria-disabled', 'true');
     expect(same).toHaveAttribute('aria-selected', 'true');
+    expect(
+      options.getByRole('option', { name: /A new conversation for every event/ }),
+    ).toHaveAttribute('aria-disabled', 'true');
   }
   fireEvent.keyDown(listbox!, { key: 'Escape' });
 }

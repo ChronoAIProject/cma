@@ -15,9 +15,12 @@ import {
   fitPartition,
   nextSink,
   partitionKeys,
+  partitionIssue,
   partitionKeyUnavailable,
   sinkTypeUsedBy,
+  synchronousReplyUnavailable,
 } from './authoringRules';
+import { automaticRepliesRequired, hasCustomSource } from './customExecution';
 import { object, optional, records, strings, text, type Fields } from './model';
 import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
@@ -31,12 +34,14 @@ export function ChannelPolicyFields({
   hideConnection = false,
   part = 'all',
   retainedAckDelay,
+  requireAutomaticReplies = false,
 }: {
   value: Fields;
   onChange: (v: Fields) => void;
   hideConnection?: boolean;
   part?: 'all' | 'identity' | 'policy';
   retainedAckDelay?: unknown;
+  requireAutomaticReplies?: boolean;
 }) {
   const discovery = useRelayCapabilities();
   const hmacErrors = useHmacReferenceErrors();
@@ -46,6 +51,7 @@ export function ChannelPolicyFields({
   const name = text(value.name);
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
+  const supportsSync = hasCustomSource(value);
   const partition = object(value.partition),
     reply = object(value.reply),
     sinks = records(reply.sinks),
@@ -138,7 +144,14 @@ export function ChannelPolicyFields({
                       records(value.sources).filter((source) => source.type === 'custom'),
                     ),
                   },
-                  ...customPartitionKeys,
+                  ...customPartitionKeys.map((option) => ({
+                    ...option,
+                    unavailable: partitionIssue(
+                      discovery,
+                      { ...partition, custom_key: option.value },
+                      value.sources,
+                    )?.message,
+                  })),
                 ]}
                 onChange={(v) =>
                   set('partition', optional(partition, 'custom_key', v || undefined))
@@ -151,9 +164,15 @@ export function ChannelPolicyFields({
             description="Choose when answers are sent and where they go. The original conversation returns the answer to the sender."
           >
             <Toggle
+              path="/reply/auto_final"
               label="Send final answers automatically"
-              hint="Send the agent’s completed answer without requiring an explicit reply tool call."
+              hint={
+                requireAutomaticReplies
+                  ? automaticRepliesRequired
+                  : 'Send the agent’s completed answer without requiring an explicit reply tool call.'
+              }
               value={reply.auto_final}
+              disabled={requireAutomaticReplies && reply.auto_final === true}
               onChange={(v) => setReply('auto_final', v)}
             />
             <NumberField
@@ -178,7 +197,11 @@ export function ChannelPolicyFields({
                   options={[
                     { value: 'source', label: 'Original conversation' },
                     { value: 'result_webhook', label: 'Result webhook' },
-                    { value: 'sync', label: 'Synchronous response' },
+                    {
+                      value: 'sync',
+                      label: 'Synchronous response',
+                      unavailable: supportsSync ? undefined : synchronousReplyUnavailable,
+                    },
                   ].map((option) => {
                     const used = sinkTypeUsedBy(sinks, index, option.value);
                     return used
@@ -246,7 +269,7 @@ export function ChannelPolicyFields({
             <Button
               ref={addButton}
               disabled={sinks.length >= 3}
-              onClick={() => setReply('sinks', [...sinks, nextSink(sinks)])}
+              onClick={() => setReply('sinks', [...sinks, nextSink(sinks, supportsSync)])}
             >
               Add reply destination
             </Button>
