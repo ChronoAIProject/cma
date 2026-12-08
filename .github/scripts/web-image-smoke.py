@@ -70,6 +70,19 @@ def verify_retired_routes(origin):
                         raise AssertionError(f"GET {path} returned an invalid problem type")
 
 
+def verify_public_embed(origin, expected_script):
+    request = urllib.request.Request(
+        origin + "/embed/v1.js", headers={"Origin": "https://publisher.example"})
+    with urllib.request.urlopen(request, timeout=2) as response:
+        if (response.status != 200
+                or response.headers.get_content_type() not in (
+                    "application/javascript", "text/javascript")
+                or response.headers.get_all("Access-Control-Allow-Origin") != ["*"]
+                or response.headers.get("Access-Control-Allow-Credentials") is not None
+                or response.read() != expected_script):
+            raise AssertionError("Public embed script response did not match the anonymous embed contract")
+
+
 def verify_image(reference):
     root = Path(__file__).resolve().parents[2]
     image_id = output("docker", "image", "inspect", reference, "--format", "{{.Id}}")
@@ -104,6 +117,7 @@ def verify_image(reference):
                     time.sleep(0.2)
             else:
                 raise RuntimeError("Web image did not start")
+            verify_public_embed(url, (root / "web/public/embed/v1.js").read_bytes())
             verify_retired_routes(url)
             evidence = Path(os.environ.get("CMA_WEB_IMAGE_EVIDENCE_DIR")
                             or tempfile.mkdtemp(prefix="cma-web-image-evidence-"))

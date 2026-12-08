@@ -61,14 +61,14 @@ USER 101:101
 # current bundle outside that mount so an image-only rollout can always boot.
 # Both paths are real directories. Their files share inodes in this single COPY
 # layer, so the archive contains each asset's bytes once and both paths remain
-# usable when the retained-assets directory is covered by a mount.
-COPY --from=build /build/image/ /usr/share/nginx/
+# readable when the retained-assets directory is covered by a mount.
+COPY --from=build --chmod=u=rwX,go=rX /build/image/ /usr/share/nginx/
 # Same-origin proxy for the API, so the bundle needs no knowledge of where the
 # control plane lives.
 # Includes route-specific 20 MiB attachment uploads, 43 MiB encoded Agent file
 # writes (32 MiB decoded), and compression of immutable JavaScript/CSS assets.
 # nginx.conf pins an 8 KiB request-line buffer; public login URLs stay <=4 KiB.
-COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=0644 web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chmod=0755 web/scripts/web-clear-drain.sh /docker-entrypoint.d/40-clear-web-drain.sh
 COPY --chmod=0755 web/scripts/web-prestop.sh /usr/local/bin/cma-web-prestop
 EXPOSE 8080
