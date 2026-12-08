@@ -9,6 +9,14 @@ for (const width of [1600, 390]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      fixture.boundary.agent = {
+        ...fixture.boundary.agent,
+        workspace: {
+          ...fixture.boundary.agent.workspace,
+          source: { type: 'git_repository', url: 'https://github.com/example/project.git' },
+        },
+        worktree: { ...fixture.boundary.agent.worktree, branch: 'feature/retry-policy' },
+      };
       fixture.append({ type: 'turn_started', turn_sequence: 1 });
       fixture.append({ type: 'message', role: 'user', content: 'Review the recorded output.' });
       fixture.append({
@@ -96,6 +104,29 @@ for (const width of [1600, 390]) {
         const terminal = page.getByRole('button', { name: 'Terminal output', exact: true });
         const header = page.locator('.agent-toolbar');
         await expect(header.locator('.agent-toolbar__identity > span')).toHaveCSS('width', '36px');
+        if (width === 390) {
+          const repository = header.locator('.agent-toolbar__repository');
+          await expect(repository).toHaveText('example/project · feature/retry-policy');
+          await page.evaluate(() => document.fonts.ready);
+          const bounds = (await header.boundingBox())!;
+          const status = (await header.locator('.agent-toolbar__status').boundingBox())!;
+          const actions = (await header.locator('.agent-toolbar__actions').boundingBox())!;
+          expect((await repository.boundingBox())!.x - bounds.x).toBe(16);
+          expect(bounds.height).toBe(137);
+          expect(status.y).toBeGreaterThanOrEqual(actions.y);
+          expect(status.y + status.height).toBeLessThanOrEqual(actions.y + actions.height);
+
+          await page.setViewportSize({ width: 195, height: 422 });
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+            .toBe(0);
+          await expect
+            .poll(() =>
+              page.locator('.agent-surface__conversation').evaluate((node) => node.clientHeight),
+            )
+            .toBeGreaterThanOrEqual(64);
+          await page.setViewportSize({ width, height: 844 });
+        }
         for (const [control, label] of [
           [openFiles, 'Files'],
           [desktop, 'Desktop'],

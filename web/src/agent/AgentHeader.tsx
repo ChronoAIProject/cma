@@ -216,6 +216,7 @@ export function AgentHeader({
         {sandbox ? (
           <span
             className="agent-toolbar__pill"
+            data-sandbox-status={sandbox.status}
             data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
           >
             {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
