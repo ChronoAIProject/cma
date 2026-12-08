@@ -116,65 +116,24 @@
 }
 
 .message--user {
-  grid-template-columns: minmax(0, 1fr) 32px;
+  display: block;
 }
 
 .message__body {
   min-width: 0;
 }
 
-.message__avatar {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  overflow: hidden;
-  color: var(--dsw-alias-avatar-label);
-  background: var(--dsw-alias-avatar-bg);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.message__avatar:not([data-agent]) img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  outline: 1px solid var(--dsw-alias-image-outline);
-  outline-offset: -1px;
-}
-
-/* A continuation keeps the column so its text aligns, but draws nothing in it. */
-.message__avatar[data-continued] {
-  visibility: hidden;
-}
-
-.message__avatar[data-agent] {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.message--user > .message__avatar {
-  grid-column: 2;
-  grid-row: 1;
-}
-
 .message--user > .message__body {
-  grid-column: 1;
-  grid-row: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  gap: 6px;
 }
 
 .message--user .message__body > p {
-  max-width: min(560px, 100%);
+  max-width: min(560px, 88%);
   padding: 11px 16px;
-  margin-left: auto;
+  margin: 0;
   background: var(--dsw-specific-bubble);
   border-radius: 18px 18px 6px 18px;
 }
@@ -208,7 +167,7 @@
 }
 
 .message--user p {
-  line-height: 24px;
+  line-height: 1.65;
 }
 
 @keyframes agent-caret {
