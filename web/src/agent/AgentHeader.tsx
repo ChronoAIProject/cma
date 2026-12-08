@@ -77,7 +77,7 @@ export function AgentHeader({
   readonly moreActions?: readonly MenuEntry[];
   readonly onMoreAction?: (id: string) => void;
   readonly filesOpen?: boolean;
-  readonly onFilesOpenChange?: (open: boolean) => void;
+  readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
   readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
   readonly onOpenTerminal?: (opener: HTMLButtonElement) => void;
   readonly onShare?: () => void;
@@ -228,7 +228,6 @@ export function AgentHeader({
         {onOpenFiles ? (
           <Button
             size="sm"
-            variant="ghost"
             icon={<IconFolderOpenOutline16 />}
             aria-label="Show Agent files"
             title="Files"
@@ -240,13 +239,12 @@ export function AgentHeader({
         {onFilesOpenChange ? (
           <Button
             size="sm"
-            variant="ghost"
             icon={<IconComputerOutline16 />}
             aria-label={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             title={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             aria-expanded={filesOpen}
             aria-controls="agent-files-panel"
-            onClick={() => onFilesOpenChange(!filesOpen)}
+            onClick={(event) => onFilesOpenChange(!filesOpen, event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Desktop</span>
           </Button>

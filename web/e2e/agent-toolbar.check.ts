@@ -174,7 +174,15 @@ for (const width of [1600, 390]) {
         await expect(files.getByRole('textbox', { name: 'Contents of README.md' })).toHaveValue(
           '# Notes\n',
         );
+        if (width === 1600) {
+          await desktop.click();
+          await expect(files.getByRole('tab', { name: 'Screen', exact: true })).toHaveAttribute(
+            'aria-selected',
+            'true',
+          );
+        }
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+        await expect(width === 1600 ? desktop : openFiles).toBeFocused();
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);

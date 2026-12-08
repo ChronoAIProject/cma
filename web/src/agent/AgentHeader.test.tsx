@@ -110,8 +110,9 @@ it('places Desktop before Share and More and reports its actual expanded state',
   ).toEqual(['Show Agent details', 'Show Agent computer', 'Share', 'More Agent actions']);
   await user.click(screen.getByRole('button', { name: 'Share' }));
   expect(onShare).toHaveBeenCalledOnce();
-  await user.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-  expect(onFilesOpenChange).toHaveBeenCalledWith(true);
+  const desktop = screen.getByRole('button', { name: 'Show Agent computer' });
+  await user.click(desktop);
+  expect(onFilesOpenChange).toHaveBeenCalledWith(true, desktop);
   rerender(draw({ filesOpen: true, onFilesOpenChange }));
   expect(screen.getByRole('button', { name: 'Hide Agent computer' })).toHaveAttribute(
     'aria-expanded',
