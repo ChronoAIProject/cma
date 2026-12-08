@@ -134,17 +134,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
     let observed = BTreeMap::from([
         (
-            "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
-            config.native_split_text_refs_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
             config.native_whatsapp_forms_enabled,
-        ),
-        ("CMAEG_NATIVE_TYPING_ENABLED", config.native_typing_enabled),
-        (
-            "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
-            config.native_media_presentations_enabled,
         ),
         (
             "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
