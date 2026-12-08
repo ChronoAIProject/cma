@@ -75,6 +75,22 @@ it('limits Direct Discord to one producer and allows the type after it is freed'
   choose('Producer 1 connection type', 'Direct Discord bot');
 });
 
+it('explains why a retained synchronous reply does not serve Telegram', () => {
+  newChannel(extended);
+  choose('Producer 1 connection type', 'Custom event');
+  choose('Destination 1 type', 'Synchronous response');
+  const review = within(screen.getByRole('group', { name: 'Review' }));
+  expect(review.getByText('Final answers sent automatically')).toBeVisible();
+  choose('Producer 1 connection type', 'NyxID messaging connection');
+  expect(review.queryByText('Final answers sent automatically')).not.toBeInTheDocument();
+  expect(review.getByText(/Synchronous response requires a Custom event producer/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  expect(screen.getByRole('option', { name: /Synchronous response/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
 function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
@@ -225,6 +241,7 @@ it('does not promise automatic answers once the last reply destination is remove
 
 it('offers each single-use reply destination once', () => {
   newChannel();
+  choose('Producer 1 connection type', 'Custom event');
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
   expect(screen.getByRole('button', { name: 'Destination 2 type' })).toHaveTextContent(
     'Synchronous response',

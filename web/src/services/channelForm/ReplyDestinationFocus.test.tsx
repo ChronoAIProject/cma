@@ -7,6 +7,7 @@ import type { Fields } from './model';
 
 function ReplyDraft() {
   const [value, setValue] = useState<Fields>({
+    sources: [{ type: 'custom' }],
     reply: { sinks: [{ type: 'source' }] },
   });
   return <ChannelPolicyFields value={value} onChange={setValue} part="policy" />;

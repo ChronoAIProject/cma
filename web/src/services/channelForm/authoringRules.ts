@@ -19,6 +19,7 @@ const legacyRelaySources = ['nyxid_relay', 'telegram', 'whatsapp', 'discord'];
 const gateIgnoredSources = ['native_lark', 'discord', 'whatsapp'];
 const customKeyMessage = 'custom sources require fixed, event_subject, or per_event';
 const whatsappThreadMessage = 'Direct WhatsApp does not support thread grouping.';
+export const synchronousReplyUnavailable = 'Synchronous response requires a Custom event producer.';
 
 export interface AuthoringIssue {
   readonly path: string;
@@ -182,8 +183,11 @@ export function sinkTypeUsedBy(sinks: readonly Fields[], index: number, type: st
 }
 
 /** The first destination type a new destination can use without duplicating another. */
-export function nextSink(sinks: readonly Fields[]): Fields {
-  const type = singleUseSinks.find((candidate) => !sinks.some((sink) => sink.type === candidate));
+export function nextSink(sinks: readonly Fields[], supportsSync: boolean): Fields {
+  const type = singleUseSinks.find(
+    (candidate) =>
+      (candidate !== 'sync' || supportsSync) && !sinks.some((sink) => sink.type === candidate),
+  );
   return type ? { type } : { type: 'result_webhook', url: '', hmac_key_id: '' };
 }
 

@@ -18,7 +18,9 @@ import {
   partitionIssue,
   partitionKeyUnavailable,
   sinkTypeUsedBy,
+  synchronousReplyUnavailable,
 } from './authoringRules';
+import { hasCustomSource } from './customExecution';
 import { object, optional, records, strings, text, type Fields } from './model';
 import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
@@ -47,6 +49,7 @@ export function ChannelPolicyFields({
   const name = text(value.name);
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
+  const supportsSync = hasCustomSource(value);
   const partition = object(value.partition),
     reply = object(value.reply),
     sinks = records(reply.sinks),
@@ -186,7 +189,11 @@ export function ChannelPolicyFields({
                   options={[
                     { value: 'source', label: 'Original conversation' },
                     { value: 'result_webhook', label: 'Result webhook' },
-                    { value: 'sync', label: 'Synchronous response' },
+                    {
+                      value: 'sync',
+                      label: 'Synchronous response',
+                      unavailable: supportsSync ? undefined : synchronousReplyUnavailable,
+                    },
                   ].map((option) => {
                     const used = sinkTypeUsedBy(sinks, index, option.value);
                     return used
@@ -254,7 +261,7 @@ export function ChannelPolicyFields({
             <Button
               ref={addButton}
               disabled={sinks.length >= 3}
-              onClick={() => setReply('sinks', [...sinks, nextSink(sinks)])}
+              onClick={() => setReply('sinks', [...sinks, nextSink(sinks, supportsSync)])}
             >
               Add reply destination
             </Button>
