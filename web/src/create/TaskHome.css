@@ -255,7 +255,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
   gap: var(--space-2);
-  margin-block-start: 16px;
+  margin-block-start: 12px;
 }
 .task-home__templates > .task-home__section-label {
   grid-column: 1 / -1;
@@ -373,6 +373,9 @@
   .task-home[data-overview] .task-home__send {
     background-clip: content-box;
     padding: 2px;
+  }
+  .task-home__templates {
+    margin-block-start: 16px;
   }
   .task-home__templates .task-home__template:last-child {
     grid-column: 1 / -1;
