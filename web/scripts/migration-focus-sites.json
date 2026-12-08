@@ -1,12 +1,5 @@
 [
   {
-    "path": "agent/ActiveAgentSurface.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( headingRef . current , { preventScroll : true } )",
-    "owner": "caller",
-    "reason": "The Agent view chooses its heading while the conversation is loading."
-  },
-  {
     "path": "agent/AgentSurfaceStates.tsx",
     "metric": "focus",
     "anchor": "focusWhenUnclaimed",

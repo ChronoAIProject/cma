@@ -1,8 +1,7 @@
-import { focusTarget } from '../ui/focus';
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
@@ -77,7 +76,6 @@ export function ActiveAgentSurface({
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [steeringMode, setSteeringMode] = useState<SteeringMode>('queue');
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
@@ -149,11 +147,7 @@ export function ActiveAgentSurface({
     discardPrepared();
   }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
-  useEffect(() => {
-    if (state.status !== 'ready') focusTarget(headingRef.current, { preventScroll: true });
-  }, [agentId, state.status]);
-  if (state.status === 'idle' || state.status === 'loading')
-    return <AgentOpening headingRef={headingRef} />;
+  if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
     return (
       <AgentUnavailable
@@ -275,7 +269,6 @@ export function ActiveAgentSurface({
           activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
           turnId={currentHistory && !running ? latestTurnId : undefined}
           taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
-          headingRef={headingRef}
           viewerId={viewerId}
           detailsOpen={detailsOpen}
           detailsUnavailable={accessUncertain}
