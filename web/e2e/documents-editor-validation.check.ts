@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { Editor } from '@tiptap/core';
 import { documentCapacityAppearance } from './documents-capacity.fixture';
 import { LocalDocuments, documentId } from './documents.fixture';
 
@@ -73,6 +74,8 @@ for (const width of [390, 1600]) {
       page,
       baseURL,
     }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
       const fixture = await openDocument(page, baseURL!, width, theme);
       const content = page.getByRole('textbox', { name: 'Document content' });
       const undo = page.getByRole('button', { name: 'Undo', exact: true });
@@ -80,14 +83,24 @@ for (const width of [390, 1600]) {
       await expect(undo).toBeDisabled();
       await expect(redo).toBeDisabled();
       await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+      await expect(content).toBeEditable();
       await content.focus();
-      await content.getByRole('heading', { name: 'Saved body' }).evaluate((heading) => {
-        const cursor = document.createRange();
-        cursor.selectNodeContents(heading);
-        cursor.collapse(false);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(cursor);
-      });
+      await expect(content).toBeFocused();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+      // Wait for ProseMirror to adopt the keyboard selection before typing.
+      await expect
+        .poll(() =>
+          content.evaluate((node) => {
+            const { empty, $head } = (node as HTMLElement & { editor: Editor }).editor.state
+              .selection;
+            return (
+              empty &&
+              $head.parent.type.name === 'heading' &&
+              $head.parentOffset === $head.parent.content.size
+            );
+          }),
+        )
+        .toBe(true);
       await page.keyboard.insertText(' revised');
       await expect(content).toHaveText('Saved body revised');
       await expect(undo).toBeEnabled();
