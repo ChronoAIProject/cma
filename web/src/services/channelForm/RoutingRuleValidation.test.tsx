@@ -417,3 +417,73 @@ describe('Routing rule editor validation', () => {
     expect(screen.getByRole('button', { name: 'Save consumer policy' })).toBeEnabled();
   });
 });
+
+it.each([
+  ['event_types', 'Event types', 'qa.*.created'],
+  ['event_sources', 'Event origins', 'urnqa*orders'],
+])('identifies the invalid wildcard in Rule 2 %s', async (key, label, invalid) => {
+  const channel = channelFixture({
+    rules: [
+      { id: 'first', when: {}, targets: ['default'] },
+      { id: 'second', when: { [key]: [invalid] }, targets: ['default'] },
+    ],
+  });
+  const fetcher = mockSaveFetcher(channel);
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+  const field = screen.getByRole('textbox', { name: `Rule 2 ${label} 1` });
+  const save = screen.getByRole('button', { name: 'Save routing' });
+  expect(field).toHaveAccessibleDescription(/single trailing asterisk/);
+  await userEvent.click(save);
+  expect(field).toHaveFocus();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fireEvent.change(field, { target: { value: 'qa.order.*' } });
+  expect(field).toBeValid();
+  await userEvent.click(save);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).routing.rules[1].when[key]).toEqual([
+    'qa.order.*',
+  ]);
+});
+
+it('locates a refused reply display name and saves the corrected value', async () => {
+  const channel = channelFixture();
+  const fetcher = mockSaveFetcher(channel).mockResolvedValueOnce(
+    Response.json(
+      { detail: '/routing/default_consumer/label: must be 1 to 64 printable characters' },
+      { status: 400 },
+    ),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  render(
+    <ChannelEditor
+      channel={channel}
+      section={{ kind: 'consumer', id: 'default' }}
+      onDone={vi.fn()}
+      denied={vi.fn()}
+    />,
+  );
+  const field = screen.getByRole('textbox', { name: 'Reply display name' });
+  const save = screen.getByRole('button', { name: 'Save consumer policy' });
+  const maximum = 'a'.repeat(64);
+  fireEvent.change(field, { target: { value: maximum + 'b' } });
+  await userEvent.click(save);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Reply display name: must be 1 to 64 printable characters',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Review channel fields' }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveAccessibleDescription(/1 to 64 printable characters/);
+  expect(field).toBeInvalid();
+
+  fireEvent.change(field, { target: { value: maximum } });
+  expect(field).toBeValid();
+  const correctedSave = screen.getByRole('button', { name: 'Save consumer policy' });
+  expect(correctedSave).toBeEnabled();
+  await userEvent.click(correctedSave);
+  await waitFor(() => {
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
