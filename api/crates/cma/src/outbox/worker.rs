@@ -207,7 +207,8 @@ async fn pass(
             scope.member_instance_id,
             &is_current,
             async |claim| {
-                let claim_current = || is_current() && now_ms() < claim.expires_at_ms;
+                let expires_at_ms = claim.expires_at_ms;
+                let claim_current = || is_current() && now_ms() < expires_at_ms;
                 dispatch(deps, &row, claim, &claim_current).await
             },
             now_ms,
@@ -291,7 +292,7 @@ async fn attempt(
         row,
         member,
         is_current,
-        async |claim| effect(claim).await.map(DispatchOutcome::Finish),
+        async |claim| effect(&*claim).await.map(DispatchOutcome::Finish),
         clock,
     )
     .await
@@ -302,7 +303,7 @@ async fn attempt_with_outcome(
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(&ClaimToken) -> Result<DispatchOutcome, Failure>,
+    effect: impl AsyncFnOnce(&mut ClaimToken) -> Result<DispatchOutcome, Failure>,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, WriterError> {
     if !is_current() {
@@ -310,7 +311,8 @@ async fn attempt_with_outcome(
     }
     let started = clock();
     let expiry = add_duration(started, CLAIM_DURATION);
-    let ClaimOutcome::Claimed(claim) = store.claim_in(row, member, started, expiry).await? else {
+    let ClaimOutcome::Claimed(mut claim) = store.claim_in(row, member, started, expiry).await?
+    else {
         return Ok(None);
     };
     if !is_current() || clock() >= claim.expires_at_ms {
@@ -321,7 +323,7 @@ async fn attempt_with_outcome(
         Some(error) => Err(Failure::Permanent(error)),
         None => {
             let budget = remaining(claim.expires_at_ms, clock()).min(EFFECT_TIMEOUT);
-            time::timeout(budget, effect(&claim))
+            time::timeout(budget, effect(&mut claim))
                 .await
                 .unwrap_or(Err(Failure::Retry(AttemptError::Unavailable)))
         }
@@ -354,7 +356,7 @@ async fn attempt_with_outcome(
 async fn dispatch(
     deps: &OutboxDependencies,
     row: &DebtCandidate,
-    claim: &ClaimToken,
+    claim: &mut ClaimToken,
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<DispatchOutcome, Failure> {
     match &row.payload {

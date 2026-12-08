@@ -43,6 +43,11 @@ impl AuthState {
         {
             return None;
         }
+        let standing =
+            layer2_core::resource_access::ResourceAccessService::peek_deferred_opening_standing(
+                &self.standing,
+                &context.caller.subject,
+            )?;
         let (auth_arc, evidence, prefetched) =
             super::super::identity_lifetime::request_direct_api_bearer(self, credential)?;
         let PermissionEvidence::Active(permissions) = &evidence.permissions else {
@@ -87,7 +92,10 @@ impl AuthState {
         let confirm_auth = Arc::downgrade(&auth_arc);
         let confirm_evidence = evidence;
         let confirm = Box::pin(async move {
-            let check = prefetched.resolve_check().await;
+            let (check, standing_result) = tokio::join!(prefetched.resolve_check(), standing);
+            if standing_result.is_err() {
+                return Ok(false);
+            }
             match check.known_binding_key {
                 Ok(true) => return Err(CommandAuthorizationError::Revoked),
                 Ok(false) => {}

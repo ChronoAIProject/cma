@@ -152,6 +152,25 @@ impl ResourceAccessService {
         map_deferred_standing(deferred.resolve().await)
     }
 
+    /// Borrow the in-flight deferred opening standing task for `subject`
+    /// without consuming it so direct admission can overlap its resolution
+    /// with the opening snapshot while preserving fallback reuse.
+    pub fn peek_deferred_opening_standing(
+        source: &Arc<dyn AccountStanding>,
+        subject: &SubjectId,
+    ) -> Option<BoxFuture<'static, Result<(), ResourceAccessError>>> {
+        DEFERRED_OPENING_STANDING
+            .try_with(|deferred| {
+                deferred.covers(source, subject).then(|| {
+                    let deferred = deferred.clone();
+                    Box::pin(async move { map_deferred_standing(deferred.resolve().await) })
+                        as BoxFuture<'static, Result<(), ResourceAccessError>>
+                })
+            })
+            .ok()
+            .flatten()
+    }
+
     pub(super) fn authorize_after_deferred_standing<'a>(
         &'a self,
         context: &'a CallerContext,

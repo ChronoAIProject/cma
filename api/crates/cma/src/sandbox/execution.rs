@@ -201,7 +201,13 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                     });
                     tokio::select! {
                         biased;
-                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => {
+                        () = async {
+                            wait_for_custody_loss(lease.as_deref(), self.now_ms).await;
+                            #[cfg(feature = "qualification-hooks")]
+                            cma_qualification::warm_pool::global()
+                                .wait_until_not_held(ctx.sandbox_id.as_str())
+                                .await;
+                        } => {
                             Err(PhaseBError::CustodyLost)
                         }
                         output = self.run_effect(effect) => {

@@ -1,7 +1,8 @@
 //! Single-transaction personal-owner command reservation:
-//! RTT 1: batched lineage/standing/claim/ledger read (overlapped with custody)
-//! RTT 2: ordered bulkWrite locking `sandbox_admissions._id = owner`, fencing
-//!        the Agent, advancing order, inserting audit + command + outer claim
+//! RTT 1: batched lineage/standing/claim/ledger read (overlapped with read-only
+//!        linearizable standing and immutable custody confirmation)
+//! RTT 2: ordered bulkWrite fencing the Agent, advancing order, inserting
+//!        audit + command + outer claim (no owner-wide write lock)
 //! RTT 3: `commitTransaction`
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -395,7 +396,6 @@ async fn apply_once(
     match bulk_write::commit_writes(
         store,
         ReservationWrites {
-            standing_owner_fence: Some(request.caller.subject.as_str()),
             agent_id: agent.id.as_str(),
             agent_fence,
             parent_fence,

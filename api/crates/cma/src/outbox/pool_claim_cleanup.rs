@@ -90,8 +90,16 @@ impl PoolClaimCleanupEffects {
             panic!("expected pool cleanup");
         };
         assert!(claim.invalid().is_none());
+        let mut claim = claim.clone();
         match self
-            .execute(store, payload, row.origin.as_ref(), claim, &|| true, now_ms)
+            .execute(
+                store,
+                payload,
+                row.origin.as_ref(),
+                &mut claim,
+                &|| true,
+                now_ms,
+            )
             .await
         {
             PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable) => false,
@@ -107,7 +115,7 @@ impl PoolClaimCleanupEffects {
         store: &OutboxDebtStore,
         payload: &PoolClaimCleanupPayload,
         origin: Option<&Origin>,
-        claim: &ClaimToken,
+        claim: &mut ClaimToken,
         current: &(dyn Fn() -> bool + Send + Sync),
         now_ms: i64,
     ) -> PoolClaimCleanupOutcome {

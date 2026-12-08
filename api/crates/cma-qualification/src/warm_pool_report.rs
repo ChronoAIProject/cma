@@ -5,12 +5,13 @@
 //! process's first arm; they compare only within one process incarnation.
 
 use std::{
-    sync::OnceLock,
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use layer2_core::warm_pool::WarmPoolPoint;
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 
 /// What the held operation reported at the boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,4 +99,59 @@ pub(super) fn mono_ms(at: Instant) -> u64 {
     CLOCK
         .get()
         .map_or(0, |start| duration_ms(at.saturating_duration_since(*start)))
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ActiveHolds {
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+    changed: Arc<Notify>,
+}
+
+pub(super) struct ActiveHoldGuard {
+    holds: ActiveHolds,
+    key: Option<String>,
+}
+
+impl ActiveHolds {
+    pub(super) fn enter(&self, key: Option<&str>) -> ActiveHoldGuard {
+        let key = key.filter(|id| !id.is_empty()).map(str::to_owned);
+        if let Some(id) = &key {
+            let mut counts = self.counts.lock().expect("active holds lock");
+            *counts.entry(id.clone()).or_insert(0) += 1;
+        }
+        ActiveHoldGuard {
+            holds: self.clone(),
+            key,
+        }
+    }
+
+    pub(super) async fn wait_until_clear(&self, key: &str) {
+        loop {
+            let notified = self.changed.notified();
+            {
+                let counts = self.counts.lock().expect("active holds lock");
+                if counts.get(key).copied().unwrap_or(0) == 0 {
+                    return;
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+impl Drop for ActiveHoldGuard {
+    fn drop(&mut self) {
+        let Some(id) = self.key.take() else {
+            return;
+        };
+        let mut counts = self.holds.counts.lock().expect("active holds lock");
+        if let Some(count) = counts.get_mut(&id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&id);
+            }
+        }
+        drop(counts);
+        self.holds.changed.notify_waiters();
+    }
 }

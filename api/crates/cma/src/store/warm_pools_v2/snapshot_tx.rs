@@ -202,7 +202,7 @@ impl MongoWarmPoolV2Store {
     {
         for attempt in 0..WARM_POOL_TXN_ATTEMPTS {
             let mut session = self.client.start_session().await?;
-            if folded_work_fence {
+            if folded_work_fence || !crate::store::work_publication::is_scoped() {
                 session
                     .start_transaction()
                     .read_concern(mongodb::options::ReadConcern::snapshot())

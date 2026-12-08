@@ -5,11 +5,7 @@ use std::{
     time::Duration,
 };
 
-use cma_service_migrations::{
-    atomic_lifecycle,
-    warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
-    Release, Runner,
-};
+use cma_service_migrations::warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2};
 use futures_util::FutureExt as _;
 use layer2_core::{
     agent_ownership::{
@@ -130,34 +126,7 @@ async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
         .expect("CHRONO_TEST_MONGODB_URI pointing at a replica set is required");
     let client = Client::with_uri_str(uri).await.unwrap();
     let db = client.database(&format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
-    let release = || {
-        Release {
-        source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    }
-    };
-    let runner = atomic_lifecycle::runner(&db).await.unwrap();
-    runner.activate("WP-2 outbox cleanup test").await.unwrap();
-    let conv = runner
-        .manifest(atomic_lifecycle::MIGRATION_ID)
-        .unwrap()
-        .checksum();
-    atomic_lifecycle::apply(&runner, &conv, release())
-        .await
-        .unwrap();
-    let owner_idx = runner
-        .manifest(Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID)
-        .unwrap()
-        .checksum();
-    runner
-        .apply_outbox_owner_index(&owner_idx, release())
-        .await
-        .unwrap();
-    let wp = runner
-        .manifest(Runner::WARM_POOL_V2_MIGRATION_ID)
-        .unwrap()
-        .checksum();
-    runner.apply_warm_pool_v2(&wp, release()).await.unwrap();
+    crate::store::warm_pools_v2::migrate_test_db(&db).await;
     let store = MongoWarmPoolV2Store::new(&db, "fixture-deploy");
     (db, store)
 }
@@ -259,7 +228,7 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
     assert_eq!(payload.claim_name, receipt.claim_name);
 
     let claim_now = mongodb::bson::DateTime::now().timestamp_millis();
-    let ClaimOutcome::Claimed(claim) = debts
+    let ClaimOutcome::Claimed(mut claim) = debts
         .claim_in(&row, "member-a", claim_now, claim_now + 30_000)
         .await
         .unwrap()
@@ -286,7 +255,7 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
             &debts,
             payload,
             row.origin.as_ref(),
-            &claim,
+            &mut claim,
             &|| true,
             claim_now + 1,
         )
@@ -321,7 +290,7 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
             &debts,
             payload,
             row.origin.as_ref(),
-            &claim,
+            &mut claim,
             &|| true,
             claim_now + 2,
         )

@@ -295,15 +295,6 @@ impl PostAuthDeferred {
             standing: Some(standing),
         }
     }
-
-    pub(super) fn spawned_custody_only(
-        custody: Option<tokio::task::JoinHandle<PrefetchedApiBearerCheck>>,
-    ) -> Self {
-        Self {
-            api_bearer_custody: custody.map(PrefetchedApiBearerCustody::spawned),
-            standing: None,
-        }
-    }
 }
 
 /// Request-local verification and standing evidence captured by HTTP ingress

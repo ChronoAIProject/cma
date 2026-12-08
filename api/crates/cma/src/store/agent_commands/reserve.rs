@@ -445,7 +445,6 @@ async fn apply_reservation(
     bulk_write::commit_writes(
         store,
         ReservationWrites {
-            standing_owner_fence: None,
             agent_id: agent.id.as_str(),
             agent_fence,
             parent_fence,
