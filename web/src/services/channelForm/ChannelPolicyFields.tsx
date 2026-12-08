@@ -15,6 +15,7 @@ import {
   fitPartition,
   nextSink,
   partitionKeys,
+  partitionIssue,
   partitionKeyUnavailable,
   sinkTypeUsedBy,
 } from './authoringRules';
@@ -138,7 +139,14 @@ export function ChannelPolicyFields({
                       records(value.sources).filter((source) => source.type === 'custom'),
                     ),
                   },
-                  ...customPartitionKeys,
+                  ...customPartitionKeys.map((option) => ({
+                    ...option,
+                    unavailable: partitionIssue(
+                      discovery,
+                      { ...partition, custom_key: option.value },
+                      value.sources,
+                    )?.message,
+                  })),
                 ]}
                 onChange={(v) =>
                   set('partition', optional(partition, 'custom_key', v || undefined))

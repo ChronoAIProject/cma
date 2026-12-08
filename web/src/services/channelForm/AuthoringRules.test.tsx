@@ -5,6 +5,7 @@ import { ChannelEditor, type Channel } from '../ChannelEditor';
 import {
   fitPartition,
   partitionIssue,
+  partitionKeyUnavailable,
   replyIssue,
   schemaIssue,
   validateAuthoringRules,
@@ -23,6 +24,19 @@ const extended = advertised(true);
 const unknown: RelayDiscovery = { status: 'failed' };
 const custom = defaultSource('custom');
 const relay = defaultSource('nyxid_relay');
+
+it.each(['nyxid_relay', 'telegram'])('disallows thread grouping with WhatsApp and %s', (type) => {
+  const chat = defaultSource(type);
+  const whatsapp = defaultSource('whatsapp');
+  for (const sources of [
+    [chat, whatsapp],
+    [whatsapp, chat],
+  ]) {
+    expect(partitionKeyUnavailable(extended, 'thread', sources)).toMatch(/WhatsApp/);
+    expect(partitionIssue(extended, { key: 'thread' }, sources)?.message).toMatch(/WhatsApp/);
+  }
+  expect(partitionKeyUnavailable(extended, 'thread', [chat])).toBeUndefined();
+});
 
 it.each(['relay', 'custom'])('adds a supported producer when starting with %s', (first) => {
   newChannel(extended);
