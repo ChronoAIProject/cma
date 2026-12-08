@@ -1,4 +1,3 @@
-import { selectHomeTemplate } from './home-simplification.fixture';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { redesignHomeFixture, type HomeState } from './redesign-home.fixture';
 
@@ -337,7 +336,10 @@ export function registerRedesignTemplateCases() {
         const fixture = await redesignHomeFixture(page, baseURL!, 'crew', supported);
         await page.goto('/agent-manager');
         await page.getByLabel('Your task', { exact: true }).fill('Independent free-text draft');
-        await selectHomeTemplate(page, 'Write a document');
+        await page
+          .getByRole('group', { name: 'Task templates', exact: true })
+          .getByRole('button', { name: 'Write a document', exact: true })
+          .click();
         await expect(page.getByLabel('Document type', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
         if (supported) await capture(page, info, theme, '13-template-empty');
