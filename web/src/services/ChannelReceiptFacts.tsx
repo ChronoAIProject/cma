@@ -48,12 +48,14 @@ export function ChannelReceiptFacts({
   consumer,
   eventId,
   eventTime,
+  retained,
   consumerDisambiguator,
   onInspectPartition,
 }: {
   readonly consumer: ActivityConsumer;
   readonly eventId?: string;
   readonly eventTime?: string;
+  readonly retained?: boolean;
   readonly consumerDisambiguator?: string;
   readonly onInspectPartition?: () => void;
 }) {
@@ -69,20 +71,18 @@ export function ChannelReceiptFacts({
     formatActivityTimestamp(consumer.dispatched_at) ??
     eventTime;
   const consumerLabel = consumerDisambiguator ? `${name} (${consumerDisambiguator})` : name;
+  const eventLabel = eventId ? `${retained ? 'retained event' : 'event'} ${eventId}` : undefined;
   const currentRefusal = consumer.state === 'refused' ? consumer.refusal_code : undefined;
   const refusal = activityRefusal(consumer.refusal_code);
   const previousRefusal = activityRefusal(consumer.last_non_admission_code);
-  const responseDetailsLabel = [
-    `Response details for ${consumerLabel}`,
-    eventId ? `event ${eventId}` : undefined,
-    responseTime,
-  ]
+  const receiptLabel = [consumerLabel, eventLabel].filter(Boolean).join(', ');
+  const responseDetailsLabel = [`Response details for ${receiptLabel}`, responseTime]
     .filter(Boolean)
     .join(', ');
   return (
     <section
       className="channel-activity__consumer"
-      aria-label={`Response and delivery for ${name}`}
+      aria-label={`Response and delivery for ${receiptLabel}`}
     >
       <div className="channel-activity__fact">
         <ReceiptIcon tone={produced ? 'confirmed' : 'unknown'} />

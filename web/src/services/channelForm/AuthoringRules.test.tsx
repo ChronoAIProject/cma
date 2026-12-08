@@ -103,7 +103,7 @@ function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   return fetcher;
 }
 function choose(label: string, option: string) {
-  fireEvent.click(screen.getByRole('button', { name: label }));
+  fireEvent.click(screen.getByLabelText(label, { selector: 'button' }));
   fireEvent.click(screen.getByRole('option', { name: option }));
 }
 
@@ -166,9 +166,11 @@ it('fits a valid grouping to new producers and leaves valid groupings alone', ()
 it('defaults a new Custom event channel to a grouping the gateway accepts', async () => {
   const fetcher = newChannel();
   choose('Producer 1 connection type', 'Custom event');
-  const grouping = screen.getByRole('button', { name: 'Group incoming messages by' });
-  expect(grouping).toHaveTextContent('Each event subject');
-  expect(screen.queryByRole('button', { name: 'Group custom events by' })).not.toBeInTheDocument();
+  const grouping = screen.getByLabelText('Group incoming messages by', { selector: 'button' });
+  expect(grouping).toHaveAccessibleName('Each event subject Group incoming messages by');
+  expect(
+    screen.queryByLabelText('Group custom events by', { selector: 'button' }),
+  ).not.toBeInTheDocument();
   fireEvent.click(grouping);
   for (const name of [/Each sender in each conversation/, /^Each conversation/, /Each thread/])
     expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
@@ -192,7 +194,7 @@ it.each([
     choose('Group incoming messages by', 'Each event subject');
     choose('Producer 1 connection type', 'NyxID messaging connection');
 
-    const grouping = screen.getByRole('button', { name: 'Group incoming messages by' });
+    const grouping = screen.getByLabelText('Group incoming messages by', { selector: 'button' });
     expect(grouping).toHaveTextContent('Each sender in each conversation');
     fireEvent.click(grouping);
     const selected = screen.getByRole('option', { selected: true });

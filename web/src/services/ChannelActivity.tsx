@@ -251,6 +251,7 @@ function ActivityHistory({ channelId, owner }: { channelId: string; owner: strin
   const inactive = Boolean(
     range && (history.busy || history.denied || (!history.hasMore && !history.error)),
   );
+  const shortIds = resolveEventShortIds(history.items?.map(({ activity }) => activity) ?? []);
   return (
     <section className="channel-activity__details" aria-label="Retained activity">
       {history.error ? <AsyncStatus kind="error" message={history.error} /> : null}
@@ -262,27 +263,32 @@ function ActivityHistory({ channelId, owner }: { channelId: string; owner: strin
           {history.items.length ? (
             <ol className="channel-activity__events">
               {history.items.map(
-                ({ history_event_id, activity, detail_incomplete, detail_truncated }) => (
-                  <li key={history_event_id}>
-                    <strong>{activityLabel(activity)}</strong>
-                    {' · '}
-                    <ActivityTimestamp value={activity.received_at} />
-                    <p>
-                      Original event · <code>{activity.event_id}</code>
-                    </p>
-                    {activity.consumers.map((consumer) => (
-                      <ChannelReceiptFacts
-                        key={consumer.consumer_id}
-                        consumer={consumer}
-                        eventId={shortActivityEventId(activity.event_id, true)}
-                        eventTime={formatActivityTimestamp(activity.received_at)}
-                      />
-                    ))}
-                    {detail_incomplete || detail_truncated ? (
-                      <p>Some receipt details are unavailable in this view.</p>
-                    ) : null}
-                  </li>
-                ),
+                ({ history_event_id, activity, detail_incomplete, detail_truncated }, index) => {
+                  const consumerDisambiguators = resolveConsumerDisambiguators(activity.consumers);
+                  return (
+                    <li key={history_event_id}>
+                      <strong>{activityLabel(activity)}</strong>
+                      {' · '}
+                      <ActivityTimestamp value={activity.received_at} />
+                      <p>
+                        Original event · <code>{activity.event_id}</code>
+                      </p>
+                      {activity.consumers.map((consumer, consumerIndex) => (
+                        <ChannelReceiptFacts
+                          key={consumer.consumer_id}
+                          consumer={consumer}
+                          eventId={shortIds[index]}
+                          eventTime={formatActivityTimestamp(activity.received_at)}
+                          consumerDisambiguator={consumerDisambiguators[consumerIndex]}
+                          retained
+                        />
+                      ))}
+                      {detail_incomplete || detail_truncated ? (
+                        <p>Some receipt details are unavailable in this view.</p>
+                      ) : null}
+                    </li>
+                  );
+                },
               )}
             </ol>
           ) : (

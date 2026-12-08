@@ -134,7 +134,7 @@ it('shows three different explanations and links the owner to the exact consumer
   const facts = (consumer: string) =>
     within(
       screen.getByRole('region', {
-        name: `Response and delivery for ${consumer}`,
+        name: `Response and delivery for ${consumer}, event event`,
       }),
     );
   fireEvent.click(facts('unavailable-consumer').getByRole('button', { name: 'Inspect partition' }));
