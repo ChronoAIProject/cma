@@ -24,6 +24,11 @@ mod release_txns;
 mod snapshot_tx;
 pub(crate) mod types;
 
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex as StdMutex},
+};
+
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_service_migrations::warm_pool_v2::{
     LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2,
@@ -62,6 +67,7 @@ pub(crate) struct MongoWarmPoolV2Store {
     outbox: OutboxDebtStore,
     operation_claims: Collection<Document>,
     deployment_id: String,
+    pool_txn_locks: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl MongoWarmPoolV2Store {
@@ -75,6 +81,7 @@ impl MongoWarmPoolV2Store {
             outbox: OutboxDebtStore::new(database),
             operation_claims: majority_collection(database, OPERATIONS),
             deployment_id: deployment_id.into(),
+            pool_txn_locks: Arc::new(StdMutex::new(HashMap::new())),
         }
     }
 
@@ -121,6 +128,21 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         authority: &adapter_contract::DetachedHomeAuthority,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError>;
+
+    async fn tx_commit_adoption_and_detach_with_wake(
+        &self,
+        claim_key: &str,
+        debt_key: &str,
+        sandbox_ctx: &OperationContext,
+        authority: &adapter_contract::DetachedHomeAuthority,
+        now_ms: i64,
+    ) -> Result<(Option<String>, bool), WarmPoolV2StoreError> {
+        let decremented = self
+            .tx_commit_adoption_and_detach(claim_key, debt_key, sandbox_ctx, authority, now_ms)
+            .await?;
+        let wake = decremented.is_some();
+        Ok((decremented, wake))
+    }
 
     #[cfg(test)]
     async fn tx_commit_prepared_adoption(
@@ -275,6 +297,24 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         self.tx_commit_adoption_and_detach_impl(claim_key, debt_key, sandbox_ctx, authority, now_ms)
             .await
+    }
+
+    async fn tx_commit_adoption_and_detach_with_wake(
+        &self,
+        claim_key: &str,
+        debt_key: &str,
+        sandbox_ctx: &OperationContext,
+        authority: &adapter_contract::DetachedHomeAuthority,
+        now_ms: i64,
+    ) -> Result<(Option<String>, bool), WarmPoolV2StoreError> {
+        self.tx_commit_adoption_and_detach_with_wake_impl(
+            claim_key,
+            debt_key,
+            sandbox_ctx,
+            authority,
+            now_ms,
+        )
+        .await
     }
 
     #[cfg(test)]

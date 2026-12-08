@@ -70,7 +70,7 @@ impl CommandScheduler {
             worker,
             interval: POLL_INTERVAL,
             concurrency: 8,
-            drain_timeout: Duration::from_secs(25),
+            drain_timeout: Duration::from_secs(3),
             reconcile_pacing: false,
             admitted: None,
             cancel_wake: None,

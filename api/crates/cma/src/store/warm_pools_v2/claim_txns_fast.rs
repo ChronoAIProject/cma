@@ -8,7 +8,7 @@ use layer2_core::{
     CompensationDebtKind, OutboxStatus, SubjectId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     error::{ErrorKind, UNKNOWN_TRANSACTION_COMMIT_RESULT},
     options::{DeleteOneModel, InsertOneModel, UpdateOneModel, WriteModel},
     Namespace,
@@ -63,6 +63,22 @@ impl GuardClaimParams<'_> {
 }
 
 impl MongoWarmPoolV2Store {
+    fn pool_txn_lock(&self, pool_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .pool_txn_locks
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(lock) = guard.get(pool_id) {
+            return std::sync::Arc::clone(lock);
+        }
+        if guard.len() > 256 {
+            guard.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
+        }
+        let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        guard.insert(pool_id.to_owned(), std::sync::Arc::clone(&lock));
+        lock
+    }
+
     /// Speculative 2-RTT Txn-1 for Op 1B fresh active claims.
     pub(super) async fn try_fast_select_pool_and_guard_claim(
         &self,
@@ -125,6 +141,22 @@ impl MongoWarmPoolV2Store {
                 let sandbox = build_sandbox()?;
                 let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
                 let mut models = Vec::with_capacity(if sandbox.is_some() { 4 } else { 3 });
+                // Mutate the shared warm_pool_targets_v2 doc first so any cross-replica
+                // WriteConflict fails fast before writing/rolling back sandboxes/outbox/leases.
+                models.push(
+                    UpdateOneModel::builder()
+                        .namespace(self.targets.namespace())
+                        .filter(doc! {
+                            "_id": params.pool_id,
+                            "status": WarmPoolStatus::Active.as_str(),
+                        })
+                        .update(doc! {
+                            "$inc": { "active_claims": 1_i64 },
+                            "$set": { "updated_at_ms": params.now_ms },
+                        })
+                        .build()
+                        .into(),
+                );
                 let (expected_updates, folded_work_fence) = match sandbox {
                     Some((write, folded)) => {
                         models.push(write);
@@ -146,20 +178,6 @@ impl MongoWarmPoolV2Store {
                         .build()
                         .into(),
                 );
-                models.push(
-                    UpdateOneModel::builder()
-                        .namespace(self.targets.namespace())
-                        .filter(doc! {
-                            "_id": params.pool_id,
-                            "status": WarmPoolStatus::Active.as_str(),
-                        })
-                        .update(doc! {
-                            "$inc": { "active_claims": 1_i64 },
-                            "$set": { "updated_at_ms": params.now_ms },
-                        })
-                        .build()
-                        .into(),
-                );
                 Ok(Some((
                     debt_key,
                     models,
@@ -172,6 +190,7 @@ impl MongoWarmPoolV2Store {
         };
         let mut first_models = Some(first);
         let debt_key_ref = &debt_key;
+        let _pool_guard = self.pool_txn_lock(params.pool_id).lock_owned().await;
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             let models = match first_models.take() {
@@ -236,6 +255,29 @@ impl MongoWarmPoolV2Store {
             )?;
             let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
             let models: Vec<WriteModel> = vec![
+                // Mutate the shared warm_pool_targets_v2 doc first so cross-replica conflicts
+                // abort immediately without rolling back the 4KB sandboxes write. Requiring
+                // steady-state Active (`target_replicas > 0, idle_ttl_ms == null`) also proves
+                // the reconciler has no transition to run, letting callers skip no-op wakes;
+                // draining, scale-to-zero, and cold-TTL pools fall back and still wake.
+                UpdateOneModel::builder()
+                    .namespace(self.targets.namespace())
+                    .filter(doc! {
+                        "_id": &authority.pool_id,
+                        "status": WarmPoolStatus::Active.as_str(),
+                        "target_replicas": { "$gt": 0_i64 },
+                        "idle_ttl_ms": Bson::Null,
+                        "active_claims": { "$gte": 1_i64 },
+                    })
+                    .update(doc! {
+                        "$inc": { "active_claims": -1_i64 },
+                        "$set": {
+                            "last_detached_at_ms": now_ms,
+                            "updated_at_ms": now_ms,
+                        },
+                    })
+                    .build()
+                    .into(),
                 UpdateOneModel::builder()
                     .namespace(self.sandboxes.namespace())
                     .filter(sandbox_filter)
@@ -265,27 +307,13 @@ impl MongoWarmPoolV2Store {
                     .filter(doc! { "_id": claim_key, "pool_id": &authority.pool_id })
                     .build()
                     .into(),
-                UpdateOneModel::builder()
-                    .namespace(self.targets.namespace())
-                    .filter(doc! {
-                        "_id": &authority.pool_id,
-                        "active_claims": { "$gte": 1_i64 },
-                    })
-                    .update(doc! {
-                        "$inc": { "active_claims": -1_i64 },
-                        "$set": {
-                            "last_detached_at_ms": now_ms,
-                            "updated_at_ms": now_ms,
-                        },
-                    })
-                    .build()
-                    .into(),
             ];
             Ok((models, folded))
         };
         let (first, folded_work_fence) = build()?;
         let mut first_models = Some(first);
         let pool_id = authority.pool_id.as_str();
+        let _pool_guard = self.pool_txn_lock(pool_id).lock_owned().await;
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             let models = match first_models.take() {
@@ -430,77 +458,5 @@ fn is_bulk_write_claim_fallback(error: &mongodb::error::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use layer2_core::SandboxId;
-    use mongodb::bson::Bson;
-
-    #[test]
-    fn fast_claim_docs_match_outbox_and_lease_schemas() {
-        let origin = Origin {
-            resource: DebtResource::Sandbox(SandboxId("sbx-fast-1".into())),
-            sandbox_id: SandboxId("sbx-fast-1".into()),
-            owner_id: SubjectId::new("acct:alice"),
-            op_id: "create:sbx-fast-1".into(),
-            op_fence: 3,
-            write_fence: 4,
-        };
-        let claim_key = origin.key_tree().pool_claim_lease_key().to_string();
-        let params = GuardClaimParams {
-            pool_id: "pool-a",
-            claim_key: &claim_key,
-            claim_name: "claim-name-1",
-            origin: &origin,
-            is_prepared_refill: false,
-            allow_cold_fallback_activation: false,
-            now_ms: 1_700_000_000_000,
-        };
-        let (debt_key, debt_doc, lease_doc) = build_fast_claim_docs(&params).unwrap();
-        assert_eq!(debt_doc.get_str("_id").unwrap(), debt_key);
-        assert_eq!(debt_doc.get_str("debt_key").unwrap(), debt_key);
-        assert_eq!(debt_doc.get_str("kind").unwrap(), "pool_claim_cleanup");
-        assert_eq!(debt_doc.get_str("resource_kind").unwrap(), "sandbox");
-        assert_eq!(debt_doc.get_str("status").unwrap(), "guard_pending");
-        assert_eq!(debt_doc.get("op_fence"), Some(&Bson::Int64(3)));
-        assert_eq!(
-            debt_doc.get("shard_id"),
-            Some(&Bson::Int32(i32::from(origin.shard_id())))
-        );
-        assert_eq!(debt_doc.get("attempts"), Some(&Bson::Int64(0)));
-        assert_eq!(
-            debt_doc.get("created_at_ms"),
-            Some(&Bson::Int64(1_700_000_000_000))
-        );
-        assert_eq!(
-            debt_doc.get("next_attempt_at_ms"),
-            Some(&Bson::Int64(1_700_000_000_000))
-        );
-        assert_eq!(lease_doc.get_str("_id").unwrap(), claim_key);
-        assert_eq!(lease_doc.get_str("pool_id").unwrap(), "pool-a");
-        assert_eq!(lease_doc.get("op_fence"), Some(&Bson::Int64(3)));
-    }
-
-    #[test]
-    fn fast_claim_docs_reject_invalid_origin_or_control_chars_for_slow_fallback() {
-        let bad_origin = Origin {
-            resource: DebtResource::Sandbox(SandboxId("sbx-fast-1".into())),
-            sandbox_id: SandboxId("sbx-fast-1".into()),
-            owner_id: SubjectId::new("acct:alice"),
-            op_id: "create:sbx-fast-1".into(),
-            op_fence: 5,
-            write_fence: 4,
-        };
-        let params = GuardClaimParams {
-            pool_id: "pool-a",
-            claim_key: "claim-key-1",
-            claim_name: "claim-name-1",
-            origin: &bad_origin,
-            is_prepared_refill: false,
-            allow_cold_fallback_activation: false,
-            now_ms: 1_000,
-        };
-        assert!(build_fast_claim_docs(&params).is_none());
-        assert!(!is_valid_nonempty("   "));
-        assert!(!is_valid_nonempty("bad\nkey"));
-    }
-}
+#[path = "claim_txns_fast_tests.rs"]
+mod tests;

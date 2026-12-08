@@ -144,11 +144,14 @@ impl AuthState {
             }
             Some(_) => return Err(CommandAuthorizationError::Revoked),
             None => {
-                self.store
+                let inserted = self
+                    .store
                     .insert_api_bearer(record.clone())
                     .await
                     .map_err(|_| CommandAuthorizationError::Unavailable)?;
-                self.require_api_custody(&record).await?;
+                if !inserted {
+                    self.require_api_custody(&record).await?;
+                }
             }
         }
         api_authority(&record)
@@ -245,6 +248,23 @@ impl AuthState {
         record: &ApiBearerCustody,
     ) -> Result<RequestAuth, CommandAuthorizationError> {
         self.require_api_custody(record).await?;
+        let request = self.verify_api_custody_loaded(record).await?;
+        self.require_api_custody(record).await?;
+        Ok(request)
+    }
+
+    /// Verify a freshly loaded immutable [`ApiBearerCustody`] row when the
+    /// caller already read it from storage and will confirm custody post-IO.
+    pub(super) async fn verify_api_custody_loaded(
+        &self,
+        record: &ApiBearerCustody,
+    ) -> Result<RequestAuth, CommandAuthorizationError> {
+        if record
+            .expires_at
+            .is_some_and(|expiry| expiry <= SystemTime::now())
+        {
+            return Err(CommandAuthorizationError::Revoked);
+        }
         let request = self
             .verify_independent_bearer(&record.subject, record.access_token.expose())
             .await?;
@@ -255,7 +275,6 @@ impl AuthState {
         {
             return Err(CommandAuthorizationError::Revoked);
         }
-        self.require_api_custody(record).await?;
         Ok(request)
     }
 

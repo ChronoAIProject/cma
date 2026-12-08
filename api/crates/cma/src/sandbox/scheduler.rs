@@ -15,7 +15,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(3);
 const SUPERVISION_INTERVAL: Duration = Duration::from_secs(1);
 const SANDBOX_CONCURRENT_SWEEPS: usize = 16;
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PENDING_RETRY_WAKES: usize = 256;
 const RETRY_CLOCK_SKEW_CAP: Duration = Duration::from_secs(5);
 const RETRY_WAKE_JITTER_MARGIN: Duration = Duration::from_millis(10);

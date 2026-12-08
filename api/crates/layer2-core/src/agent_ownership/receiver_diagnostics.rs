@@ -166,6 +166,10 @@ impl Authority {
                 "stopped_before_image_update",
                 "Receiver from the boot replaced by committed Image Update is absent",
             ),
+            ReceiverCleanup::StoppedAfterRetirement => (
+                "stopped_after_retirement",
+                "Receiver stopped after committed Retirement",
+            ),
             ReceiverCleanup::NoReceiver => return,
         };
         let fields = self.correlation_for_receiver(Some(receiver));

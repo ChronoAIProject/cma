@@ -127,6 +127,7 @@ pub(super) struct Requirements {
     pub(super) runtime_release: bool,
     pub(super) cold_pool_retirement: bool,
     pub(super) warm_pool_v2: bool,
+    pub(super) account_deletion: bool,
 }
 
 impl Requirements {
@@ -139,6 +140,7 @@ impl Requirements {
             }
             NATIVE_COLD_POOL_RETIREMENTS => self.cold_pool_retirement,
             WARM_POOL_TARGETS_V2 => self.warm_pool_v2,
+            account_deletions::DRAIN_EVIDENCE => self.account_deletion,
             _ => true,
         }
     }

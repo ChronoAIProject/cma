@@ -238,7 +238,6 @@ pub(super) fn respond(
     if let Some(index) = lost {
         state.lose.remove(index);
     }
-    let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
         "GET" if helpers::intercept_get(path, state.reject_forbidden_lists).is_some() => {
@@ -426,60 +425,11 @@ pub(super) fn respond(
             (200, next)
         }
         "DELETE" => {
-            let Some(current) = state.rows.get(path) else {
-                return (404, not_found(path), lost.is_some());
-            };
-            if path.contains("/pods/") {
-                assert!(
-                    !body["preconditions"]["uid"].is_null() && body["gracePeriodSeconds"].is_null(),
-                    "Pod DELETE requires UID precondition and graceful termination"
-                );
-            } else {
-                assert!(
-                    !body["preconditions"]["uid"].is_null()
-                        && !body["preconditions"]["resourceVersion"].is_null(),
-                    "DELETE requires UID and resourceVersion preconditions"
-                );
-            }
-            if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
-                assert!(matches!(
-                    body["propagationPolicy"].as_str(),
-                    Some("Foreground" | "Orphan")
-                ));
-            } else if path.starts_with(prefix()) {
-                assert_eq!(body["propagationPolicy"], "Foreground");
-            }
-            if let Some(index) = state
-                .precondition_failed
-                .iter()
-                .position(|pending| pending == &call)
+            match helpers::handle_delete(&mut state, path, &call, &body, &conflict, lost.is_some())
             {
-                state.precondition_failed.remove(index);
-                state.version += 1;
-                let version = state.version.to_string();
-                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
-                return (
-                    412,
-                    json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"precondition failed","code":412}),
-                    false,
-                );
+                Ok(reply) => reply,
+                Err(early) => return early,
             }
-            if body["preconditions"]["uid"] != current["metadata"]["uid"]
-                || (!body["preconditions"]["resourceVersion"].is_null()
-                    && body["preconditions"]["resourceVersion"]
-                        != current["metadata"]["resourceVersion"])
-            {
-                return (409, conflict, false);
-            }
-            if let Some(index) = state.conflict.iter().position(|pending| pending == &call) {
-                state.conflict.remove(index);
-                state.version += 1;
-                let version = state.version.to_string();
-                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
-                return (409, conflict, false);
-            }
-            state.rows.remove(path);
-            (200, success)
         }
         _ => panic!("unexpected fixture HTTP method"),
     };

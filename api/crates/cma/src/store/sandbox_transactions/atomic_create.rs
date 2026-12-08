@@ -103,6 +103,17 @@ fn initial_create_context(
         admitted_at_ms,
     )
     .ok_or(SandboxStoreError::Conflict)?;
+    #[cfg(feature = "qualification-hooks")]
+    if kind == MajorOpKind::ProvisionSandbox && cma_qualification::warm_pool::global().has_arms() {
+        // WPv2 qualification runs (e.g. 8.1-5) arm FP1 before creating sandboxes and hold across
+        // a 120s cooldown (+30s slack = 150s), exceeding the 120s production create deadline.
+        let extra_ms = i64::try_from(cma_qualification::warm_pool::MAX_HOLD.as_millis())
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        lease.deadline_at_ms = lease
+            .deadline_at_ms
+            .checked_add(extra_ms)
+            .ok_or(SandboxStoreError::Conflict)?;
+    }
     if let Some(warm_fence) = warm_receiver_fence {
         if kind != MajorOpKind::ClaimPreparedSandbox || warm_fence == 0 {
             return Err(SandboxStoreError::Conflict);

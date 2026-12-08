@@ -89,11 +89,7 @@ impl AgentManager {
                 self.registry.detach_owner(&authority.token);
                 let result = self
                     .coordinator
-                    .drain_authority_with_pauses_until(
-                        &authority,
-                        self.pause_lookup.as_deref(),
-                        until,
-                    )
+                    .drain_authority_until(&authority, until)
                     .await;
                 tracing::info!(parent: None,
                     stage = "receiver_drain",

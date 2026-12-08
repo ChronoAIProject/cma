@@ -16,8 +16,9 @@ use crate::{
     store::{
         outbox_debts::WriterError,
         sandbox_mongo::{
-            commit_transaction, is_transient, start_read_first_transaction, transient_retry_delay,
-            CommitOutcome, TRANSACTION_ATTEMPTS,
+            commit_transaction, is_confirmed_body_retry, is_transient,
+            start_read_first_transaction, transient_retry_delay, CommitOutcome,
+            TRANSACTION_ATTEMPTS,
         },
         transaction_terminal::{GuardedTerminal as _, KillOnDrop},
     },
@@ -41,6 +42,10 @@ fn mongo_error(error: &WarmPoolV2StoreError) -> Option<&mongodb::error::Error> {
 
 fn is_transient_store_error(error: &WarmPoolV2StoreError) -> bool {
     mongo_error(error).is_some_and(is_transient)
+}
+
+fn is_retryable_window_store_error(error: &WarmPoolV2StoreError) -> bool {
+    mongo_error(error).is_some_and(is_confirmed_body_retry)
 }
 
 /// True when MongoDB explicitly aborted the transaction with `WriteConflict`
@@ -73,12 +78,12 @@ fn warm_pool_retry_delay(attempt: usize) -> Duration {
     match attempt {
         0 => Duration::ZERO,
         1 => {
-            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(373) % 1_000;
-            Duration::from_micros(500 + jitter_us)
+            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(137) % 300;
+            Duration::from_micros(100 + jitter_us)
         }
         2 => {
-            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(547) % 1_500;
-            Duration::from_micros(1_000 + jitter_us)
+            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(251) % 500;
+            Duration::from_micros(250 + jitter_us)
         }
         _ => transient_retry_delay(attempt - 2),
     }
@@ -161,7 +166,8 @@ impl MongoWarmPoolV2Store {
                     }
                 },
                 Err(error)
-                    if is_transient_store_error(&error) && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
+                    if is_retryable_window_store_error(&error)
+                        && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
                 {
                     release_transient_session(session, &error).await;
                     retry_sleep(attempt).await;
@@ -296,13 +302,13 @@ mod tests {
         for _ in 0..16 {
             let first = warm_pool_retry_delay(1);
             assert!(
-                (Duration::from_micros(500)..Duration::from_micros(1_500)).contains(&first),
-                "attempt 1 delay out of 0.5..1.5ms bounds: {first:?}"
+                (Duration::from_micros(100)..Duration::from_micros(400)).contains(&first),
+                "attempt 1 delay out of 0.1..0.4ms bounds: {first:?}"
             );
             let second = warm_pool_retry_delay(2);
             assert!(
-                (Duration::from_micros(1_000)..Duration::from_micros(2_500)).contains(&second),
-                "attempt 2 delay out of 1.0..2.5ms bounds: {second:?}"
+                (Duration::from_micros(250)..Duration::from_micros(750)).contains(&second),
+                "attempt 2 delay out of 0.25..0.75ms bounds: {second:?}"
             );
         }
         let third = warm_pool_retry_delay(3);

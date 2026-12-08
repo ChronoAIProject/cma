@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use super::{prefix, Fixture, ResponseGate};
+use super::{not_found, prefix, Fixture, ResponseGate, State};
 
 pub(super) fn resource_prefix(resource: &str) -> &'static str {
     if resource == "sandboxes" {
@@ -152,4 +152,81 @@ impl Fixture {
         self.state.lock().unwrap().rows[&format!("{}/{resource}/{name}", resource_prefix(resource))]
             .clone()
     }
+}
+
+pub(super) fn handle_delete(
+    state: &mut State,
+    path: &str,
+    call: &str,
+    body: &Value,
+    conflict: &Value,
+    lost: bool,
+) -> Result<(u16, Value), (u16, Value, bool)> {
+    let Some(current) = state.rows.get(path) else {
+        return Err((404, not_found(path), lost));
+    };
+    if path.contains("/pods/") {
+        assert!(
+            !body["preconditions"]["uid"].is_null() && body["gracePeriodSeconds"].is_null(),
+            "Pod DELETE requires UID precondition and graceful termination"
+        );
+    } else if path.starts_with(&format!("{}/sandboxwarmpools/", prefix()))
+        || path.starts_with(&format!("{}/sandboxtemplates/", prefix()))
+    {
+        assert!(
+            !body["preconditions"]["uid"].is_null(),
+            "WarmPool/Template DELETE requires UID precondition"
+        );
+    } else {
+        assert!(
+            !body["preconditions"]["uid"].is_null()
+                && !body["preconditions"]["resourceVersion"].is_null(),
+            "DELETE requires UID and resourceVersion preconditions"
+        );
+    }
+    if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
+        assert!(matches!(
+            body["propagationPolicy"].as_str(),
+            Some("Foreground" | "Orphan")
+        ));
+    } else if path.starts_with(prefix()) {
+        assert_eq!(body["propagationPolicy"], "Foreground");
+    }
+    if let Some(index) = state
+        .precondition_failed
+        .iter()
+        .position(|pending| pending.as_str() == call)
+    {
+        state.precondition_failed.remove(index);
+        state.version += 1;
+        let version = state.version.to_string();
+        state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
+        return Err((
+            412,
+            json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"precondition failed","code":412}),
+            false,
+        ));
+    }
+    if body["preconditions"]["uid"] != current["metadata"]["uid"]
+        || (!body["preconditions"]["resourceVersion"].is_null()
+            && body["preconditions"]["resourceVersion"] != current["metadata"]["resourceVersion"])
+    {
+        return Err((409, conflict.clone(), false));
+    }
+    if let Some(index) = state
+        .conflict
+        .iter()
+        .position(|pending| pending.as_str() == call)
+    {
+        state.conflict.remove(index);
+        state.version += 1;
+        let version = state.version.to_string();
+        state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
+        return Err((409, conflict.clone(), false));
+    }
+    state.rows.remove(path);
+    Ok((
+        200,
+        json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
+    ))
 }

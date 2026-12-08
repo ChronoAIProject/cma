@@ -23,7 +23,10 @@ use crate::{
         layer3_bridge::cached_create_pool,
         Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError, WritablePoolShape,
     },
-    warm_pools_v2::{cold::ColdPools, commit_events, failpoints, metrics::timed_txn},
+    warm_pools_v2::{
+        cold::ColdPools, commit_events, failpoints, metrics::timed_txn,
+        release_source::ReleaseDesiredSource,
+    },
 };
 
 mod cleanup;
@@ -53,6 +56,7 @@ pub(crate) struct ProvisionPoolV2Deps {
     pub default_isolation_profile_sha256: String,
     pub default_capacity: SandboxCapacity,
     pub cold_pools: Option<Arc<ColdPools>>,
+    pub release_source: Option<Arc<dyn ReleaseDesiredSource>>,
 }
 
 impl ProvisionPoolV2Deps {
@@ -75,6 +79,7 @@ impl ProvisionPoolV2Deps {
             default_isolation_profile_sha256: unrestricted_isolation_profile_sha256(),
             default_capacity: SandboxCapacity::default(),
             cold_pools: None,
+            release_source: None,
         }
     }
 
@@ -87,6 +92,11 @@ impl ProvisionPoolV2Deps {
         self.cold_pools = Some(cold_pools);
         self.default_isolation_profile_sha256 = isolation_profile_sha256;
         self.default_capacity = capacity;
+        self
+    }
+
+    pub(crate) fn with_release_source(mut self, source: Arc<dyn ReleaseDesiredSource>) -> Self {
+        self.release_source = Some(source);
         self
     }
 }
@@ -162,6 +172,24 @@ impl ProvisionPoolV2Request {
                 "warm pool generation for requested shape is draining/removing".into(),
             )),
             WritablePoolShape::Absent { next_generation } => {
+                if let Some(source) = &deps.release_source {
+                    match source.desired_for_lane(self.lane).await {
+                        Ok(Some(desired))
+                            if plan.spec.same_logical_shape(&desired.configuration.spec)
+                                && plan.pod_policy == desired.configuration.pod_policy =>
+                        {
+                            deps.wake.lane_committed(self.lane);
+                            return Err(ProvisionPoolV2Error::Retryable(format!(
+                                "lane `{}` default warm pool is not yet staged",
+                                self.lane
+                            )));
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            return Err(ProvisionPoolV2Error::Retryable(error.to_string()))
+                        }
+                    }
+                }
                 if let Some(cold) = &deps.cold_pools {
                     record_select_outcome("cold_miss");
                     let next_spec = plan.spec.with_generation(next_generation);
@@ -352,7 +380,7 @@ async fn select_and_adopt_with_initial(
             ..holder
         };
         failpoints::reach(WarmPoolPoint::AdoptBeforeTxn2, &selectors, adopted).await;
-        let commit = deps.store.tx_commit_adoption_and_detach(
+        let commit = deps.store.tx_commit_adoption_and_detach_with_wake(
             &receipt.claim_key,
             &receipt.debt_key,
             &req.ctx,
@@ -372,7 +400,7 @@ async fn select_and_adopt_with_initial(
                 );
             });
         match committed {
-            Ok(decremented_pool_id) => {
+            Ok((decremented_pool_id, wake_reconciler)) => {
                 commit_events::adoption_detach_committed(
                     req,
                     &receipt,
@@ -380,8 +408,10 @@ async fn select_and_adopt_with_initial(
                     outcome_label,
                     decremented_pool_id.as_deref(),
                 );
-                if let Some(pool_id) = decremented_pool_id {
-                    deps.wake.warm_pool_committed(&pool_id);
+                if wake_reconciler {
+                    if let Some(pool_id) = decremented_pool_id {
+                        deps.wake.warm_pool_committed(&pool_id);
+                    }
                 }
                 record_select_outcome(outcome_label);
                 return Ok(ProvisionPoolV2Outcome {

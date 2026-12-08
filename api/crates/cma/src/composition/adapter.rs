@@ -238,11 +238,13 @@ pub(super) async fn production_adapter(
                 native_homes = Some((homes, policy.clone()));
             }
         }
-        // The Watch shares the serving client, so it stays refused until the
-        // provider verification below sets `verified`.
-        let reflector = layer3_adapter::agent_sandbox::PoolReflectorCache::spawn(
+        // The Watch shares the serving client; gate its initial LIST until provider
+        // verification sets `verified` so startup never hits refused watch restarts.
+        let (reflector_ready_tx, reflector_ready_rx) = tokio::sync::watch::channel(false);
+        let reflector = layer3_adapter::agent_sandbox::PoolReflectorCache::spawn_when_ready(
             serving_client.clone(),
             settings.clone(),
+            reflector_ready_rx,
         );
         let preflight = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             connection.client,
@@ -260,6 +262,7 @@ pub(super) async fn production_adapter(
                 verify_home.await?;
             }
             let _ = verified.set(());
+            let _ = reflector_ready_tx.send(true);
             Ok(())
         }));
         let client = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(

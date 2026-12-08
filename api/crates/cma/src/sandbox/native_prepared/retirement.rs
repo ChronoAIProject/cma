@@ -6,8 +6,8 @@ use layer3_adapter::{AdapterError, RuntimeHandle, SandboxAdapter};
 use super::rejected;
 
 const CLEANUP_GC_BUDGET: Duration = Duration::from_secs(10);
-const CLEANUP_GC_INITIAL_POLL: Duration = Duration::from_millis(250);
-const CLEANUP_GC_MAX_POLL: Duration = Duration::from_secs(1);
+const CLEANUP_GC_INITIAL_POLL: Duration = Duration::from_millis(100);
+const CLEANUP_GC_MAX_POLL: Duration = Duration::from_millis(250);
 
 pub(in crate::sandbox) async fn release_idle_transport(
     adapter: &dyn SandboxAdapter,

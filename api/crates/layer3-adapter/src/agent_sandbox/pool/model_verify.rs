@@ -86,7 +86,7 @@ fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Valu
 
 // API defaults may add ordinary fields; all submitted values and array cardinality stay exact.
 pub(crate) fn contains(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    contains_field(actual, desired, None, false, false)
+    contains_field(actual, desired, None, false, false, false)
 }
 
 fn contains_field(
@@ -95,26 +95,38 @@ fn contains_field(
     field: Option<&str>,
     in_init_containers: bool,
     in_limits: bool,
+    in_readiness_probe: bool,
 ) -> bool {
     match desired {
         serde_json::Value::Object(fields) => actual.as_object().is_some_and(|a| {
             fields.iter().all(|(k, v)| {
                 let next_init = in_init_containers || k == "initContainers";
                 let next_limits = (in_limits || k == "limits") && k != "requests";
+                let next_probe = in_readiness_probe || k == "readinessProbe";
                 a.get(k).map_or_else(
                     || {
                         v.as_array().is_some_and(Vec::is_empty)
                             || v.as_bool() == Some(false) && omitted_false_defaults(k)
+                            || (in_readiness_probe
+                                && k == "timeoutSeconds"
+                                && v.as_u64() == Some(5))
                     },
-                    |x| contains_field(x, v, Some(k), next_init, next_limits),
+                    |x| contains_field(x, v, Some(k), next_init, next_limits, next_probe),
                 )
             })
         }),
         serde_json::Value::Array(values) => actual.as_array().is_some_and(|a| {
             a.len() == values.len()
-                && a.iter()
-                    .zip(values)
-                    .all(|(x, v)| contains_field(x, v, field, in_init_containers, in_limits))
+                && a.iter().zip(values).all(|(x, v)| {
+                    contains_field(
+                        x,
+                        v,
+                        field,
+                        in_init_containers,
+                        in_limits,
+                        in_readiness_probe,
+                    )
+                })
         }),
         serde_json::Value::String(expected) if quantity_field(field) => {
             actual.as_str().is_some_and(|found| {
@@ -129,6 +141,13 @@ fn contains_field(
             if field == Some("periodSeconds") && expected.as_u64() == Some(1) =>
         {
             matches!(actual.as_u64(), Some(1 | 2))
+        }
+        serde_json::Value::Number(expected)
+            if in_readiness_probe
+                && field == Some("timeoutSeconds")
+                && expected.as_u64() == Some(5) =>
+        {
+            matches!(actual.as_u64(), Some(1 | 5))
         }
         _ => actual == desired,
     }

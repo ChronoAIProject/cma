@@ -186,6 +186,37 @@ async fn an_expired_candidate_aborts_while_the_active_default_keeps_serving() {
             }
         );
         assert!(harness.store.lane(lane).candidate.is_none());
+
+        // Even once the aborted pool finishes retiring, the same expired image stays suppressed
+        // until the pointer changes away, preventing a fast-retire restaging race.
+        {
+            let mut guard = harness.store.state();
+            let rec = guard.targets.get_mut(&desired.pool_id).unwrap();
+            rec.target.status = WarmPoolStatus::Retired;
+            rec.target.op_lease = None;
+        }
+        let suppressed = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, expired + 2)
+            .await
+            .unwrap();
+        assert_eq!(suppressed, LaneStep::Current);
+        assert!(harness.store.lane(lane).candidate.is_none());
+
+        // Flipping the pointer back to the active image clears suppression so a later push stages.
+        harness.source.release(lane, 1, 2);
+        assert_eq!(
+            controller
+                .evaluate(&harness.store.lane(lane), MEMBER, expired + 3)
+                .await
+                .unwrap(),
+            LaneStep::Current
+        );
+        harness.source.release(lane, 2, 2);
+        let restaged = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, expired + 4)
+            .await
+            .unwrap();
+        assert!(matches!(restaged, LaneStep::Staged { .. }));
     }
 }
 

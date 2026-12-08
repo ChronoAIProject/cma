@@ -69,7 +69,7 @@ impl MongoSandboxStore {
         until: &str,
         ready_classes: [bool; 2],
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
-        self.claim_due_prepared_work(at, until, ready_classes, None, None)
+        self.claim_due_prepared_work(at, until, ready_classes, None, None, false)
             .await
     }
 
@@ -79,7 +79,17 @@ impl MongoSandboxStore {
         until: &str,
         machine: bool,
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
-        self.claim_due_prepared_work(at, until, [false, false], Some(machine), None)
+        self.claim_due_prepared_work(at, until, [false, false], Some(machine), None, false)
+            .await
+    }
+
+    pub(crate) async fn claim_prepared_lane_retiring(
+        &self,
+        at: &str,
+        until: &str,
+        machine: bool,
+    ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
+        self.claim_due_prepared_work(at, until, [false, false], Some(machine), None, true)
             .await
     }
 
@@ -89,7 +99,7 @@ impl MongoSandboxStore {
         until: &str,
         expected: &ReadyProofRequest,
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
-        self.claim_due_prepared_work(at, until, [false, false], None, Some(expected))
+        self.claim_due_prepared_work(at, until, [false, false], None, Some(expected), false)
             .await
     }
 
@@ -100,12 +110,17 @@ impl MongoSandboxStore {
         ready_classes: [bool; 2],
         lane: Option<bool>,
         ready: Option<&ReadyProofRequest>,
+        retiring_only: bool,
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
         let until_date = timestamp(until)?;
         if layer2_core::seconds_from_rfc3339(at).is_none() || until <= at {
             return Err(SandboxStoreError::Conflict);
         }
-        let mut states = vec![doc! {"state":{"$in":["preparing","installing","retiring"]}}];
+        let mut states = if retiring_only {
+            vec![doc! {"state":"retiring"}]
+        } else {
+            vec![doc! {"state":{"$in":["preparing","installing","retiring"]}}]
+        };
         for (machine, allowed) in [false, true].into_iter().zip(ready_classes) {
             if allowed {
                 let channel = if machine {

@@ -48,7 +48,9 @@ pub(super) fn admit(
                 .get(&write.pool_id)
                 .map_or(0, |l| l.op_fence);
             record.last_op_fence = record.last_op_fence.max(incumbent).max(last_seen) + 1;
-            record.target.target_replicas = write.target_replicas;
+            if let Some(replicas) = write.target_replicas {
+                record.target.target_replicas = replicas;
+            }
             record.target.op_lease = None;
             record.reconcile_requested = true;
             // As the store's resize CAS: the predecessor's failure is superseded.
@@ -57,16 +59,19 @@ pub(super) fn admit(
             record
         }
         None => {
+            let replicas = write.target_replicas.unwrap_or(0);
             let mut record = record_for(
                 WarmPoolTarget {
                     pool_id: write.pool_id.clone(),
                     shard_id: pool_shard_id(&write.pool_id),
                     lane_machine: write.lane.is_machine(),
-                    mode: write.mode,
+                    mode: write
+                        .mode
+                        .unwrap_or(layer2_core::warm_pool::WarmPoolMode::OperatorCustom),
                     status: WarmPoolStatus::Preparing,
                     isolation_profile_sha256: write.isolation_profile_sha256.clone(),
-                    target_replicas: write.target_replicas,
-                    operator_replicas: Some(write.target_replicas),
+                    target_replicas: replicas,
+                    operator_replicas: Some(replicas),
                     active_claims: 0,
                     release_seq: 0,
                     retire_eligible_after_ms: None,
@@ -74,7 +79,10 @@ pub(super) fn admit(
                     idle_ttl_ms: None,
                     op_lease: None,
                 },
-                write.configuration.clone(),
+                write
+                    .configuration
+                    .clone()
+                    .expect("create write carries configuration"),
             );
             record.reconcile_requested = true;
             record

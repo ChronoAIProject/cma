@@ -23,7 +23,6 @@ use layer2_core::{
     agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::AgentStore,
 };
-use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{
@@ -40,7 +39,6 @@ pub(crate) struct AgentManager {
     ownership: Option<Arc<crate::store::agent_ownership::MongoAgentOwnership>>,
     mongo_store: Option<Arc<MongoSandboxStore>>,
     store: Arc<dyn AgentStore>,
-    pause_lookup: Option<Arc<dyn ReceiverPauseLookup>>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
     confirmed_ownership: Mutex<Instant>,
@@ -131,11 +129,11 @@ impl AgentManager {
             batch_renewal,
         );
         registry.install_ownership(coordinator.clone());
+        coordinator.install_pause_lookup(store.clone());
         let manager = Arc::new(Self {
             coordinator,
             ownership: Some(ownership),
             mongo_store: Some(store.clone()),
-            pause_lookup: Some(store.clone()),
             store,
             registry,
             serving: AtomicBool::new(false),
@@ -169,7 +167,6 @@ impl AgentManager {
             ownership: None,
             mongo_store: None,
             store,
-            pause_lookup: None,
             registry,
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),

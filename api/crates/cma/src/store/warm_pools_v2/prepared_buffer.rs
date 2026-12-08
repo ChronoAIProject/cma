@@ -15,7 +15,9 @@ use mongodb::{
     Collection,
 };
 
-use super::prepared_predecessor::{recover_predecessor, thin_reservation_filter};
+use super::prepared_predecessor::{
+    extract_slot_image, parse_slot_state, recover_lane_predecessors, thin_reservation_filter,
+};
 use super::prepared_surplus::{
     extract_slot_identity, fence_lane_release_in_session, resolve_pool_identity_from_store,
     retire_generation_mismatched_slots, retire_surplus_slots,
@@ -406,7 +408,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         image: &str,
         target: usize,
     ) -> Result<bool, String> {
-        self.recover_thin_predecessors(lane).await?;
+        recover_lane_predecessors(&self.pools, &self.native_prepared, lane).await?;
         if self.accepts_release(lane, image) {
             self.sync_plan(lane, image, target).await?;
         }
@@ -415,27 +417,6 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
 }
 
 impl MongoPreparedBufferPort {
-    async fn recover_thin_predecessors(&self, lane: WarmPoolLane) -> Result<(), String> {
-        let mut predecessor = thin_reservation_filter();
-        predecessor.insert("machine", lane_channel(lane));
-        let mut rows = self
-            .native_prepared
-            .find(predecessor)
-            .await
-            .map_err(|error| error.to_string())?;
-        while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
-            recover_predecessor(
-                &self.pools,
-                &self.native_prepared,
-                &row,
-                DateTime::now().timestamp_millis(),
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        }
-        Ok(())
-    }
-
     async fn run_lane_work_steps(&self, lane: WarmPoolLane) -> Result<bool, String> {
         // Each step acquires Mongo custody again and commits before the next effect.
         let machine = lane.is_machine();
@@ -443,7 +424,7 @@ impl MongoPreparedBufferPort {
         for _ in 0..12 {
             let at = now_rfc3339();
             let until = rfc3339_at(SystemTime::now() + Duration::from_secs(60));
-            let Some(claim) = self
+            let Some(first) = self
                 .reservations
                 .claim_prepared_lane_work(&at, &until, machine)
                 .await
@@ -451,10 +432,34 @@ impl MongoPreparedBufferPort {
             else {
                 break;
             };
-            self.worker
-                .run_claim(&self.reservations, claim)
-                .await
-                .map_err(|error| error.to_string())?;
+            if first.record.state == WarmSandboxState::Retiring {
+                let mut batch = vec![first];
+                for _ in 0..7 {
+                    let Some(next) = self
+                        .reservations
+                        .claim_prepared_lane_retiring(&at, &until, machine)
+                        .await
+                        .map_err(|error| error.to_string())?
+                    else {
+                        break;
+                    };
+                    batch.push(next);
+                }
+                let outcomes = futures_util::future::join_all(
+                    batch
+                        .into_iter()
+                        .map(|claim| self.worker.run_claim(&self.reservations, claim)),
+                )
+                .await;
+                for outcome in outcomes {
+                    outcome.map_err(|error| error.to_string())?;
+                }
+            } else {
+                self.worker
+                    .run_claim(&self.reservations, first)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
             progressed = true;
         }
         Ok(progressed)
@@ -475,23 +480,4 @@ pub(super) fn lane_channel(lane: WarmPoolLane) -> Bson {
     } else {
         Bson::Document(doc! { "$ne": true })
     }
-}
-
-fn parse_slot_state(raw: &str) -> Option<WarmSandboxState> {
-    match raw {
-        "preparing" => Some(WarmSandboxState::Preparing),
-        "installing" => Some(WarmSandboxState::Bootstrapping),
-        "retiring" => Some(WarmSandboxState::Retiring),
-        "ready" => Some(WarmSandboxState::Ready),
-        _ => None,
-    }
-}
-
-fn extract_slot_image(doc: &Document) -> Option<String> {
-    doc.get_document("record")
-        .ok()
-        .and_then(|record| record.get_document("payload").ok())
-        .and_then(|payload| payload.get_document("plan").ok())
-        .and_then(|plan| plan.get_str("runtime_version").ok())
-        .map(str::to_owned)
 }

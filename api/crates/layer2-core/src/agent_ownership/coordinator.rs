@@ -6,6 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use futures_util::{stream, StreamExt, TryStreamExt};
+use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
@@ -36,6 +37,8 @@ mod heartbeat;
 pub use heartbeat::{ConfirmedMembership, MembershipUpdate};
 #[path = "coordinator_legacy_acquire.rs"]
 mod legacy_acquire;
+#[path = "coordinator_lifecycle.rs"]
+mod lifecycle_ops;
 #[cfg(feature = "qualification-hooks")]
 #[path = "coordinator_qualification.rs"]
 mod qualification;
@@ -77,6 +80,7 @@ pub struct OwnershipCoordinator {
     acquisition: RwLock<()>,
     agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
     acquired_wake: std::sync::OnceLock<AcquiredWake>,
+    pause_lookup: std::sync::OnceLock<Arc<dyn ReceiverPauseLookup>>,
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     membership_updates: watch::Sender<MembershipUpdate>,
@@ -155,6 +159,14 @@ impl OwnershipCoordinator {
     /// ownership authority for an Agent (after coordinator locks are released).
     pub fn install_acquired_wake(&self, wake: AcquiredWake) {
         let _ = self.acquired_wake.set(wake);
+    }
+
+    pub fn install_pause_lookup(&self, lookup: Arc<dyn ReceiverPauseLookup>) {
+        let _ = self.pause_lookup.set(lookup);
+    }
+
+    pub fn pause_lookup(&self) -> Option<&dyn ReceiverPauseLookup> {
+        self.pause_lookup.get().map(Arc::as_ref)
     }
 
     pub(super) fn notify_acquired(&self, id: &AgentId) {
@@ -389,66 +401,6 @@ impl OwnershipCoordinator {
             receiver_cancelled = authority.is_some_and(Authority::receiver_cancelled),
             "Ownership maintenance operation failed");
         error
-    }
-
-    pub fn stop_admission(&self) {
-        {
-            let _deadline = self.member_deadline.lock().unwrap();
-            self.draining.store(true, Ordering::Release);
-            self.withdraw_membership();
-            self.lifecycle.send_if_modified(|state| {
-                if *state == Lifecycle::Serving {
-                    *state = Lifecycle::Draining;
-                    true
-                } else {
-                    false
-                }
-            });
-        }
-        if self.contains_failures() {
-            for authority in self
-                .owned
-                .lock()
-                .unwrap()
-                .values()
-                .filter_map(|slot| slot.authority.as_ref())
-            {
-                authority.revoke();
-            }
-        }
-    }
-
-    pub async fn begin_drain(&self) -> Vec<Arc<Authority>> {
-        if self
-            .prepare_drain(Instant::now() + Duration::from_secs(23))
-            .await
-            .is_err()
-        {
-            self.fail().await;
-        }
-        let owned = self.owned().await;
-        for authority in &owned {
-            authority.revoke();
-        }
-        owned
-    }
-
-    pub async fn fail(&self) {
-        {
-            let _deadline = self.member_deadline.lock().unwrap();
-            self.failed.send_replace(true);
-            self.lifecycle.send_replace(Lifecycle::Failed);
-            self.withdraw_membership();
-        }
-        for authority in self
-            .owned
-            .lock()
-            .unwrap()
-            .values()
-            .filter_map(|slot| slot.authority.as_ref())
-        {
-            authority.revoke();
-        }
     }
 }
 
