@@ -100,9 +100,11 @@ export function CustomSourceFields({
               required
               hint="Path inside event data, for example /attachments."
               validationMessage={
-                attachmentPointer !== '' && !attachmentPointer.startsWith('/')
-                  ? 'Start the attachment list path with /.'
-                  : undefined
+                !attachmentPointer
+                  ? 'Enter an attachment list path.'
+                  : !attachmentPointer.startsWith('/')
+                    ? 'Start the attachment list path with /.'
+                    : undefined
               }
             />
             <StringList

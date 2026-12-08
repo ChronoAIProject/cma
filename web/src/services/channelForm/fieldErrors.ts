@@ -82,8 +82,10 @@ export function fieldError(error: string) {
           ? routingRule
           : /^\/routing\/(?:default_consumer|consumers\/\d+)\/name$/.test(path)
             ? 'Consumer name'
-            : /\/auth\/key_id$/.test(path)
-              ? 'HMAC key ID'
-              : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
+            : /^\/routing\/(?:default_consumer|consumers\/\d+)\/label$/.test(path)
+              ? 'Reply display name'
+              : /\/auth\/key_id$/.test(path)
+                ? 'HMAC key ID'
+                : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
   return { path, message: match[2]!, label };
 }

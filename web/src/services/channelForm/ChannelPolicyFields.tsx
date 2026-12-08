@@ -26,7 +26,12 @@ import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
   ['fixed', 'event_subject', 'per_event'].includes(option.value),
 );
-export const channelNameRequired = 'Enter a channel name.';
+const channelNameLimit = 'Use no more than 80 UTF-8 bytes.';
+
+export function channelNameError(name: string) {
+  if (!name) return 'Enter a channel name.';
+  if (new TextEncoder().encode(name).length > 80) return channelNameLimit;
+}
 
 export function ChannelPolicyFields({
   value,
@@ -49,6 +54,7 @@ export function ChannelPolicyFields({
   const addButton = useRef<HTMLButtonElement>(null);
   const removedDestination = useRef<number | undefined>(undefined);
   const name = text(value.name);
+  const nameError = name ? channelNameError(name.trim()) : undefined;
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
   const supportsSync = hasCustomSource(value);
@@ -76,7 +82,8 @@ export function ChannelPolicyFields({
             label="Channel name"
             value={name}
             onChange={(v) => set('name', v)}
-            validationMessage={name && !name.trim() ? channelNameRequired : undefined}
+            hint={part === 'identity' && !nameError ? channelNameLimit : undefined}
+            validationMessage={nameError}
             required
           />
           {!hideConnection ? (

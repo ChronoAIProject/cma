@@ -15,7 +15,7 @@ import { hasInvalidProfile } from './channelForm/profileIdentifiers';
 import { revealInvalidField } from './channelForm/AdvancedFields';
 import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/ChannelSaveFeedback';
 import { ValidationError } from './channelForm/ValidationError';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Form } from '../ui/Form';
@@ -48,6 +48,13 @@ export type { EditorSection } from './channelForm/model';
 import { hasChannelAddress, type Channel } from './channelTypes';
 export { hasChannelAddress, type Channel, type ChannelListItem } from './channelTypes';
 export { DeleteChannel } from './DeleteChannel';
+
+function focusInvalidField(event: FormEvent<HTMLFormElement>) {
+  const first = event.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid');
+  revealInvalidField(first ?? (event.target as HTMLElement));
+  focusElement(first);
+}
+
 export function ChannelEditor({
   channel,
   active = true,
@@ -334,13 +341,7 @@ export function ChannelEditor({
       {!additional ? (
         <Form
           className="service-form"
-          onInvalidCapture={(event) => {
-            const first = event.currentTarget.querySelector<HTMLElement>(
-              'input:invalid, textarea:invalid',
-            );
-            revealInvalidField(first ?? (event.target as HTMLElement));
-            focusElement(first);
-          }}
+          onInvalidCapture={focusInvalidField}
           onSubmit={(event) => {
             event.preventDefault();
             submit('channel', form.getValues());
@@ -409,6 +410,7 @@ export function ChannelEditor({
       {!create && (section.kind === 'channel' || section.kind === 'consumer') ? (
         <Form
           className="service-form"
+          onInvalidCapture={focusInvalidField}
           onSubmit={(event) => {
             event.preventDefault();
             submit('routing', form.getValues());

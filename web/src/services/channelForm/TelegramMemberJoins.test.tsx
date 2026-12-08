@@ -107,3 +107,32 @@ it('gates a verified Telegram relay independently and retains only the same rela
     validateRelayAuthoring(relayAvailable, { sources: [{ ...relay, bot_id: undefined }] }),
   ).toThrow(/bot ID/);
 });
+
+it('offers canonical negative group IDs through the signed 64-bit minimum', () => {
+  const value = {
+    ...source,
+    admission: {
+      ...source.admission,
+      chats: {
+        type: 'allowlist',
+        ids: [
+          '-10001',
+          '-9223372036854775808',
+          '-9223372036854775809',
+          '-1234567890123456789012345',
+          '-01',
+        ],
+      },
+    },
+  };
+  render(
+    <RelayCapabilitiesContext value={available}>
+      <TelegramMemberJoinFields value={value} onChange={vi.fn()} />
+    </RelayCapabilitiesContext>,
+  );
+  expect(screen.getByLabelText('Welcome new members in -10001')).toBeEnabled();
+  expect(screen.getByLabelText('Welcome new members in -9223372036854775808')).toBeEnabled();
+  for (const id of value.admission.chats.ids.slice(2)) {
+    expect(screen.queryByLabelText(`Welcome new members in ${id}`)).not.toBeInTheDocument();
+  }
+});

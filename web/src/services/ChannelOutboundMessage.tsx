@@ -17,6 +17,8 @@ import {
   composeOutboundMessage,
   nativeAttachments,
   outboundAttachmentErrors,
+  outboundTextError,
+  outboundTextLimit,
   type OutboundMediaDraft,
 } from './outboundMedia';
 
@@ -91,8 +93,13 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
   const invalidMedia = mediaErrors.some((errors) => Object.keys(errors).length > 0);
   const hasMedia = (draft?.body.message.native_attachments?.length ?? media.length) > 0;
   const mediaUnavailable = hasMedia && !mediaEnabled;
+  const messageError = outboundTextError(message);
   const canReview =
-    canCompose && (!!message.trim() || media.length > 0) && !invalidMedia && !mediaUnavailable;
+    canCompose &&
+    (!!message.trim() || media.length > 0) &&
+    !messageError &&
+    !invalidMedia &&
+    !mediaUnavailable;
 
   async function act(action: 'prepare' | 'send' | 'read' | 'cancel') {
     if ((action === 'prepare' || action === 'send') && !canWrite()) return;
@@ -222,7 +229,14 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
             options={routes}
             onChange={setRoute}
           />
-          <TextField label="Message text" value={message} onChange={setMessage} multiline />
+          <TextField
+            label="Message text"
+            hint={outboundTextLimit}
+            validationMessage={messageError}
+            value={message}
+            onChange={setMessage}
+            multiline
+          />
           {mediaEnabled ? (
             <OutboundMediaFields items={media} errors={mediaErrors} onChange={setMedia} />
           ) : null}

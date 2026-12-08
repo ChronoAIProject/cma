@@ -29,12 +29,17 @@ const activityKindLabels: Record<ActivityKind, string> = {
 };
 
 const ruleMatchLists = [
-  ['sources', 'Source IDs'],
   ['chats', 'Chat IDs'],
   ['senders', 'Sender IDs'],
   ['event_types', 'Event types'],
   ['event_sources', 'Event origins'],
 ] as const;
+
+function wildcardError(value: string) {
+  const star = value.indexOf('*');
+  if (star !== -1 && star !== value.length - 1)
+    return 'Use a single trailing asterisk for a prefix match, such as qa.order.*.';
+}
 
 function ActivityKindsField({
   ruleIndex,
@@ -169,12 +174,15 @@ export function RoutingRulesSection({
               validation={ruleErrors}
               onChange={(kinds) => updateRule(index, { ...rule, when: { ...when, kinds } })}
             />
-            {ruleMatchLists.slice(1).map(([key, label]) => (
+            {ruleMatchLists.map(([key, label]) => (
               <StringList
                 key={key}
                 path={`/routing/rules/${index}/when/${key}`}
                 label={`Rule ${index + 1} ${label}`}
                 value={strings(when[key])}
+                itemValidationMessage={
+                  key === 'event_types' || key === 'event_sources' ? wildcardError : undefined
+                }
                 onChange={(v) => updateRule(index, { ...rule, when: { ...when, [key]: v } })}
               />
             ))}
