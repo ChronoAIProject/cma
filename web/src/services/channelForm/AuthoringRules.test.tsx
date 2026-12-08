@@ -24,6 +24,43 @@ const unknown: RelayDiscovery = { status: 'failed' };
 const custom = defaultSource('custom');
 const relay = defaultSource('nyxid_relay');
 
+it.each(['relay', 'custom'])('adds a supported producer when starting with %s', (first) => {
+  newChannel(extended);
+  if (first === 'custom') choose('Producer 1 connection type', 'Custom event');
+  const add = screen.getByRole('button', { name: 'Add producer' });
+  fireEvent.click(add);
+  if (first === 'relay') fireEvent.click(add);
+  expect(
+    screen.getByRole('button', { name: `Producer ${first === 'relay' ? 3 : 2} connection type` }),
+  ).toHaveTextContent('Direct Telegram bot');
+});
+
+it('limits Direct Discord to one producer and allows the type after it is freed', () => {
+  newChannel({
+    ...extended,
+    authoring: {
+      ...extended.authoring!,
+      native_discord_writes_enabled: true,
+      native_discord_auto_activation_enabled: true,
+      multi_consumer_writes_enabled: true,
+    },
+  });
+  choose('Producer 1 connection type', 'Direct Discord bot');
+  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
+  const discord = () => screen.getByRole('option', { name: /Direct Discord bot/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Producer 2 connection type' }));
+  expect(discord()).toHaveAttribute('aria-disabled', 'true');
+  expect(discord()).toHaveTextContent('only one Direct Discord');
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  choose('Producer 1 connection type', 'Direct Telegram bot');
+  choose('Producer 2 connection type', 'Direct Discord bot');
+  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
+  expect(discord()).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove producer 2' }));
+  choose('Producer 1 connection type', 'Direct Discord bot');
+});
+
 function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
