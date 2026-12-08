@@ -63,7 +63,10 @@ const scopes = [
   },
 ] as const;
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  window.history.replaceState(null, '', '/artifacts');
+  vi.useFakeTimers();
+});
 afterEach(() => vi.useRealTimers());
 
 const whitespace = ['', ' ', '   ', '\u3000', '\u00a0', '\t', '\r\n', ' \t\u3000\u00a0 '];

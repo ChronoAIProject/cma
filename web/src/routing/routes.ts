@@ -335,7 +335,12 @@ export function useAppRouter(): AppRouter {
       const historyState =
         next.kind === 'usage'
           ? opening
-            ? { usageBackground: background }
+            ? {
+                usageBackground: background,
+                ...(current.kind === 'artifacts' && {
+                  artifactLibrary: window.history.state?.artifactLibrary,
+                }),
+              }
             : window.history.state
           : personalInventory
             ? { inventoryStatus: next.status ?? null }
