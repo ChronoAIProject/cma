@@ -446,8 +446,9 @@ it('routes desktop access through the common computer panel while preserving the
   const history = screen.getByText('The repository is ready.');
   fireEvent.change(input, { target: { value: 'Open a terminal on the desktop' } });
   expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-  expect(openComputer).toHaveBeenCalledWith(true);
+  const desktop = screen.getByRole('button', { name: 'Show Agent computer' });
+  fireEvent.click(desktop);
+  expect(openComputer).toHaveBeenCalledWith(true, desktop);
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(input);
   expect(input).toHaveValue('Open a terminal on the desktop');
   expect(screen.getByText('The repository is ready.')).toBe(history);

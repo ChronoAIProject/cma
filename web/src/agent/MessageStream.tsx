@@ -13,7 +13,7 @@ import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
-import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
+import { messageAuthor, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
 import { MessageFooter } from './MessageFooter';
@@ -115,7 +115,7 @@ export function MessageStream({
   );
   const [projectTimeline] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
-  const { items, continued, previousRole } = projectTimeline(retained.conversation);
+  const { items, continued } = projectTimeline(retained.conversation);
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
   const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
   const verdictOnPlan =
@@ -132,7 +132,7 @@ export function MessageStream({
     [agentId, files, workingDirectory],
   );
   const streamRef = useMessageArrival(conversation, optimisticMessages, arrivalsEnabled);
-  const identity = messageIdentity('user', user, unknownUserName);
+  const author = messageAuthor('user', user, unknownUserName);
   const endRef = useConversationScroll(viewPosition, historyLoading);
 
   return (
@@ -231,20 +231,16 @@ export function MessageStream({
             stopPresentation={stopPresentation}
           />
         )}
-        {optimisticMessages?.map((message, index) => {
+        {optimisticMessages?.map((message) => {
           const presentation = presentUserMessage(message.content);
           return (
             <article
               className={`message message--user${message.queued ? ' message--queued' : ''}`}
-              aria-label={identity.name}
+              aria-label={author}
               key={`local:${message.id}`}
               data-message-key={`local:${message.id}`}
             >
-              <MessageAvatar identity={identity} continued={index > 0 || previousRole === 'user'} />
               <div className="message__body">
-                {index > 0 || previousRole === 'user' ? null : (
-                  <span className="message__role">{identity.name}</span>
-                )}
                 <UserMessage message={presentation} />
                 <AsyncStatus
                   as="span"

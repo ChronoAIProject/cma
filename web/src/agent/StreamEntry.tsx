@@ -11,7 +11,7 @@ import { ApprovalCard } from './ApprovalCard';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
 import { visibleUserMessage } from './externalEventMessage';
-import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
+import { AssistantAvatar, messageAuthor, type MessageUser } from './MessageIdentity';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import type { Entry } from './timeline';
@@ -88,18 +88,20 @@ function StreamEntryView({
       message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
         ? answerProse(message.content, message.status === 'streaming')
         : { content: message.content, references: 0 };
-    const identity = messageIdentity(message.role, user, unknownUserName);
+    const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
       <article
         className={`message message--${message.role}`}
-        aria-label={identity.name}
+        aria-label={author}
         data-streaming={!retained && message.status === 'streaming' ? '' : undefined}
         data-message-key={`message:${message.id}`}
       >
-        <MessageAvatar identity={identity} continued={continued} />
+        {message.role === 'assistant' ? <AssistantAvatar continued={continued} /> : null}
         <div className="message__body">
-          {continued ? null : <span className="message__role">{identity.name}</span>}
+          {!continued && (message.role === 'assistant' || unknownUserName !== undefined) ? (
+            <span className="message__role">{author}</span>
+          ) : null}
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}

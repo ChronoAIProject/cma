@@ -223,8 +223,8 @@ export function ConsoleContent({
         accessUncertain={accessUncertain}
         accessAuthorized={agentAccess.personalReady && !accessUncertain}
         firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
-        filesOpen={panel !== undefined && panel !== 'details'}
-        onFilesOpenChange={setComputerOpen}
+        filesOpen={panel === 'browser'}
+        onFilesOpenChange={panels.setScreenOpen}
         onOpenFiles={client.files ? panels.openFiles : undefined}
         detailsOpen={detailsOpen}
         onDetailsOpenChange={setDetailsOpen}

@@ -308,7 +308,7 @@ for (const theme of ['light', 'dark']) {
           const style = getComputedStyle(element);
           return [style.paddingTop, style.paddingBottom];
         });
-        expect(padding[0]).toBe(padding[1]);
+        expect(padding).toEqual(['12px', '6px']);
         const text = Array.from(
           { length: 25 },
           (_, index) => `Line ${index + 1}: keep my draft.`,
