@@ -51,7 +51,7 @@ export function TaskCrew({
               {agentSignal(
                 agentListAction(agent.status, sandbox, presentation),
                 presentation.label,
-                16,
+                32,
                 sandbox.color ?? taskColor(agent.id),
               )}
               {!commonStatus ? (

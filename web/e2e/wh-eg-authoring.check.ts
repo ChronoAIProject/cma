@@ -321,8 +321,10 @@ test('LOCAL canceling New channel removes the beforeunload guard and discards th
   await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(createSection).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Service: Event Gateway' }).click();
-  await page.getByRole('menuitemradio', { name: 'Agent Manager' }).click();
+  await page
+    .getByRole('navigation', { name: 'Services' })
+    .getByRole('link', { name: 'Agent Manager', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/agent-manager$/);
   await page.reload();
   await expect(page).toHaveURL(/\/agent-manager$/);

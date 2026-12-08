@@ -9,7 +9,6 @@ import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import './test/connectedAccounts';
-import { currentService } from './test/services';
 
 const session = {
   authenticated: true,
@@ -36,9 +35,10 @@ function applicationNavigation() {
   return within(screen.getByRole('complementary', { name: 'Application navigation' }));
 }
 function portalOption(name: 'Agent Manager' | 'Event Gateway') {
-  fireEvent.click(applicationNavigation().getByRole('button', { name: /^Service: / }));
-  const menu = within(screen.getByRole('menu', { name: 'CMA services' }));
-  return menu.getByRole('menuitemradio', { name });
+  return within(applicationNavigation().getByRole('navigation', { name: 'Services' })).getByRole(
+    'link',
+    { name },
+  );
 }
 afterEach(() => {
   window.history.replaceState({}, '', '/');
@@ -464,7 +464,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   );
   expect(await screen.findByRole('region', { name: 'Consumer workspace' })).toBeVisible();
   expect(window.location.pathname).toBe('/bots');
-  expect(currentService()).toBe('Service: Event Gateway');
+  expect(portalOption('Event Gateway')).toHaveAttribute('aria-current', 'page');
   const consumersNavigation = gatewayNavigation();
   const channels = consumersNavigation.getByRole('button', { name: 'Channels' });
   expect(consumersNavigation.getByRole('button', { name: 'Consumers' })).toHaveAttribute(
@@ -482,7 +482,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   });
   expect(await mainContent().findByRole('heading', { name: bot.name })).toBeVisible();
   expect(window.location.pathname).toBe('/bots/' + bot.bot_id);
-  expect(currentService()).toBe('Service: Event Gateway');
+  expect(portalOption('Event Gateway')).toHaveAttribute('aria-current', 'page');
   fireEvent.click(channels);
   expect(channelSettings().getByRole('textbox', { name: 'Channel name' })).toBe(channelDraft);
   expect(channelDraft).toHaveValue('Retained channel configuration');

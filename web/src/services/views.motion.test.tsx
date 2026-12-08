@@ -94,9 +94,8 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
   await screen.findByRole('heading', { name: 'Welcome to CMA' });
   expect(field).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
-  expect(screen.queryByRole('menuitemradio', { name: /^Image Manager/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Event Gateway' }));
+  expect(screen.queryByRole('link', { name: /^Image Manager/ })).not.toBeInTheDocument();
+  chooseService('Event Gateway');
   await waitFor(() => expect(field).toBeVisible());
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(field);
   expect(field).toHaveValue(draft);

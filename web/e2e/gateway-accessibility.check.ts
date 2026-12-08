@@ -170,8 +170,10 @@ test('LOCAL a terminal gateway refusal stops automatic session reads until sign-
   });
   await page.goto('/agent-manager');
   await expect(page.getByRole('button', { name: 'Account menu for Local owner' })).toBeVisible();
-  await page.getByRole('button', { name: 'Service: Agent Manager' }).click();
-  await page.getByRole('menuitemradio', { name: 'Event Gateway' }).click();
+  await page
+    .getByRole('navigation', { name: 'Services' })
+    .getByRole('link', { name: 'Event Gateway', exact: true })
+    .click();
   const signIn = page.getByRole('link', { name: 'Sign in with NyxID' });
   await expect(signIn).toBeVisible();
   await page.evaluate(() => {

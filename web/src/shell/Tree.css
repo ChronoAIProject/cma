@@ -251,6 +251,11 @@ body:not([data-ds-dark-theme])
   height: 24px;
 }
 
+.tree-row .tree-row__icon:has(> .tree-row__signal) {
+  width: 32px;
+  height: 32px;
+}
+
 .tree-row[data-layout='line']:not(:where(.agent-navigation *)) .tree-row__content {
   flex-direction: row;
   gap: 8px;
@@ -377,9 +382,9 @@ body:not([data-ds-dark-theme])
 }
 
 .task-group__heading {
-  margin: 8px 8px 4px;
+  margin: 8px 10px 4px;
   font: var(--dsw-alias-workspace-group-font);
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-tertiary);
 }
 .agent-navigation .tree-row {
   grid-template-columns: minmax(0, 1fr) auto;

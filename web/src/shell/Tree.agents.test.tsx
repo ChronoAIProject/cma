@@ -130,7 +130,7 @@ describe('Sandbox navigation tree', () => {
     expect(screen.queryByText('agent/one')).not.toBeInTheDocument();
     const poster = agent?.querySelector('.tree-row__icon .agent-mascot__poster');
     expect(poster?.getAttribute('src')).toContain('/ready/poster-');
-    expect(poster).toHaveAttribute('width', '16');
+    expect(poster).toHaveAttribute('width', '32');
   });
 
   it('keeps Sandbox colour beside the Agent poster', () => {

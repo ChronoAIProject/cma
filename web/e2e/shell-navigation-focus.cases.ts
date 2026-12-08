@@ -149,10 +149,7 @@ export function registerNavigationFocusCases() {
       await opener.press('Enter');
       const newAgent = drawer.getByRole('button', { name: 'New agent', exact: true });
       await expect(newAgent).toHaveClass(/sidebar__new--active/);
-      await expect(newAgent).toHaveCSS(
-        'border-inline-start-color',
-        theme === 'light' ? 'rgb(8, 99, 67)' : 'rgb(200, 243, 76)',
-      );
+      await expect(newAgent).toHaveCSS('border-inline-start-color', 'rgb(200, 243, 76)');
       expect(fixture.errors).toEqual([]);
       expect(fixture.writes).toEqual([]);
     });
@@ -171,7 +168,10 @@ export function registerNavigationFocusCases() {
         await page.goto('/');
         const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
         const first = sidebar.getByRole('link', { name: 'CMA home', exact: true });
-        const last = sidebar.getByRole('button', { name: /Account menu for/ });
+        const account = sidebar.getByRole('button', { name: /Account menu for/ });
+        const themeToggle = sidebar.getByRole('button', {
+          name: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
+        });
         const resize = page.getByRole('separator', { name: 'Resize navigation' });
         if (width === 390) {
           await settleShell(page, width, 0);
@@ -185,7 +185,11 @@ export function registerNavigationFocusCases() {
           await page.keyboard.press('Shift+Tab');
           await expect(skip).toBeFocused();
           await page.keyboard.press('Shift+Tab');
-          await expect(last).toBeFocused();
+          await expect(themeToggle).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
+          await expect(account).toBeFocused();
+          await page.keyboard.press('Tab');
+          await expect(themeToggle).toBeFocused();
           await page.keyboard.press('Tab');
           await expect(skip).toBeFocused();
           await page.keyboard.press('Tab');
@@ -199,10 +203,12 @@ export function registerNavigationFocusCases() {
           await page.screenshot({ path: info.outputPath(`navigation-open-${width}-${theme}.png`) });
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Shift+Tab');
+          await page.keyboard.press('Shift+Tab');
+          await expect(account).toBeFocused();
           await page.keyboard.press('Enter');
           await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
           await page.keyboard.press('Escape');
-          await expect(last).toBeFocused();
+          await expect(account).toBeFocused();
           const search = sidebar.getByRole('button', { name: 'Search', exact: true });
           await search.press('Enter');
           await expect(page.getByRole('combobox', { name: 'Search commands' })).toBeFocused();

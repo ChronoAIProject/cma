@@ -1,14 +1,20 @@
-import { IconPanelLeftOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
-import { useState, type ReactNode } from 'react';
-import { NavigationSettingsContext } from './sidebarContext';
+import {
+  IconDarkOutline16,
+  IconLightOutline16,
+  IconPanelLeftOutline16,
+  IconPlusOutline16,
+  IconSearchOutline16,
+} from '../ui/icons';
+import type { ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
-import { ServiceMenu } from '../services/ServiceMenu';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
+import { setAppearance } from '../theme/appearance';
+import { Button } from '../ui/Button';
 import './Sidebar.css';
 
-/** One navigation row under the action row, such as Triggers. */
+/** A service destination in the sidebar footer. */
 export interface SidebarLink {
   readonly id: string;
   readonly label: string;
@@ -37,13 +43,13 @@ interface SidebarProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed?: () => void;
   readonly account: ReactNode;
+  readonly showTheme?: boolean;
   readonly navigation?: ReactNode;
   readonly newAgent?: SidebarNewAgent;
   /** Opens the command menu. Absent where there is nothing to search. */
   readonly onSearch?: () => void;
   readonly links?: readonly SidebarLink[];
   readonly onHome?: () => void;
-  readonly route?: AppRoute;
   readonly onNavigate?: (route: AppRoute) => void;
 }
 
@@ -58,17 +64,18 @@ export function Sidebar({
   collapsed,
   onToggleCollapsed,
   account,
+  showTheme = true,
   navigation,
   newAgent,
   onSearch,
   links = [],
   onHome,
-  route = { kind: 'agent_manager' },
   onNavigate,
 }: SidebarProps) {
-  const mark = pixelBrand.mark[useBrandTheme()];
+  const appearance = useBrandTheme();
+  const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
+  const nextAppearance = appearance === 'light' ? 'dark' : 'light';
   const unavailableId = 'sidebar-new-agent-reason';
-  const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null);
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -89,14 +96,12 @@ export function Sidebar({
           }}
         >
           <img
-            className="sidebar__mark"
-            src={mark}
+            src={brand[appearance]}
             alt=""
-            width={pixelBrand.mark.width}
-            height={pixelBrand.mark.height}
+            width={collapsed ? 32 : brand.width}
+            height={collapsed ? 32 : brand.height}
           />
         </a>
-        <ServiceMenu route={route} collapsed={collapsed} onNavigate={onNavigate ?? (() => {})} />
         {onToggleCollapsed === undefined ? null : (
           <button
             type="button"
@@ -109,7 +114,7 @@ export function Sidebar({
           </button>
         )}
       </div>
-      {newAgent === undefined && onSearch === undefined && links.length === 0 ? null : (
+      {newAgent === undefined && onSearch === undefined ? null : (
         <div className="sidebar__actions">
           {newAgent === undefined ? null : (
             <>
@@ -150,13 +155,21 @@ export function Sidebar({
               <kbd className="sidebar__kbd">{SHORTCUT_HINT}</kbd>
             </button>
           )}
+        </div>
+      )}
+      <div className="sidebar__navigation" hidden={collapsed}>
+        {navigation}
+      </div>
+      {links.length === 0 ? null : (
+        <nav className="sidebar__services" aria-label="Services">
           {links.map((link) => (
             <a
               key={link.id}
               className="sidebar__link"
               href={routePath(link.route)}
+              aria-label={link.label}
               aria-current={link.current ? 'page' : undefined}
-              title={collapsed ? link.label : undefined}
+              title={link.label}
               onClick={(event) => {
                 if (!plainClick(event) || onNavigate === undefined) return;
                 event.preventDefault();
@@ -167,14 +180,20 @@ export function Sidebar({
               <span>{link.label}</span>
             </a>
           ))}
-        </div>
+        </nav>
       )}
-      <div className="sidebar__navigation" hidden={collapsed}>
-        <NavigationSettingsContext value={settingsHost}>{navigation}</NavigationSettingsContext>
-      </div>
       <div className="sidebar__account">
         {account}
-        <div className="sidebar__settings" ref={setSettingsHost} />
+        {showTheme ? (
+          <Button
+            size="sm"
+            placement="sidebar__theme"
+            aria-label={`Switch to ${nextAppearance} theme`}
+            title={`Switch to ${nextAppearance} theme`}
+            icon={appearance === 'light' ? <IconDarkOutline16 /> : <IconLightOutline16 />}
+            onClick={() => setAppearance(nextAppearance)}
+          />
+        ) : null}
       </div>
     </aside>
   );

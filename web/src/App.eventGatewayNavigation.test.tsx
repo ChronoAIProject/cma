@@ -63,7 +63,11 @@ it.each(['/console', '/event-gateway/legacy-console'])(
   async (path) => {
     const fetcher = await show(path);
     expect(await screen.findByRole('heading', { name: 'Connect events to action' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Service: Event Gateway' })).toBeVisible();
+    const services = screen.getByRole('navigation', { name: 'Services' });
+    expect(within(services).getByRole('link', { name: 'Event Gateway' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     expect(await screen.findByRole('treeitem', { name: /Example channel/ })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument();
     expect(window.location.pathname).toBe('/event-gateway');

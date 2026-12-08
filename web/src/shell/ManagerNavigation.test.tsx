@@ -1,6 +1,5 @@
-import { NavigationSettingsContext } from './sidebarContext';
-import { createRef, type ReactElement } from 'react';
-import { act, fireEvent, render as renderView, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ManagerNavigation, type EnvironmentNavigationHandle } from './ManagerNavigation';
@@ -375,14 +374,6 @@ it('opens the sole Environments destination from Home and restores the focused t
   expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Manage environments' })).not.toBeInTheDocument();
 });
-
-function render(view: ReactElement) {
-  const wrap = (content: ReactElement) => (
-    <NavigationSettingsContext value={document.body}>{content}</NavigationSettingsContext>
-  );
-  const result = renderView(wrap(view));
-  return { ...result, rerender: (content: ReactElement) => result.rerender(wrap(content)) };
-}
 
 it('keeps the Sandbox colour beside the poster and uses a documented task fallback only when absent', () => {
   const items = navigationFixture().map((item) => ({

@@ -68,13 +68,28 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await draft.fill('Unsent local fixture draft');
       const account = page.getByRole('button', { name: /Account menu for/ });
-      const unusedAccountWidth = () =>
+      const footerLayout = () =>
         account.evaluate((trigger) => {
           const footer = trigger.closest('.sidebar__account');
-          if (!footer) throw new Error('Account trigger requires the sidebar footer');
-          return footer.getBoundingClientRect().width - trigger.getBoundingClientRect().width;
+          const theme = footer?.querySelector('.sidebar__theme');
+          if (!footer || !theme) throw new Error('Account footer requires a theme button');
+          const accountBox = trigger.getBoundingClientRect();
+          const themeBox = theme.getBoundingClientRect();
+          const style = getComputedStyle(footer);
+          return {
+            accountWidth: accountBox.width,
+            themeWidth: themeBox.width,
+            gap: themeBox.left - accountBox.right,
+            unusedWidth:
+              footer.clientWidth -
+              parseFloat(style.paddingInlineStart) -
+              parseFloat(style.paddingInlineEnd) -
+              accountBox.width -
+              themeBox.width -
+              parseFloat(style.columnGap),
+          };
         });
-      const initialUnusedWidth = await unusedAccountWidth();
+      const initialLayout = await footerLayout();
       await account.click();
       const copy = page.getByRole('menuitem', { name: /Copy build version/ });
       const webLabel = identity.version + (identity.local ? ' (local)' : '');
@@ -93,8 +108,10 @@ for (const clipboard of ['available', 'denied', 'absent'] as const) {
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(expected);
         await expect(copy).toBeEnabled();
       }
-      expect(await unusedAccountWidth()).toBeCloseTo(initialUnusedWidth);
-      expect(initialUnusedWidth).toBeCloseTo(0);
+      expect(await footerLayout()).toEqual(initialLayout);
+      expect(initialLayout.themeWidth).toBe(32);
+      expect(initialLayout.gap).toBe(8);
+      expect(initialLayout.unusedWidth).toBeCloseTo(0);
       await page.keyboard.press('Escape');
       await expect(draft).toHaveValue('Unsent local fixture draft');
       expect(fixture.writes).toEqual([]);

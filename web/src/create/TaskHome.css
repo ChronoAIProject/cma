@@ -180,7 +180,7 @@
 }
 .task-crew__cards > .task-crew__card {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   column-gap: var(--space-3);
   align-content: center;
   align-items: center;
@@ -361,7 +361,7 @@
 }
 @media (max-width: 280px) {
   .task-crew__cards > .task-crew__card {
-    grid-template-columns: 24px minmax(0, 1fr);
+    grid-template-columns: 32px minmax(0, 1fr);
   }
   .task-crew__top > :nth-child(2),
   .task-crew__meta {

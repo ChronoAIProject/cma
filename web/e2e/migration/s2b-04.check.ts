@@ -36,8 +36,10 @@ test('service selection follows access refusal and a fresh sign-in', async ({ pa
   });
 
   await page.goto('/agent-manager');
-  await page.getByRole('button', { name: 'Service: Agent Manager' }).click();
-  await page.getByRole('menuitemradio', { name: 'Event Gateway' }).click();
+  await page
+    .getByRole('navigation', { name: 'Services' })
+    .getByRole('link', { name: 'Event Gateway', exact: true })
+    .click();
   const signIn = page.getByRole('link', { name: 'Sign in with NyxID' });
   await expect(signIn).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));

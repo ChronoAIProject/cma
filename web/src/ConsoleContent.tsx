@@ -377,7 +377,6 @@ export function ConsoleContent({
           <Sidebar
             collapsed={collapsed}
             onToggleCollapsed={onToggle}
-            route={route}
             onNavigate={(next) => {
               onSidebarNavigate();
               (onServiceNavigate ?? onNavigate)(next);
@@ -396,11 +395,11 @@ export function ConsoleContent({
                 : undefined
             }
             onSearch={user.visitor ? undefined : () => setCommandsOpen(true)}
-            links={consoleLinks(
-              route,
-              canOpenTriggers,
-              client.documents !== undefined && !user.visitor,
-            )}
+            links={consoleLinks(route, {
+              triggers: canOpenTriggers,
+              artifacts: client.documents !== undefined && !user.visitor,
+              operations: canOpenOperations(user.capabilities),
+            })}
             onHome={() => {
               setDetailsOpen(false);
               onSidebarNavigate();
