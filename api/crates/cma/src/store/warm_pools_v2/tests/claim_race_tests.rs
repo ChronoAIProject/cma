@@ -258,7 +258,11 @@ async fn fifty_concurrent_tasks_race_one_claim_and_decrement_it_exactly_once() {
     // The Create aborts after its Claim; the outbox worker claims the cleanup.
     let name = "asbx-race-concurrent";
     let activated = store
-        .tx_activate_pool_claim_cleanup_on_abort(&receipt.debt_key, Some(name), now)
+        .tx_activate_pool_claim_cleanup_on_abort(
+            &receipt.debt_key,
+            Some(name),
+            now.saturating_sub(5_000),
+        )
         .await
         .unwrap();
     assert_eq!(activated, GuardOutcome::Applied(OutboxStatus::Pending));
@@ -284,7 +288,10 @@ async fn fifty_concurrent_tasks_race_one_claim_and_decrement_it_exactly_once() {
                 };
                 return Contender::Adopt(redrive(&redrives, adopt).await);
             }
-            let evidence = format!("ev-race-settler-{index}");
+            let k8s_claim = crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(
+                &receipt.claim_name,
+            );
+            let evidence = format!("k8s-claim-absent:{k8s_claim}:uid:race-settler-{index}");
             let settle = || {
                 store
                     .outbox()

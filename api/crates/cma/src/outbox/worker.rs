@@ -33,6 +33,7 @@ const EXTERNAL_LIMIT: usize = 16;
 const CLAIM_DURATION: Duration = Duration::from_secs(30);
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
+const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
 /// Keep 1s polling while Kubernetes Foreground GC deletes Claim -> Sandbox -> Pod -> PVC
 /// instead of escalating into 15s/30s exponential backoff on normal retirement teardown.
 const HOME_GC_FAST_POLL_ATTEMPTS: u64 = 30;
@@ -116,6 +117,7 @@ async fn run(
 ) {
     let mut ticker = time::interval_at(first_patrol.max(Instant::now()), POLL_PERIOD);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut next_late_mint_patrol = first_patrol.max(Instant::now());
     let mut published_revision = None;
     metrics::invalidate();
     loop {
@@ -158,10 +160,15 @@ async fn run(
             }
         }
         if scan && passes.is_empty() {
+            let now = Instant::now();
+            let run_late_mint = now >= next_late_mint_patrol;
+            if run_late_mint {
+                next_late_mint_patrol = now + LATE_MINT_PATROL_PERIOD;
+            }
             let deps = Arc::clone(deps);
             let view = Arc::clone(&view);
             let shutdown = shutdown.clone();
-            passes.spawn(async move { pass(&deps, &view, &shutdown).await });
+            passes.spawn(async move { pass(&deps, &view, &shutdown, run_late_mint).await });
         }
         if scan && inventories.is_empty() {
             let sampled_at_ms = now_ms();
@@ -169,7 +176,7 @@ async fn run(
             inventories.spawn(async move {
                 let rows = time::timeout(
                     metrics::INVENTORY_MAX_AGE,
-                    store.inventory(view.my_assigned_buckets()),
+                    store.unsettled_inventory(view.my_assigned_buckets()),
                 )
                 .await
                 .ok()?
@@ -184,6 +191,7 @@ async fn pass(
     deps: &OutboxDependencies,
     view: &ShardView,
     shutdown: &watch::Receiver<bool>,
+    run_late_mint: bool,
 ) -> Result<(), WriterError> {
     let Some(scope) = view.work_scope() else {
         return Ok(());
@@ -227,14 +235,17 @@ async fn pass(
         }
     })
     .await?;
-    super::late_mint_patrol::run_pass(
-        deps,
-        scope.buckets,
-        scope.member_instance_id,
-        &bucket_is_current,
-        now_ms,
-    )
-    .await
+    if run_late_mint {
+        super::late_mint_patrol::run_pass(
+            deps,
+            scope.buckets,
+            scope.member_instance_id,
+            &bucket_is_current,
+            now_ms,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn run_batch<F, R>(

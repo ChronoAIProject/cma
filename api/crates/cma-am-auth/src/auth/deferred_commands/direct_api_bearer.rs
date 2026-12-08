@@ -114,7 +114,17 @@ impl AuthState {
             match check.custody {
                 Ok(Some(existing)) if existing == record => Ok(true),
                 Ok(Some(_)) => Err(CommandAuthorizationError::Revoked),
-                Ok(None) => Ok(false),
+                Ok(None) => {
+                    auth.store
+                        .insert_api_bearer(record.clone())
+                        .await
+                        .map_err(|_| CommandAuthorizationError::Unavailable)?;
+                    auth.require_api_custody(&record).await?;
+                    if !super::super::identity_lifetime::current(&auth, &confirm_evidence) {
+                        return Err(CommandAuthorizationError::Revoked);
+                    }
+                    Ok(true)
+                }
                 Err(()) => Err(CommandAuthorizationError::Unavailable),
             }
         });

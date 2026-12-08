@@ -137,9 +137,10 @@ async fn run_variant(
     let (claim_key, debt_key) = (first.claim_key.as_str(), first.debt_key.as_str());
     let authority =
         synthetic_detached_authority(&sandbox_id, CONSERVE_POOL, &first.claim_name, IMAGE);
-    let abort_unnamed = || store.tx_activate_pool_claim_cleanup_on_abort(debt_key, None, now);
+    let abort_at = now.saturating_sub(5_000);
+    let abort_unnamed = || store.tx_activate_pool_claim_cleanup_on_abort(debt_key, None, abort_at);
     let abort_named =
-        || store.tx_activate_pool_claim_cleanup_on_abort(debt_key, Some(name.as_str()), now);
+        || store.tx_activate_pool_claim_cleanup_on_abort(debt_key, Some(name.as_str()), abort_at);
     let pending = GuardOutcome::Applied(OutboxStatus::Pending);
     let store_calls = match variant {
         Variant::Success | Variant::PreparedRefill => {
@@ -315,7 +316,10 @@ async fn hundred_concurrent_claim_operations_conserve_active_claims() {
             let name =
                 (variant != Variant::CrashBeforeKubernetes).then(|| format!("asbx-{sandbox_id}"));
             let token = claim_cleanup(&store, &receipt, &sandbox_id, name.as_deref()).await;
-            let evidence = format!("ev-absent-{sandbox_id}");
+            let k8s_claim = crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(
+                &receipt.claim_name,
+            );
+            let evidence = format!("k8s-claim-absent:{k8s_claim}:uid:absent-{sandbox_id}");
             let settle = || {
                 store.outbox().settle_pool_claim_cleanup_tx(
                     &token,
@@ -389,7 +393,10 @@ async fn hundred_concurrent_claim_operations_conserve_active_claims() {
             .await
             .is_empty());
         let evidence = if op.variant.cleans_up() {
-            format!("ev-absent-{}", op.sandbox_id)
+            format!(
+                "k8s-claim-absent:{}:uid:absent-{}",
+                op.receipt.claim_name, op.sandbox_id
+            )
         } else {
             POOL_CLAIM_ADOPTED_EVIDENCE.to_owned()
         };
