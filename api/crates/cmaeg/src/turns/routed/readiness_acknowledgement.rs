@@ -186,21 +186,6 @@ impl Dispatcher {
             {
                 return;
             }
-            if !ack.during_preparation
-                && self
-                    .journal
-                    .write(
-                        &id,
-                        &plan.identity.owner,
-                        plan.retained_until,
-                        &(KIND, uuid::Uuid::new_v4()),
-                        None,
-                    )
-                    .await
-                    .is_err()
-            {
-                return;
-            }
             let gate = DeliveryGate::new(
                 self.journal.clone(),
                 lease,
@@ -209,12 +194,8 @@ impl Dispatcher {
                 target.clone(),
                 channel.version,
                 None,
-            );
-            let gate = if ack.during_preparation {
-                gate.with_acknowledgement_attempt(id.clone(), KIND)
-            } else {
-                gate
-            };
+            )
+            .with_acknowledgement_attempt(id.clone(), KIND);
             let _cancel = CancelSend(gate.clone());
             let message = OutboundMessage {
                 structured_content: None,

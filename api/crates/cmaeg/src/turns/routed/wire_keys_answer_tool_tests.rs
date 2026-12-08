@@ -210,6 +210,10 @@ async fn automatic_and_delayed_accepted_answers_share_identical_wire_identity_an
                 .unwrap()
         };
         assert!(matches!(rival_in_flight, Admission::Pending));
+        super::tool_operation::OperationStore(store.0.clone())
+            .prepare_claim(&winner_claim)
+            .await
+            .unwrap();
         store
             .finish(
                 &winner_claim,

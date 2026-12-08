@@ -158,8 +158,8 @@ impl ReplyStore {
         }
         if unsettled {
             if persist {
-                let (mut saved, _) = self
-                    .settle_inner(None, record, &receipt, AnswerDispatch::Indeterminate)
+                let (mut saved, _, _) = self
+                    .settle_inner(None, record, &receipt, AnswerDispatch::Indeterminate, false)
                     .await?;
                 saved.form_flags.confirmed_whatsapp_form |= confirmed;
                 *record = saved;

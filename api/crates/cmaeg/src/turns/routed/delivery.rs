@@ -265,7 +265,7 @@ impl RoutedDelivery {
         next.delivery = Some(checkpoint);
         self.journal.commit(lease, next).await?;
         let mut dispatch = AnswerDispatch::NotDispatched;
-        let receipt = match effect {
+        let mut receipt = match effect {
             ReplayEffect::Custom(_) => return Err(ExecutionError::Corrupt),
             ReplayEffect::NoEffect => None,
             ReplayEffect::Reply(_) if suppressed => None,
@@ -323,17 +323,28 @@ impl RoutedDelivery {
                         super::delivery_receipts::reply_source(frame, answer_response_id),
                         Some(WireIdentity::new(operation.clone(), Some(plan.admitted_at))),
                     );
-                    let result = scope
-                        .run("automatic_reply", tokio::time::timeout(SEND_WINDOW, send))
-                        .await?;
+                    #[cfg(not(test))]
+                    let timed = tokio::time::timeout(SEND_WINDOW, send);
+                    #[cfg(test)]
+                    let timed = super::deferred_test_hooks::send_with_deadline(
+                        operation,
+                        SEND_WINDOW,
+                        send,
+                    );
+                    let result = scope.run("automatic_reply", timed).await?;
                     *lease = scope.execution();
-                    automatic = Some(Box::new(scope.reply()));
+                    let reply = scope.reply();
                     let result = result.unwrap_or_else(|_| {
                         receipt_for(DeliveryOutcome::Unknown {
                             reason: "delivery_deadline".into(),
                         })
                     });
-                    dispatch = cancel.0.close_dispatch();
+                    dispatch = if reply.is_accepted_answer() {
+                        cancel.0.close_deferred()
+                    } else {
+                        cancel.0.close_dispatch()
+                    };
+                    automatic = Some(Box::new(reply));
                     drop(cancel_reply);
                     drop(cancel);
                     Some(result)
@@ -350,7 +361,7 @@ impl RoutedDelivery {
                     admitted_at: plan.admitted_at,
                 },
                 automatic.as_deref(),
-                receipt.as_ref(),
+                &mut receipt,
                 dispatch,
             )
             .await?

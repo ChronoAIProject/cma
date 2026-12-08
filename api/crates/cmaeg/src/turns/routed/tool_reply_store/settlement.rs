@@ -48,10 +48,20 @@ impl ReplyStore {
         receipt: &IntentReceipt,
         dispatch: AnswerDispatch,
     ) -> Result<StoredReceipt, ExecutionError> {
-        let (_, stored) = self
-            .settle_inner(Some(claim), &claim.record, receipt, dispatch)
-            .await?;
-        Ok(stored)
+        self.settle_inner(Some(claim), &claim.record, receipt, dispatch, false)
+            .await
+            .map(|(_, _, stored)| stored)
+    }
+
+    pub async fn finish_deferred(
+        &self,
+        claim: &ReplyClaim,
+        receipt: &IntentReceipt,
+        dispatch: AnswerDispatch,
+    ) -> Result<(IntentReceipt, StoredReceipt), ExecutionError> {
+        self.settle_inner(Some(claim), &claim.record, receipt, dispatch, true)
+            .await
+            .map(|(_, effective, stored)| (effective, stored))
     }
 
     pub(super) async fn settle_inner(
@@ -59,8 +69,9 @@ impl ReplyStore {
         claim: Option<&ReplyClaim>,
         record: &Record,
         receipt: &IntentReceipt,
-        dispatch: AnswerDispatch,
-    ) -> Result<(Record, StoredReceipt), ExecutionError> {
+        mut dispatch: AnswerDispatch,
+        deferred: bool,
+    ) -> Result<(Record, IntentReceipt, StoredReceipt), ExecutionError> {
         let (partition, kind) = match claim {
             Some(c) => (&c.partition, c.kind),
             None => (&self.1, Kind::Tool),
@@ -77,25 +88,44 @@ impl ReplyStore {
             Kind::Automatic => record.automatic.as_ref(),
         }
         .ok_or(ExecutionError::Corrupt)?;
-        let receipt =
-            if receipt.message_parts.is_empty() && storage::bytes(receipt)?.len() > 16 * 1024 {
-                crate::delivery::durable::receipt_for(DeliveryOutcome::Unknown {
-                    reason: "reply_receipt_too_large".into(),
-                })
-            } else {
-                receipt.clone()
-            };
-        let stored = self
+        let mut receipt = receipt.clone();
+        if deferred {
+            dispatch = effective_deferred_receipt(&mut receipt, dispatch);
+        }
+        if receipt.message_parts.is_empty() && storage::bytes(&receipt)?.len() > 16 * 1024 {
+            receipt = crate::delivery::durable::receipt_for(DeliveryOutcome::Unknown {
+                reason: "reply_receipt_too_large".into(),
+            });
+            if deferred && dispatch == AnswerDispatch::NotDispatched {
+                dispatch = AnswerDispatch::Indeterminate;
+            }
+        }
+        let receipts = self
             .0
-            .receipts(&attempt.operation, &record.owner, record.retained_until)
+            .receipts(&attempt.operation, &record.owner, record.retained_until);
+        let mut stored = receipts
             .retain(&receipt)
             .await
             .map_err(|_| ExecutionError::Unavailable)?;
         guard().await?;
         if attempt.content_hash.is_some() {
-            OperationStore(self.0.clone())
-                .finish(partition, record, attempt, &stored, dispatch)
-                .await?;
+            let operations = OperationStore(self.0.clone());
+            if deferred {
+                let winner = operations
+                    .finish_deferred(partition, record, attempt, &stored, dispatch)
+                    .await?;
+                if storage::bytes(&winner)? != storage::bytes(&stored)? {
+                    receipt = receipts
+                        .load(&winner)
+                        .await
+                        .map_err(|_| ExecutionError::Unavailable)?;
+                    stored = winner;
+                }
+            } else {
+                operations
+                    .finish(partition, record, attempt, &stored, dispatch)
+                    .await?;
+            }
         }
         let mut next = record.clone();
         let confirmed_tool = matches!(kind, Kind::Tool)
@@ -110,7 +140,7 @@ impl ReplyStore {
         match self.save_with_partition(&next, partition).await {
             Ok(version) => {
                 next.version = version;
-                Ok((next, stored))
+                Ok((next, receipt, stored))
             }
             Err(error @ (ExecutionError::Busy | ExecutionError::LostLease))
                 if claim.is_none() || self.0.partitions.is_some() =>
@@ -143,12 +173,34 @@ impl ReplyStore {
                             == Some(storage::bytes(&stored)?)
                     {
                         saved.version = version;
-                        return Ok((saved, stored));
+                        return Ok((saved, receipt, stored));
                     }
                 }
                 Err(error)
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+fn effective_deferred_receipt(
+    receipt: &mut IntentReceipt,
+    dispatch: AnswerDispatch,
+) -> AnswerDispatch {
+    if dispatch != AnswerDispatch::NotDispatched {
+        return dispatch;
+    }
+    match &receipt.delivery {
+        DeliveryOutcome::Unknown { reason }
+            if receipt.message_parts.is_empty()
+                && (reason == "delivery_deadline" || reason == "delayed_reply_deadline") =>
+        {
+            receipt.delivery = DeliveryOutcome::Rejected {
+                reason: format!("{reason}_before_dispatch"),
+            };
+            AnswerDispatch::NotDispatched
+        }
+        DeliveryOutcome::Unknown { .. } => AnswerDispatch::Indeterminate,
+        _ => AnswerDispatch::NotDispatched,
     }
 }

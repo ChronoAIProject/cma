@@ -4,7 +4,7 @@ use super::{
     answer_dispatch::AnswerDispatch,
     answer_receipt::AnswerReceiptResult,
     storage,
-    tool_reply_store::{Attempt, Record},
+    tool_reply_store::{Attempt, Record, ReplyClaim},
     AcceptedAnswerIdentity, ExecutionError, Journal,
 };
 use crate::delivery::{durable::receipt_for, intents::DeliveryOutcome};
@@ -143,6 +143,11 @@ impl OperationStore {
         self.write(partition, &entry, None).await
     }
 
+    pub async fn prepare_claim(&self, claim: &ReplyClaim) -> Result<(), ExecutionError> {
+        let (partition, record, attempt) = claim.operation_parts();
+        self.prepare(partition, record, attempt).await
+    }
+
     pub async fn close_unprepared(
         &self,
         partition: &Option<PartitionLease>,
@@ -150,15 +155,29 @@ impl OperationStore {
         attempt: &Attempt,
         reason: &str,
     ) -> Result<StoredReceipt, ExecutionError> {
-        let mut entry = Self::entry(record, attempt)?;
-        if entry.answer.is_none() {
-            return Err(ExecutionError::Invalid);
-        }
-        let receipt: StoredReceipt = receipt_for(DeliveryOutcome::Rejected {
+        let receipt = receipt_for(DeliveryOutcome::Rejected {
             reason: reason.into(),
         })
         .into();
-        entry.receipt = Some(receipt.clone());
+        self.try_close_unprepared((partition, record, attempt), receipt)
+            .await?
+            .receipt
+            .ok_or(ExecutionError::Busy)
+    }
+
+    async fn try_close_unprepared(
+        &self,
+        (partition, record, attempt): (&Option<PartitionLease>, &Record, &Attempt),
+        receipt: StoredReceipt,
+    ) -> Result<Operation, ExecutionError> {
+        let mut entry = Self::entry(record, attempt)?;
+        if entry.answer.is_none()
+            || !matches!(receipt.delivery, DeliveryOutcome::Rejected { .. })
+            || receipt.has_parts()
+        {
+            return Err(ExecutionError::Invalid);
+        }
+        entry.receipt = Some(receipt);
         entry.answer_settlement = Some(AnswerSettlement {
             dispatch: AnswerDispatch::NotDispatched,
             settled_at: (self.0.clock)(),
@@ -166,8 +185,17 @@ impl OperationStore {
         entry.closed_without_prepare = true;
         // The same create-only record is required before a worker gains a
         // dispatch claim. If preparation won the race, do not assert no send.
+        self.create_or_read(partition, record, entry).await
+    }
+
+    async fn create_or_read(
+        &self,
+        partition: &Option<PartitionLease>,
+        record: &Record,
+        entry: Operation,
+    ) -> Result<Operation, ExecutionError> {
         match self.write(partition, &entry, None).await {
-            Ok(()) => Ok(receipt),
+            Ok(()) => Ok(entry),
             Err(
                 error @ (ExecutionError::Busy
                 | ExecutionError::LostLease
@@ -183,7 +211,7 @@ impl OperationStore {
                 if winner.answer != entry.answer {
                     return Err(ExecutionError::IdempotencyConflict);
                 }
-                winner.receipt.ok_or(ExecutionError::Busy)
+                Ok(winner)
             }
             Err(error) => Err(error),
         }
@@ -243,17 +271,12 @@ impl OperationStore {
         receipt: &StoredReceipt,
         dispatch: AnswerDispatch,
     ) -> Result<(), ExecutionError> {
-        let mut entry = self
-            .read(
-                record,
-                &attempt.operation,
-                Some(
-                    attempt
-                        .content_hash
-                        .as_deref()
-                        .ok_or(ExecutionError::Invalid)?,
-                ),
-            )
+        let hash = attempt
+            .content_hash
+            .as_deref()
+            .ok_or(ExecutionError::Invalid)?;
+        let entry = self
+            .read(record, &attempt.operation, Some(hash))
             .await?
             .ok_or(ExecutionError::Corrupt)?;
         if !entry.matches_attempt(attempt) {
@@ -266,23 +289,86 @@ impl OperationStore {
                 Err(ExecutionError::Corrupt)
             };
         }
+        self.commit_receipt(
+            (partition, record, attempt),
+            entry,
+            receipt,
+            dispatch,
+            false,
+        )
+        .await
+        .map(|_| ())
+    }
+    pub async fn finish_deferred(
+        &self,
+        partition: &Option<PartitionLease>,
+        record: &Record,
+        attempt: &Attempt,
+        receipt: &StoredReceipt,
+        dispatch: AnswerDispatch,
+    ) -> Result<StoredReceipt, ExecutionError> {
+        if attempt.answer.is_none() {
+            return Err(ExecutionError::Invalid);
+        }
+        if dispatch == AnswerDispatch::Attempted {
+            self.finish(partition, record, attempt, receipt, dispatch)
+                .await?;
+            return Ok(receipt.clone());
+        }
+        let can_close_unprepared = dispatch == AnswerDispatch::NotDispatched
+            && matches!(receipt.delivery, DeliveryOutcome::Rejected { .. })
+            && !receipt.has_parts();
+        let entry = if can_close_unprepared {
+            self.try_close_unprepared((partition, record, attempt), receipt.clone())
+                .await?
+        } else {
+            self.create_or_read(partition, record, Self::entry(record, attempt)?)
+                .await?
+        };
+        if entry.answer != attempt.answer {
+            return Err(ExecutionError::IdempotencyConflict);
+        }
+        if let Some(saved) = entry.receipt {
+            return Ok(saved);
+        }
+        if entry.claim != attempt.claim {
+            return Err(ExecutionError::LostLease);
+        }
+        self.commit_receipt((partition, record, attempt), entry, receipt, dispatch, true)
+            .await
+    }
+    async fn commit_receipt(
+        &self,
+        (partition, record, attempt): (&Option<PartitionLease>, &Record, &Attempt),
+        mut entry: Operation,
+        receipt: &StoredReceipt,
+        dispatch: AnswerDispatch,
+        adopt_winner: bool,
+    ) -> Result<StoredReceipt, ExecutionError> {
         entry.receipt = Some(receipt.clone());
         entry.answer_settlement = entry.answer.as_ref().map(|_| AnswerSettlement {
             dispatch,
             settled_at: (self.0.clock)(),
         });
         match self.write(partition, &entry, Some(1)).await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(receipt.clone()),
             Err(error @ (ExecutionError::Busy | ExecutionError::LostLease)) => {
-                let saved = self
+                let Some(winner) = self
                     .read(record, &attempt.operation, attempt.content_hash.as_deref())
-                    .await?;
-                if saved.is_some_and(|s| {
-                    s.matches_attempt(attempt)
-                        && s.receipt.as_ref().and_then(|r| storage::bytes(r).ok())
-                            == storage::bytes(receipt).ok()
-                }) {
-                    Ok(())
+                    .await?
+                else {
+                    return Err(error);
+                };
+                if adopt_winner {
+                    if winner.answer != entry.answer {
+                        return Err(ExecutionError::IdempotencyConflict);
+                    }
+                    winner.receipt.ok_or(error)
+                } else if winner.matches_attempt(attempt)
+                    && winner.receipt.as_ref().and_then(|r| storage::bytes(r).ok())
+                        == storage::bytes(receipt).ok()
+                {
+                    Ok(receipt.clone())
                 } else {
                     Err(error)
                 }
@@ -290,6 +376,7 @@ impl OperationStore {
             Err(error) => Err(error),
         }
     }
+
     pub async fn reconcile(
         &self,
         record: &Record,
