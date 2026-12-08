@@ -1,13 +1,56 @@
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { CustomSourceFields } from './CustomSourceFields';
-import { defaultSource } from './model';
+import { NodeFields } from './NodeFields';
+import { defaultSource, type Fields } from './model';
 
 function Draft() {
   const [value, setValue] = useState(() => defaultSource('custom'));
   return <CustomSourceFields value={value} onChange={setValue} />;
 }
+
+it('keeps the required attachment error when an earlier producer is removed', () => {
+  function Producers() {
+    const [draft, setDraft] = useState<Fields>({
+      sources: [
+        defaultSource('telegram'),
+        defaultSource('discord'),
+        {
+          ...defaultSource('custom'),
+          attachments: { pointer: '/attachments', origins: [] },
+        },
+      ],
+    });
+    return (
+      <NodeFields
+        draft={draft}
+        onChange={setDraft}
+        credentials={{}}
+        onCredentials={vi.fn()}
+        section={{ kind: 'channel' }}
+        create
+        sourceCount={0}
+        denied={vi.fn()}
+      />
+    );
+  }
+  render(<Producers />);
+  const third = within(screen.getByRole('group', { name: 'Producer 3', hidden: true }));
+  const path = third.getByLabelText('Attachment list path');
+  fireEvent.change(path, { target: { value: '' } });
+  fireEvent.blur(path);
+  expect(path).toHaveAttribute('aria-invalid', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove producer 2', hidden: true }));
+  const retained = within(
+    screen.getByRole('group', { name: 'Producer 2', hidden: true }),
+  ).getByLabelText('Attachment list path');
+  expect(retained).toHaveValue('');
+  expect(retained).toHaveAttribute('aria-invalid', 'true');
+  expect(retained).toHaveAccessibleDescription(/Required.+Path inside event data/);
+  fireEvent.change(retained, { target: { value: '/files' } });
+  expect(retained).toBeValid();
+});
 
 it('explains a missing slash and clears the error when the attachment path is corrected', () => {
   render(<Draft />);

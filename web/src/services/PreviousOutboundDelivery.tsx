@@ -54,6 +54,7 @@ export function PreviousOutboundDelivery({
   return (
     <section className="channel-form-section" aria-label="Previous unconfirmed delivery">
       <h4>Previous unconfirmed delivery</h4>
+      <p className="channel-field-hint">Destination: {receipt.route_id}</p>
       <p>{intent.draft.body.message.text}</p>
       <OutboundMediaReview items={intent.draft.body.message.native_attachments ?? []} />
       <AsyncStatus as="p" live="polite">

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { ChannelEditor } from '../ChannelEditor';
 import { channelInput, enterChannelField } from './fields.test-support';
+import { available } from './NativeLarkSourceFields.fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -15,7 +16,11 @@ it.each([
   'moves focus to a surviving control after removing producer %i',
   async (count, name) => {
     const user = userEvent.setup();
-    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    render(
+      <RelayCapabilitiesContext value={available}>
+        <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
+      </RelayCapabilitiesContext>,
+    );
     const add = screen.getByRole('button', { name: 'Add producer' });
     for (let index = 1; index < count; index++) await user.click(add);
     const remove = screen.getByRole('button', { name: `Remove producer ${count}` });
@@ -62,7 +67,11 @@ it('focuses a blank channel name before other required fields and submits a trim
 });
 
 it('removes an added producer and keeps the surviving draft and its alternate connection settings', () => {
-  render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(
+    <RelayCapabilitiesContext value={available}>
+      <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
+    </RelayCapabilitiesContext>,
+  );
   // Follow native legends and labels to avoid repeated whole-editor accessibility scans in jsdom.
   const connection = screen.getByText('Connection', { selector: 'legend' }).closest('fieldset')!;
   const connectionFields = within(connection);
@@ -82,6 +91,12 @@ it('removes an added producer and keeps the surviving draft and its alternate co
   const thirdProducer = producer('Producer 3');
   const third = within(thirdProducer);
   enterChannelField('Prompt template', 'Remove me', secondProducer);
+  fireEvent.click(
+    within(secondProducer).getByRole('button', { name: 'Producer 2 connection type' }),
+  );
+  fireEvent.click(screen.getByRole('option', { name: 'Direct Lark / Feishu app' }));
+  fireEvent.click(third.getByRole('button', { name: 'Producer 3 connection type' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
   enterChannelField('Prompt template', 'Keep me', thirdProducer);
   fireEvent.click(third.getByRole('button', { name: 'Producer 3 connection type' }));
   fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));

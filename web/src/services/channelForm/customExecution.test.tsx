@@ -4,7 +4,8 @@ import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { enterChannelField } from './fields.test-support';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
-import { channelDraft, newChannelDraft, channelRequest, defaultSource } from './model';
+import { SetupPolicy, SetupReview } from './SetupSections';
+import { channelDraft, newChannelDraft, channelRequest, defaultSource, object } from './model';
 
 const ready: RelayDiscovery = {
   status: 'ready',
@@ -21,6 +22,35 @@ const ready: RelayDiscovery = {
 };
 const draft = { ...newChannelDraft('owner'), sources: [defaultSource('custom')] };
 afterEach(() => vi.unstubAllGlobals());
+
+it('protects automatic replies for a durable Custom channel targeting an existing Agent', () => {
+  const borrowed = {
+    ...draft,
+    provider: { slug: 'cma_codex', target: { type: 'existing_agent', agent_id: 'agt_fixture' } },
+  };
+  const manual = {
+    ...borrowed,
+    reply: { ...object(newChannelDraft('owner').reply), auto_final: false },
+  };
+  const view = (value: typeof borrowed) => (
+    <RelayCapabilitiesContext value={ready}>
+      <SetupPolicy value={value} onChange={vi.fn()} />
+      <SetupReview value={value} />
+    </RelayCapabilitiesContext>
+  );
+  const rendered = render(view(borrowed));
+  const toggle = screen.getByRole('checkbox', { name: 'Send final answers automatically' });
+  expect(toggle).toBeChecked();
+  expect(toggle).toBeDisabled();
+  rendered.rerender(view(manual));
+  expect(toggle).toBeEnabled();
+  expect(screen.queryByText('Explicit reply tool calls only')).not.toBeInTheDocument();
+  expect(() => customExecutionRequest(ready, manual)).toThrow(/require automatic final answers/);
+  expect(customExecutionRequest(ready, borrowed)).toEqual({ durable_custom_execution: true });
+  expect(customExecutionRequest(ready, { ...draft, reply: manual.reply })).toEqual({
+    durable_custom_execution: true,
+  });
+});
 
 it('opts eligible new Custom channels in without changing unsupported or non-Custom creates', () => {
   expect(customExecutionRequest(ready, draft)).toEqual({ durable_custom_execution: true });

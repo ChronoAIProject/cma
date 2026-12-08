@@ -18,6 +18,8 @@ const legacyRelaySources = ['nyxid_relay', 'telegram', 'whatsapp', 'discord'];
 // The write gate checks the legacy partition rules without these native sources.
 const gateIgnoredSources = ['native_lark', 'discord', 'whatsapp'];
 const customKeyMessage = 'custom sources require fixed, event_subject, or per_event';
+const whatsappThreadMessage = 'Direct WhatsApp does not support thread grouping.';
+export const synchronousReplyUnavailable = 'Synchronous response requires a Custom event producer.';
 
 export interface AuthoringIssue {
   readonly path: string;
@@ -65,7 +67,7 @@ function extendedPartitionIssue(
     if (type === 'whatsapp' && key === 'thread')
       return {
         path: '/partition/key',
-        message: 'native WhatsApp private chats do not have threads',
+        message: whatsappThreadMessage,
       };
     if ((type === 'custom' || type === 'github') && !customKeys.includes(customKey ?? key))
       return { path: '/partition/key', message: customKeyMessage };
@@ -98,7 +100,9 @@ export function partitionIssue(
     const legacy = gated.length ? legacyPartitionIssue(key, gated) : undefined;
     if (legacy) return legacy;
   }
-  return legacyPartitionIssue(key, types) || customKey !== undefined
+  return legacyPartitionIssue(key, types) ||
+    customKey !== undefined ||
+    (key === 'thread' && types.includes('whatsapp'))
     ? extendedPartitionIssue(key, customKey, types)
     : undefined;
 }
@@ -116,8 +120,10 @@ export function partitionKeyUnavailable(
     return 'Custom events need one shared conversation, each event subject or every event.';
   if (!custom && (key === 'event_subject' || key === 'per_event'))
     return 'Needs a custom event producer.';
-  if (key === 'thread' && !types.some((type) => chatSources.includes(type) && type !== 'whatsapp'))
-    return 'Needs a chat producer with threads.';
+  if (key === 'thread') {
+    if (types.includes('whatsapp')) return whatsappThreadMessage;
+    if (!chat) return 'Needs a chat producer with threads.';
+  }
   return undefined;
 }
 
@@ -177,8 +183,11 @@ export function sinkTypeUsedBy(sinks: readonly Fields[], index: number, type: st
 }
 
 /** The first destination type a new destination can use without duplicating another. */
-export function nextSink(sinks: readonly Fields[]): Fields {
-  const type = singleUseSinks.find((candidate) => !sinks.some((sink) => sink.type === candidate));
+export function nextSink(sinks: readonly Fields[], supportsSync: boolean): Fields {
+  const type = singleUseSinks.find(
+    (candidate) =>
+      (candidate !== 'sync' || supportsSync) && !sinks.some((sink) => sink.type === candidate),
+  );
   return type ? { type } : { type: 'result_webhook', url: '', hmac_key_id: '' };
 }
 

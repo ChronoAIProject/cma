@@ -1,6 +1,59 @@
 import { expect, test } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalAgentV2 } from './agent-v2.fixture';
+import { files } from './agent-files-sharing.fixture';
+
+test('LOCAL shared Desktop switches from Files to Screen and restores focus', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  const filesystem = await files(page, false);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        access: 'shared',
+        id: 'agt_contract',
+        title: 'Shared Agent',
+        status: 'ready',
+        created_at: localTime,
+        updated_at: localTime,
+      },
+    }),
+  );
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        capabilities: ['view_details', 'view_history', 'view_files'],
+        policy_revision: 1,
+        revalidate_at: null,
+        owner: { kind: 'person', is_current_person: false },
+      },
+    }),
+  );
+  await page.goto('/agents/agt_contract');
+  await expect(page.getByRole('heading', { name: 'Shared Agent', exact: true })).toBeVisible();
+  const desktop = page
+    .locator('.agent-toolbar')
+    .getByRole('button')
+    .filter({ hasText: /^Desktop$/ });
+  const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+  const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
+  const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
+  await desktop.press('Enter');
+  await expect(screen).toHaveAttribute('aria-selected', 'true');
+  await filesTab.click();
+  await expect(filesTab).toHaveAttribute('aria-selected', 'true');
+  await desktop.click();
+  await expect(screen).toHaveAttribute('aria-selected', 'true');
+  await expect(desktop).toHaveAttribute('aria-expanded', 'true');
+  await computer.getByRole('button', { name: 'Close computer', exact: true }).press('Enter');
+  await expect(computer).toBeHidden();
+  await expect(desktop).toBeFocused();
+  expect(filesystem.writes).toEqual([]);
+});
 
 test('LOCAL compact Operations returns focus to the invoking command', async ({
   page,

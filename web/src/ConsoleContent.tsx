@@ -69,7 +69,7 @@ export function ConsoleContent({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
+  const { panel, setPanel, detailsOpen, setDetailsOpen } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -200,8 +200,8 @@ export function ConsoleContent({
         computerObservation={computerObservation}
         detail={shared}
         onAccessChanged={agentAccess.reload}
-        filesOpen={panel !== undefined && panel !== 'details'}
-        onFilesOpenChange={setComputerOpen}
+        filesOpen={panel === 'browser'}
+        onFilesOpenChange={panels.setScreenOpen}
         detailsOpen={detailsOpen}
         onDetailsOpenChange={setDetailsOpen}
       />

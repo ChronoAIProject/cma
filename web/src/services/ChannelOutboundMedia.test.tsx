@@ -422,3 +422,24 @@ it('refuses malformed retained media without discarding its journal or sending',
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBe(stored);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each(['测'.repeat(10922) + 'AB', '🌱'.repeat(8192)])(
+  'blocks outbound review above the UTF-8 limit and accepts the corrected text',
+  async (text) => {
+    const fetcher = vi.fn().mockResolvedValue(json(receipt(), 201));
+    vi.stubGlobal('fetch', fetcher);
+    render(content());
+    const message = screen.getByRole('textbox', { name: 'Message text' });
+    const review = screen.getByRole('button', { name: 'Review message' });
+    fireEvent.change(message, { target: { value: text + 'C' } });
+    expect(message).toHaveAccessibleDescription(/32,768 UTF-8 bytes/);
+    expect(review).toBeDisabled();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    fireEvent.change(message, { target: { value: text } });
+    expect(message).toBeValid();
+    fireEvent.click(review);
+    await screen.findByRole('button', { name: 'Send message' });
+    expect(JSON.parse(fetcher.mock.calls[0]![1].body).message).toEqual({ text });
+  },
+);

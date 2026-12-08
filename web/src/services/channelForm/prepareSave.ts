@@ -1,7 +1,7 @@
 import type { Channel } from '../channelTypes';
 import { segment } from '../client';
 import type { RelayDiscovery } from '../RelayCapabilities';
-import { channelNameRequired } from './ChannelPolicyFields';
+import { channelNameError } from './ChannelPolicyFields';
 import { providerSlugMessage, validateConnectorFields } from './connectorValidation';
 import { validateProfile } from './profileIdentifiers';
 import { validateReplyFields } from './replyValidation';
@@ -57,7 +57,8 @@ export function prepareChannelSave({
   if (kind === 'channel') {
     if (create || section.kind === 'channel') {
       const name = text(projected.name).trim();
-      if (!name) messages.push(`/name: ${channelNameRequired}`);
+      const error = channelNameError(name);
+      if (error) messages.push(`/name: ${error}`);
       projected = { ...projected, name };
     }
     if (create && !validChannelModel(object(object(projected.profile).model).model))

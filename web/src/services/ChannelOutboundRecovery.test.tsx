@@ -15,7 +15,9 @@ const channel = {
   channel_id: 'channel',
   record_id: 'record',
   version: 1,
-  definition: { sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: ['route'] }] },
+  definition: {
+    sources: [{ type: 'nyxid_relay', platform: 'telegram', route_ids: ['route', 'next-route'] }],
+  },
 } as unknown as Channel;
 const intent: OutboundIntent = {
   draft: {
@@ -62,6 +64,36 @@ function saved() {
   vi.stubEnv('VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED', 'true');
   storeOutboundIntent(outboundStorageKey('alice', 'record'), intent);
 }
+
+it('shows the original destination after checking the receipt and cancelling a different route', async () => {
+  saved();
+  const receipt = { delivery_id: 'next-delivery', route_id: 'next-route', status: 'prepared' };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(json(receipt, 201))
+    .mockResolvedValueOnce(json(intent.receipt))
+    .mockResolvedValueOnce(json({ ...receipt, status: 'cancelled' }));
+  vi.stubGlobal('fetch', fetcher);
+  view();
+  separate();
+  fireEvent.click(screen.getByRole('button', { name: 'Saved destination' }));
+  fireEvent.click(screen.getByRole('option', { name: 'next-route' }));
+  fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'New draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
+  await screen.findByText('Destination: next-route');
+  const previous = within(screen.getByRole('region', { name: 'Previous unconfirmed delivery' }));
+  fireEvent.click(previous.getByRole('button', { name: 'Check previous delivery status' }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await screen.findByText('Cancelled before sending.');
+  expect(previous.getByText('Destination: route')).toBeVisible();
+  expect(previous.queryByText('Destination: next-route')).toBeNull();
+  expect(fetcher.mock.calls.map(([, request]) => request?.method)).toEqual([
+    'POST',
+    'GET',
+    'DELETE',
+  ]);
+});
 function separate() {
   fireEvent.click(screen.getByRole('checkbox', { name: /I understand/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Start a separate message' }));

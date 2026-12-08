@@ -82,6 +82,19 @@ for (const width of [390, 1600]) {
       await expect(name).toBeFocused();
       await expectFieldError(name, 'Enter a channel name.', 'Required. Enter a channel name.');
       expect(writes).toHaveLength(0);
+      for (const maximum of ['a'.repeat(80), '测'.repeat(26) + 'AB']) {
+        await name.fill(maximum + 'C');
+        await create.click();
+        await expect(name).toBeFocused();
+        await expectFieldError(
+          name,
+          'Use no more than 80 UTF-8 bytes.',
+          'Required. Use no more than 80 UTF-8 bytes.',
+        );
+        expect(writes).toHaveLength(0);
+        await name.fill(maximum);
+        await expectFieldErrorCleared(name);
+      }
       await name.fill('Validation draft');
       await expectFieldErrorCleared(name);
       await create.click();

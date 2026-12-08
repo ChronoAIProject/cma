@@ -303,6 +303,30 @@ describe('useCommandShortcut', () => {
     expect(screen.getByRole('status')).toHaveTextContent('2');
   });
 
+  it.each(['Macintosh', 'Windows'])('respects native text editing on %s', (platform) => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(platform);
+    try {
+      render(
+        <>
+          <Harness />
+          <input aria-label="Channel name" />
+          <textarea aria-label="Description" />
+        </>,
+      );
+      for (const name of ['Channel name', 'Description']) {
+        const field = screen.getByRole('textbox', { name });
+        field.focus();
+        expect(fireEvent.keyDown(field, { key: 'k', ctrlKey: true })).toBe(
+          platform === 'Macintosh',
+        );
+      }
+      expect(fireEvent.keyDown(document.activeElement!, { key: 'k', metaKey: true })).toBe(false);
+      expect(screen.getByRole('status')).toHaveTextContent(platform === 'Macintosh' ? '1' : '3');
+    } finally {
+      userAgent.mockRestore();
+    }
+  });
+
   it('ignores plain K, other chords and IME composition', () => {
     render(<Harness />);
     fireEvent.keyDown(window, { key: 'k' });
