@@ -1,13 +1,39 @@
-import type { AppRoute } from './routing/routes';
+import { isBotRoute, type AppRoute } from './routing/routes';
 import type { SidebarLink } from './shell/Sidebar';
-import { IconGoalOutline16, IconFolderOpenOutline16 } from './ui/icons';
+import {
+  IconAgentPresetOutline16,
+  IconBranchOutline16,
+  IconFolderOpenOutline16,
+  IconGoalOutline16,
+  IconSettingsOutline16,
+} from './ui/icons';
+
 export function consoleLinks(
   route: AppRoute,
-  triggers: boolean,
-  documents: boolean,
+  {
+    triggers,
+    artifacts,
+    operations,
+  }: {
+    readonly triggers?: boolean;
+    readonly artifacts?: boolean;
+    readonly operations?: boolean;
+  },
 ): SidebarLink[] {
+  const gateway = route.kind === 'event_gateway' || isBotRoute(route);
   return [
-    ...(documents
+    ...(gateway
+      ? [
+          {
+            id: 'agent_manager',
+            label: 'Agent Manager',
+            icon: <IconAgentPresetOutline16 />,
+            route: { kind: 'agent_manager' } as const,
+            current: false,
+          },
+        ]
+      : []),
+    ...(artifacts
       ? [
           {
             id: 'artifacts',
@@ -32,5 +58,23 @@ export function consoleLinks(
           },
         ]
       : []),
+    ...(operations
+      ? [
+          {
+            id: 'operations',
+            label: 'Operations',
+            icon: <IconSettingsOutline16 />,
+            route: { kind: 'operations' } as const,
+            current: route.kind === 'operations',
+          },
+        ]
+      : []),
+    {
+      id: 'event_gateway',
+      label: 'Event Gateway',
+      icon: <IconBranchOutline16 />,
+      route: { kind: 'event_gateway' },
+      current: gateway,
+    },
   ];
 }

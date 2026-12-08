@@ -237,19 +237,6 @@ describe('account menu', () => {
       expect(screen.queryByRole('link', { name: 'Manage authorized apps in NyxID' })).toBeNull();
     },
   );
-
-  it('shows Operations only with an operator capability', async () => {
-    const actor = userEvent.setup();
-    render(
-      <ProfileMenu
-        user={{ ...user, capabilities: ['read_activity_log'] }}
-        onSignOut={vi.fn()}
-        onNavigate={vi.fn()}
-      />,
-    );
-    await actor.click(screen.getByRole('button', { name: /account menu/i }));
-    expect(screen.getByRole('menuitem', { name: 'Operations' })).toBeInTheDocument();
-  });
 });
 
 it('includes the visible account identity in the menu name', () => {
@@ -283,8 +270,7 @@ it('provides docs and explicit text sizes without the relocated Agent/trigger ac
   expect(screen.queryByRole('menuitem', { name: 'CMA Trigger' })).not.toBeInTheDocument();
   const menu = screen.getByRole('menu');
   const docs = within(menu).getByRole('menuitem', { name: 'Docs' });
-  const ops = within(menu).getByRole('menuitem', { name: 'Operations' });
-  expect(docs.compareDocumentPosition(ops) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(menu).queryByRole('menuitem', { name: 'Operations' })).not.toBeInTheDocument();
   const sizes = screen.getByRole('group', { name: 'System text size' });
   await actor.click(within(sizes).getByRole('menuitemradio', { name: 'Large' }));
   expect(within(sizes).getByRole('menuitemradio', { name: 'Large' })).toHaveAttribute(

@@ -1,13 +1,14 @@
 import { useId, type ReactNode } from 'react';
 import { useAuth } from '../auth/context';
+import { consoleLinks } from '../ConsoleLinks';
+import { canOpenOperations } from '../operator/capabilities';
 import { ProfileMenu } from '../profile/ProfileMenu';
 import { RouteBoundary } from '../routing/RouteBoundary';
-import { routePath, type AppRoute } from '../routing/routes';
-import { serviceFor } from '../services/ServiceMenu';
+import { isBotRoute, routePath, type AppRoute } from '../routing/routes';
 import { AppFrame } from './AppFrame';
 import { Sidebar, type SidebarNewAgent } from './Sidebar';
 
-/** All portals share the same frame, brand, navigation switch and account controls. */
+/** All portals share the frame, brand, service links and account controls. */
 export function PortalFrame({
   route,
   onNavigate,
@@ -29,7 +30,7 @@ export function PortalFrame({
 }) {
   const { state, signOut, signIn } = useAuth();
   const navigationLocked = route.kind === 'home';
-  const gateway = serviceFor(route) === 'event_gateway';
+  const gateway = route.kind === 'event_gateway' || isBotRoute(route);
   const mainId = useId();
   const Content = gateway ? 'main' : 'div';
   return (
@@ -50,13 +51,17 @@ export function PortalFrame({
         <Sidebar
           collapsed={collapsed}
           onToggleCollapsed={navigationLocked ? undefined : onToggle}
-          route={route}
+          links={consoleLinks(route, {
+            operations:
+              state.status === 'authenticated' && canOpenOperations(state.user.capabilities),
+          })}
           onNavigate={(next) => {
             closeNavigation();
             onNavigate(next);
           }}
           navigation={navigation}
           newAgent={createAction}
+          showTheme={state.status === 'authenticated'}
           account={
             state.status === 'authenticated' ? (
               <ProfileMenu

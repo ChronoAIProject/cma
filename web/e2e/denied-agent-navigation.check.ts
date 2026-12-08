@@ -72,7 +72,7 @@ for (const width of [390, 1600]) {
       }
 
       if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).click();
-      await expect(page.getByRole('button', { name: 'Service: Agent Manager' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Services' })).toBeVisible();
       await page.screenshot({ path: info.outputPath('agent-manager.png'), animations: 'disabled' });
 
       await page.goBack();
