@@ -15,7 +15,7 @@ async fn unspecified_pool_allocation_uses_application_default_max_pool_size() {
         .await
         .unwrap();
     assert_eq!(options.max_pool_size, Some(64));
-    assert_eq!(options.min_pool_size, None);
+    assert_eq!(options.min_pool_size, Some(8));
 }
 
 #[tokio::test]

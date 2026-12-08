@@ -161,7 +161,7 @@ async fn ensure_cold_target(
 }
 
 /// Wait for this Create's pool definition; its first observation is its ready edge.
-async fn wait_for_cached_pool(
+pub(super) async fn wait_for_cached_pool(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,
     pool_id: &str,
@@ -213,7 +213,7 @@ fn cached_cold_definition(req: &ProvisionPoolV2Request, view: &CachedPoolView) {
     }
 }
 
-fn classify_cached_hit(view: &CachedPoolView) -> &'static str {
+pub(super) fn classify_cached_hit(view: &CachedPoolView) -> &'static str {
     if view.ready_replicas > 0 {
         "warm_hit"
     } else if view.mode == WarmPoolMode::OnDemandCold {

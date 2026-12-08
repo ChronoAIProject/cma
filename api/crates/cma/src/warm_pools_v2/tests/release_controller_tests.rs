@@ -335,21 +335,24 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
     );
     assert_eq!(harness.store.lane(lane).release_seq, 2);
 
-    // 2. While A (gen 0) is still Draining, switching back to A returns Retiring (does not bypass cooldown).
+    // 2. While A (gen 0) is still Draining in superseded cooldown, switching back to A must
+    //    NOT stall for the 120s cooldown: it stages A (gen 1) at release_seq 3 immediately
+    //    while leaving A (gen 0) untouched in Draining so it completes cooldown and retires cleanly.
+    let draining_before = harness.store.target(&pool_a_gen0);
+    assert_eq!(draining_before.target.status, WarmPoolStatus::Draining);
     harness.source.release(lane, 1, 2);
-    let retiring = controller
+    let staged_a1 = controller
         .evaluate(&harness.store.lane(lane), MEMBER, NOW + 2_000)
         .await
         .unwrap();
-    assert_eq!(
-        retiring,
-        LaneStep::Retiring {
-            pool_id: pool_a_gen0.clone()
-        }
-    );
+    let pool_a_gen1 = match staged_a1 {
+        LaneStep::Staged { pool_id } => pool_id,
+        other => panic!("expected Staged for new A generation during cooldown, got {other:?}"),
+    };
+    assert_ne!(pool_a_gen1, pool_a_gen0);
+    assert_eq!(harness.store.target(&pool_a_gen0), draining_before);
 
-    // 3. Once A (gen 0) reaches Retired tombstone, switching back to A must stage a NEW generation
-    //    at release_seq 3 while leaving the original A (gen 0) tombstone byte-identical.
+    // 3. Once A (gen 0) reaches Retired tombstone, it remains byte-identical and is never revived.
     {
         let mut guard = harness.store.state();
         let rec = guard.targets.get_mut(&pool_a_gen0).unwrap();
@@ -357,17 +360,6 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
         rec.target.op_lease = None;
     }
     let tombstone_before = harness.store.target(&pool_a_gen0);
-
-    let staged_a1 = controller
-        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 3_000)
-        .await
-        .unwrap();
-    let pool_a_gen1 = match staged_a1 {
-        LaneStep::Staged { pool_id } => pool_id,
-        other => panic!("expected Staged for new A generation, got {other:?}"),
-    };
-    assert_ne!(pool_a_gen1, pool_a_gen0);
-    assert_eq!(harness.store.target(&pool_a_gen0), tombstone_before);
     let cand = harness.store.lane(lane).candidate.unwrap();
     assert_eq!(cand.pool_id, pool_a_gen1);
     assert_eq!(cand.release_seq, 3);

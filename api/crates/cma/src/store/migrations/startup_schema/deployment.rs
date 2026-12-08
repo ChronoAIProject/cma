@@ -23,6 +23,7 @@ pub(super) struct Preparation {
     pub(super) containment: bool,
     reclamation: Option<String>,
     allocation_buckets: bool,
+    warm_pool_v2: bool,
 }
 
 impl Preparation {
@@ -55,6 +56,7 @@ impl Preparation {
             containment: migration_flag(lookup, "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED")?,
             reclamation,
             allocation_buckets: migration_flag(lookup, "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED")?,
+            warm_pool_v2: migration_flag(lookup, "CHRONO_WARM_POOL_V2_ENABLED")?,
         })
     }
 
@@ -64,6 +66,7 @@ impl Preparation {
             shared_observation: true,
             runtime_release: true,
             cold_pool_retirement: true,
+            warm_pool_v2: self.warm_pool_v2,
         }
     }
 

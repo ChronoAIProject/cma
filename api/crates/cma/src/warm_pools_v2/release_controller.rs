@@ -404,6 +404,24 @@ impl LaneReleaseController {
                         WarmPoolStatus::Draining | WarmPoolStatus::Removing
                     ) =>
                 {
+                    // An aborted candidate has no superseded cooldown (`retire_eligible_after_ms <= now_ms`)
+                    // and must finish retiring before restaging the same broken release. A previously
+                    // active pool still in its superseded cooldown (`retire_eligible_after_ms > now_ms`)
+                    // must not block a fast rollback/bounce back to that image: advance to the next
+                    // generation while the superseded pool drains and retires untouched.
+                    if record
+                        .target
+                        .retire_eligible_after_ms
+                        .is_some_and(|eligible| eligible > now_ms)
+                    {
+                        if generation + 1 == MAX_RELEASE_GENERATIONS {
+                            return Err(WarmPoolV2Error::Source(format!(
+                                "exhausted pool generations for lane {}",
+                                lane.lane
+                            )));
+                        }
+                        continue;
+                    }
                     return Ok(LaneStep::Retiring {
                         pool_id: selected.pool_id.clone(),
                     });

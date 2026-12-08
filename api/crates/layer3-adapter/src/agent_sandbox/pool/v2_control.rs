@@ -183,12 +183,19 @@ impl NativePoolControlV2 for AgentSandboxPools {
             );
         }
         let template_name = desired_template.name_any();
-        let template = match self
-            .templates
-            .get_opt(&template_name)
-            .await
-            .map_err(api_error)?
+        let existing_template = if self
+            .reflector
+            .as_deref()
+            .is_some_and(|cache| cache.is_template_absent(&template_name))
         {
+            None
+        } else {
+            self.templates
+                .get_opt(&template_name)
+                .await
+                .map_err(api_error)?
+        };
+        let template = match existing_template {
             Some(existing) => existing,
             None => {
                 trace.create_sent(ProviderWrite::TemplateCreate);
@@ -218,7 +225,16 @@ impl NativePoolControlV2 for AgentSandboxPools {
             req.fence.op_fence,
         )?;
         let pool_name = desired_pool.name_any();
-        let pool = match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
+        let existing_pool = if self
+            .reflector
+            .as_deref()
+            .is_some_and(|cache| cache.is_pool_absent(&pool_name))
+        {
+            None
+        } else {
+            self.pools.get_opt(&pool_name).await.map_err(api_error)?
+        };
+        let pool = match existing_pool {
             Some(existing) => {
                 self.verify_existing_pool_or_patch(
                     &target_config,

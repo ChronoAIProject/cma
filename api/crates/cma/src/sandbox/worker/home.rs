@@ -174,54 +174,87 @@ impl SandboxWorker {
                 .get()
                 .filter(|_| request.native_canary_image.is_none())
             {
-                // Warm Pool v2 has no canary lane. Fence the release before the
-                // committed adoption, then pin the same release in the save.
-                let release = match (&self.config.released, &request.released) {
-                    (Some(source), Some(release)) if requires_current_release => {
-                        if source.require_current(release).is_err() {
-                            source.refresh_after_stale().await;
-                            return Err(retry(ctx));
+                let mut guarded_pool_id = None;
+                if ctx.attempt > 1 || ctx.lease.op_fence > ctx.lease.originating_fence() {
+                    use crate::store::V2ExecutingHomeRecovery;
+                    match store
+                        .read_executing_v2_home_recovery(ctx)
+                        .await
+                        .map_err(|_| retry(ctx))?
+                    {
+                        Some(V2ExecutingHomeRecovery::Detached(authority)) => {
+                            parent.lifecycle.home =
+                                Some(Box::new(layer2_core::sandbox::SandboxHome {
+                                    request: authority.home_attachment.request,
+                                    receipt: Some(authority.home_receipt),
+                                    released: false,
+                                    native_pool: None,
+                                }));
+                            save_progress(store, ctx, &mut parent, None).await?;
+                            home_bound = true;
                         }
-                        Some(release)
+                        Some(V2ExecutingHomeRecovery::GuardedPool(pool_id)) => {
+                            guarded_pool_id = Some(pool_id);
+                        }
+                        None => {}
                     }
-                    _ => None,
-                };
-                let image = request
-                    .spec
-                    .runtime_image
-                    .clone()
-                    .ok_or(PhaseBError::Fatal)?;
-                let lane = if request
-                    .released
-                    .as_ref()
-                    .and_then(|released| released.machine.as_deref())
-                    .is_some_and(|machine_img| machine_img == image)
-                {
-                    layer2_core::warm_pool::WarmPoolLane::Machine
-                } else {
-                    layer2_core::warm_pool::WarmPoolLane::Agent
-                };
-                require_sandbox_provider_placement(ctx)?;
-                home.request = adapter
-                    .reserve_home_request(&request, &home.request)
-                    .await
-                    .map_err(|error| provider_failure(ctx, error))?;
-                home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-                let v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
-                    ctx: ctx.clone(),
-                    owner_id: parent.owner.clone(),
-                    lane,
-                    image,
-                    isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
-                    home_volume_request: home.request.clone(),
-                    custom_pool_id: None,
-                    #[cfg(feature = "qualification-hooks")]
-                    sandbox_name: parent.name.clone(),
-                };
-                require_sandbox_provider_placement(ctx)?;
-                let outcome = v2_req
-                    .adopt_matching_pool(v2, adapter, request.spec.capacity)
-                    .await
+                }
+                if !home_bound {
+                    // Warm Pool v2 has no canary lane. Fence the release before starting a
+                    // fresh adoption, unless Txn-1 already guarded a pool before cutover.
+                    if guarded_pool_id.is_none() {
+                        if let (Some(source), Some(release)) =
+                            (&self.config.released, &request.released)
+                        {
+                            if requires_current_release && source.require_current(release).is_err()
+                            {
+                                source.refresh_after_stale().await;
+                                return Err(retry(ctx));
+                            }
+                        }
+                    }
+                    let image = request
+                        .spec
+                        .runtime_image
+                        .clone()
+                        .ok_or(PhaseBError::Fatal)?;
+                    let lane = if request
+                        .released
+                        .as_ref()
+                        .and_then(|released| released.machine.as_deref())
+                        .is_some_and(|machine_img| machine_img == image)
+                    {
+                        layer2_core::warm_pool::WarmPoolLane::Machine
+                    } else {
+                        layer2_core::warm_pool::WarmPoolLane::Agent
+                    };
+                    require_sandbox_provider_placement(ctx)?;
+                    home.request = adapter
+                        .reserve_home_request(&request, &home.request)
+                        .await
+                        .map_err(|error| provider_failure(ctx, error))?;
+                    home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
+                    let v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
+                        ctx: ctx.clone(),
+                        owner_id: parent.owner.clone(),
+                        lane,
+                        image,
+                        isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
+                        home_volume_request: home.request.clone(),
+                        custom_pool_id: guarded_pool_id.clone(),
+                        #[cfg(feature = "qualification-hooks")]
+                        sandbox_name: parent.name.clone(),
+                    };
+                    require_sandbox_provider_placement(ctx)?;
+                    let outcome = if guarded_pool_id.is_some() {
+                        crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
+                            .await
+                            .map(Some)
+                    } else {
+                        v2_req
+                            .adopt_matching_pool(v2, adapter, request.spec.capacity)
+                            .await
+                    }
                     .map_err(|error| {
                         tracing::warn!(
                             sandbox_id = parent.id.as_str(),
@@ -236,34 +269,37 @@ impl SandboxWorker {
                             ProvisionPoolV2Error::Fatal(_) => PhaseBError::Fatal,
                         }
                     })?;
-                if let Some(outcome) = outcome {
-                    tracing::debug!(
-                        sandbox_id = parent.id.as_str(),
-                        pool_id = %outcome.pool_id,
-                        promoted = outcome.promoted_from_preparing,
-                        k8s_sandbox = %outcome.authority.sandbox_name,
-                        "warm pool v2 Op 1B claim and adopt succeeded"
-                    );
-                    parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                        request: outcome.authority.home_attachment.request,
-                        receipt: Some(outcome.authority.home_receipt),
-                        released: false,
-                        native_pool: None,
-                    }));
-                    save_progress(store, ctx, &mut parent, release).await?;
-                    home_bound = true;
-                } else {
-                    let pools =
-                        crate::store::warm_pools_v2::MongoWarmPoolV2Store::for_sandbox_store(
-                            store,
-                            &self.config.deployment_id,
+                    if let Some(outcome) = outcome {
+                        tracing::debug!(
+                            sandbox_id = parent.id.as_str(),
+                            pool_id = %outcome.pool_id,
+                            promoted = outcome.promoted_from_preparing,
+                            k8s_sandbox = %outcome.authority.sandbox_name,
+                            "warm pool v2 Op 1B claim and adopt succeeded"
                         );
-                    if pools
-                        .has_create_claim(parent.id.as_str())
-                        .await
-                        .map_err(|_| retry(ctx))?
-                    {
-                        return Err(retry(ctx));
+                        parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+                            request: outcome.authority.home_attachment.request,
+                            receipt: Some(outcome.authority.home_receipt),
+                            released: false,
+                            native_pool: None,
+                        }));
+                        // Txn-2 has already durably bound the adopted pod to this Sandbox;
+                        // do not reject `save_progress` on a concurrent release flip.
+                        save_progress(store, ctx, &mut parent, None).await?;
+                        home_bound = true;
+                    } else {
+                        let pools =
+                            crate::store::warm_pools_v2::MongoWarmPoolV2Store::for_sandbox_store(
+                                store,
+                                &self.config.deployment_id,
+                            );
+                        if pools
+                            .has_create_claim(parent.id.as_str())
+                            .await
+                            .map_err(|_| retry(ctx))?
+                        {
+                            return Err(retry(ctx));
+                        }
                     }
                 }
             }

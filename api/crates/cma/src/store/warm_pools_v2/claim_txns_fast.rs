@@ -207,23 +207,22 @@ impl MongoWarmPoolV2Store {
     }
 
     /// Speculative 2-RTT Txn-2 for steady-state adoption and detach.
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn try_fast_commit_adoption_and_detach(
         &self,
         claim_key: &str,
         debt_key: &str,
         sandbox_ctx: &OperationContext,
         authority: &DetachedHomeAuthority,
-        authority_doc: &Document,
-        fence: &Document,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         if !is_valid_nonempty(debt_key) || !is_valid_nonempty(&authority.pool_id) {
             return Ok(None);
         }
         let build = || -> Result<(Vec<WriteModel>, bool), WarmPoolV2StoreError> {
-            let mut predicate = fence.clone();
-            let mut mutation = doc! { "$set": { DETACHED_AUTHORITY: authority_doc.clone() } };
+            let mut predicate = super::claim_custody::cold_claim_fence(sandbox_ctx)?;
+            let authority_doc = mongodb::bson::serialize_to_document(authority)
+                .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
+            let mut mutation = doc! { "$set": { DETACHED_AUTHORITY: authority_doc } };
             let folded = fold_work_fence(
                 sandbox_ctx.sandbox_id.as_str(),
                 &mut predicate,
