@@ -75,7 +75,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/delivery.rs", "symbol": "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/delivery.rs", "symbol": "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
