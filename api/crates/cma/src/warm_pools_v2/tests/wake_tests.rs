@@ -140,7 +140,7 @@ async fn a_provider_change_during_a_reconcile_pass_starts_the_next_pass_at_once(
 
     // One second is far inside the safety sweep, so only the change can start a second pass.
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(SAFETY_SWEEP, Duration::from_secs(30));
+    assert_eq!(SAFETY_SWEEP, Duration::from_secs(60));
     // Two passes of two indexed reads each: the first one, and the one its change started.
     assert_eq!(harness.store.state().reads, reads + 4);
     stop.send(true).unwrap();

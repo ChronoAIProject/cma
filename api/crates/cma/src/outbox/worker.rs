@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Notify},
     task::{JoinHandle, JoinSet},
-    time::{self, Instant, MissedTickBehavior},
+    time::{self, Instant},
 };
 
 pub(crate) use super::channel::{
@@ -23,7 +23,7 @@ use crate::{
     sandbox::OwnerTokenSource,
     store::outbox_debts::{
         AttemptError, AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, DebtPayload,
-        OutboxDebtStore, WriteDisposition, WriterError,
+        OutboxDebtStore, OutboxInventory, WriteDisposition, WriterError,
     },
     worker_supervision::{self, Activity},
 };
@@ -33,6 +33,7 @@ const EXTERNAL_LIMIT: usize = 16;
 const CLAIM_DURATION: Duration = Duration::from_secs(30);
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
+const IDLE_POLL_PERIOD: Duration = Duration::from_secs(10);
 const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
 /// Keep 1s polling while Kubernetes Foreground GC deletes Claim -> Sandbox -> Pod -> PVC
 /// instead of escalating into 15s/30s exponential backoff on normal retirement teardown.
@@ -101,41 +102,76 @@ impl OutboxWorker {
     }
 }
 
-type InventoryTask = (
-    Arc<ShardView>,
-    Vec<crate::store::outbox_debts::OutboxInventory>,
-    i64,
-);
+type InventoryTask = (Arc<ShardView>, Vec<OutboxInventory>, i64);
+
+fn inventory_idle(rows: &[OutboxInventory]) -> bool {
+    !rows.iter().any(|r| {
+        r.count > 0 && matches!(r.status, OutboxStatus::Pending | OutboxStatus::GuardPending)
+    })
+}
+
+fn poll_period(idle: bool) -> Duration {
+    if idle {
+        IDLE_POLL_PERIOD
+    } else {
+        POLL_PERIOD
+    }
+}
 
 async fn run(
     deps: &Arc<OutboxDependencies>,
-    passes: &mut JoinSet<Result<(), WriterError>>,
+    passes: &mut JoinSet<Result<bool, WriterError>>,
     inventories: &mut JoinSet<Option<InventoryTask>>,
     activity: Activity,
     shutdown: watch::Receiver<bool>,
     first_patrol: Instant,
 ) {
-    let mut ticker = time::interval_at(first_patrol.max(Instant::now()), POLL_PERIOD);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut next_late_mint_patrol = first_patrol.max(Instant::now());
+    let mut next_poll = first_patrol.max(Instant::now());
+    let (mut pass_idle, mut inv_idle, mut wake_while_busy) = (false, false, false);
+    let mut next_late_mint_patrol = next_poll;
     let mut published_revision = None;
     metrics::invalidate();
     loop {
-        activity.waiting(POLL_PERIOD, "outbox_poll");
+        let period = poll_period(pass_idle && inv_idle && !wake_while_busy);
+        let wait = next_poll.saturating_duration_since(Instant::now());
+        activity.waiting(wait.max(POLL_PERIOD), "outbox_poll");
         let (scan, publish) = tokio::select! {
             biased;
             _ = crate::shutdown::signalled(shutdown.clone()) => return,
             result = inventories.join_next(), if !inventories.is_empty() => {
-                (false, result.and_then(Result::ok).flatten())
+                let sample = result.and_then(Result::ok).flatten();
+                inv_idle = sample.as_ref().is_some_and(|(_, rows, _)| inventory_idle(rows));
+                let now = Instant::now();
+                if !inv_idle {
+                    next_poll = next_poll.min(now + POLL_PERIOD);
+                } else if pass_idle && passes.is_empty() && !wake_while_busy {
+                    next_poll = now + IDLE_POLL_PERIOD;
+                }
+                (false, sample)
             },
             result = passes.join_next(), if !passes.is_empty() => {
-                if !matches!(result, Some(Ok(Ok(())))) {
-                    tracing::warn!("Outbox pass stopped with durable debt still recoverable");
-                }
-                (false, None)
+                let had_work = match result {
+                    Some(Ok(Ok(had_work))) => had_work,
+                    _ => {
+                        tracing::warn!("Outbox pass stopped with durable debt still recoverable");
+                        true
+                    }
+                };
+                let rescan = std::mem::take(&mut wake_while_busy);
+                pass_idle = !had_work && !rescan;
+                next_poll = Instant::now() + poll_period(pass_idle && inv_idle);
+                (rescan, None)
             },
-            _ = deps.wake.notified() => (true, None),
-            _ = ticker.tick() => (true, None),
+            _ = deps.wake.notified() => {
+                (pass_idle, inv_idle) = (false, false);
+                next_poll = Instant::now() + POLL_PERIOD;
+                wake_while_busy |= !passes.is_empty();
+                (true, None)
+            },
+            _ = time::sleep_until(next_poll) => {
+                next_poll = Instant::now() + period;
+                (true, None)
+            },
         };
         activity.scheduled();
         let current = deps.routing.snapshot(Instant::now());
@@ -143,6 +179,8 @@ async fn run(
         if published_revision != revision {
             metrics::invalidate();
             published_revision = revision;
+            (pass_idle, inv_idle) = (false, false);
+            next_poll = next_poll.min(Instant::now() + POLL_PERIOD);
         }
         let Some(view) = current.filter(|view| !view.my_assigned_buckets().is_empty()) else {
             continue;
@@ -150,11 +188,11 @@ async fn run(
         if let Some((sample, rows, at_ms)) = publish
             .filter(|(sample, _, _)| sample.placement_revision() == view.placement_revision())
         {
-            let remaining = sample
+            let rem = sample
                 .valid_until()
                 .saturating_duration_since(Instant::now());
-            let valid_until_ms = add_duration(now_ms(), remaining)
-                .min(add_duration(at_ms, metrics::INVENTORY_MAX_AGE));
+            let valid_until_ms =
+                add_duration(now_ms(), rem).min(add_duration(at_ms, metrics::INVENTORY_MAX_AGE));
             if valid_until_ms > now_ms() {
                 metrics::publish(&rows, at_ms, valid_until_ms);
             }
@@ -165,22 +203,17 @@ async fn run(
             if run_late_mint {
                 next_late_mint_patrol = now + LATE_MINT_PATROL_PERIOD;
             }
-            let deps = Arc::clone(deps);
-            let view = Arc::clone(&view);
-            let shutdown = shutdown.clone();
+            let (deps, view, shutdown) = (Arc::clone(deps), Arc::clone(&view), shutdown.clone());
             passes.spawn(async move { pass(&deps, &view, &shutdown, run_late_mint).await });
         }
         if scan && inventories.is_empty() {
-            let sampled_at_ms = now_ms();
-            let store = deps.store.clone();
+            let (sampled_at_ms, store) = (now_ms(), deps.store.clone());
             inventories.spawn(async move {
-                let rows = time::timeout(
-                    metrics::INVENTORY_MAX_AGE,
-                    store.unsettled_inventory(view.my_assigned_buckets()),
-                )
-                .await
-                .ok()?
-                .ok()?;
+                let fut = store.unsettled_inventory(view.my_assigned_buckets());
+                let rows = time::timeout(metrics::INVENTORY_MAX_AGE, fut)
+                    .await
+                    .ok()?
+                    .ok()?;
                 Some((view, rows, sampled_at_ms))
             });
         }
@@ -192,9 +225,9 @@ async fn pass(
     view: &ShardView,
     shutdown: &watch::Receiver<bool>,
     run_late_mint: bool,
-) -> Result<(), WriterError> {
+) -> Result<bool, WriterError> {
     let Some(scope) = view.work_scope() else {
-        return Ok(());
+        return Ok(false);
     };
     let bucket_is_current = |bucket| {
         !*shutdown.borrow()
@@ -207,7 +240,7 @@ async fn pass(
                         && current.my_assigned_buckets().binary_search(&bucket).is_ok()
                 })
     };
-    run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
+    let had_due = run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
         let is_current = || bucket_is_current(row.shard_id);
         let result = attempt_with_outcome(
             &deps.store,
@@ -236,16 +269,11 @@ async fn pass(
     })
     .await?;
     if run_late_mint {
-        super::late_mint_patrol::run_pass(
-            deps,
-            scope.buckets,
-            scope.member_instance_id,
-            &bucket_is_current,
-            now_ms,
-        )
-        .await?;
+        let member = scope.member_instance_id;
+        super::late_mint_patrol::run_pass(deps, scope.buckets, member, &bucket_is_current, now_ms)
+            .await?;
     }
-    Ok(())
+    Ok(had_due)
 }
 
 async fn run_batch<F, R>(
@@ -253,18 +281,19 @@ async fn run_batch<F, R>(
     buckets: &[u16],
     at_ms: i64,
     run: F,
-) -> Result<(), WriterError>
+) -> Result<bool, WriterError>
 where
     F: FnMut(DebtCandidate) -> R,
     R: std::future::Future<Output = ()>,
 {
     let rows = store.due_in(buckets, at_ms, CLAIM_LIMIT).await?;
+    let had_due = !rows.is_empty();
     stream::iter(rows)
         .map(run)
         .buffer_unordered(EXTERNAL_LIMIT)
         .for_each(|()| async {})
         .await;
-    Ok(())
+    Ok(had_due)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,15 +327,8 @@ async fn attempt(
     effect: impl AsyncFnOnce(&ClaimToken) -> Result<AttemptResult, Failure>,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, WriterError> {
-    attempt_with_outcome(
-        store,
-        row,
-        member,
-        is_current,
-        async |claim| effect(&*claim).await.map(DispatchOutcome::Finish),
-        clock,
-    )
-    .await
+    let run = async |claim: &mut ClaimToken| effect(&*claim).await.map(DispatchOutcome::Finish);
+    attempt_with_outcome(store, row, member, is_current, run, clock).await
 }
 
 async fn attempt_with_outcome(
@@ -346,10 +368,7 @@ async fn attempt_with_outcome(
     let result = match result {
         Ok(DispatchOutcome::AlreadySettledInTx(committed)) => {
             metrics::claim_completed(&claim, started, finished, &committed);
-            return Ok(
-                (committed == WriteDisposition::Applied(OutboxStatus::Settled))
-                    .then(|| remaining(finished, started)),
-            );
+            return Ok(settled_elapsed(committed, started, finished));
         }
         Ok(DispatchOutcome::Finish(result)) => result.clamp_retry_due(finished.saturating_add(1)),
         Err(Failure::Retry(error)) => retry_at(finished, row.attempts, error),
@@ -358,10 +377,19 @@ async fn attempt_with_outcome(
     };
     let committed = store.finish_claim(&claim, result, finished).await?;
     metrics::claim_completed(&claim, started, finished, &committed);
-    Ok(
-        (committed == WriteDisposition::Applied(OutboxStatus::Settled))
-            .then(|| remaining(finished, started)),
-    )
+    Ok(settled_elapsed(committed, started, finished))
+}
+
+fn settled_elapsed(committed: WriteDisposition, started: i64, finished: i64) -> Option<Duration> {
+    (committed == WriteDisposition::Applied(OutboxStatus::Settled))
+        .then(|| remaining(finished, started))
+}
+
+fn fast_poll_retry() -> DispatchOutcome {
+    DispatchOutcome::Finish(AttemptResult::Retry {
+        next_attempt_at_ms: add_duration(now_ms(), POLL_PERIOD),
+        error: AttemptError::Unavailable,
+    })
 }
 
 async fn dispatch(
@@ -370,27 +398,20 @@ async fn dispatch(
     claim: &mut ClaimToken,
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<DispatchOutcome, Failure> {
+    let creds = deps.credentials.as_ref();
     match &row.payload {
-        DebtPayload::Credentials(targets) => credential::deliver(
-            deps.credentials.as_ref(),
-            &deps.store,
-            row,
-            targets,
-            current,
-        )
-        .await
-        .map_err(Failure::from)
-        .map(DispatchOutcome::Finish),
+        DebtPayload::Credentials(targets) => {
+            let res = credential::deliver(creds, &deps.store, row, targets, current).await;
+            res.map_err(Failure::from).map(DispatchOutcome::Finish)
+        }
         DebtPayload::MigratedCredential {
             mint: Some(mint),
             key_ids,
             unobserved: false,
         } if key_ids.is_empty() => {
-            let mint = std::slice::from_ref(mint);
-            credential::deliver(deps.credentials.as_ref(), &deps.store, row, mint, current)
-                .await
-                .map_err(Failure::from)
-                .map(DispatchOutcome::Finish)
+            let targets = std::slice::from_ref(mint);
+            let res = credential::deliver(creds, &deps.store, row, targets, current).await;
+            res.map_err(Failure::from).map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential { .. } => {
             Err(Failure::Retry(AttemptError::ProofUnavailable))
@@ -409,10 +430,7 @@ async fn dispatch(
             Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
                 if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
             {
-                Ok(DispatchOutcome::Finish(AttemptResult::Retry {
-                    next_attempt_at_ms: add_duration(now_ms(), POLL_PERIOD),
-                    error: AttemptError::Unavailable,
-                }))
+                Ok(fast_poll_retry())
             }
             Err(HomeReleaseFailure::Retry(error)) => Err(Failure::Retry(error)),
             Err(HomeReleaseFailure::Permanent(error)) => Err(Failure::Permanent(error)),
@@ -423,15 +441,9 @@ async fn dispatch(
                 .pool_claim_cleanup
                 .as_ref()
                 .ok_or(Failure::Retry(AttemptError::Unavailable))?;
+            let origin = row.origin.as_ref();
             match cleanup
-                .execute(
-                    &deps.store,
-                    payload,
-                    row.origin.as_ref(),
-                    claim,
-                    current,
-                    now_ms(),
-                )
+                .execute(&deps.store, payload, origin, claim, current, now_ms())
                 .await
             {
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {
@@ -440,10 +452,7 @@ async fn dispatch(
                 PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
                     if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
                 {
-                    Ok(DispatchOutcome::Finish(AttemptResult::Retry {
-                        next_attempt_at_ms: add_duration(now_ms(), POLL_PERIOD),
-                        error: AttemptError::Unavailable,
-                    }))
+                    Ok(fast_poll_retry())
                 }
                 PoolClaimCleanupOutcome::Retry(error) => Err(Failure::Retry(error)),
                 PoolClaimCleanupOutcome::Permanent(error) => Err(Failure::Permanent(error)),

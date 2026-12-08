@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use layer2_core::warm_pool::{
     LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
-    WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    WarmPoolStatus, CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 
@@ -23,8 +23,10 @@ use super::ports::{
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 use super::ArmedWake;
 
-/// Bounded fallback between event-driven passes.
-pub(crate) const LANE_SAFETY_TICK: Duration = Duration::from_secs(15);
+/// Bounded fallback between event-driven passes when idle.
+pub(crate) const LANE_SAFETY_TICK: Duration = Duration::from_secs(30);
+/// Floor for imminent or overdue candidate deadlines to avoid tight spin loops.
+const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(50);
 
 /// Why a staged candidate was withdrawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,41 +111,58 @@ impl LaneReleaseController {
     }
 
     /// Evaluate every lane whose shard this member owns.
+    #[cfg(test)]
     pub(crate) async fn pass(
         &self,
         shards: &dyn ShardOwnership,
         now_ms: i64,
     ) -> Vec<(WarmPoolLane, Result<LaneStep, WarmPoolV2Error>)> {
+        self.pass_with_deadline(shards, now_ms).await.0
+    }
+
+    async fn pass_with_deadline(
+        &self,
+        shards: &dyn ShardOwnership,
+        now_ms: i64,
+    ) -> (
+        Vec<(WarmPoolLane, Result<LaneStep, WarmPoolV2Error>)>,
+        Option<i64>,
+    ) {
         let Some(owned) = shards.owned() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let lanes: Vec<WarmPoolLane> = WarmPoolLane::ALL
             .into_iter()
             .filter(|lane| owned.owns(lane.shard_id()))
             .collect();
         if lanes.is_empty() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let buckets: Vec<u16> = lanes.iter().map(|lane| lane.shard_id()).collect();
         let records = match self.store.lane_releases(&buckets).await {
             Ok(records) => records,
-            Err(error) => return vec![(lanes[0], Err(error))],
+            Err(error) => return (vec![(lanes[0], Err(error))], None),
         };
         if records.len() < lanes.len() {
             // A lane record is missing after a failed startup seed; seeding is idempotent.
             if let Err(error) = self.store.seed_lane_releases(now_ms).await {
-                return vec![(lanes[0], Err(error))];
+                return (vec![(lanes[0], Err(error))], None);
             }
         }
         let mut steps = Vec::with_capacity(records.len());
+        let mut earliest_deadline_ms: Option<i64> = None;
         for record in records.iter().filter(|record| lanes.contains(&record.lane)) {
             let step = self.evaluate(record, &owned.member_id, now_ms).await;
             if let Ok(step) = &step {
                 metrics::controller_step("lane_release", step.label());
             }
+            if let Some(deadline_ms) = active_candidate_deadline_ms(record, &step, now_ms) {
+                earliest_deadline_ms =
+                    Some(earliest_deadline_ms.map_or(deadline_ms, |prev| prev.min(deadline_ms)));
+            }
             steps.push((record.lane, step));
         }
-        steps
+        (steps, earliest_deadline_ms)
     }
 
     /// Advance one lane's release by at most one fenced write.
@@ -435,7 +454,9 @@ impl LaneReleaseController {
             // still wakes the wait below instead of waiting for the safety tick.
             let source = ArmedWake::arm(Some(&*source_changed));
             let provider = ArmedWake::arm(provider_changed.as_deref());
-            for (lane, step) in self.pass(shards.as_ref(), now_ms()).await {
+            let (steps, earliest_deadline_ms) =
+                self.pass_with_deadline(shards.as_ref(), now_ms()).await;
+            for (lane, step) in steps {
                 match step {
                     Ok(LaneStep::Current | LaneStep::Unconfigured) => {}
                     Ok(step) => {
@@ -446,13 +467,60 @@ impl LaneReleaseController {
                     }
                 }
             }
+            let sleep = next_sleep_duration(now_ms(), earliest_deadline_ms);
             tokio::select! {
                 changed = stop.changed() => if changed.is_err() { break },
                 () = lane_wake.notified() => {}
                 () = source.wait() => {}
                 () = provider.wait() => {}
-                () = tokio::time::sleep(LANE_SAFETY_TICK) => {}
+                () = tokio::time::sleep(sleep) => {}
             }
         }
+    }
+}
+
+fn active_candidate_deadline_ms(
+    record: &LaneRelease,
+    step: &Result<LaneStep, WarmPoolV2Error>,
+    now_ms: i64,
+) -> Option<i64> {
+    match step {
+        Ok(LaneStep::Promoted { .. } | LaneStep::Aborted { .. }) => None,
+        Ok(LaneStep::Staged { .. }) => Some(now_ms.saturating_add(CANDIDATE_PREWARM_DEADLINE_MS)),
+        _ => record.candidate.as_ref().map(|cand| cand.deadline_at_ms),
+    }
+}
+
+pub(crate) fn next_sleep_duration(now_ms: i64, earliest_deadline_ms: Option<i64>) -> Duration {
+    let Some(deadline_ms) = earliest_deadline_ms else {
+        return LANE_SAFETY_TICK;
+    };
+    let remaining = match u64::try_from(deadline_ms.saturating_sub(now_ms)) {
+        Ok(ms) if ms > 0 => Duration::from_millis(ms).max(OVERDUE_DEADLINE_FLOOR),
+        _ => OVERDUE_DEADLINE_FLOOR,
+    };
+    LANE_SAFETY_TICK.min(remaining)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_duration_clamps_to_earliest_candidate_deadline_with_overdue_floor() {
+        assert_eq!(next_sleep_duration(10_000, None), LANE_SAFETY_TICK);
+        assert_eq!(next_sleep_duration(10_000, Some(70_000)), LANE_SAFETY_TICK);
+        assert_eq!(
+            next_sleep_duration(10_000, Some(18_500)),
+            Duration::from_millis(8_500)
+        );
+        assert_eq!(
+            next_sleep_duration(10_000, Some(10_010)),
+            OVERDUE_DEADLINE_FLOOR
+        );
+        assert_eq!(
+            next_sleep_duration(10_000, Some(9_000)),
+            OVERDUE_DEADLINE_FLOOR
+        );
     }
 }

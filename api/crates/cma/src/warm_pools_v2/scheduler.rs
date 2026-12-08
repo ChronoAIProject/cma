@@ -36,7 +36,7 @@ pub(crate) const MAX_CONCURRENT_RECONCILES: usize = 8;
 /// stale attempt is held without letting one pool starve the shared semaphore.
 const MAX_IN_FLIGHT_PER_TARGET: usize = 2;
 /// Fallback sweep when no wakeup arrives.
-pub(crate) const SAFETY_SWEEP: Duration = Duration::from_secs(30);
+pub(crate) const SAFETY_SWEEP: Duration = Duration::from_secs(60);
 /// Bounded grace window to let in-flight reconciles settle their permits on stop.
 const SHUTDOWN_DRAIN_BUDGET: Duration = PoolOpLease::LEASE_DURATION;
 
