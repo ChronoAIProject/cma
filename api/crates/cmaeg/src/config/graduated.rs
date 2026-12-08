@@ -21,9 +21,6 @@ const NONE: &[&str] = &[];
 /// Each graduated gate, and the gates that must be on for its unset default
 /// to be on.
 pub(crate) const GRADUATED: &[(&str, &[&str])] = &[
-    ("CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED", NONE),
-    ("CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED", NONE),
-    ("CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED", NONE),
     ("CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED", NONE),
     ("CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED", NONE),
     ("CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED", NONE),

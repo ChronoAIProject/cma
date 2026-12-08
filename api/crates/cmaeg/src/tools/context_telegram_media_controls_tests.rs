@@ -69,9 +69,9 @@ async fn telegram_media_controls_discovery_matches_source_destination_and_consum
 }
 
 #[tokio::test]
-async fn telegram_album_discovery_is_gated_and_matches_original_native_destination() {
+async fn telegram_album_discovery_requires_verification_and_original_native_destination() {
     let tools_fixture = FixtureState::new().await;
-    let mut state = state(&tools_fixture, false);
+    let state = state(&tools_fixture, false);
     let request = fixture::request(
         |value| {
             fixture::targets(value);
@@ -85,26 +85,23 @@ async fn telegram_album_discovery_is_gated_and_matches_original_native_destinati
         .open(&fixture::keys(), fixture::NOW)
         .unwrap()
         .payload;
-    for enabled in [false, true] {
-        for verified in [false, true] {
-            state.native_telegram_albums_enabled = enabled;
-            let value = NativeMediaCapabilities::for_event(
-                &state,
-                &request.channel,
-                &event,
-                &request.activity,
-                verified,
-            )
-            .unwrap();
-            assert_eq!(value.albums.is_some(), enabled && verified);
-            if let Some(album) = value.albums {
-                assert_eq!((album.min_attachments, album.max_attachments), (2, 4));
-                assert_eq!(
-                    album.kind_groups,
-                    vec![vec!["image", "video"], vec!["file"], vec!["audio"]]
-                );
-                assert!(!album.controls && !album.message_operations);
-            }
+    for verified in [false, true] {
+        let value = NativeMediaCapabilities::for_event(
+            &state,
+            &request.channel,
+            &event,
+            &request.activity,
+            verified,
+        )
+        .unwrap();
+        assert_eq!(value.albums.is_some(), verified);
+        if let Some(album) = value.albums {
+            assert_eq!((album.min_attachments, album.max_attachments), (2, 4));
+            assert_eq!(
+                album.kind_groups,
+                vec![vec!["image", "video"], vec!["file"], vec!["audio"]]
+            );
+            assert!(!album.controls && !album.message_operations);
         }
     }
     if let cmaeg_core::seal::ReplyAddress::Telegram { chat_id, .. } = &mut event.reply {

@@ -5,7 +5,7 @@
 //! under the channel's agent key. Both bodies are compared, byte for byte,
 //! with the responses recorded before tool calls were bound to consumers, so
 //! a legacy event never gains a `consumer` key. Native Telegram explicitly
-//! asserts and strips only its additive native-media capability before comparison.
+//! asserts and strips only its additive media and structured-reply capabilities.
 //!
 //! Updating these fixtures is a reviewed contract change; see `fixture.rs`.
 use super::{
@@ -97,6 +97,8 @@ async fn pin(app: &GoldenApp, name: &str) {
             r#"{"kind":"sticker","mime_types":["image/webp"],"max_bytes":100000,"caption":false,"#,
             r#""profile":"Static WebP, exactly 512x512; animated WebP, TGS and WebM are unsupported","#,
             r#""message_operations":false}],"#,
+            r#""albums":{"min_attachments":2,"max_attachments":4,"kind_groups":[["image","video"],["file"],["audio"]],"#,
+            r#""controls":false,"message_operations":false},"#,
             r#""kinds":["image","file","audio","video","voice","animation","sticker"],"sources":["url","base64"],"#,
             r#""max_attachments":4,"max_inline_bytes":65536}"#,
         );
@@ -104,7 +106,14 @@ async fn pin(app: &GoldenApp, name: &str) {
         assert_eq!(capability, &expected_capability);
         let expected_field = format!(",\"native_media\":{expected}");
         assert_eq!(body.matches(&expected_field).count(), 1);
+        assert_eq!(
+            value["capabilities"]["structured_replies"],
+            json!(["contact", "location", "venue"])
+        );
+        let structured = r#""structured_replies":["contact","location","venue"],"#;
+        assert_eq!(body.matches(structured).count(), 1);
         body.replacen(&expected_field, "", 1)
+            .replacen(structured, "", 1)
     };
     assert_golden(
         &format!("tools/{name}_read.json"),
@@ -135,7 +144,7 @@ async fn legacy_relay_context_responses_keep_their_bytes() {
 }
 
 #[tokio::test]
-async fn native_telegram_context_adds_only_reviewed_media_capability() {
+async fn native_telegram_context_adds_only_reviewed_capabilities() {
     let mut app = GoldenApp::start().await;
     let channel = app
         .create(

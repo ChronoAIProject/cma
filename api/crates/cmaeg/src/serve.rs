@@ -253,10 +253,7 @@ pub(crate) async fn serve(
     .with_whatsapp_receipts(whatsapp_receipts)
     .with_telegram(telegram.clone())
     .with_routing_notice_relay(state.outbound_relay.clone())
-    .with_telegram_effects(effect(
-        &registry::TELEGRAM_INGRESS_EFFECTS,
-        telegram_effects || config.native_telegram_received_reactions_enabled,
-    ))
+    .with_telegram_effects(effect(&registry::TELEGRAM_INGRESS_EFFECTS, true))
     .with_interactions(interactions)
     .with_native_intake_config(&config)
     .with_routed(Some(routed.ingress.clone()))
@@ -291,10 +288,7 @@ pub(crate) async fn serve(
                 &config.management.nyxid_base_url,
             )?,
         )),
-        telegram_effects: Some(Arc::new(
-            tools::MessageEffectsClient::new(telegram)
-                .with_received_reactions(config.native_telegram_received_reactions_enabled),
-        )),
+        telegram_effects: Some(Arc::new(tools::MessageEffectsClient::new(telegram))),
         whatsapp_templates_enabled: whatsapp_templates,
         discord_interactions_enabled: true,
         native_discord_media_controls_enabled: true,
@@ -314,13 +308,10 @@ pub(crate) async fn serve(
         native_lark_multi_image_controls_enabled: true,
         native_lark_media_card_replacements_enabled: true,
         native_discord_voice_enabled: config.native_discord_voice_enabled,
-        native_telegram_structured_replies_enabled: config
-            .native_telegram_structured_replies_enabled,
         native_whatsapp_structured_replies_enabled: effect(
             &registry::WHATSAPP_STRUCTURED_REPLIES,
             config.native_whatsapp_structured_replies_enabled,
         ),
-        native_telegram_albums_enabled: config.native_telegram_albums_enabled,
         whatsapp_reactions: Some(Arc::new(tools::WhatsappReactionsClient::new(
             crate::whatsapp::Client::production()?,
             config.native_whatsapp_reactions_enabled,

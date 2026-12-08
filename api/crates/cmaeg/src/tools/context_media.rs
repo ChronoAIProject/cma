@@ -158,11 +158,6 @@ impl NativeMediaCapabilities {
                             .extend(["voice", "animation", "sticker"].map(String::from));
                         capabilities.presentation_profiles =
                             Some(NativePresentationProfile::telegram());
-                    }
-                    if verified
-                        && state.native_telegram_albums_enabled
-                        && telegram_album_destination(channel, event, activity)
-                    {
                         capabilities.albums = Some(NativeAlbumCapabilities {
                             min_attachments: 2,
                             max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,

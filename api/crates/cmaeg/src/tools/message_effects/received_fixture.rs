@@ -223,26 +223,24 @@ impl Fixture {
             discord,
             default_event,
         };
-        result.gate(true);
+        result.enable_received_reactions();
         result
     }
-    pub fn gate(&mut self, enabled: bool) {
+    fn enable_received_reactions(&mut self) {
         self.app.state.lark_effects_issuance_enabled = false;
         match self.native {
             Native::Telegram => {
-                self.app.state.telegram_effects = Some(Arc::new(
-                    MessageEffectsClient::new(Arc::new(
+                self.app.state.telegram_effects =
+                    Some(Arc::new(MessageEffectsClient::new(Arc::new(
                         TelegramClient::production(Duration::from_secs(5))
                             .unwrap()
                             .with_transport(self.telegram.clone()),
-                    ))
-                    .with_received_reactions(enabled),
-                ))
+                    ))))
             }
             Native::Discord => {
                 self.app.state.discord_effects = Some(Arc::new(
                     discord::DiscordEffectsClient::new(self.discord.api.clone())
-                        .with_received_reactions(enabled),
+                        .with_received_reactions(true),
                 ))
             }
         }

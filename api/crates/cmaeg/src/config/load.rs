@@ -100,14 +100,8 @@ impl Config {
             native_discord_voice_enabled: routing::write_flag(
                 "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
             )?,
-            native_telegram_structured_replies_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
-            )?,
             native_whatsapp_structured_replies_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
-            )?,
-            native_telegram_albums_enabled: routing::write_flag(
-                "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
             )?,
             native_whatsapp_interactions_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
@@ -115,7 +109,6 @@ impl Config {
             native_whatsapp_reactions_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
             )?,
-            native_telegram_received_reactions_enabled: routing::telegram_received_reactions()?,
             native_whatsapp_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
             )?,

@@ -138,16 +138,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_forms_enabled,
         ),
         (
-            "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
-            config.native_telegram_structured_replies_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
             config.native_whatsapp_structured_replies_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
-            config.native_telegram_albums_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
@@ -156,10 +148,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
             config.native_whatsapp_reactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
-            config.native_telegram_received_reactions_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",

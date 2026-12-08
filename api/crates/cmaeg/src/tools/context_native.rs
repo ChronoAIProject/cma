@@ -23,7 +23,7 @@ impl super::ToolsState {
     ) -> Option<Vec<String>> {
         use cmaeg_core::seal::ReplyAddress;
         let enabled = match event.reply {
-            ReplyAddress::Telegram { .. } => self.native_telegram_structured_replies_enabled,
+            ReplyAddress::Telegram { .. } => true,
             ReplyAddress::Whatsapp { .. } => self.native_whatsapp_structured_replies_enabled,
             _ => false,
         };
