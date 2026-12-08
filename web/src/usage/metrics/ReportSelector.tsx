@@ -37,6 +37,7 @@ export function ReportSelector({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const applySearch = () => setAppliedSearch(search.trim());
   const discovery = useMemo(
     () => ({
       ...selection,
@@ -129,10 +130,15 @@ export function ReportSelector({
             aria-label={`Search ${label.toLowerCase()} choices`}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              applySearch();
+            }}
             maxLength={200}
             placeholder={kind === 'owner' ? 'Owner subject prefix' : 'Sandbox name or ID'}
           />
-          <Button size="sm" onClick={() => setAppliedSearch(search.trim())}>
+          <Button size="sm" onClick={applySearch}>
             Search {label.toLowerCase()} choices
           </Button>
           <Button
