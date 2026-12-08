@@ -30,6 +30,7 @@ async function lintCapabilityProbe(filePath, source, helperPath, rules = {}) {
     jsx: ts.JsxEmit.Preserve,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: { '@cma/client': [resolve(cwd, helperPath)] },
     noLib: true,
     noResolve: true,
     types: [],
@@ -153,6 +154,13 @@ test.each([
     `export { ${name} as example } from '${source}';`,
     ['no-restricted-imports'],
   );
+});
+
+test('requires the CMA client alias in application modules', async () => {
+  const path = 'src/bots/model.ts';
+  const code = "export type { Parser } from '../api-client/schema';";
+  await expectDiagnostics(path, code, ['@typescript-eslint/no-restricted-imports']);
+  await expectDiagnostics(path, code.replace('../api-client/schema', '@cma/client'), []);
 });
 
 test('restricts Query outside its layer and permits provider wiring only at its entry points', async () => {
@@ -306,7 +314,7 @@ test('permits the shared command signal at its reviewed owner site', async () =>
   const filePath = 'src/data/command.ts';
   const helperPath = 'src/api-client/cancellation.ts';
   const rules = { 'ui-contracts/no-local-abort-controller': 'error' };
-  const source = `import { createRequestCancellation } from '../api-client/cancellation';
+  const source = `import { createRequestCancellation } from '@cma/client';
     export function request() {
       const lifetime = createRequestCancellation();
       return lifetime.signal;

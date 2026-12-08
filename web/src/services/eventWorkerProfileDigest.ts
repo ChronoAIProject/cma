@@ -1,4 +1,4 @@
-import { EventWorkerProfileSchema, type EventWorkerProfile } from '../api-client/cmaeg/types';
+import { EventWorkerProfileSchema, type cmaeg } from '@cma/client';
 
 const utf8 = new TextEncoder();
 const maxUnsigned = 2n ** 64n - 1n;
@@ -77,7 +77,7 @@ function canonicalJson(value: unknown): string {
 }
 
 /** Mirror EventWorkerProfile::digest for the profile projected by the SDK. */
-export async function eventWorkerProfileDigest(input: EventWorkerProfile): Promise<string> {
+export async function eventWorkerProfileDigest(input: cmaeg.EventWorkerProfile): Promise<string> {
   const profile = EventWorkerProfileSchema(input);
   const normalized = {
     ...profile,

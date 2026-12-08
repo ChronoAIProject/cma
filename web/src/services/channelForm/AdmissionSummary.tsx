@@ -1,16 +1,11 @@
 import { useId, useState } from 'react';
-import { ProtocolError } from '../../api-client/errors';
-import {
-  AdmissionPolicySchema,
-  type AdmissionPolicy,
-  type IdentityAdmission,
-} from '../../api-client/cmaeg/types/channels';
+import { ProtocolError, AdmissionPolicySchema, type cmaeg } from '@cma/client';
 import { Button } from '../../ui/Button';
 
 export const triggerScopeDescription =
   'These rules control who can trigger the agent. Quoted messages, threads, and authorized history can still include messages from senders outside the allowlist.';
 
-type GroupRule = Extract<AdmissionPolicy, { type: 'scoped' }>['groups'];
+type GroupRule = Extract<cmaeg.AdmissionPolicy, { type: 'scoped' }>['groups'];
 const groupLabels: Record<GroupRule, string> = {
   all: 'Any eligible group message',
   deny: 'No group messages',
@@ -32,7 +27,7 @@ function IdentityRule({
 }: {
   label: string;
   noun: string;
-  rule: IdentityAdmission;
+  rule: cmaeg.IdentityAdmission;
   reveal: boolean;
 }) {
   return (
@@ -85,7 +80,7 @@ export function AdmissionSummary({
   const scoped = policy?.type === 'scoped';
   const senders =
     policy?.type === 'allowlist'
-      ? ({ type: 'allowlist', ids: policy.sender_ids } satisfies IdentityAdmission)
+      ? ({ type: 'allowlist', ids: policy.sender_ids } satisfies cmaeg.IdentityAdmission)
       : scoped
         ? policy.senders
         : undefined;

@@ -1,7 +1,6 @@
-import { createRequestCancellation } from '../api-client/cancellation';
 import { useTransientRead } from '../data/transientRead';
 import { subscribeToPageFocus } from '../data/pageFocus';
-import type { AgentCreationCategory } from '@cma/client';
+import { createRequestCancellation, type AgentCreationCategory } from '@cma/client';
 import { useEffect, useMemo, useState } from 'react';
 import { creationLabels } from '../agent/provenance';
 import type { NavigationSandbox } from './navigation';

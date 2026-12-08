@@ -1,5 +1,4 @@
-import type { EventWorkerProfileInput } from '@cma/client';
-import { object, positiveInteger, text } from '../../api-client/schema';
+import { object, positiveInteger, text, type EventWorkerProfileInput } from '@cma/client';
 import type { CreationProfile } from '../../create/client';
 import { structuredResolver } from '../../ui/forms/structuredResolver';
 import type { FormIssue } from '../../ui/forms/structuredValidation';

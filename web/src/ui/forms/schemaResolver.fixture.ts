@@ -1,8 +1,8 @@
-import { triggerContent } from '../../api-client/trigger-authoring/types';
 import {
+  triggerContent,
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
-} from '../../api-client/cmaeg/types/channels';
+} from '@cma/client';
 import { blankContent } from '../../trigger-publisher/model';
 import { channelRequest, newChannelDraft, object } from '../../services/channelForm/model';
 

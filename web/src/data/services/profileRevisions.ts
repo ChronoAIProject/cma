@@ -1,8 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
-import { Cmaeg } from '../../api-client/cmaeg';
-import type { ChannelConfigurationView } from '../../api-client/cmaeg/types';
-import { ApiError } from '../../api-client/errors';
+import { Cmaeg, ApiError, type ChannelConfigurationView } from '@cma/client';
 import type { RevisionAction } from '../../services/channelProfileRevision';
 import { channelResponseMatches } from '../../services/channelEvidence';
 import type { Channel } from '../../services/channelTypes';

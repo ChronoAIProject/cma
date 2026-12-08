@@ -1,4 +1,4 @@
-import { createRequestCancellation } from '../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import type { CmaWebClient, ReadOptions } from './client';
 
 const sources = new WeakMap<CmaWebClient, CmaWebClient>();

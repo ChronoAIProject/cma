@@ -1,9 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import type { Parser } from '../../api-client/schema';
-import { triggerContent } from '../../api-client/trigger-authoring/types';
-import { ChannelCreateRequestSchema } from '../../api-client/cmaeg/types/channels';
+import { triggerContent, ChannelCreateRequestSchema, type Parser } from '@cma/client';
 import { schemaResolver } from './schemaResolver';
 import { channelValues, triggerValues } from './schemaResolver.fixture';
 

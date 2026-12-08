@@ -19,7 +19,7 @@ import {
   type RevisionDraft,
 } from './ProfileRevisionFields';
 import { useChannelProfileRevision } from './useChannelProfileRevision';
-import type { ChannelConfigurationView } from '../api-client/cmaeg/types';
+import type { ChannelConfigurationView } from '@cma/client';
 import './ProfileRevisionPanel.css';
 
 const availabilityText: Record<string, string> = {

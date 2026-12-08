@@ -1,5 +1,4 @@
-import { ApiError, retryAfterMilliseconds } from '@cma/client';
-import type { RepositoryScopeRepair } from '../api-client/agents/lifecycle';
+import { ApiError, retryAfterMilliseconds, type RepositoryScopeRepair } from '@cma/client';
 
 export const subscriptionService = 'cma:codex-subscription';
 

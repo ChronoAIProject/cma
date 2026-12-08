@@ -5,9 +5,10 @@ import {
   object,
   optional,
   text,
+  triggerContent,
+  triggerDocument,
   type Output,
-} from '../api-client/schema';
-import { triggerContent, triggerDocument } from '../api-client/trigger-authoring/types';
+} from '@cma/client';
 import { createDraftsStore, formDraftKey } from './drafts';
 import { ownedTabStorage } from './persisted';
 

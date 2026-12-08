@@ -1,5 +1,5 @@
-import { taskTemplate, type TaskTemplate } from '../api-client/agents/task-template';
-export type { TaskTemplate } from '../api-client/agents/task-template';
+import { taskTemplate, type TaskTemplate } from '@cma/client';
+export { taskTemplate as parseTaskTemplate, type TaskTemplate } from '@cma/client';
 export type TaskTemplateId = TaskTemplate['id'];
 export interface TemplateIssue {
   readonly field?: string;
@@ -126,7 +126,4 @@ export function compileTaskTemplate(template: TaskTemplate): {
   return new TextEncoder().encode(text).length > 262144
     ? { text, issue: { message: 'Your task exceeds the 262144-byte limit.' } }
     : { text };
-}
-export function parseTaskTemplate(value: unknown) {
-  return taskTemplate(value);
 }

@@ -3,11 +3,12 @@ import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
   ProtocolError,
+  platformSettings,
+  object,
   type PlatformSettings as Settings,
   type StoredPlatformSettings,
+  type ReplaceSettingsRequest,
 } from '@cma/client';
-import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
-import { object } from '../api-client/schema';
 import { useCommand } from '../data/command';
 import { Form } from '../ui/Form';
 import { structuredResolver } from '../ui/forms/structuredResolver';

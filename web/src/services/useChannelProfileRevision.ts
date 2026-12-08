@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { RevisionReceipt } from '../api-client/cmaeg/types';
-import { ApiError, ValidationError } from '../api-client/errors';
+import { ApiError, ValidationError, type cmaeg } from '@cma/client';
 import {
   reportRevisionDenial,
   useProfileRevisionCommand,
@@ -24,7 +23,7 @@ type Operation =
   | { kind: 'uncertain'; action: RevisionAction; replayConflict?: boolean }
   | { kind: 'conflict'; version: number }
   | { kind: 'refused' }
-  | { kind: 'confirmed'; action: RevisionAction['kind']; receipt: RevisionReceipt };
+  | { kind: 'confirmed'; action: RevisionAction['kind']; receipt: cmaeg.RevisionReceipt };
 
 export function useChannelProfileRevision(
   channel: Channel,
@@ -52,7 +51,7 @@ export function useChannelProfileRevision(
     if (error) reportRevisionDenial(error, denied);
   }, [error, denied]);
   const [operation, setOperation] = useState<Operation>({ kind: 'idle' });
-  const [receipt, setReceipt] = useState<RevisionReceipt>();
+  const [receipt, setReceipt] = useState<cmaeg.RevisionReceipt>();
   const [confirmedVersion, setConfirmedVersion] = useState(0);
   const command = useProfileRevisionCommand(channel.channel_id);
   const submitting = useRef(false);

@@ -1,4 +1,4 @@
-import { createRequestCancellation } from '../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
   createContext,

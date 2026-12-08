@@ -1,8 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type {
-  RepositoryAccessRefusal,
-  RepositoryScopeRepair,
-} from '../api-client/agents/lifecycle';
+import type { RepositoryAccessRefusal, RepositoryScopeRepair } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import type { ConnectionReport, ConnectionTarget } from './client';

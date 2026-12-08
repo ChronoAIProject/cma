@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { get, useForm, useWatch, type FieldErrors, type FieldPath } from 'react-hook-form';
-import { triggerContent } from '../api-client/trigger-authoring/types';
-import { object, text } from '../api-client/schema';
+import { triggerContent, object, text } from '@cma/client';
 import type { TriggerContent, TriggerDocument } from '@cma/client';
 import { createDraftsStore } from '../state/drafts';
 import { newTriggerDraftScope, type TriggerCreateBinding } from '../state/triggerCreateRecovery';

@@ -5,7 +5,7 @@ import {
 } from '../auth/serviceAuthorization';
 import { focusPopup } from '../ui/focus/focusElement';
 import { savedConnection, saveLegacyConnection } from '../state/connections';
-import { createRequestCancellation } from '../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import { useBootstrapMutation } from '../data/bootstrapMutation';
 import type { useConnectionWizardRead } from '../data/connections/transientRead';
 import { ConnectionWizardContent } from './ConnectionWizardContent';

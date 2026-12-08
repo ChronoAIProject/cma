@@ -1,4 +1,4 @@
-import { createRequestCancellation } from '../../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import { AgentFileError } from '../agentFiles';
 
 export const PREVIEW_DEADLINE_MS = 4000;

@@ -6,7 +6,7 @@ import {
   type SpendBudget,
 } from './spendBudget';
 import { validDayTimezone } from './spendTimezone';
-import { ownerDayTimezoneKey } from '../api-client/admin/settings';
+import { ownerDayTimezoneKey } from '@cma/client';
 
 export type SpendErrors = Record<string, string>;
 type SpendEdit = string | { list: 'owners' | 'request_models'; removedIndex: number };

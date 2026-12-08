@@ -1,6 +1,5 @@
 import { set, type FieldErrors, type FieldValues, type Resolver } from 'react-hook-form';
-import { ProtocolError } from '../../api-client/errors';
-import type { Parser } from '../../api-client/schema';
+import { ProtocolError, type Parser } from '@cma/client';
 
 function errorLocation(error: ProtocolError, value: unknown): string {
   const path: string[] = [];

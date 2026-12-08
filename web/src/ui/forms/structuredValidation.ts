@@ -1,5 +1,4 @@
-import { ProtocolError } from '../../api-client/errors';
-import type { Parser } from '../../api-client/schema';
+import { ProtocolError, type Parser } from '@cma/client';
 
 export type FormPath = readonly (string | number)[];
 

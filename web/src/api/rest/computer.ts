@@ -1,5 +1,5 @@
-import { createRequestCancellation } from '../../api-client/cancellation';
-import { TimeoutError, type AgentBrowserControlClient, type Cma } from '@cma/client';
+import { createRequestCancellation, TimeoutError } from '@cma/client';
+import type { AgentBrowserControlClient, Cma } from '@cma/client';
 import type { ReadOptions } from '../client';
 
 /** Browser control keeps its short bound on the serialized per-Agent queue. */

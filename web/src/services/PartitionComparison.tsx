@@ -1,7 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState } from 'react';
-import { ApiError } from '../api-client/errors';
-import type { PartitionInspection } from '../api-client/cmaeg/types';
+import { ApiError, type cmaeg } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { FormField } from '../ui/forms/FormField';
@@ -14,7 +13,7 @@ type Check =
   | { kind: 'loading'; version: number; consumer: string }
   | {
       kind: 'observed';
-      inspection: PartitionInspection;
+      inspection: cmaeg.PartitionInspection;
       version: number;
       key: string;
       authority: ReturnType<typeof usePartitionRead>['authority'];
@@ -25,7 +24,7 @@ type Consumer = { id: string; label: string };
 const drift = (value?: boolean) =>
   value === undefined ? 'Not observed' : value ? 'Different' : 'Consistent';
 
-function observations(value: PartitionInspection, key: string) {
+function observations(value: cmaeg.PartitionInspection, key: string) {
   const mapping = value.mapping;
   const assigned = value.assigned_profile_digest ?? mapping.profile_drift?.assigned_profile_digest;
   const actual = mapping.profile_drift;

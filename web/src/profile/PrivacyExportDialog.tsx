@@ -1,7 +1,5 @@
 import { useRef, useState } from 'react';
-import { ApiError, Cma, TimeoutError } from '@cma/client';
-import { resolveConfig } from '../api-client/config';
-import { withOperationDeadline } from '../api-client/http';
+import { ApiError, Cma, TimeoutError, resolveConfig, withOperationDeadline } from '@cma/client';
 import { useCommand } from '../data/command';
 import { useProfilePages } from '../data/profileReads';
 import { AsyncStatus } from '../ui/AsyncStatus';
