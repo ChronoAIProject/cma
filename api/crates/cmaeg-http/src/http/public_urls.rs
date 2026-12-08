@@ -1,7 +1,7 @@
 //! Canonical navigation into the configured console OAuth authority.
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
     routing::get,
     Router,
@@ -20,8 +20,13 @@ pub fn router(public_api_url: &str, console_public_url: String) -> Router {
         .with_state(console_public_url)
 }
 
-async fn index(State(origin): State<String>) -> Response {
-    Redirect::temporary(&format!("{origin}/console")).into_response()
+async fn index(State(origin): State<String>, uri: Uri) -> Redirect {
+    let mut target = origin + "/console";
+    if let Some(query) = uri.query() {
+        target.push('?');
+        target.push_str(query);
+    }
+    Redirect::temporary(&target)
 }
 
 fn channel_redirect_url(origin: &str, record: &str) -> Option<String> {
@@ -51,6 +56,36 @@ async fn channel(State(origin): State<String>, Path(record): Path<String>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        body::Body,
+        handler::Handler,
+        http::{header, Request},
+    };
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    #[test]
+    fn index_redirect_preserves_raw_query() {
+        let origin = "https://console.example";
+        for suffix in ["?tag=a%2Bb&next=%23section&tag=%2f+z", "", "?"] {
+            let request = Request::builder()
+                .uri(format!("/event-gateway/legacy-console{suffix}"))
+                .body(Body::empty())
+                .unwrap();
+            let future = pin!(index.call(request, origin.to_owned()));
+            let Poll::Ready(response) = future.poll(&mut Context::from_waker(Waker::noop())) else {
+                panic!("redirect handler unexpectedly yielded");
+            };
+            assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(
+                response.headers()[header::LOCATION].to_str().unwrap(),
+                format!("{origin}/console{suffix}")
+            );
+        }
+    }
 
     #[test]
     fn channel_redirect_encodes_safe_records_and_rejects_traversal_and_control_chars() {
