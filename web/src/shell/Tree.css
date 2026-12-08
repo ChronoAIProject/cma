@@ -247,6 +247,11 @@ body:not([data-ds-dark-theme])
 
 .tree-row[data-layout='line'] .tree-row__icon,
 .tree-row[data-node-id^='agent:'] .tree-row__icon {
+  width: 24px;
+  height: 24px;
+}
+
+.tree-row .tree-row__icon:has(> .tree-row__signal) {
   width: 32px;
   height: 32px;
 }
