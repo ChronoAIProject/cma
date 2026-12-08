@@ -5,7 +5,7 @@ import {
   type QueryFilters,
 } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { createRequestCancellation } from '../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import { readRetryDelay } from '../agent/transport/readRetry';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 

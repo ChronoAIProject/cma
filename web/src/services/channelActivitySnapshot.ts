@@ -2,8 +2,6 @@ import {
   ActivityRecipientSchema,
   ConsumerStateSchema,
   QuotedContextSummarySchema,
-} from '../api-client/cmaeg/types/channel-activity';
-import {
   array,
   boolean,
   integer,
@@ -12,7 +10,7 @@ import {
   optional,
   text,
   type Output,
-} from '../api-client/schema';
+} from '@cma/client';
 
 const optionalText = optional(nullable(text));
 

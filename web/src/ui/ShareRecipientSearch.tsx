@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createRequestCancellation } from '../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import { AsyncStatus } from './AsyncStatus';
 import { ComboBox } from './ComboBox';
 import './Input.css';

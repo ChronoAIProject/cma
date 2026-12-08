@@ -1,10 +1,4 @@
-import {
-  EventWorkerProfileSchema,
-  type ChannelConfigurationView,
-  type EventWorkerProfile,
-  type RevisionReceipt,
-  type RevisionRequest,
-} from '../api-client/cmaeg/types';
+import { EventWorkerProfileSchema, type cmaeg } from '@cma/client';
 import { object } from './channelForm/model';
 import type { Channel } from './channelTypes';
 
@@ -18,9 +12,9 @@ export const revisionFields = {
 
 export function revisionProfile(
   channel: Channel,
-  view: ChannelConfigurationView,
+  view: cmaeg.ChannelConfigurationView,
   subject: string,
-): EventWorkerProfile | undefined {
+): cmaeg.EventWorkerProfile | undefined {
   const revision = view.profile_revision;
   const owner = object(channel.definition.owner);
   const provider = channel.definition.provider;
@@ -60,14 +54,14 @@ type Baseline = {
   digest: string;
   profile: string;
 };
-type Publication = { kind: 'publish'; body: RevisionRequest; revision: number };
+type Publication = { kind: 'publish'; body: cmaeg.RevisionRequest; revision: number };
 export type RevisionSubmission = Baseline | Publication;
 export type RevisionAction = Baseline | (Publication & { digest: string });
 
 export function matchesRevisionReceipt(
   action: RevisionAction,
   channelId: string,
-  receipt: RevisionReceipt,
+  receipt: cmaeg.RevisionReceipt,
 ) {
   const baseline = action.kind === 'baseline';
   return (

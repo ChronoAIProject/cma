@@ -1,9 +1,9 @@
-import { ProtocolError } from '../api-client/errors';
 import {
+  ProtocolError,
   repositoryAccessProjection,
+  record,
   type GitHubConnectionFacts,
-} from '../api-client/repository-connection-facts';
-import { record } from '../api-client/schema';
+} from '@cma/client';
 import type { ConnectionTarget } from './client';
 import {
   githubManagementUrl,

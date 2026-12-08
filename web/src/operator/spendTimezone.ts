@@ -1,4 +1,4 @@
-import { ownerDayTimezoneKey } from '../api-client/admin/settings';
+import { ownerDayTimezoneKey } from '@cma/client';
 
 // Older servers omit the live catalogue. This fallback is pinned to jiff-tzdb 0.1.9.
 // Refresh with that dependency; Etc/Unknown is a Jiff special case.

@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { useQuerySession } from '../queryIdentity';
 import { isServiceDenial } from './adapter';
 import { segment, serviceRequest, ServiceError } from '../../services/client';
-import { HistoryPageSchema } from '../../api-client/cmaeg/types/activity-history';
+import { HistoryPageSchema } from '@cma/client';
 import { parseActivitySnapshot, type ActivityPage } from '../../services/channelActivitySnapshot';
 
 export function openChannelActivity(

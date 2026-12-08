@@ -1,19 +1,19 @@
-import type { EventWorkerProfile } from '../api-client/cmaeg/types';
+import type { cmaeg } from '@cma/client';
 import { Input } from '../ui/Input';
 import { revisionFields } from './channelProfileRevision';
 
 type Field = keyof typeof revisionFields;
 export type RevisionDraft = {
-  base: EventWorkerProfile;
+  base: cmaeg.EventWorkerProfile;
   version: number;
-  profile: EventWorkerProfile;
+  profile: cmaeg.EventWorkerProfile;
   skills: string;
   scope: string;
   fields: readonly string[];
 };
 
 export function revisionDraft(
-  profile: EventWorkerProfile,
+  profile: cmaeg.EventWorkerProfile,
   version: number,
   fields: readonly string[] = [],
 ): RevisionDraft {
@@ -162,8 +162,8 @@ export function RevisionChanges({
   before,
   after,
 }: {
-  before: EventWorkerProfile;
-  after: EventWorkerProfile;
+  before: cmaeg.EventWorkerProfile;
+  after: cmaeg.EventWorkerProfile;
 }) {
   const rows = [
     ['Prompt', before.context.system_prompt ?? '', after.context.system_prompt ?? ''],

@@ -1,4 +1,3 @@
-import { createRequestCancellation } from '../api-client/cancellation';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
@@ -6,6 +5,7 @@ import { Presence } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import { tabRecoveryGeneration } from '../state/persisted';
 import {
+  createRequestCancellation,
   type CreatedServiceConnection,
   type ServiceConnectionMetadata,
   type ServiceConnectionState,

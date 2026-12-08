@@ -1,7 +1,7 @@
 import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { PartitionInspection } from '../api-client/cmaeg/types';
+import type { cmaeg } from '@cma/client';
 import { usePartitionRead } from '../data/services/partitions';
 import { partitionResetStorageKey, writeChannelRecord } from '../state/channels';
 import { Alert } from '../ui/Alert';
@@ -21,7 +21,7 @@ import {
 import type { Channel } from './channelTypes';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 
-type Inspection = PartitionInspection;
+type Inspection = cmaeg.PartitionInspection;
 type Retained = ReturnType<typeof readResetIntent>;
 type Consumer = { readonly id: string; readonly label: string; readonly borrowed: boolean };
 

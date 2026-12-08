@@ -1,5 +1,4 @@
-import { resolveConfig } from '../api-client/config';
-import { withOperationDeadline } from '../api-client/http';
+import { resolveConfig, withOperationDeadline } from '@cma/client';
 import { API_BASE_URL, BUILD_INFO } from '../shell/build';
 import { isPromotableVersion } from '../shell/releaseVersion';
 

@@ -254,6 +254,16 @@ export default tseslint.config(
   },
   restrictImports([appSource], importBoundaries),
   {
+    files: [appSource],
+    ignores: ['src/api-client/**', '**/*.test.*'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { patterns: ['**/api-client', '**/api-client.*', '@cma/client/*'] },
+      ],
+    },
+  },
+  {
     files: [layerSource('api-client/tests')],
     ignores: ['src/api-client/tests/instances.test.ts'],
     rules: {

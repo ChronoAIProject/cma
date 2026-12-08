@@ -13,9 +13,7 @@ import {
   type FormStep,
 } from './structuredResolver';
 import type { FormIssue } from './structuredValidation';
-import type { Parser } from '../../api-client/schema';
-import { triggerContent } from '../../api-client/trigger-authoring/types';
-import { ChannelCreateRequestSchema } from '../../api-client/cmaeg/types/channels';
+import { triggerContent, ChannelCreateRequestSchema, type Parser } from '@cma/client';
 import {
   channelValues,
   triggerContentStep,

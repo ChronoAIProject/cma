@@ -1,7 +1,6 @@
-import { createRequestCancellation } from '../api-client/cancellation';
 import { Presence, usePresenceExiting } from '../ui/Presence';
 import { useEffect, useRef, useState } from 'react';
-import { createClient } from '@cma/client';
+import { createRequestCancellation, createClient } from '@cma/client';
 import { Button } from '../ui/Button';
 import { useAuth } from './context';
 import { useLocalActionMutation } from '../data/localActionMutation';

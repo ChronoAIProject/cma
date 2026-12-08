@@ -2,13 +2,14 @@ import {
   triggerButtonLabel,
   triggerContent,
   triggerTheme,
-} from '../../api-client/trigger-authoring/types';
-import {
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
   SourceRequestSchema,
-} from '../../api-client/cmaeg/types/channels';
-import { array, optional, record, text } from '../../api-client/schema';
+  array,
+  optional,
+  record,
+  text,
+} from '@cma/client';
 import { blankContent, validateStep } from '../../trigger-publisher/model';
 import { botIdMessage } from '../../services/channelForm/connectorValidation';
 import { modelNameError } from '../../services/channelForm/profileIdentifiers';

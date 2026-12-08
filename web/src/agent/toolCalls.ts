@@ -1,5 +1,5 @@
 import type { AgentLiveEvent } from '../api/types';
-import { isSignedInt32 } from '../api-client/schema';
+import { isSignedInt32 } from '@cma/client';
 import type { ConversationState, ToolCall } from './model';
 import { isPendingTool } from './toolStatus';
 import { object } from './conversationValues';

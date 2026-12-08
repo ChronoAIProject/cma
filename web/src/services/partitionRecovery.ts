@@ -2,8 +2,8 @@ import {
   PartitionInspectionSchema,
   PartitionResetRequestSchema,
   PartitionResetResponseSchema,
-  type PartitionResetRequest,
-} from '../api-client/cmaeg/types/channel-results';
+  type cmaeg,
+} from '@cma/client';
 import { clearChannelRecord, readChannelRecord } from '../state/channels';
 import { segment, ServiceError, serviceRequest } from './client';
 import { channelNodes, consumerConfig, object } from './channelTopology';
@@ -77,7 +77,7 @@ export async function inspectPartition(
 
 interface ResetIntent {
   readonly key: string;
-  readonly request: PartitionResetRequest;
+  readonly request: cmaeg.PartitionResetRequest;
   readonly conversation: string;
 }
 

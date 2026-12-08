@@ -1,7 +1,7 @@
 import type { AgentStatus, AgentUsage, AgentRuntimeMetadata } from '../api/types';
 import type { SessionCommand } from './slashCommands';
 import type { FailureMessage } from './failureMessage';
-import type { ExternalApprovalProjection } from '../api-client/agent-events-v2/external-approval';
+import type { ExternalApprovalProjection } from '@cma/client';
 import type { ExternalApprovalRequest, ExternalApprovalReviewPolicy } from './externalApproval';
 
 export interface ConversationMessage {

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { createRequestCancellation } from '../../api-client/cancellation';
+import { createRequestCancellation } from '@cma/client';
 import type { AgentResourceState } from '../../agent/controllerTypes';
 import type { AgentLoadLineage } from '../../agent/loadAgent';
 import { reopenAgent } from '../../agent/reopenAgent';

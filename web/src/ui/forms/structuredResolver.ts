@@ -8,7 +8,7 @@ import {
   type Resolver,
   type UseFormReturn,
 } from 'react-hook-form';
-import type { Parser } from '../../api-client/schema';
+import type { Parser } from '@cma/client';
 import {
   validateSubmission,
   schemaIssue,

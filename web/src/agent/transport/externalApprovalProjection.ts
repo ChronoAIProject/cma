@@ -1,8 +1,8 @@
-import { ProtocolError } from '@cma/client';
-import type {
-  ExternalApprovalKind,
-  ExternalApprovalProjection,
-} from '../../api-client/agent-events-v2/external-approval';
+import {
+  ProtocolError,
+  type ExternalApprovalKind,
+  type ExternalApprovalProjection,
+} from '@cma/client';
 import type { ConversationState } from '../model';
 import type { ExternalApprovalRequest } from '../externalApproval';
 import { orderEntries } from '../chronology';

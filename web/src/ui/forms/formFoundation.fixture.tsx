@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useForm, type UseFormRegisterReturn } from 'react-hook-form';
-import { ProtocolError } from '../../api-client/errors';
-import { object, record, text } from '../../api-client/schema';
+import { ProtocolError, object, record, text } from '@cma/client';
 import { requestNavigation } from '../../routing/navigationGuard';
 import { createDraftsStore } from '../../state/drafts';
 import { Button } from '../Button';

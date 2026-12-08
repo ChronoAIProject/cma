@@ -1,5 +1,4 @@
-import { ProtocolError, type Cma } from '@cma/client';
-import { readJsonBody } from '../../api-client/http';
+import { ProtocolError, readJsonBody, type Cma } from '@cma/client';
 import type { ReadOptions } from '../client';
 
 const explanations: Record<string, string> = {

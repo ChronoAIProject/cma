@@ -1,5 +1,4 @@
-import { ProtocolError } from '../api-client/errors';
-import { array, nullable, object, record, text, type Output } from '../api-client/schema';
+import { ProtocolError, array, nullable, object, record, text, type Output } from '@cma/client';
 import { connectionUrl } from './client';
 
 const connectionId = /^[A-Za-z0-9_-]{1,128}$/;
