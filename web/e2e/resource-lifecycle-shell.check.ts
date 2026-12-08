@@ -80,10 +80,13 @@ for (const width of [1440, 390]) {
     const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
     await expect(sidebar.getByRole('link', { name: 'CMA home' })).toBeVisible();
     await expect(sidebar.getByRole('button', { name: 'New agent', exact: true })).toBeVisible();
+    const services = sidebar.getByRole('navigation', { name: 'Services' });
+    await expect(services.getByRole('link', { name: 'Event Gateway' })).toBeVisible();
     const geometry = await sidebar.evaluate((element) => {
       const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
       const head = rect('.sidebar__head'),
         navigation = rect('.sidebar__navigation'),
+        services = rect('.sidebar__services'),
         account = rect('.sidebar__account'),
         actions = rect('.sidebar__actions'),
         create = rect('.sidebar__new'),
@@ -93,13 +96,16 @@ for (const width of [1440, 390]) {
         fills:
           navigation.height > 0 &&
           navigation.top >= actions.bottom &&
-          navigation.bottom <= account.top &&
-          account.top - navigation.bottom <= 12,
+          navigation.bottom <= services.top &&
+          services.top - navigation.bottom <= 12 &&
+          services.height > 0 &&
+          services.bottom <= account.top &&
+          account.top - services.bottom <= 12,
         ordered: actions.top >= head.bottom && account.bottom <= bounds.bottom,
         overlap:
           Math.min(create.right, toggle.right) > Math.max(create.left, toggle.left) &&
           Math.min(create.bottom, toggle.bottom) > Math.max(create.top, toggle.top),
-        fits: [create, toggle, account, navigation].every(
+        fits: [create, toggle, account, services, navigation].every(
           (box) => box.left >= bounds.left && box.right <= bounds.right + 1,
         ),
       };
