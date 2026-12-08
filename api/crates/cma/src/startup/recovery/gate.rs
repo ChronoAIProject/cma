@@ -6,12 +6,13 @@ use crate::{
 use axum::{
     body::{Body, Bytes},
     extract::{Request, State},
-    http::{Method, StatusCode},
+    http::{header::CONTENT_TYPE, Method, StatusCode},
     response::Response,
     Router,
 };
 use http_body::{Frame, SizeHint};
 use std::{
+    future::Future,
     pin::Pin,
     sync::{atomic::AtomicBool, Arc, Mutex},
     task::{Context, Poll},
@@ -60,6 +61,7 @@ pub(super) struct Generation {
     dependency: Option<super::Dependency>,
     execution: Option<Execution>,
     ready_observed: AtomicBool,
+    draining: watch::Sender<bool>,
 }
 
 struct Execution {
@@ -204,6 +206,7 @@ impl Generation {
             dependency,
             execution: None,
             ready_observed: AtomicBool::new(false),
+            draining: watch::channel(false).0,
         })
     }
 
@@ -222,6 +225,7 @@ impl Generation {
     }
 
     pub(super) fn drain_placement(&self) {
+        self.draining.send_replace(true);
         if let Some(execution) = &self.execution {
             execution.shard_router.drain();
         }
@@ -328,23 +332,46 @@ async fn dispatch_admitted(
     let serve = generation.app.clone().oneshot(request);
     let response = match &generation.dependency {
         Some(dependency) => {
-            let serve = layer1_public::request_custody::scope(permit.clone(), serve);
+            let serve = layer1_public::request_custody::scope_with_drain(
+                permit.clone(),
+                generation.draining.subscribe(),
+                serve,
+            );
             super::dependency::SERVING
                 .scope(dependency.clone(), serve)
                 .await
         }
-        None => serve.await,
+        None => {
+            layer1_public::request_custody::scope_with_drain(
+                permit.clone(),
+                generation.draining.subscribe(),
+                serve,
+            )
+            .await
+        }
     }
     .expect("router is infallible");
     if response.status().is_server_error() && !generation.available() {
         return unavailable("store");
     }
     let (parts, body) = response.into_parts();
+    let is_sse = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/event-stream"));
+    let draining = is_sse.then(|| {
+        let mut rx = generation.draining.subscribe();
+        Box::pin(async move {
+            let _ = rx.wait_for(|draining| *draining).await;
+        }) as Pin<Box<dyn Future<Output = ()> + Send>>
+    });
     Response::from_parts(
         parts,
         Body::new(TrackedBody {
             body,
             _permit: permit,
+            draining,
         }),
     )
 }
@@ -371,6 +398,7 @@ fn covered(request: &Request) -> bool {
 struct TrackedBody {
     body: Body,
     _permit: Arc<OwnedSemaphorePermit>,
+    draining: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl http_body::Body for TrackedBody {
@@ -381,6 +409,11 @@ impl http_body::Body for TrackedBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if let Some(draining) = self.draining.as_mut() {
+            if draining.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(None);
+            }
+        }
         Pin::new(&mut self.body).poll_frame(cx)
     }
 
@@ -394,106 +427,5 @@ impl http_body::Body for TrackedBody {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        http::{HeaderMap, StatusCode},
-        routing::{get, post},
-    };
-    use tokio::sync::Notify;
-
-    async fn request(app: &Router, path: &str) -> Response {
-        app.clone()
-            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
-            .await
-            .unwrap()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_probe_in_flight_during_loss_cannot_reopen_admission() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let dependency = super::super::Dependency::default();
-        let started = Instant::now();
-        dependency.checked(started, true);
-        let generation = Generation::new(
-            Router::new().route("/api/v1/sandboxes", get(|| async { "ok" })),
-            None,
-            None,
-            Some(dependency.clone()),
-        );
-        assert!(gate.publish(generation.clone()));
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::OK
-        );
-        tokio::time::advance(Duration::from_millis(1)).await;
-        dependency.connectivity_lost();
-        dependency.checked(started, true);
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-        dependency.checked(Instant::now(), true);
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::OK
-        );
-        gate.close();
-        assert!(!gate.publish(generation));
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn first_header_deadline_retains_work_and_a_response_body_retains_its_generation() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let dep = super::super::Dependency::default();
-        dep.checked(Instant::now(), true);
-        let complete = Arc::new(Notify::new());
-        let work = complete.clone();
-        let generation = Generation::new(
-            Router::new()
-                .route(
-                    "/api/v1/agents",
-                    post(move |headers: HeaderMap| async move {
-                        assert_eq!(headers["idempotency-key"], "original-create-key");
-                        work.notified().await;
-                        "finished"
-                    }),
-                )
-                .route("/stream", get(|| async { "body" })),
-            None,
-            None,
-            Some(dep),
-        );
-        assert!(gate.publish(generation.clone()));
-        let stream = request(&app, "/stream").await;
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/v1/agents")
-                    .header("idempotency-key", "original-create-key")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        gate.withdraw();
-        assert!(generation.join(Instant::now()).await.is_err());
-        complete.notify_one();
-        tokio::task::yield_now().await;
-        assert!(generation.join(Instant::now()).await.is_err());
-        drop(stream);
-        generation
-            .join(Instant::now() + Duration::from_millis(10))
-            .await
-            .unwrap();
-    }
-}
+#[path = "gate_tests.rs"]
+mod tests;

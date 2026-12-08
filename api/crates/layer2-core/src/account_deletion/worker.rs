@@ -101,7 +101,12 @@ impl AccountErasureWorker {
     pub async fn run(&self, poll: Duration, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         loop {
-            let idle = match self.tick().await {
+            let outcome = tokio::select! {
+                biased;
+                () = &mut shutdown => return,
+                outcome = self.tick() => outcome,
+            };
+            let idle = match outcome {
                 Ok(ErasureTick::Idle) => true,
                 Ok(ErasureTick::Committed(_) | ErasureTick::Lost(_)) => false,
                 Err(error) => {

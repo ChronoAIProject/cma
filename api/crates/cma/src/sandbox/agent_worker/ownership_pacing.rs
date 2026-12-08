@@ -32,7 +32,10 @@ impl AgentWorker {
             .is_none_or(|agent| matches!(agent.status, AgentStatus::Stopped | AgentStatus::Deleted))
         {
             coordinator
-                .handoff(authority, authority.revoke_transports())
+                .handoff(
+                    authority,
+                    authority.revoke_transports_with_pauses(coordinator.pause_lookup()),
+                )
                 .await
         } else {
             // A deferred handoff keeps custody after terminal background work;

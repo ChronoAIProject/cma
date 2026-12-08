@@ -240,7 +240,8 @@ pub(super) fn attach(
             cold_pools,
             isolation_sha,
             config.agent_manager_sandbox_capacity,
-        ),
+        )
+        .with_release_source(release_source.clone()),
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);
 

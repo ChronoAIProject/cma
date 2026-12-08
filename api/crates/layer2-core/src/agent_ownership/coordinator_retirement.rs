@@ -96,7 +96,7 @@ impl OwnershipCoordinator {
             until,
             self.settle_retirement(
                 authority,
-                authority.settle_transports_for_shutdown(pauses),
+                authority.settle_transports_for_shutdown(pauses.or_else(|| self.pause_lookup())),
                 until,
             ),
         )
@@ -120,7 +120,7 @@ impl OwnershipCoordinator {
             until,
             self.settle_retirement(
                 authority,
-                authority.revoke_transports_after_local_drain(),
+                authority.settle_transports_for_shutdown(self.pause_lookup()),
                 until,
             ),
         )

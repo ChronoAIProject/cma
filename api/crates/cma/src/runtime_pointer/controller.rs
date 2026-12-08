@@ -105,17 +105,23 @@ impl RuntimePointerController {
 
     pub(crate) fn spawn(
         self: Arc<Self>,
-        mut shutdown: tokio::sync::watch::Receiver<bool>,
+        shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(10));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
-                    _ = shutdown.changed() => break,
+                    biased;
+                    _ = crate::shutdown::signalled(shutdown.clone()) => break,
                     _ = tick.tick() => {
                         for lane in [ReleasedLane::Agent, ReleasedLane::Machine] {
-                            if let Err(error) = self.reconcile_once(lane).await {
+                            let outcome = tokio::select! {
+                                biased;
+                                _ = crate::shutdown::signalled(shutdown.clone()) => return,
+                                outcome = self.reconcile_once(lane) => outcome,
+                            };
+                            if let Err(error) = outcome {
                                 match error {
                                     SandboxStoreError::Conflict => tracing::debug!(?lane, "runtime pointer decision deferred"),
                                     _ => tracing::warn!(?lane, %error, "runtime pointer reconciliation failed"),

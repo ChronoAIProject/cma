@@ -24,7 +24,10 @@ impl OwnershipCoordinator {
             let releases =
                 stream::iter(unpublished).for_each_concurrent(4, |authority| async move {
                     let _ = self
-                        .handoff(&authority, authority.revoke_transports())
+                        .handoff(
+                            &authority,
+                            authority.revoke_transports_with_pauses(self.pause_lookup()),
+                        )
                         .await;
                 });
             let _ = tokio::time::timeout_at(until, releases).await;

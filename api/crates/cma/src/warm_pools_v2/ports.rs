@@ -115,10 +115,10 @@ pub(crate) struct AdminPoolWrite {
     pub(crate) payload_digest: String,
     pub(crate) pool_id: String,
     pub(crate) lane: WarmPoolLane,
-    pub(crate) mode: WarmPoolMode,
-    pub(crate) configuration: NativePoolConfiguration,
+    pub(crate) mode: Option<WarmPoolMode>,
+    pub(crate) configuration: Option<NativePoolConfiguration>,
     pub(crate) isolation_profile_sha256: String,
-    pub(crate) target_replicas: u32,
+    pub(crate) target_replicas: Option<u32>,
     /// Required for resize and reconcile, which name the revision they read.
     pub(crate) expected_revision: Option<u64>,
     pub(crate) owner_member: String,

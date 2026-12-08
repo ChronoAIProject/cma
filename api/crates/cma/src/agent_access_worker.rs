@@ -122,6 +122,8 @@ impl AgentAccessWorker {
                 heartbeat.tick().await;
                 loop {
                     tokio::select! {
+                        biased;
+                        _ = crate::shutdown::signalled(shutdown.clone()) => return Ok(()),
                         result = &mut work => break result.unwrap_or(Err(AgentAccessError::Unavailable)),
                         _ = heartbeat.tick() => {
                             let started = tokio::time::Instant::now();

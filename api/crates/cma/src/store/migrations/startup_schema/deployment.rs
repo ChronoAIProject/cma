@@ -24,6 +24,7 @@ pub(super) struct Preparation {
     reclamation: Option<String>,
     allocation_buckets: bool,
     warm_pool_v2: bool,
+    account_deletion: bool,
 }
 
 impl Preparation {
@@ -57,6 +58,7 @@ impl Preparation {
             reclamation,
             allocation_buckets: migration_flag(lookup, "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED")?,
             warm_pool_v2: migration_flag(lookup, "CHRONO_WARM_POOL_V2_ENABLED")?,
+            account_deletion: migration_flag(lookup, "CHRONO_ACCOUNT_DELETION_ENABLED")?,
         })
     }
 
@@ -67,6 +69,7 @@ impl Preparation {
             runtime_release: true,
             cold_pool_retirement: true,
             warm_pool_v2: self.warm_pool_v2,
+            account_deletion: self.account_deletion,
         }
     }
 

@@ -54,6 +54,7 @@ impl OwnershipCoordinator {
             acquisition: RwLock::new(()),
             agent_acquisitions: acquisition_locks::AgentAcquisitionLocks::default(),
             acquired_wake: std::sync::OnceLock::new(),
+            pause_lookup: std::sync::OnceLock::new(),
             cancelled_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
             member_deadline: std::sync::Mutex::new(Instant::now()),

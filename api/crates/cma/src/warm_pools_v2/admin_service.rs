@@ -101,14 +101,6 @@ impl WarmPoolV2Administration {
         }
     }
 
-    async fn existing(&self, id: &str) -> Result<PoolTargetRecord, AdminWriteError> {
-        self.store
-            .pool_target(id)
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?
-            .ok_or(AdminWriteError::Pool(WarmPoolError::NotFound))
-    }
-
     async fn admit_write(
         &self,
         write: AdminPoolWrite,
@@ -130,9 +122,11 @@ impl WarmPoolV2Administration {
             }
             AdminAdmission::PayloadMismatch => Err(AdminWriteError::IdempotencyKeyReused),
             AdminAdmission::RevisionConflict => Err(WarmPoolError::Conflict.into()),
-            AdminAdmission::NotWritable(status) => {
-                Err(lifecycle_refusal(status, write.mode, write.target_replicas))
-            }
+            AdminAdmission::NotWritable(status) => Err(lifecycle_refusal(
+                status,
+                write.mode.unwrap_or(WarmPoolMode::OperatorCustom),
+                write.target_replicas.unwrap_or(0),
+            )),
             AdminAdmission::NotFound => Err(WarmPoolError::NotFound.into()),
         }
     }
@@ -147,22 +141,24 @@ impl WarmPoolV2Administration {
         expected_revision: u64,
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
         authorize(caller)?;
+        if id.is_empty() {
+            return Err(WarmPoolError::NotFound.into());
+        }
         if target_replicas.is_some_and(|replicas| replicas > MAX_TARGET_REPLICAS) {
             return Err(WarmPoolError::Invalid.into());
         }
-        let record = self.existing(id).await?;
         let payload = format!("{route}\n{id}\n{target_replicas:?}\n{expected_revision}");
         let write = AdminPoolWrite {
             caller_subject: caller.subject.as_str().to_owned(),
             route,
             idempotency_key: key.map(str::to_owned),
             payload_digest: ingress_payload_digest(payload.as_bytes()),
-            pool_id: record.target.pool_id.clone(),
-            lane: record.target.lane(),
-            mode: record.target.mode,
-            target_replicas: target_replicas.unwrap_or(record.target.target_replicas),
-            configuration: record.configuration,
-            isolation_profile_sha256: record.target.isolation_profile_sha256,
+            pool_id: id.to_owned(),
+            lane: WarmPoolLane::Agent,
+            mode: None,
+            target_replicas,
+            configuration: None,
+            isolation_profile_sha256: String::new(),
             expected_revision: Some(expected_revision),
             owner_member: self.member_id.clone(),
             now_ms: now_ms(),
@@ -320,10 +316,10 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             payload_digest: ingress_payload_digest(payload.as_bytes()),
             pool_id,
             lane: WarmPoolLane::Agent,
-            mode,
-            configuration: planned.configuration,
+            mode: Some(mode),
+            configuration: Some(planned.configuration),
             isolation_profile_sha256: planned.isolation_profile_sha256,
-            target_replicas: body.target_replicas,
+            target_replicas: Some(body.target_replicas),
             expected_revision: None,
             owner_member: self.member_id.clone(),
             now_ms: now_ms(),

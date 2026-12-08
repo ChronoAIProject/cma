@@ -522,7 +522,6 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_one_get() {
         http_calls(&fixture),
         [
             format!("DELETE {pool_path}"),
-            format!("GET {template_path}"),
             format!("DELETE {template_path}"),
         ]
     );
@@ -759,7 +758,6 @@ async fn v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing
         [
             format!("PATCH {pool_path}"),
             format!("DELETE {pool_path}"),
-            format!("GET {template_path}"),
             format!("DELETE {template_path}"),
         ]
     );

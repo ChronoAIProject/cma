@@ -30,8 +30,11 @@ pub(super) async fn teardown(
     service.drain_placement();
     if !config.features.am_failure_containment_enabled {
         return finish_legacy_drain(gate, async {
-            let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;
-            let requests = service.join(Clock::now() + HTTP_DRAIN_TIMEOUT).await;
+            let (drained, requests) = tokio::join!(
+                shutdown.drain_agent_manager(manager.map(Arc::as_ref)),
+                service.join(Clock::now() + HTTP_DRAIN_TIMEOUT),
+            );
+            drop(service);
             finish(shutdown, drained.and(requests)).await
         })
         .await;
@@ -50,7 +53,8 @@ pub(super) async fn teardown(
                 None => Ok(()),
             }
         };
-        let (requests, drained) = tokio::join!(service.join(deadline), ownership);
+        let request_deadline = deadline.min(Clock::now() + Duration::from_secs(8));
+        let (requests, drained) = tokio::join!(service.join(request_deadline), ownership);
         drop(service);
         let workers = shutdown.drain_contained_workers(deadline).await;
         drained.and(requests).and(workers)

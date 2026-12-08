@@ -37,7 +37,15 @@ impl MongoSandboxStore {
     {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
+            if attempt > 0 {
+                let jitter = uuid::Uuid::new_v4().as_u128() as u64;
+                let delay = match attempt {
+                    1 => std::time::Duration::from_micros(500 + (jitter % 1_000)),
+                    2 => std::time::Duration::from_micros(1_000 + (jitter % 2_000)),
+                    _ => crate::store::contention::delay(attempt, jitter),
+                };
+                tokio::time::sleep(delay).await;
+            }
             if matches!(start, RetirementTransactionStart::Runner) {
                 start_transaction(&mut tx).await.map_err(unavailable)?;
             }

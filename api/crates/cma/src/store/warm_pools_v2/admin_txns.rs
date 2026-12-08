@@ -358,11 +358,11 @@ impl MongoWarmPoolV2Store {
         };
         let outcome =
             clear_pool_lease_and_advance_fence(&self.targets, tx, current, extra_set, true).await?;
-        match outcome {
-            PreemptionOutcome::Applied { .. } => {}
+        let next_fence = match outcome {
+            PreemptionOutcome::Applied { fence } => fence,
             PreemptionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
             PreemptionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
-        }
+        };
 
         // Propagate operator replica override to lane_releases when resizing the active lane default.
         if current.target.mode == WarmPoolMode::LaneDefault {
@@ -384,14 +384,19 @@ impl MongoWarmPoolV2Store {
                 .await?;
         }
 
-        let updated = decode_target(
-            &self
-                .targets
-                .find_one(doc! { "_id": &req.pool_id })
-                .session(&mut *tx)
-                .await?
-                .ok_or(WarmPoolV2StoreError::NotFound)?,
-        )?;
+        let mut updated = current.clone();
+        updated.target.target_replicas = target_replicas;
+        updated.target.operator_replicas = Some(target_replicas);
+        updated.target.op_lease = None;
+        updated.revision = current
+            .revision
+            .checked_add(1)
+            .ok_or(WarmPoolV2StoreError::Invalid("revision"))?;
+        updated.last_op_fence = next_fence;
+        updated.reconcile_requested = true;
+        updated.pending_admin_settlement = pending.cloned();
+        updated.last_error = None;
+        updated.updated_at_ms = req.now_ms;
         Ok(Some(updated))
     }
 }

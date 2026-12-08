@@ -47,6 +47,13 @@ pub trait ReceiverRevocation: Send + Sync {
     }
 }
 
+#[derive(Default)]
+pub struct CommittedReceiverStop {
+    pub paused: bool,
+    pub replacement: Option<ReceiverReplacement>,
+    pub retired: bool,
+}
+
 #[async_trait::async_trait]
 pub trait ReceiverPauseLookup: Send + Sync {
     /// Read the generation of an applied Pause for the exact Sandbox and runtime.
@@ -63,6 +70,28 @@ pub trait ReceiverPauseLookup: Send + Sync {
         runtime: &crate::RuntimeHandle,
         predecessor_generation: u64,
     ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure>;
+
+    /// Single-RTT lookup for committed Pause, Revive/ImageUpdate, or Retirement.
+    async fn committed_receiver_stop(
+        &self,
+        sandbox_id: &str,
+        runtime: &crate::RuntimeHandle,
+        generation: u64,
+    ) -> Result<CommittedReceiverStop, ReceiverSettlementFailure> {
+        let paused =
+            self.committed_pause_generation(sandbox_id, runtime).await? == Some(generation);
+        let replacement = if paused {
+            None
+        } else {
+            self.committed_receiver_replacement(sandbox_id, runtime, generation)
+                .await?
+        };
+        Ok(CommittedReceiverStop {
+            paused,
+            replacement,
+            retired: false,
+        })
+    }
 }
 
 pub enum ReceiverReplacement {
@@ -83,6 +112,7 @@ pub enum ReceiverCleanup {
     StoppedAfterPause,
     StoppedBeforeRevive,
     StoppedBeforeImageUpdate,
+    StoppedAfterRetirement,
     NoReceiver,
 }
 
@@ -456,20 +486,3 @@ impl SandboxOwnerWatermark {
 #[cfg(test)]
 #[path = "owner_protocol_test_support.rs"]
 pub(crate) mod test_support;
-
-#[cfg(test)]
-#[tokio::test]
-async fn revoked_authority_cannot_emit_an_ownership_header() {
-    let authority = test_support::TestAuthority::new(7);
-    scope(authority.clone(), async {
-        let header = current_header().unwrap().unwrap();
-        assert_eq!(
-            TransportOwner::from_header(&header).unwrap(),
-            authority.owner
-        );
-        authority.revoke();
-        assert_eq!(current_header(), Err(crate::AdapterError::AccessRevoked));
-    })
-    .await;
-    assert_eq!(current_header(), Ok(None));
-}

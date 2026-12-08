@@ -131,11 +131,21 @@ fn inspect_lineage_target(
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
+        self.check_queued_with_authority(command).await.0
+    }
+
+    async fn check_queued_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> (CommandReadiness, Option<CommandExecutionAuthorization>) {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked);
+            return (
+                CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked),
+                None,
+            );
         }
         if super::trigger_execution::is_first_message(command) {
-            return self
+            let readiness = self
                 .operations
                 .trigger_ready_for_claim(command)
                 .await
@@ -144,10 +154,11 @@ impl AgentCommandExecution for ResourceCommandExecution {
                     CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
                     _ => CommandReadiness::Retry,
                 });
+            return (readiness, None);
         }
         match self.checked(command).await {
-            Ok(_) => CommandReadiness::Ready,
-            Err(readiness) => readiness,
+            Ok(authority) => (CommandReadiness::Ready, Some(authority)),
+            Err(readiness) => (readiness, None),
         }
     }
 
@@ -162,6 +173,14 @@ impl AgentCommandExecution for ResourceCommandExecution {
     }
 
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
+        self.execute_with_authority(command, None).await
+    }
+
+    async fn execute_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+        prechecked: Option<CommandExecutionAuthorization>,
+    ) -> CommandAttempt {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
             return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
         }
@@ -171,10 +190,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 Err(error) => classify(error),
             };
         }
-        let authority = match self.checked(command).await {
-            Ok(authority) => authority,
-            Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
-            Err(_) => return CommandAttempt::Retry,
+        let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
+            Some(authority) => authority,
+            None => match self.checked(command).await {
+                Ok(authority) => authority,
+                Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
+                Err(_) => return CommandAttempt::Retry,
+            },
         };
         // Renewal changes the stored expiry while provider IO is pending. Use
         // that current lease, retaining the exact original claim and receipt.

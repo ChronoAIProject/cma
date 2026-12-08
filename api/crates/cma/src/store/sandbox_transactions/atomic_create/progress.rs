@@ -274,10 +274,10 @@ pub(in crate::store) fn journaled_cold_allocation_dispatch(
 pub(in crate::store) fn cold_allocation_dispatch_forms(
     ctx: &OperationContext,
 ) -> Result<[Document; 2], SandboxStoreError> {
-    Ok([
-        cold_allocation_dispatch(ctx)?,
-        journaled_cold_allocation_dispatch(ctx)?,
-    ])
+    let plain = cold_allocation_dispatch(ctx)?;
+    let mut journaled = plain.clone();
+    journaled.insert("provider_post_version", 1_i32);
+    Ok([plain, journaled])
 }
 
 /// Recover the actual timestamp of the committed result so B1 can compare

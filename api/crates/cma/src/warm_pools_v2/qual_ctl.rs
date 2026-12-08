@@ -45,8 +45,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cma_qualification::warm_pool::{
-    global, ArmedWarmPool, WarmPoolArrival, WarmPoolRegistry, WarmPoolResume, WarmPoolResumeCause,
-    MAX_ARMS, MAX_HOLD, MAX_REACH_WINDOW,
+    global, ArmedWarmPool, WarmPoolArrival, WarmPoolRegistry, WarmPoolResumeCause, MAX_ARMS,
+    MAX_HOLD, MAX_REACH_WINDOW,
 };
 use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use serde_json::{json, Value};
@@ -271,7 +271,11 @@ impl Control {
             ["arm", point, selector, options @ ..] => self.arm(point, selector, options),
             ["wait", arm_id, seconds] => self.wait(arm_id, seconds).await,
             ["replay", arm_id, count] => self.replay(arm_id, count).await,
-            ["release", arm_id] => self.release(arm_id).await,
+            ["release", arm_id] => self.release(arm_id, None).await,
+            ["release", arm_id, "--at-ms", target] => match target.parse::<u64>() {
+                Ok(ms) => self.release(arm_id, Some(ms)).await,
+                Err(_) => refusal("--at-ms takes whole unix epoch milliseconds"),
+            },
             ["record-reconcile-stale", arm_id] => self.record_reconcile_stale(arm_id).await,
             ["alias", selector, aliases @ ..] if !aliases.is_empty() => {
                 json!({ "aliased": self.registry.alias(selector, aliases) })
@@ -374,8 +378,7 @@ impl Control {
         json!({ "replayed": replayed })
     }
 
-    /// Release the arm, then report what its holder measured when it resumed.
-    async fn release(&self, arm_id: &str) -> Value {
+    async fn release(&self, arm_id: &str, at_ms: Option<u64>) -> Value {
         let arm = self.arms.lock().expect(LOCK).remove(arm_id);
         let Some(arm) = arm else {
             let view = json!({
@@ -387,6 +390,9 @@ impl Control {
             });
             return merged(view, self.member());
         };
+        if let Some(target_ms) = at_ms {
+            wait_until_epoch_ms(target_ms).await;
+        }
         arm.release();
         // A holder sends its arrival before it can resume, so both are known
         // once it reports. An unreached arm has no holder and answers at once.
@@ -435,50 +441,6 @@ impl Control {
     }
 }
 
-fn arm_options(options: &[&str]) -> Result<(Option<Duration>, Option<String>), &'static str> {
-    let mut hold = None;
-    let mut arm_id = None;
-    for pair in options.chunks(2) {
-        match pair {
-            ["--hold-ms", millis] => {
-                let millis: u64 = millis
-                    .parse()
-                    .map_err(|_| "--hold-ms takes whole milliseconds")?;
-                hold = Some(Duration::from_millis(millis));
-            }
-            ["--arm-id", id] if valid_arm_id(id) => arm_id = Some((*id).to_owned()),
-            _ => return Err("unknown or incomplete arm option"),
-        }
-    }
-    Ok((hold, arm_id))
-}
-
-fn valid_arm_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-}
-
-fn seconds_within(text: &str, limit: Duration) -> Option<Duration> {
-    let seconds = text.parse::<f64>().ok()?;
-    (0.0..=limit.as_secs_f64())
-        .contains(&seconds)
-        .then(|| Duration::from_secs_f64(seconds))
-}
-
-/// What the holder measured when it resumed; release times only for a release.
-fn resume_view(resume: &WarmPoolResume) -> Value {
-    let released = resume.cause == WarmPoolResumeCause::Released;
-    json!({
-        "resumed_at_ms": resume.resumed_at_ms,
-        "resumed_mono_ms": resume.resumed_mono_ms,
-        "held_ms": resume.held_ms,
-        "released_at_ms": released.then_some(resume.resumed_at_ms),
-        "released_mono_ms": released.then_some(resume.resumed_mono_ms),
-    })
-}
-
 /// `view` with every field of the object `extra` added.
 fn merged(mut view: Value, extra: Value) -> Value {
     if let (Value::Object(fields), Value::Object(extra)) = (&mut view, extra) {
@@ -491,6 +453,8 @@ fn refusal(reason: &str) -> Value {
     json!({ "error": reason })
 }
 
+mod helpers;
+use helpers::{arm_options, resume_view, seconds_within, wait_until_epoch_ms};
 pub(crate) mod stale;
 
 #[cfg(test)]

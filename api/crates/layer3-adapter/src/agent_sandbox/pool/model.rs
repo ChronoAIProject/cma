@@ -248,7 +248,7 @@ fn template_inner(
                 "env":[{"name":"CHRONO_RUNTIME_POD_UID","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.uid"}}}],
                 "envFrom":[],"resources":{"requests":resources,"limits":resources},
                 "ports":[{"name":"control","containerPort":9090}],
-                "readinessProbe":{"exec":{"command":["/usr/bin/test","-S",crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_SOCKET]},"periodSeconds":1},
+                "readinessProbe":{"exec":{"command":["/usr/bin/test","-S",crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_SOCKET]},"periodSeconds":1,"timeoutSeconds":5},
                 "securityContext":{"allowPrivilegeEscalation":false,"privileged":false,
                     "runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,
                     "seccompProfile":{"type":"RuntimeDefault"},"capabilities":{"drop":["ALL"],"add":[]}},

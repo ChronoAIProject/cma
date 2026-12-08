@@ -280,7 +280,7 @@ async fn a_released_pointer_move_during_a_lane_pass_stages_without_the_safety_ti
         configuration(spec(&image(lane, 2), 1000, 1024)).config_sha256
     );
     // Both waits together stay far inside the tick, so only the armed signal staged it.
-    assert_eq!(LANE_SAFETY_TICK, Duration::from_secs(15));
+    assert_eq!(LANE_SAFETY_TICK, Duration::from_secs(30));
     stop.send(true).unwrap();
     task.await.unwrap();
 }

@@ -83,13 +83,14 @@ async fn serve_on(
     tokio::pin!(owner);
     let signal = shutdown::shutdown_signal();
     tokio::pin!(signal);
-    let owner_result = tokio::select! {
+    let (owner_result, completed_http) = tokio::select! {
         biased;
         () = &mut signal => {
             gate.close();
+            http_stop.send_replace(true);
             tokio::select! {
-                result = &mut owner => result,
-                result = &mut server => return http_result(result).and(owner.await),
+                result = &mut owner => (result, None),
+                result = &mut server => (owner.await, Some(http_result(result))),
             }
         },
         result = &mut server => {
@@ -97,18 +98,20 @@ async fn serve_on(
             return http_result(result).and(owner.await)
                 .and(Err("HTTP server exited before the recovery supervisor".into()));
         },
-        result = &mut owner => result,
+        result = &mut owner => (result, None),
     };
     http_stop.send_replace(true);
-    let limit = if owner_result.is_err() || config.features.am_failure_containment_enabled {
-        shutdown::CONTAINED_HTTP_LIMIT
-    } else {
-        HTTP_DRAIN_TIMEOUT
+    let http = match completed_http {
+        Some(result) => result,
+        None => {
+            let limit = shutdown::CONTAINED_HTTP_LIMIT;
+            match timeout(limit, &mut server).await {
+                Ok(result) => http_result(result),
+                Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
+            }
+        }
     };
-    owner_result.and(match timeout(limit, &mut server).await {
-        Ok(result) => http_result(result),
-        Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
-    })
+    owner_result.and(http)
 }
 
 async fn supervise(

@@ -77,12 +77,26 @@ pub(super) async fn run_watch_loop<K, F>(
     selector: String,
     kind: WatchKind,
     shared: Arc<SharedState>,
+    ready: Option<watch::Receiver<bool>>,
     mut shutdown: watch::Receiver<bool>,
     apply: F,
 ) where
     K: Clone + DeserializeOwned + Debug + ResourceExt + Send + 'static,
     F: Fn(&mut RawWatchState, WatchDelta<K>) + Send + 'static,
 {
+    if let Some(mut ready) = ready {
+        while !*ready.borrow() {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => return,
+                changed = ready.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
     let mut last_rv = String::new();
     let mut backoff_ms = INITIAL_BACKOFF_MS;
     loop {
@@ -217,6 +231,8 @@ pub(super) fn build_projection(config: &AgentSandboxConfig, raw: &RawWatchState)
     let mut projection = PoolProjection {
         pool_names: raw.pools.keys().cloned().collect(),
         template_names: raw.templates.keys().cloned().collect(),
+        raw_pools: raw.pools.clone(),
+        raw_templates: raw.templates.clone(),
         deleting_templates: raw
             .templates
             .iter()

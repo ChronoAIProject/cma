@@ -35,9 +35,8 @@ const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
 const IDLE_POLL_PERIOD: Duration = Duration::from_secs(10);
 const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
-/// Keep 1s polling while Kubernetes Foreground GC deletes Claim -> Sandbox -> Pod -> PVC
-/// instead of escalating into 15s/30s exponential backoff on normal retirement teardown.
 const HOME_GC_FAST_POLL_ATTEMPTS: u64 = 30;
+const PASS_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) struct OutboxDependencies {
     pub store: OutboxDebtStore,
@@ -95,7 +94,10 @@ impl OutboxWorker {
                 Box::pin(async move {
                     metrics::invalidate();
                     inventories.shutdown().await;
-                    while passes.join_next().await.is_some() {}
+                    let drain = async { while passes.join_next().await.is_some() {} };
+                    if time::timeout(PASS_DRAIN_TIMEOUT, drain).await.is_err() {
+                        passes.shutdown().await;
+                    }
                 })
             },
         )

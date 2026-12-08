@@ -76,41 +76,55 @@ impl ReceiverRevocation for ReceiverFence {
             return Ok(None);
         };
         let unavailable = |_| ReceiverSettlementFailure::Unavailable;
-        if pauses
-            .committed_pause_generation(sandbox_id, runtime)
-            .await?
-            == Some(generation)
-        {
-            client
+        let stop = pauses
+            .committed_receiver_stop(sandbox_id, runtime, generation)
+            .await?;
+        if stop.paused {
+            match client
                 .verify_paused_receiver_absent(runtime, binding, sandbox_id, generation)
                 .await
-                .map_err(unavailable)?;
-            return Ok(Some(ReceiverCleanup::StoppedAfterPause));
-        }
-        let Some(replacement) = pauses
-            .committed_receiver_replacement(sandbox_id, runtime, generation)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let (successor, cleanup) = match replacement {
-            ReceiverReplacement::Revive(runtime) => (runtime, ReceiverCleanup::StoppedBeforeRevive),
-            ReceiverReplacement::ImageUpdate(runtime) => {
-                (runtime, ReceiverCleanup::StoppedBeforeImageUpdate)
+            {
+                Ok(()) => return Ok(Some(ReceiverCleanup::StoppedAfterPause)),
+                Err(_) if stop.retired => {}
+                Err(error) => return Err(unavailable(error)),
             }
-        };
-        let verification = async {
-            let current = client
-                .observe_replacement_receiver(runtime, binding, sandbox_id, successor.generation)
-                .await?;
-            self.verify_replacement_successor(client, runtime, &current, &successor)
+        }
+        if let Some(replacement) = stop.replacement {
+            let (successor, cleanup) = match replacement {
+                ReceiverReplacement::Revive(runtime) => {
+                    (runtime, ReceiverCleanup::StoppedBeforeRevive)
+                }
+                ReceiverReplacement::ImageUpdate(runtime) => {
+                    (runtime, ReceiverCleanup::StoppedBeforeImageUpdate)
+                }
+            };
+            let verification = async {
+                let current = client
+                    .observe_replacement_receiver(
+                        runtime,
+                        binding,
+                        sandbox_id,
+                        successor.generation,
+                    )
+                    .await?;
+                self.verify_replacement_successor(client, runtime, &current, &successor)
+                    .await
+            };
+            match tokio::time::timeout(NEGOTIATION_DEADLINE, verification).await {
+                Ok(Ok(())) => return Ok(Some(cleanup)),
+                Ok(Err(_)) | Err(_) if stop.retired => {}
+                Ok(Err(error)) => return Err(unavailable(error)),
+                Err(_) => return Err(ReceiverSettlementFailure::Deadline),
+            }
+        }
+        if stop.retired {
+            client
+                .verify_retired_receiver_absent(runtime, binding, sandbox_id, generation)
                 .await
-        };
-        tokio::time::timeout(NEGOTIATION_DEADLINE, verification)
-            .await
-            .map_err(|_| ReceiverSettlementFailure::Deadline)?
-            .map_err(unavailable)?;
-        Ok(Some(cleanup))
+                .map_err(unavailable)?;
+            return Ok(Some(ReceiverCleanup::StoppedAfterRetirement));
+        }
+        Ok(None)
     }
 }
 

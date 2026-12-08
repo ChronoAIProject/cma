@@ -285,22 +285,38 @@ pub(super) fn spec_annotation_matches(
     if actual_digest == desired.annotations().get(SPEC_ANNOTATION) {
         return Ok(true);
     }
-    if actual
+    let legacy_period = actual
         .data
         .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/periodSeconds")
         .and_then(serde_json::Value::as_u64)
-        != Some(2)
-        || desired
+        == Some(2)
+        && desired
             .data
             .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/periodSeconds")
             .and_then(serde_json::Value::as_u64)
-            != Some(1)
-    {
+            == Some(1);
+    let legacy_timeout = actual
+        .data
+        .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/timeoutSeconds")
+        .is_none()
+        && desired
+            .data
+            .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/timeoutSeconds")
+            .and_then(serde_json::Value::as_u64)
+            == Some(5);
+    if !legacy_period && !legacy_timeout {
         return Ok(false);
     }
     let mut legacy = desired.data["spec"].clone();
     if let Some(probe) = legacy.pointer_mut("/podTemplate/spec/containers/0/readinessProbe") {
-        probe["periodSeconds"] = json!(2);
+        if legacy_period {
+            probe["periodSeconds"] = json!(2);
+        }
+        if legacy_timeout {
+            if let Some(map) = probe.as_object_mut() {
+                map.shift_remove("timeoutSeconds");
+            }
+        }
     }
     let expected = spec_digest(&legacy)?;
     Ok(actual_digest == Some(&expected))

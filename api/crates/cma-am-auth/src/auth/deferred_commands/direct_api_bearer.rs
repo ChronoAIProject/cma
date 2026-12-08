@@ -115,11 +115,14 @@ impl AuthState {
                 Ok(Some(existing)) if existing == record => Ok(true),
                 Ok(Some(_)) => Err(CommandAuthorizationError::Revoked),
                 Ok(None) => {
-                    auth.store
+                    let inserted = auth
+                        .store
                         .insert_api_bearer(record.clone())
                         .await
                         .map_err(|_| CommandAuthorizationError::Unavailable)?;
-                    auth.require_api_custody(&record).await?;
+                    if !inserted {
+                        auth.require_api_custody(&record).await?;
+                    }
                     if !super::super::identity_lifetime::current(&auth, &confirm_evidence) {
                         return Err(CommandAuthorizationError::Revoked);
                     }

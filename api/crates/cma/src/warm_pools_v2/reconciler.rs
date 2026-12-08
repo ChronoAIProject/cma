@@ -158,6 +158,16 @@ impl PoolTargetReconciler {
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
         let target = &record.target;
+        // Pass 1 already persisted durable provider bindings with no pending reconcile or lease;
+        // wait for the K8s Watch to project the freshly created Template/Pool rather than firing
+        // a redundant Pass 2 converge that races the Watch and risks duplicate POST 409s.
+        if observation.is_none()
+            && record.binding.is_some()
+            && !record.reconcile_requested
+            && target.op_lease.is_none()
+        {
+            return Ok(PoolStep::Steady);
+        }
         if needs_converge(record, observation, target.target_replicas) {
             let kind = match target.mode {
                 WarmPoolMode::LaneDefault => PoolOpKind::PrepareCandidate,

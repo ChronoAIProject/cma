@@ -1,12 +1,15 @@
 //! Retire predecessor reservations whose native VCT Home is still owned by its Claim.
 //! The predecessor's detach transaction released the Mongo lease and active-claim count.
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
+use futures_util::TryStreamExt as _;
 use layer2_core::{
-    operation_keys::DeterministicKeyTree, warm_pool::SYSTEM_WARM_POOL_OWNER_ID,
+    operation_keys::DeterministicKeyTree,
+    sandbox::WarmSandboxState,
+    warm_pool::{WarmPoolLane, SYSTEM_WARM_POOL_OWNER_ID},
     CompensationDebtKind, OutboxStatus, SandboxId, SubjectId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, DateTime, Document},
     ClientSession, Collection,
 };
 
@@ -27,7 +30,7 @@ pub(super) fn thin_reservation_filter() -> Document {
     }
 }
 
-pub(super) async fn recover_predecessor(
+async fn recover_predecessor(
     pools: &MongoWarmPoolV2Store,
     reservations: &Collection<Document>,
     row: &Document,
@@ -305,4 +308,47 @@ fn member_matches(row: &Document, payload: &PoolClaimCleanupPayload) -> bool {
 
 fn absence_proven(row: &Document, payload: &PoolClaimCleanupPayload, evidence: &str) -> bool {
     settlement_evidence(row) == Some(evidence) && member_matches(row, payload)
+}
+
+pub(super) async fn recover_lane_predecessors(
+    pools: &MongoWarmPoolV2Store,
+    native_prepared: &Collection<Document>,
+    lane: WarmPoolLane,
+) -> Result<(), String> {
+    let mut predecessor = thin_reservation_filter();
+    predecessor.insert("machine", super::prepared_buffer::lane_channel(lane));
+    let mut rows = native_prepared
+        .find(predecessor)
+        .await
+        .map_err(|error| error.to_string())?;
+    while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
+        recover_predecessor(
+            pools,
+            native_prepared,
+            &row,
+            DateTime::now().timestamp_millis(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn parse_slot_state(raw: &str) -> Option<WarmSandboxState> {
+    match raw {
+        "preparing" => Some(WarmSandboxState::Preparing),
+        "installing" => Some(WarmSandboxState::Bootstrapping),
+        "retiring" => Some(WarmSandboxState::Retiring),
+        "ready" => Some(WarmSandboxState::Ready),
+        _ => None,
+    }
+}
+
+pub(super) fn extract_slot_image(doc: &Document) -> Option<String> {
+    doc.get_document("record")
+        .ok()
+        .and_then(|record| record.get_document("payload").ok())
+        .and_then(|payload| payload.get_document("plan").ok())
+        .and_then(|plan| plan.get_str("runtime_version").ok())
+        .map(str::to_owned)
 }

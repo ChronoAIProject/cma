@@ -29,7 +29,7 @@ use super::{
     WarmPoolV2StoreError,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::outbox_debts::{DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload};
+use crate::store::outbox_debts::{DebtResource, Origin, PoolClaimCleanupPayload};
 use claim_custody::{cold_claim_fence, ClaimCustody};
 use claim_txns_fast::GuardClaimParams;
 
@@ -338,14 +338,14 @@ impl MongoWarmPoolV2Store {
         Ok(params.receipt(debt_key, false, promoted_from_preparing))
     }
 
-    pub(super) async fn tx_commit_adoption_and_detach_impl(
+    pub(super) async fn tx_commit_adoption_and_detach_with_wake_impl(
         &self,
         claim_key: &str,
         debt_key: &str,
         sandbox_ctx: &OperationContext,
         authority: &DetachedHomeAuthority,
         now_ms: i64,
-    ) -> Result<Option<String>, WarmPoolV2StoreError> {
+    ) -> Result<(Option<String>, bool), WarmPoolV2StoreError> {
         if claim_key.is_empty() || debt_key.is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("adopt_detach_keys"));
         }
@@ -359,7 +359,7 @@ impl MongoWarmPoolV2Store {
             )
             .await?
         {
-            return Ok(Some(pool_id));
+            return Ok((Some(pool_id), false));
         }
         let authority_doc = mongodb::bson::serialize_to_document(authority)
             .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
@@ -368,51 +368,59 @@ impl MongoWarmPoolV2Store {
         let fence = cold_claim_fence(sandbox_ctx)?;
         let fence_ref = &fence;
 
-        self.run_snapshot_tx(|tx, _| {
-            Box::pin(async move {
-                match transition_with_fence_where(
-                    &self.sandboxes,
-                    tx,
-                    sandbox_ctx.sandbox_id.as_str(),
-                    sandbox_ctx.lease.op_fence,
-                    "provisioning",
-                    fence_ref.clone(),
-                    doc! {
-                        "$set": {
-                            "warm_pool_v2_detached_authority": authority_ref.clone(),
+        let decremented = self
+            .run_snapshot_tx(|tx, _| {
+                Box::pin(async move {
+                    match transition_with_fence_where(
+                        &self.sandboxes,
+                        tx,
+                        sandbox_ctx.sandbox_id.as_str(),
+                        sandbox_ctx.lease.op_fence,
+                        "provisioning",
+                        fence_ref.clone(),
+                        doc! {
+                            "$set": {
+                                "warm_pool_v2_detached_authority": authority_ref.clone(),
+                            }
+                        },
+                    )
+                    .await?
+                    {
+                        TransitionOutcome::Applied => {}
+                        TransitionOutcome::StaleFence => {
+                            return Err(WarmPoolV2StoreError::StaleFence)
                         }
-                    },
-                )
-                .await?
-                {
-                    TransitionOutcome::Applied => {}
-                    TransitionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
-                    TransitionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
-                }
-                self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
-                    .await
+                        TransitionOutcome::Superseded => {
+                            return Err(WarmPoolV2StoreError::Superseded)
+                        }
+                    }
+                    self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
+                        .await
+                })
             })
-        })
-        .await
+            .await?;
+        let wake = decremented.is_some();
+        Ok((decremented, wake))
     }
 
-    #[cfg(test)]
-    pub(super) async fn tx_commit_prepared_adoption_impl(
+    pub(super) async fn tx_commit_adoption_and_detach_impl(
         &self,
         claim_key: &str,
         debt_key: &str,
+        sandbox_ctx: &OperationContext,
+        authority: &DetachedHomeAuthority,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
-        if claim_key.is_empty() || debt_key.is_empty() {
-            return Err(WarmPoolV2StoreError::Invalid("prepared_adopt_keys"));
-        }
-        self.run_snapshot_tx(|tx, _| {
-            Box::pin(async move {
-                self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
-                    .await
-            })
-        })
-        .await
+        Ok(self
+            .tx_commit_adoption_and_detach_with_wake_impl(
+                claim_key,
+                debt_key,
+                sandbox_ctx,
+                authority,
+                now_ms,
+            )
+            .await?
+            .0)
     }
 
     pub(super) async fn detach_lease_and_clear_guard_in_session(
@@ -457,30 +465,5 @@ impl MongoWarmPoolV2Store {
             .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
             .await?;
         Ok(decremented_pool_id)
-    }
-
-    pub(super) async fn tx_activate_pool_claim_cleanup_on_abort_impl(
-        &self,
-        debt_key: &str,
-        last_known_sandbox_name: Option<&str>,
-        now_ms: i64,
-    ) -> Result<GuardOutcome, WarmPoolV2StoreError> {
-        if debt_key.is_empty() {
-            return Err(WarmPoolV2StoreError::Invalid("debt_key"));
-        }
-        self.run_snapshot_tx(|tx, _| {
-            Box::pin(async move {
-                Ok(self
-                    .outbox
-                    .activate_pool_claim_guard_on_abort(
-                        tx,
-                        debt_key,
-                        last_known_sandbox_name,
-                        now_ms,
-                    )
-                    .await?)
-            })
-        })
-        .await
     }
 }

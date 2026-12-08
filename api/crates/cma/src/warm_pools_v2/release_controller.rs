@@ -4,12 +4,12 @@
 //! candidate pool, promotes it once its watch-backed ready count reaches its
 //! target, and aborts it at the 900-second prewarm deadline or when a newer
 //! release supersedes it. The active default is never touched by an abort.
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use layer2_core::warm_pool::{
     LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
-    WarmPoolStatus, CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 
@@ -23,68 +23,11 @@ use super::ports::{
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 use super::ArmedWake;
 
-/// Bounded fallback between event-driven passes when idle.
-pub(crate) const LANE_SAFETY_TICK: Duration = Duration::from_secs(30);
-/// Floor for imminent or overdue candidate deadlines to avoid tight spin loops.
-const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(50);
-
-/// Why a staged candidate was withdrawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AbortReason {
-    Expired,
-    Superseded,
-}
-
-/// What one lane evaluation did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LaneStep {
-    /// The lane serves its desired release.
-    Current,
-    /// This deployment serves no release on the lane.
-    Unconfigured,
-    Staged {
-        pool_id: String,
-    },
-    Waiting {
-        pool_id: String,
-        ready: u32,
-        target: u32,
-    },
-    Promoted {
-        pool_id: String,
-        superseded_pool_id: Option<String>,
-    },
-    Aborted {
-        pool_id: String,
-        reason: AbortReason,
-    },
-    Retargeted {
-        pool_id: String,
-        target_replicas: u32,
-    },
-    /// The desired pool still retires from an earlier attempt; it is staged once retired.
-    Retiring {
-        pool_id: String,
-    },
-    /// A fenced write lost to a newer writer; the next pass re-reads.
-    Lost,
-}
-
-impl LaneStep {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Unconfigured => "unconfigured",
-            Self::Staged { .. } => "staged",
-            Self::Waiting { .. } => "waiting",
-            Self::Promoted { .. } => "promoted",
-            Self::Aborted { .. } => "aborted",
-            Self::Retargeted { .. } => "retargeted",
-            Self::Retiring { .. } => "retiring",
-            Self::Lost => "lost",
-        }
-    }
-}
+mod step;
+#[cfg(test)]
+pub(crate) use step::LANE_SAFETY_TICK;
+use step::{active_candidate_deadline_ms, next_sleep_duration};
+pub(crate) use step::{AbortReason, LaneStep};
 
 pub(crate) struct LaneReleaseController {
     store: Arc<dyn PoolStore>,
@@ -92,6 +35,9 @@ pub(crate) struct LaneReleaseController {
     source: Arc<dyn ReleaseDesiredSource>,
     wake: Arc<dyn PoolWake>,
     cooldown_ms: i64,
+    /// Suppressed `(release_seq, image)` after `AbortReason::Expired` so a fast-retiring
+    /// failed candidate is not immediately restaged while the pointer still names it.
+    expired_suppression: Mutex<HashMap<WarmPoolLane, (u64, String)>>,
 }
 
 impl LaneReleaseController {
@@ -107,7 +53,30 @@ impl LaneReleaseController {
             source,
             wake,
             cooldown_ms: DEFAULT_SUPERSEDED_COOLDOWN_MS,
+            expired_suppression: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn record_expired_suppression(&self, lane: WarmPoolLane, release_seq: u64, image: &str) {
+        self.expired_suppression
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(lane, (release_seq, image.to_owned()));
+    }
+
+    fn is_expired_suppressed(&self, lane: WarmPoolLane, release_seq: u64, image: &str) -> bool {
+        self.expired_suppression
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .get(&lane)
+            .is_some_and(|(seq, img)| *seq == release_seq && img == image)
+    }
+
+    fn clear_expired_suppression(&self, lane: WarmPoolLane) {
+        self.expired_suppression
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(&lane);
     }
 
     /// Evaluate every lane whose shard this member owns.
@@ -179,8 +148,12 @@ impl LaneReleaseController {
                 .await;
         }
         let Some(desired) = desired else {
+            self.clear_expired_suppression(lane.lane);
             return Ok(LaneStep::Unconfigured);
         };
+        if !self.is_expired_suppressed(lane.lane, lane.release_seq, &desired.image) {
+            self.clear_expired_suppression(lane.lane);
+        }
         if let Some(active_id) = lane.active_default_pool_id.as_deref() {
             if active_id == desired.pool_id {
                 return self.keep_current(lane, active_id, &desired, now_ms).await;
@@ -312,6 +285,7 @@ impl LaneReleaseController {
             return Ok(LaneStep::Lost);
         }
         if reason == AbortReason::Expired {
+            self.record_expired_suppression(lane.lane, lane.release_seq, &candidate.target_image);
             metrics::candidate_timeout(lane.lane);
             commit_events::candidate_expired(lane, candidate);
         }
@@ -404,16 +378,12 @@ impl LaneReleaseController {
                         WarmPoolStatus::Draining | WarmPoolStatus::Removing
                     ) =>
                 {
-                    // An aborted candidate has no superseded cooldown (`retire_eligible_after_ms <= now_ms`)
-                    // and must finish retiring before restaging the same broken release. A previously
-                    // active pool still in its superseded cooldown (`retire_eligible_after_ms > now_ms`)
-                    // must not block a fast rollback/bounce back to that image: advance to the next
-                    // generation while the superseded pool drains and retires untouched.
-                    if record
-                        .target
-                        .retire_eligible_after_ms
-                        .is_some_and(|eligible| eligible > now_ms)
-                    {
+                    // Only an aborted, never-promoted candidate (`release_seq > lane.release_seq`)
+                    // must finish retiring before restaging the same release. Any previously active
+                    // pool (`release_seq <= lane.release_seq`) draining or removing after cutover
+                    // must never block a fast rollback/bounce back to that image: advance to the
+                    // next generation while the superseded pool drains and retires untouched.
+                    if record.target.release_seq <= lane.release_seq {
                         if generation + 1 == MAX_RELEASE_GENERATIONS {
                             return Err(WarmPoolV2Error::Source(format!(
                                 "exhausted pool generations for lane {}",
@@ -428,6 +398,9 @@ impl LaneReleaseController {
                 }
                 Some(_) => break,
             }
+        }
+        if self.is_expired_suppressed(lane.lane, lane.release_seq, &desired.image) {
+            return Ok(LaneStep::Current);
         }
         let candidate = LaneCandidateRelease::new(
             selected.pool_id.clone(),
@@ -494,51 +467,5 @@ impl LaneReleaseController {
                 () = tokio::time::sleep(sleep) => {}
             }
         }
-    }
-}
-
-fn active_candidate_deadline_ms(
-    record: &LaneRelease,
-    step: &Result<LaneStep, WarmPoolV2Error>,
-    now_ms: i64,
-) -> Option<i64> {
-    match step {
-        Ok(LaneStep::Promoted { .. } | LaneStep::Aborted { .. }) => None,
-        Ok(LaneStep::Staged { .. }) => Some(now_ms.saturating_add(CANDIDATE_PREWARM_DEADLINE_MS)),
-        _ => record.candidate.as_ref().map(|cand| cand.deadline_at_ms),
-    }
-}
-
-pub(crate) fn next_sleep_duration(now_ms: i64, earliest_deadline_ms: Option<i64>) -> Duration {
-    let Some(deadline_ms) = earliest_deadline_ms else {
-        return LANE_SAFETY_TICK;
-    };
-    let remaining = match u64::try_from(deadline_ms.saturating_sub(now_ms)) {
-        Ok(ms) if ms > 0 => Duration::from_millis(ms).max(OVERDUE_DEADLINE_FLOOR),
-        _ => OVERDUE_DEADLINE_FLOOR,
-    };
-    LANE_SAFETY_TICK.min(remaining)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sleep_duration_clamps_to_earliest_candidate_deadline_with_overdue_floor() {
-        assert_eq!(next_sleep_duration(10_000, None), LANE_SAFETY_TICK);
-        assert_eq!(next_sleep_duration(10_000, Some(70_000)), LANE_SAFETY_TICK);
-        assert_eq!(
-            next_sleep_duration(10_000, Some(18_500)),
-            Duration::from_millis(8_500)
-        );
-        assert_eq!(
-            next_sleep_duration(10_000, Some(10_010)),
-            OVERDUE_DEADLINE_FLOOR
-        );
-        assert_eq!(
-            next_sleep_duration(10_000, Some(9_000)),
-            OVERDUE_DEADLINE_FLOOR
-        );
     }
 }

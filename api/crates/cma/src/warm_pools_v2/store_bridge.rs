@@ -429,19 +429,24 @@ impl PoolStore for WarmPoolV2StoreBridge {
         write: &AdminPoolWrite,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
         let kind = match write.route {
-            CONFIGURE_ROUTE => AdminPoolWriteKind::CreateOrUpdate {
-                image: write.configuration.spec.image.uri.clone(),
-                lane: write.lane,
-                target_replicas: write.target_replicas,
-                isolation_profile_sha256: write.isolation_profile_sha256.clone(),
-            },
+            CONFIGURE_ROUTE => {
+                let config = write.configuration.as_ref().ok_or_else(|| {
+                    WarmPoolV2Error::Plan("missing warm pool configuration".into())
+                })?;
+                AdminPoolWriteKind::CreateOrUpdate {
+                    image: config.spec.image.uri.clone(),
+                    lane: write.lane,
+                    target_replicas: write.target_replicas.unwrap_or(0),
+                    isolation_profile_sha256: write.isolation_profile_sha256.clone(),
+                }
+            }
             RESIZE_ROUTE => AdminPoolWriteKind::Resize {
-                target_replicas: write.target_replicas,
+                target_replicas: write.target_replicas.unwrap_or(0),
             },
             RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
             DELETE_ROUTE => AdminPoolWriteKind::Delete,
             _ => AdminPoolWriteKind::Resize {
-                target_replicas: write.target_replicas,
+                target_replicas: write.target_replicas.unwrap_or(0),
             },
         };
         let req = AdminPoolWriteRequest {
@@ -454,8 +459,8 @@ impl PoolStore for WarmPoolV2StoreBridge {
             owner_member: write.owner_member.clone(),
             kind,
             expected_revision: write.expected_revision,
-            configuration: Some(write.configuration.clone()),
-            mode_override: Some(write.mode),
+            configuration: write.configuration.clone(),
+            mode_override: write.mode,
             now_ms: write.now_ms,
         };
         let admit = self.store.tx_admin_admit_pool_op(&req);

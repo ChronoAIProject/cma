@@ -67,6 +67,10 @@ pub struct PoolProjection {
     pub pool_names: BTreeSet<String>,
     /// Raw template resource names observed in Watch state (including deleting/invalid objects).
     pub template_names: BTreeSet<String>,
+    /// Raw pool objects observed in Watch state keyed by resource name.
+    pub raw_pools: BTreeMap<String, DynamicObject>,
+    /// Raw template objects observed in Watch state keyed by resource name.
+    pub raw_templates: BTreeMap<String, DynamicObject>,
     /// Templates whose Watch object carries a `deletionTimestamp`, with their UIDs.
     pub deleting_templates: BTreeMap<String, String>,
     /// Pools this Watch saw and then saw removed, with the removed object's UID.
@@ -224,6 +228,24 @@ impl PoolReflectorCache {
     /// Spawn the three narrow label-scoped Watch tasks. Non-blocking; callers may soft-wait
     /// via `wait_initial_sync` without blocking `/readyz`.
     pub fn spawn(client: Client, config: AgentSandboxConfig) -> PoolReflectorHandle {
+        Self::spawn_inner(client, config, None)
+    }
+
+    /// Spawn the three narrow label-scoped Watch tasks, waiting until `ready` turns `true`
+    /// before issuing the initial `LIST` so preflight-gated clients never hit refused restarts.
+    pub fn spawn_when_ready(
+        client: Client,
+        config: AgentSandboxConfig,
+        ready: watch::Receiver<bool>,
+    ) -> PoolReflectorHandle {
+        Self::spawn_inner(client, config, Some(ready))
+    }
+
+    fn spawn_inner(
+        client: Client,
+        config: AgentSandboxConfig,
+        ready: Option<watch::Receiver<bool>>,
+    ) -> PoolReflectorHandle {
         let (tx, rx) = watch::channel(Arc::new(PoolProjection::default()));
         let changed = Arc::new(Notify::new());
         let counters = Arc::new(ReflectorCounters::default());
@@ -259,6 +281,7 @@ impl PoolReflectorCache {
                 selector.clone(),
                 WatchKind::WarmPool,
                 shared.clone(),
+                ready.clone(),
                 shutdown_rx.clone(),
                 |raw, delta| {
                     apply_definition_delta(
@@ -274,6 +297,7 @@ impl PoolReflectorCache {
                 selector.clone(),
                 WatchKind::Template,
                 shared.clone(),
+                ready.clone(),
                 shutdown_rx.clone(),
                 |raw, delta| {
                     apply_definition_delta(
@@ -289,6 +313,7 @@ impl PoolReflectorCache {
                 selector,
                 WatchKind::NetworkPolicy,
                 shared,
+                ready,
                 shutdown_rx,
                 |raw, delta| match delta {
                     WatchDelta::Reset(items) => {
@@ -392,13 +417,23 @@ impl PoolReflectorCache {
         snap.pools_synced && !snap.pool_names.contains(pool_name)
     }
 
-    /// O(1) 0-HTTP check whether a specific template name is absent from Watch state.
     pub fn is_template_absent(&self, template_name: &str) -> bool {
         let snap = self.snapshot();
         snap.templates_synced && !snap.template_names.contains(template_name)
     }
 
-    /// O(1) 0-HTTP check whether this template, with `expected_uid` when given, is being deleted.
+    pub fn synced_pool(&self, pool_name: &str) -> Option<Option<DynamicObject>> {
+        let snap = self.snapshot();
+        snap.pools_synced
+            .then(|| snap.raw_pools.get(pool_name).cloned())
+    }
+
+    pub fn synced_template(&self, template_name: &str) -> Option<Option<DynamicObject>> {
+        let snap = self.snapshot();
+        snap.templates_synced
+            .then(|| snap.raw_templates.get(template_name).cloned())
+    }
+
     pub fn is_template_deleting(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
         has_uid(
             &self.snapshot().deleting_templates,
@@ -407,22 +442,18 @@ impl PoolReflectorCache {
         )
     }
 
-    /// O(1) 0-HTTP proof that this Watch saw exactly the pool `expected_uid` names and then saw
-    /// it removed. Plain absence is no proof: the Watch may lag a pool created moments ago.
     pub fn saw_pool_removed(&self, pool_name: &str, expected_uid: Option<&str>) -> bool {
         let snap = self.snapshot();
         !snap.pool_names.contains(pool_name)
             && removed_as(&snap.removed_pools, pool_name, expected_uid)
     }
 
-    /// The template counterpart of [`Self::saw_pool_removed`].
     pub fn saw_template_removed(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
         let snap = self.snapshot();
         !snap.template_names.contains(template_name)
             && removed_as(&snap.removed_templates, template_name, expected_uid)
     }
 
-    /// O(1) 0-HTTP static `NetworkPolicy` lookup by `isolation_profile_sha256`.
     pub fn get_static_netpol(&self, isolation_profile_sha256: &str) -> Option<CachedStaticNetPol> {
         self.snapshot()
             .static_netpols
@@ -430,7 +461,6 @@ impl PoolReflectorCache {
             .cloned()
     }
 
-    /// Wakeup signal notified on every Watch projection delta.
     pub fn changed(&self) -> Arc<Notify> {
         self.changed.clone()
     }
@@ -450,19 +480,12 @@ impl PoolReflectorCache {
     }
 }
 
-/// Whether `entries` holds `name`, with `expected_uid` when one is given.
 fn has_uid(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
     entries
         .get(name)
-        .is_some_and(|uid| expected_uid.is_none_or(|expected| uid.as_str() == expected))
+        .is_some_and(|uid| expected_uid.is_none_or(|e| uid == e))
 }
 
-/// Whether `entries` records the removal of the object `expected_uid` names. Without a UID it
-/// proves nothing: a same-name object the Watch has not yet delivered may have replaced it.
 fn removed_as(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
-    expected_uid.is_some_and(|expected| {
-        entries
-            .get(name)
-            .is_some_and(|uid| uid.as_str() == expected)
-    })
+    expected_uid.is_some_and(|e| entries.get(name).is_some_and(|uid| uid == e))
 }

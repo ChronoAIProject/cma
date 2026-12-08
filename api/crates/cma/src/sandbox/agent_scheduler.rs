@@ -29,7 +29,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(3);
 const PACED_RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
 const RECONCILIATION_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_AGENTS: usize = 50;
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 type Candidate = ScopedCandidate<AgentId>;
 use completion::AgentScheduleWork;

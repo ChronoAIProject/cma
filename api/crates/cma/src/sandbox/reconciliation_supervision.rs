@@ -211,8 +211,17 @@ impl SandboxReconciler {
                 Box::pin(async move {
                     // The existing coordinator bounds total shutdown. Scheduling
                     // recovery never cancels an effectful reconciliation batch.
-                    while state.tasks.join_next().await.is_some() {}
-                    while state.direct_tasks.join_next().await.is_some() {}
+                    let drain = async {
+                        while state.tasks.join_next().await.is_some() {}
+                        while state.direct_tasks.join_next().await.is_some() {}
+                    };
+                    if tokio::time::timeout(Duration::from_secs(3), drain)
+                        .await
+                        .is_err()
+                    {
+                        state.tasks.shutdown().await;
+                        state.direct_tasks.shutdown().await;
+                    }
                 })
             },
         )

@@ -37,91 +37,6 @@ impl AgentSandboxPools {
         }
     }
 
-    pub(super) async fn try_cached_drain_v2(
-        &self,
-        target_config: &AgentSandboxConfig,
-        req: &PoolReconcileSpec,
-        desired_template: &DynamicObject,
-        trace: &mut PoolReconcileTrace,
-    ) -> Result<Option<(DynamicObject, DynamicObject)>> {
-        if req.target_replicas != 0 {
-            return Ok(None);
-        }
-        let Some(cached) = self
-            .reflector
-            .as_deref()
-            .filter(|cache| cache.is_synced())
-            .and_then(|cache| cache.get_pool(&req.config_sha256))
-            .filter(|view| {
-                !view.deleting
-                    && !view.template_deleting
-                    && view.status.binding.spec == req.spec
-                    && view.status.binding.pod_policy == req.pod_policy
-                    && view.status.binding.name == model::pool_name(&req.config_sha256)
-                    && view.status.binding.template_name == desired_template.name_any()
-                    && !view.status.binding.uid.is_empty()
-                    && !view.status.binding.template_uid.is_empty()
-                    && !view.pool_resource_version.is_empty()
-            })
-        else {
-            return Ok(None);
-        };
-        if let Some(observed_fence) = cached
-            .op_fence
-            .filter(|current| *current > req.fence.op_fence)
-        {
-            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
-                pool_uid: Some(cached.status.binding.uid),
-                held_fence: req.fence.op_fence,
-                observed_fence,
-            });
-            return Err(AdapterError::NativePoolTargetSuperseded);
-        }
-        let mut template = desired_template.clone();
-        template.metadata.uid = Some(cached.status.binding.template_uid.clone());
-        let desired_pool =
-            model::pool_with_fence(target_config, &req.spec, &template, 0, req.fence.op_fence)?;
-        let pool_name = desired_pool.name_any();
-        if cached.status.desired_replicas > 0 {
-            let uid = cached.status.binding.uid.as_str();
-            let rv = cached.pool_resource_version.as_str();
-            match self
-                .patch_pool(
-                    &pool_name,
-                    Some(uid),
-                    Some(rv),
-                    req.fence.op_fence,
-                    0,
-                    trace,
-                )
-                .await
-            {
-                Ok(updated) => {
-                    return Ok(Some((
-                        template,
-                        finish_pool_patch(updated, Some(uid), &desired_pool, trace)?,
-                    )));
-                }
-                Err(kube::Error::Api(err)) if matches!(err.code, 404 | 409 | 412) => {}
-                Err(err) => return Err(api_error(err)),
-            }
-        }
-        let Some(existing) = self.pools.get_opt(&pool_name).await.map_err(api_error)? else {
-            return Ok(None);
-        };
-        let pool = self
-            .verify_existing_pool_or_patch(
-                target_config,
-                req,
-                &template,
-                existing,
-                &desired_pool,
-                trace,
-            )
-            .await?;
-        Ok(Some((template, pool)))
-    }
-
     async fn patch_pool(
         &self,
         pool_name: &str,
@@ -154,70 +69,96 @@ impl AgentSandboxPools {
         target_config: &AgentSandboxConfig,
         req: &PoolReconcileSpec,
         template: &DynamicObject,
-        actual: DynamicObject,
+        mut actual: DynamicObject,
         desired_pool: &DynamicObject,
         trace: &mut PoolReconcileTrace,
+        mut allow_stale_cache_retry: bool,
     ) -> Result<DynamicObject> {
         let op_fence = req.fence.op_fence;
         let target_replicas = req.target_replicas;
-        if actual.metadata.deletion_timestamp.is_some() {
-            trace.pool = Some(PoolWriteDecision::RefusedDeleting {
-                pool_uid: actual.uid(),
-            });
-            return Err(AdapterError::NativePoolTargetSuperseded);
-        }
-        let existing_fence = actual
-            .annotations()
-            .get(model::POOL_OP_FENCE_ANNOTATION)
-            .map(|raw| {
-                raw.parse::<u64>()
-                    .map_err(|_| AdapterError::NativePoolConfigurationDrift)
-            })
-            .transpose()?;
-        // Refuse a stale operation fence before issuing any Kubernetes writes.
-        if let Some(observed_fence) = existing_fence.filter(|current| *current > op_fence) {
-            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
-                pool_uid: actual.uid(),
-                held_fence: op_fence,
-                observed_fence,
-            });
-            return Err(AdapterError::NativePoolTargetSuperseded);
-        }
-        let existing_replicas = management::target(&actual)?;
-        let baseline = model::pool(target_config, &req.spec, template, existing_replicas)?;
-        model::verify(&actual, &baseline)?;
-
-        if existing_fence.is_some_and(|current| current <= op_fence)
-            && existing_replicas == target_replicas
-        {
-            trace.pool = Some(PoolWriteDecision::Unchanged {
-                pool_uid: actual.uid(),
-            });
-            return Ok(actual);
-        }
-
-        let actual_uid = actual.uid();
-        let actual_rv = actual.resource_version();
-        let updated = match self
-            .patch_pool(
-                &actual.name_any(),
-                actual_uid.as_deref(),
-                actual_rv.as_deref(),
-                op_fence,
-                target_replicas,
-                trace,
-            )
-            .await
-        {
-            Ok(updated) => updated,
-            Err(kube::Error::Api(err)) if err.code == 412 => {
-                return Err(unavailable(
-                    "Kubernetes precondition failed patching SandboxWarmPool; retry",
-                ));
+        loop {
+            if actual.metadata.deletion_timestamp.is_some() {
+                trace.pool = Some(PoolWriteDecision::RefusedDeleting {
+                    pool_uid: actual.uid(),
+                });
+                return Err(AdapterError::NativePoolTargetSuperseded);
             }
-            Err(err) => return Err(api_error(err)),
-        };
-        finish_pool_patch(updated, actual_uid.as_deref(), desired_pool, trace)
+            let existing_fence = actual
+                .annotations()
+                .get(model::POOL_OP_FENCE_ANNOTATION)
+                .map(|raw| {
+                    raw.parse::<u64>()
+                        .map_err(|_| AdapterError::NativePoolConfigurationDrift)
+                })
+                .transpose()?;
+            // Refuse a stale operation fence before issuing any Kubernetes writes.
+            if let Some(observed_fence) = existing_fence.filter(|current| *current > op_fence) {
+                trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
+                    pool_uid: actual.uid(),
+                    held_fence: op_fence,
+                    observed_fence,
+                });
+                return Err(AdapterError::NativePoolTargetSuperseded);
+            }
+            let existing_replicas = management::target(&actual)?;
+            let baseline = model::pool(target_config, &req.spec, template, existing_replicas)?;
+            model::verify(&actual, &baseline)?;
+
+            let pool_name = actual.name_any();
+            if existing_replicas == target_replicas
+                && existing_fence.is_some_and(|current| current <= op_fence)
+            {
+                // A lagged Watch entry with an older fence can hide a concurrent higher fence or
+                // deletionTimestamp; confirm with one live GET before declaring Unchanged.
+                if allow_stale_cache_retry && existing_fence != Some(op_fence) {
+                    allow_stale_cache_retry = false;
+                    let Some(fresh) = self.pools.get_opt(&pool_name).await.map_err(api_error)?
+                    else {
+                        return Err(AdapterError::NativePoolTargetSuperseded);
+                    };
+                    actual = fresh;
+                    continue;
+                }
+                trace.pool = Some(PoolWriteDecision::Unchanged {
+                    pool_uid: actual.uid(),
+                });
+                return Ok(actual);
+            }
+
+            let actual_uid = actual.uid();
+            let actual_rv = actual.resource_version();
+            let updated = match self
+                .patch_pool(
+                    &pool_name,
+                    actual_uid.as_deref(),
+                    actual_rv.as_deref(),
+                    op_fence,
+                    target_replicas,
+                    trace,
+                )
+                .await
+            {
+                Ok(updated) => updated,
+                Err(kube::Error::Api(err))
+                    if allow_stale_cache_retry && matches!(err.code, 404 | 409 | 412) =>
+                {
+                    allow_stale_cache_retry = false;
+                    let Some(fresh) = self.pools.get_opt(&pool_name).await.map_err(api_error)?
+                    else {
+                        return Err(AdapterError::NativePoolTargetSuperseded);
+                    };
+                    actual = fresh;
+                    continue;
+                }
+                Err(kube::Error::Api(err)) if err.code == 412 => {
+                    return Err(unavailable(
+                        "Kubernetes precondition failed patching SandboxWarmPool; retry",
+                    ));
+                }
+                Err(err) => return Err(api_error(err)),
+            };
+            return finish_pool_patch(updated, actual_uid.as_deref(), desired_pool, trace);
+        }
     }
 }
 

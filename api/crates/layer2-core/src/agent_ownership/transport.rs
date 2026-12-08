@@ -298,6 +298,13 @@ impl Authority {
         self.settle_transports(false, None).await
     }
 
+    pub async fn revoke_transports_with_pauses(
+        &self,
+        pauses: Option<&dyn ReceiverPauseLookup>,
+    ) -> Result<(), super::OwnershipError> {
+        self.settle_transports(false, pauses).await
+    }
+
     /// Run after closing local admission, joining owned work, and detaching
     /// owner sessions. A negative receiver proof does not provide quiescence.
     pub async fn revoke_transports_after_local_drain(&self) -> Result<(), super::OwnershipError> {
@@ -348,7 +355,8 @@ impl Authority {
                     cleanup @ (ReceiverCleanup::Acknowledged
                     | ReceiverCleanup::StoppedAfterPause
                     | ReceiverCleanup::StoppedBeforeRevive
-                    | ReceiverCleanup::StoppedBeforeImageUpdate),
+                    | ReceiverCleanup::StoppedBeforeImageUpdate
+                    | ReceiverCleanup::StoppedAfterRetirement),
                 ) => {
                     let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);

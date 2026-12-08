@@ -14,8 +14,20 @@ impl AuthState {
         actor: &AgentActor,
         authority: &AgentAuthorizationRevision,
     ) -> Result<CommandCustody, CommandAuthorizationError> {
-        if let Some(subject) = actor.ordinary_subject() {
-            self.require_command_account(subject).await?;
+        self.command_actor_custody_inner(actor, authority, true)
+            .await
+    }
+
+    pub(super) async fn command_actor_custody_inner(
+        &self,
+        actor: &AgentActor,
+        authority: &AgentAuthorizationRevision,
+        check_account: bool,
+    ) -> Result<CommandCustody, CommandAuthorizationError> {
+        if check_account {
+            if let Some(subject) = actor.ordinary_subject() {
+                self.require_command_account(subject).await?;
+            }
         }
         if let AgentActor::Api {
             subject,
@@ -74,7 +86,7 @@ impl AuthState {
     ) -> Result<RequestAuth, CommandAuthorizationError> {
         match custody {
             CommandCustody::Personal(state) => self.verify_human_state(state).await,
-            CommandCustody::Api(record) => self.verify_api_custody(record).await,
+            CommandCustody::Api(record) => self.verify_api_custody_loaded(record).await,
             CommandCustody::Delegated(custody) => self.verify_delegated_custody(custody).await,
             CommandCustody::Proxy(custody) => self.verify_proxy_custody(custody).await,
         }

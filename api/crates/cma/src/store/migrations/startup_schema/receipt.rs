@@ -54,6 +54,7 @@ pub(crate) async fn verify(
                 runtime_release,
                 cold_pool_retirement,
                 warm_pool_v2: config.runtime.warm_pool_v2_enabled(),
+                account_deletion: config.account_deletion_enabled,
             },
         )
         .await?

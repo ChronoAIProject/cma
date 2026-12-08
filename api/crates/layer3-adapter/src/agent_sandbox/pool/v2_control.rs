@@ -173,27 +173,18 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
-        if let Some((template, pool)) = self
-            .try_cached_drain_v2(&target_config, req, &desired_template, trace)
-            .await?
-        {
-            return management::status(
-                management::binding(&target_config, &req.spec, &template, &pool)?,
-                &pool,
-            );
-        }
         let template_name = desired_template.name_any();
-        let existing_template = if self
+        let existing_template = match self
             .reflector
             .as_deref()
-            .is_some_and(|cache| cache.is_template_absent(&template_name))
+            .and_then(|cache| cache.synced_template(&template_name))
         {
-            None
-        } else {
-            self.templates
+            Some(cached) => cached,
+            None => self
+                .templates
                 .get_opt(&template_name)
                 .await
-                .map_err(api_error)?
+                .map_err(api_error)?,
         };
         let template = match existing_template {
             Some(existing) => existing,
@@ -225,14 +216,16 @@ impl NativePoolControlV2 for AgentSandboxPools {
             req.fence.op_fence,
         )?;
         let pool_name = desired_pool.name_any();
-        let existing_pool = if self
+        let (existing_pool, pool_from_cache) = match self
             .reflector
             .as_deref()
-            .is_some_and(|cache| cache.is_pool_absent(&pool_name))
+            .and_then(|cache| cache.synced_pool(&pool_name))
         {
-            None
-        } else {
-            self.pools.get_opt(&pool_name).await.map_err(api_error)?
+            Some(cached) => (cached, true),
+            None => (
+                self.pools.get_opt(&pool_name).await.map_err(api_error)?,
+                false,
+            ),
         };
         let pool = match existing_pool {
             Some(existing) => {
@@ -243,6 +236,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     existing,
                     &desired_pool,
                     trace,
+                    pool_from_cache,
                 )
                 .await?
             }
@@ -275,6 +269,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                             existing,
                             &desired_pool,
                             trace,
+                            false,
                         )
                         .await?
                     }
@@ -330,15 +325,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 if uid_ok && view.deleting {
                     return Ok(PoolRemovalStatus::PendingPoolDeletion);
                 }
-                if uid_ok
-                    && !view.status.binding.uid.is_empty()
-                    && !view.pool_resource_version.is_empty()
-                {
+                if uid_ok && !view.status.binding.uid.is_empty() {
                     let params = DeleteParams {
                         propagation_policy: Some(PropagationPolicy::Foreground),
                         preconditions: Some(Preconditions {
                             uid: Some(view.status.binding.uid),
-                            resource_version: Some(view.pool_resource_version),
+                            resource_version: None,
                         }),
                         ..DeleteParams::default()
                     };
@@ -372,15 +364,45 @@ impl NativePoolControlV2 for AgentSandboxPools {
             {
                 return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }
-            if self
-                .retire_def(
-                    &self.templates,
-                    &template_name,
+            let mut absent = false;
+            if let Some(template) = cache.and_then(|c| c.synced_template(&template_name).flatten())
+            {
+                self.verify_retirement_ownership(
+                    &template,
                     expected_template_uid,
                     "SandboxTemplate",
                     config_sha256,
-                )
-                .await?
+                )?;
+                if template.metadata.deletion_timestamp.is_some() {
+                    return Ok(PoolRemovalStatus::PendingTemplateDeletion);
+                }
+                if let Some(uid) = template.uid().filter(|uid| !uid.is_empty()) {
+                    let params = DeleteParams {
+                        propagation_policy: Some(PropagationPolicy::Foreground),
+                        preconditions: Some(Preconditions {
+                            uid: Some(uid),
+                            resource_version: None,
+                        }),
+                        ..DeleteParams::default()
+                    };
+                    match self.templates.delete(&template_name, &params).await {
+                        Ok(_) => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
+                        Err(kube::Error::Api(err)) if err.code == 404 => absent = true,
+                        Err(kube::Error::Api(err)) if matches!(err.code, 409 | 412) => {}
+                        Err(err) => return Err(api_error(err)),
+                    }
+                }
+            }
+            if !absent
+                && self
+                    .retire_def(
+                        &self.templates,
+                        &template_name,
+                        expected_template_uid,
+                        "SandboxTemplate",
+                        config_sha256,
+                    )
+                    .await?
             {
                 return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }

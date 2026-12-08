@@ -1,16 +1,15 @@
-use super::{sandboxes::read_sandbox, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
-use layer3_adapter::owner_protocol::{
-    ReceiverPauseLookup, ReceiverReplacement, ReceiverSettlementFailure,
-};
+use layer3_adapter::owner_protocol::ReceiverReplacement;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[path = "agent_receiver_pause/retirement.rs"]
+mod retirement;
 
 #[cfg(test)]
 #[path = "agent_receiver_replacement_tests.rs"]
@@ -44,64 +43,6 @@ pub(crate) fn pause_receipt_sha256(
 ) -> Result<String, serde_json::Error> {
     let evidence = serde_json::to_vec(&(runtime, home_identity))?;
     Ok(format!("{:x}", Sha256::digest(evidence)))
-}
-
-#[async_trait::async_trait]
-impl ReceiverPauseLookup for MongoSandboxStore {
-    async fn committed_pause_generation(
-        &self,
-        sandbox_id: &str,
-        runtime: &RuntimeHandle,
-    ) -> Result<Option<u64>, ReceiverSettlementFailure> {
-        let row = self
-            .sandboxes
-            .find_one(doc! {
-                "_id": sandbox_id,
-                "status": { "$in": ["paused", "retiring"] },
-                "op_pause_receipt_sha256": { "$exists": true },
-            })
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
-        Ok(committed_generation(&row, &sandbox, runtime))
-    }
-
-    async fn committed_receiver_replacement(
-        &self,
-        sandbox_id: &str,
-        runtime: &RuntimeHandle,
-        predecessor_generation: u64,
-    ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure> {
-        let row = self
-            .sandboxes
-            .find_one(doc! {
-                "_id": sandbox_id,
-                "status": {"$in": ["active", "retiring"]},
-                "record.runtime.runtime_id": runtime.as_str(),
-                "$or": [
-                    {"op_revive_receiver_predecessor": {"$exists": true}},
-                    {"op_image_update_result": {"$exists": true}},
-                ],
-            })
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(|_| ReceiverSettlementFailure::Unavailable)?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let sandbox = read_sandbox(&row).map_err(|_| ReceiverSettlementFailure::Invalid)?;
-        Ok(replacement_lease(&row, &sandbox)
-            .and_then(|lease| committed_replacement(&row, &sandbox, &lease))
-            .filter(|(original, _)| {
-                original.runtime_id == runtime.as_str()
-                    && original.provision_generation == Some(predecessor_generation)
-            })
-            .map(|(_, successor)| successor))
-    }
 }
 
 fn committed_replacement(
@@ -442,7 +383,11 @@ impl RevivePauseProof {
         suspended
             .provision_generation
             .is_some_and(|g| g > self.runtime.generation)
-            .then(|| self.binding.as_ref().filter(|o| o.runtime_id == suspended.runtime_id && valid(o)))
+            .then(|| {
+                self.binding
+                    .as_ref()
+                    .filter(|o| o.runtime_id == suspended.runtime_id && valid(o))
+            })
             .flatten()
     }
 

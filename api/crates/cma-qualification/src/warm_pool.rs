@@ -1,22 +1,10 @@
 //! Warm Pool v2 qualification failpoints.
 //!
-//! A local qualification client arms one named boundary for one selector. The
-//! first operation that reaches the boundary offering that selector, or an alias
-//! learned for it, reports its arrival and holds there until the arm is released
-//! or dropped, or its hold ends. While it is held, a client may ask it to re-drive
-//! its committed step. Each arm holds at most one operation.
-//!
-//! An operation that offers an armed selector at any boundary makes every
-//! identity it offers an alias of that selector, so a later boundary of the same
-//! operation that offers only its claim key or Sandbox id still matches.
-//!
-//! The holder measures its own arrival and resumption: wall-clock milliseconds
-//! since the Unix epoch and milliseconds on this process's monotonic
-//! qualification clock, which starts at the process's first arm. It reports why
-//! it resumed, so a release is distinguishable from an expired hold. A release
-//! carries the monotonic instant the arm issued it, and ends the hold only if
-//! issued before the hold's deadline, however late the holder observes it; one
-//! issued at or after the deadline is reported as an expired hold.
+//! A local qualification client arms one named boundary for one selector; the
+//! first operation offering that selector (or a learned alias) holds until
+//! released, dropped, or expired, optionally re-driving its committed step.
+//! Each holder measures arrival and resumption on Unix wall-clock and process
+//! monotonic clocks and reports release vs expiry based on arm release instant.
 
 use std::{
     collections::HashMap,
@@ -222,6 +210,16 @@ impl WarmPoolRegistry {
             expires_at,
             hold,
         })
+    }
+
+    pub fn has_arms(&self) -> bool {
+        let now = Instant::now();
+        self.state
+            .lock()
+            .expect(LOCK)
+            .entries
+            .iter()
+            .any(|entry| entry.expires_at > now)
     }
 
     /// Called by an operation at `point`; it returns at once unless an arm for

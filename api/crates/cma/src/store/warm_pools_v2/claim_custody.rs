@@ -18,7 +18,7 @@ use mongodb::{
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
-    outbox_debts::{InsertOutcome, POOL_CLAIM_ADOPTED_EVIDENCE},
+    outbox_debts::{GuardOutcome, InsertOutcome, POOL_CLAIM_ADOPTED_EVIDENCE},
     sandbox_admission::atomic_create::cold_allocation_dispatch_forms,
     warm_pools_v2::{
         detached_home::{V2ClaimGuardRecord, V2_CLAIM_GUARD},
@@ -172,5 +172,49 @@ impl MongoWarmPoolV2Store {
             .session(&mut *tx)
             .await?
             .is_some())
+    }
+
+    #[cfg(test)]
+    pub(in super::super) async fn tx_commit_prepared_adoption_impl(
+        &self,
+        claim_key: &str,
+        debt_key: &str,
+        now_ms: i64,
+    ) -> Result<Option<String>, WarmPoolV2StoreError> {
+        if claim_key.is_empty() || debt_key.is_empty() {
+            return Err(WarmPoolV2StoreError::Invalid("prepared_adopt_keys"));
+        }
+        self.run_snapshot_tx(|tx, _| {
+            Box::pin(async move {
+                self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
+                    .await
+            })
+        })
+        .await
+    }
+
+    pub(in super::super) async fn tx_activate_pool_claim_cleanup_on_abort_impl(
+        &self,
+        debt_key: &str,
+        last_known_sandbox_name: Option<&str>,
+        now_ms: i64,
+    ) -> Result<GuardOutcome, WarmPoolV2StoreError> {
+        if debt_key.is_empty() {
+            return Err(WarmPoolV2StoreError::Invalid("debt_key"));
+        }
+        self.run_snapshot_tx(|tx, _| {
+            Box::pin(async move {
+                Ok(self
+                    .outbox
+                    .activate_pool_claim_guard_on_abort(
+                        tx,
+                        debt_key,
+                        last_known_sandbox_name,
+                        now_ms,
+                    )
+                    .await?)
+            })
+        })
+        .await
     }
 }
