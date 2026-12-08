@@ -72,24 +72,25 @@ impl MongoWarmPoolV2Store {
         guard_record: &V2ClaimGuardRecord,
         params: &GuardClaimParams<'_>,
     ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
-        let (mut predicate, mut mutation) =
-            claim_guard_sandbox_predicate_and_update(owner_id, fence, guard_record)?;
-        let folded_work_fence =
-            fold_work_fence(ctx.sandbox_id.as_str(), &mut predicate, &mut mutation);
-        let filter = lifecycle_admission_filter(
-            ctx.sandbox_id.as_str(),
-            Some(ctx.lease.op_fence),
-            "provisioning",
-            predicate,
-        )?;
-        let sandbox_write = UpdateOneModel::builder()
-            .namespace(self.sandboxes.namespace())
-            .filter(filter)
-            .update(mutation)
-            .build()
-            .into();
-        self.try_fast_guard_claim_inner(Some(sandbox_write), folded_work_fence, params)
-            .await
+        self.try_fast_guard_claim_inner(params, || {
+            let (mut predicate, mut mutation) =
+                claim_guard_sandbox_predicate_and_update(owner_id, fence, guard_record)?;
+            let folded = fold_work_fence(ctx.sandbox_id.as_str(), &mut predicate, &mut mutation);
+            let filter = lifecycle_admission_filter(
+                ctx.sandbox_id.as_str(),
+                Some(ctx.lease.op_fence),
+                "provisioning",
+                predicate,
+            )?;
+            let write = UpdateOneModel::builder()
+                .namespace(self.sandboxes.namespace())
+                .filter(filter)
+                .update(mutation)
+                .build()
+                .into();
+            Ok(Some((write, folded)))
+        })
+        .await
     }
 
     /// Speculative 2-RTT Txn-1 for fresh active claims (Op 1B or prepared refill).
@@ -98,84 +99,100 @@ impl MongoWarmPoolV2Store {
         sandbox_write: Option<WriteModel>,
         params: &GuardClaimParams<'_>,
     ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
-        self.try_fast_guard_claim_inner(sandbox_write, false, params)
+        if sandbox_write
+            .as_ref()
+            .is_some_and(|w| !matches!(w, WriteModel::UpdateOne(_)))
+        {
+            return Ok(None);
+        }
+        self.try_fast_guard_claim_inner(params, || Ok(sandbox_write.clone().map(|w| (w, false))))
             .await
     }
 
-    async fn try_fast_guard_claim_inner(
+    async fn try_fast_guard_claim_inner<F>(
         &self,
-        sandbox_write: Option<WriteModel>,
-        folded_work_fence: bool,
         params: &GuardClaimParams<'_>,
-    ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError> {
-        let Some((debt_key, debt_doc, lease_doc)) = build_fast_claim_docs(params) else {
+        mut build_sandbox: F,
+    ) -> Result<Option<ClaimGuardReceipt>, WarmPoolV2StoreError>
+    where
+        F: FnMut() -> Result<Option<(WriteModel, bool)>, WarmPoolV2StoreError>,
+    {
+        let mut build =
+            || -> Result<Option<(String, Vec<WriteModel>, bool, i64)>, WarmPoolV2StoreError> {
+                let Some((debt_key, debt_doc, lease_doc)) = build_fast_claim_docs(params) else {
+                    return Ok(None);
+                };
+                let sandbox = build_sandbox()?;
+                let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
+                let mut models = Vec::with_capacity(if sandbox.is_some() { 4 } else { 3 });
+                let (expected_updates, folded_work_fence) = match sandbox {
+                    Some((write, folded)) => {
+                        models.push(write);
+                        (2_i64, folded)
+                    }
+                    None => (1_i64, false),
+                };
+                models.push(
+                    InsertOneModel::builder()
+                        .namespace(self.claim_leases.namespace())
+                        .document(lease_doc)
+                        .build()
+                        .into(),
+                );
+                models.push(
+                    InsertOneModel::builder()
+                        .namespace(outbox_ns)
+                        .document(debt_doc)
+                        .build()
+                        .into(),
+                );
+                models.push(
+                    UpdateOneModel::builder()
+                        .namespace(self.targets.namespace())
+                        .filter(doc! {
+                            "_id": params.pool_id,
+                            "status": WarmPoolStatus::Active.as_str(),
+                        })
+                        .update(doc! {
+                            "$inc": { "active_claims": 1_i64 },
+                            "$set": { "updated_at_ms": params.now_ms },
+                        })
+                        .build()
+                        .into(),
+                );
+                Ok(Some((
+                    debt_key,
+                    models,
+                    folded_work_fence,
+                    expected_updates,
+                )))
+            };
+        let Some((debt_key, first, folded_work_fence, expected_updates)) = build()? else {
             return Ok(None);
         };
-        let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
-        let mut models = Vec::with_capacity(4);
-        let sandbox_idx = sandbox_write.map(|write| {
-            let idx = models.len();
-            models.push(write);
-            idx
-        });
-        let lease_idx = models.len();
-        models.push(
-            InsertOneModel::builder()
-                .namespace(self.claim_leases.namespace())
-                .document(lease_doc)
-                .build()
-                .into(),
-        );
-        let debt_idx = models.len();
-        models.push(
-            InsertOneModel::builder()
-                .namespace(outbox_ns)
-                .document(debt_doc)
-                .build()
-                .into(),
-        );
-        let target_idx = models.len();
-        models.push(
-            UpdateOneModel::builder()
-                .namespace(self.targets.namespace())
-                .filter(doc! {
-                    "_id": params.pool_id,
-                    "status": WarmPoolStatus::Active.as_str(),
-                })
-                .update(doc! {
-                    "$inc": { "active_claims": 1_i64 },
-                    "$set": { "updated_at_ms": params.now_ms },
-                })
-                .build()
-                .into(),
-        );
-        let models_ref = &models;
+        let mut first_models = Some(first);
         let debt_key_ref = &debt_key;
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
+            let models = match first_models.take() {
+                Some(models) => Ok(Some(models)),
+                None => build().map(|built| built.map(|(_, models, _, _)| models)),
+            };
             Box::pin(async move {
+                let Some(models) = models? else {
+                    return Ok(None);
+                };
                 match self
                     .client
-                    .bulk_write(models_ref.clone())
+                    .bulk_write(models)
                     .ordered(true)
-                    .verbose_results()
                     .session(&mut *tx)
                     .await
                 {
-                    Ok(verbose) => {
-                        let sandbox_ok = sandbox_idx.is_none_or(|idx| {
-                            verbose
-                                .update_results
-                                .get(&idx)
-                                .is_some_and(|r| r.matched_count == 1)
-                        });
-                        let lease_ok = verbose.insert_results.contains_key(&lease_idx);
-                        let debt_ok = verbose.insert_results.contains_key(&debt_idx);
-                        let target_ok = verbose
-                            .update_results
-                            .get(&target_idx)
-                            .is_some_and(|r| r.matched_count == 1);
-                        if sandbox_ok && lease_ok && debt_ok && target_ok {
+                    Ok(summary) => {
+                        // Each UpdateOneModel matches <=1 doc and each InsertOneModel inserts <=1.
+                        if summary.matched_count == expected_updates && summary.inserted_count == 2
+                        {
                             Ok(Some(params.receipt(debt_key_ref.clone(), false, false)))
                         } else {
                             Ok(None)
@@ -204,97 +221,90 @@ impl MongoWarmPoolV2Store {
         if !is_valid_nonempty(debt_key) || !is_valid_nonempty(&authority.pool_id) {
             return Ok(None);
         }
-        let mut predicate = fence.clone();
-        let mut mutation = doc! { "$set": { DETACHED_AUTHORITY: authority_doc.clone() } };
-        let folded_work_fence = fold_work_fence(
-            sandbox_ctx.sandbox_id.as_str(),
-            &mut predicate,
-            &mut mutation,
-        );
-        let sandbox_filter = lifecycle_admission_filter(
-            sandbox_ctx.sandbox_id.as_str(),
-            Some(sandbox_ctx.lease.op_fence),
-            "provisioning",
-            predicate,
-        )?;
-        let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
-        let models: Vec<WriteModel> = vec![
-            UpdateOneModel::builder()
-                .namespace(self.sandboxes.namespace())
-                .filter(sandbox_filter)
-                .update(mutation)
-                .build()
-                .into(),
-            UpdateOneModel::builder()
-                .namespace(outbox_ns)
-                .filter(doc! {
-                    "_id": debt_key,
-                    "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
-                    "status": OutboxStatus::GuardPending.as_str(),
-                })
-                .update(doc! {
-                    "$set": {
-                        "status": OutboxStatus::Settled.as_str(),
-                        "settlement": {
-                            "at_ms": now_ms,
-                            "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
+        let build = || -> Result<(Vec<WriteModel>, bool), WarmPoolV2StoreError> {
+            let mut predicate = fence.clone();
+            let mut mutation = doc! { "$set": { DETACHED_AUTHORITY: authority_doc.clone() } };
+            let folded = fold_work_fence(
+                sandbox_ctx.sandbox_id.as_str(),
+                &mut predicate,
+                &mut mutation,
+            );
+            let sandbox_filter = lifecycle_admission_filter(
+                sandbox_ctx.sandbox_id.as_str(),
+                Some(sandbox_ctx.lease.op_fence),
+                "provisioning",
+                predicate,
+            )?;
+            let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
+            let models: Vec<WriteModel> = vec![
+                UpdateOneModel::builder()
+                    .namespace(self.sandboxes.namespace())
+                    .filter(sandbox_filter)
+                    .update(mutation)
+                    .build()
+                    .into(),
+                UpdateOneModel::builder()
+                    .namespace(outbox_ns)
+                    .filter(doc! {
+                        "_id": debt_key,
+                        "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
+                        "status": OutboxStatus::GuardPending.as_str(),
+                    })
+                    .update(doc! {
+                        "$set": {
+                            "status": OutboxStatus::Settled.as_str(),
+                            "settlement": {
+                                "at_ms": now_ms,
+                                "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
+                            },
+                        }
+                    })
+                    .build()
+                    .into(),
+                DeleteOneModel::builder()
+                    .namespace(self.claim_leases.namespace())
+                    .filter(doc! { "_id": claim_key, "pool_id": &authority.pool_id })
+                    .build()
+                    .into(),
+                UpdateOneModel::builder()
+                    .namespace(self.targets.namespace())
+                    .filter(doc! {
+                        "_id": &authority.pool_id,
+                        "active_claims": { "$gte": 1_i64 },
+                    })
+                    .update(doc! {
+                        "$inc": { "active_claims": -1_i64 },
+                        "$set": {
+                            "last_detached_at_ms": now_ms,
+                            "updated_at_ms": now_ms,
                         },
-                    }
-                })
-                .build()
-                .into(),
-            DeleteOneModel::builder()
-                .namespace(self.claim_leases.namespace())
-                .filter(doc! { "_id": claim_key, "pool_id": &authority.pool_id })
-                .build()
-                .into(),
-            UpdateOneModel::builder()
-                .namespace(self.targets.namespace())
-                .filter(doc! {
-                    "_id": &authority.pool_id,
-                    "active_claims": { "$gte": 1_i64 },
-                })
-                .update(doc! {
-                    "$inc": { "active_claims": -1_i64 },
-                    "$set": {
-                        "last_detached_at_ms": now_ms,
-                        "updated_at_ms": now_ms,
-                    },
-                })
-                .build()
-                .into(),
-        ];
-        let models_ref = &models;
+                    })
+                    .build()
+                    .into(),
+            ];
+            Ok((models, folded))
+        };
+        let (first, folded_work_fence) = build()?;
+        let mut first_models = Some(first);
         let pool_id = authority.pool_id.as_str();
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
+            let models = match first_models.take() {
+                Some(models) => Ok(models),
+                None => build().map(|(models, _)| models),
+            };
             Box::pin(async move {
+                let models = models?;
                 match self
                     .client
-                    .bulk_write(models_ref.clone())
+                    .bulk_write(models)
                     .ordered(true)
-                    .verbose_results()
                     .session(&mut *tx)
                     .await
                 {
-                    Ok(verbose) => {
-                        let sandbox_ok = verbose
-                            .update_results
-                            .get(&0)
-                            .is_some_and(|r| r.matched_count == 1);
-                        let debt_ok = verbose
-                            .update_results
-                            .get(&1)
-                            .is_some_and(|r| r.matched_count == 1);
-                        let lease_ok = verbose
-                            .delete_results
-                            .get(&2)
-                            .is_some_and(|r| r.deleted_count == 1);
-                        let target_ok = verbose
-                            .update_results
-                            .get(&3)
-                            .is_some_and(|r| r.matched_count == 1);
-                        if sandbox_ok && debt_ok && lease_ok && target_ok {
+                    Ok(summary) => {
+                        // Three non-upsert UpdateOneModels and one DeleteOneModel.
+                        if summary.matched_count == 3 && summary.deleted_count == 1 {
                             Ok(Some(pool_id.to_owned()))
                         } else {
                             Ok(None)

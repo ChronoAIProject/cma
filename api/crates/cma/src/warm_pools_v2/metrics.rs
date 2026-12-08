@@ -155,9 +155,35 @@ impl PreparedPassCause {
     }
 }
 
+/// Every storage transaction `txn` label, pre-registered at zero on startup
+/// so every AM replica exports `cma_warm_pool_txn_seconds_bucket` before its
+/// first transaction.
+pub(crate) const TXN_NAMES: [&str; 12] = [
+    "select_guard",
+    "commit_adopt",
+    "activate_cleanup",
+    "ensure_cold",
+    "stage_candidate",
+    "promote",
+    "abort_candidate",
+    "retarget_default",
+    "take_pool_op",
+    "transition_pool",
+    "record_reconcile",
+    "admin_admit",
+];
+
 /// Register every monitored controller series at zero before the first
 /// scrape, so a member without owned work still reports a measured zero.
 pub(crate) fn initialize() {
+    metrics::describe_histogram!(
+        TXN_SECONDS,
+        metrics::Unit::Seconds,
+        "Warm Pool v2 storage transaction latency by transaction name"
+    );
+    for name in TXN_NAMES {
+        let _ = metrics::histogram!(TXN_SECONDS, "txn" => name);
+    }
     for lane in WarmPoolLane::ALL {
         metrics::counter!(CANDIDATE_TIMEOUTS, "lane" => lane.as_str()).increment(0);
     }
@@ -202,4 +228,29 @@ pub(crate) fn prepared_pass(cause: PreparedPassCause) {
 /// pass's lane-release read is not a reservation read and is not counted.
 pub(crate) fn prepared_read(cause: PreparedPassCause) {
     metrics::counter!(PREPARED_READS, "cause" => cause.as_str()).increment(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_preregisters_txn_histogram_buckets_at_zero_before_first_txn() {
+        let recorder = configure_txn_buckets(PrometheusBuilder::new())
+            .unwrap()
+            .build_recorder();
+        let handle = recorder.handle();
+        {
+            let _local = metrics::set_default_local_recorder(&recorder);
+            initialize();
+        }
+        let scrape = handle.render();
+        for name in ["select_guard", "commit_adopt", "promote"] {
+            let bucket =
+                format!("cma_warm_pool_txn_seconds_bucket{{txn=\"{name}\",le=\"0.005\"}} 0");
+            let count = format!("cma_warm_pool_txn_seconds_count{{txn=\"{name}\"}} 0");
+            assert!(scrape.contains(&bucket), "missing {bucket}\n{scrape}");
+            assert!(scrape.contains(&count), "missing {count}\n{scrape}");
+        }
+    }
 }

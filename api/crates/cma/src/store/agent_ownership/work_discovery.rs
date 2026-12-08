@@ -110,7 +110,6 @@ impl MongoSandboxStore {
             .agent_manager_instance
             .as_deref()
             .ok_or(SandboxStoreError::Conflict)?;
-        let membership = ownership.membership().await.map_err(failure)?;
         let discovery_id = crate::sandbox::discovery_batch_id();
         let scope =
             super::super::agent_failure_pacing::discovery::probe_scope(self, now, true).await?;
@@ -122,6 +121,7 @@ impl MongoSandboxStore {
             );
             return Ok(Vec::new());
         }
+        let membership = ownership.membership().await.map_err(failure)?;
         let mut last = None;
         let mut result = Vec::new();
         let mut foreign_owner = 0;

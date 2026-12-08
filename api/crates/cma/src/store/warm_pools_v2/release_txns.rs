@@ -1,26 +1,31 @@
 //! Transactional lane release candidate staging and atomic cutover promotion.
 
 use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, preempt_with_known_fence, PreemptionOutcome,
+    lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
 };
 use layer2_core::{
     sandbox::lifecycle::OpExecPhase,
     warm_pool::{
-        pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolMode,
-        WarmPoolStatus, WarmPoolTarget, MAX_TARGET_REPLICAS,
+        pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane,
+        WarmPoolMode, WarmPoolStatus, WarmPoolTarget, LANE_RELEASE_ACTIVE_STATUS,
+        MAX_TARGET_REPLICAS,
     },
 };
-use mongodb::bson::{doc, Bson};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    options::{UpdateOneModel, WriteModel},
+};
 
 use super::{
     documents::{
-        decode_lane_release, decode_target, encode_candidate, encode_preempt_lease_template,
-        encode_target, signed_u64,
+        decode_lane_release, decode_target, encode_candidate, encode_op_lease,
+        encode_preempt_lease_template, encode_target, signed_u64, LaneReleaseDoc,
     },
     lease_ops::install_monotonic_pool_lease,
     LanePromotionOutcome, LaneStageOutcome, MongoWarmPoolV2Store, PromoteLaneCandidateInput,
     StageLaneCandidateInput, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
+use crate::telemetry::evidence::{Stamp, TxnWindow};
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_stage_lane_candidate_impl(
@@ -257,18 +262,49 @@ impl MongoWarmPoolV2Store {
             ));
         }
 
-        let (promoted, txn) = self
-            .run_snapshot_tx_window(|tx, _| {
+        // 3-RTT snapshot promotion: 1 batched $lookup read, 1 ordered bulk_write, 1 commit.
+        // Only touches lane_releases and warm_pool_targets_v2 (never sandboxes/workspaces).
+        let promoted = self
+            .run_snapshot_tx_fast(true, |tx, _| {
                 Box::pin(async move {
-                    let raw_lane = self
+                    let started = Stamp::now();
+                    let pipeline = vec![
+                        doc! { "$match": { "_id": input.lane.as_str() } },
+                        doc! { "$replaceWith": { "lane": "$$ROOT" } },
+                        doc! { "$lookup": {
+                            "from": self.targets.name(),
+                            "pipeline": [
+                                { "$match": { "_id": &input.candidate_pool_id } },
+                                { "$limit": 1_i64 },
+                            ],
+                            "as": "candidate_target",
+                        } },
+                        doc! { "$lookup": {
+                            "from": self.targets.name(),
+                            "localField": "lane.active_default_pool_id",
+                            "foreignField": "_id",
+                            "as": "superseded_target",
+                        } },
+                    ];
+                    let mut cursor = self
                         .lane_releases
-                        .find_one(doc! { "_id": input.lane.as_str() })
+                        .aggregate(pipeline)
+                        .batch_size(2)
                         .session(&mut *tx)
-                        .await?
-                        .ok_or(WarmPoolV2StoreError::NotFound)?;
+                        .await?;
+                    if !cursor.advance(&mut *tx).await? {
+                        return Err(WarmPoolV2StoreError::NotFound);
+                    }
+                    let mut batch = cursor.deserialize_current()?;
+                    let Some(Bson::Document(raw_lane)) = batch.remove("lane") else {
+                        return Err(WarmPoolV2StoreError::Invalid("lane_release"));
+                    };
+                    let cand_raw = take_first_lookup_doc(&mut batch, "candidate_target")?;
+                    let old_raw = take_first_lookup_doc(&mut batch, "superseded_target")?;
+
                     let current_lane = decode_lane_release(&raw_lane)?;
                     let release_seq_before = current_lane.release.release_seq;
-                    let (promoted_release, superseded_pool_id) =
+                    let (mut promoted_release, superseded_pool_id) =
                         current_lane.release.promote_candidate(
                             &input.candidate_pool_id,
                             input.candidate_release_seq,
@@ -280,80 +316,40 @@ impl MongoWarmPoolV2Store {
                         .ok_or(WarmPoolV2StoreError::Invalid("promoted_active_image"))?;
                     let next_seq = signed_u64(promoted_release.release_seq, "release_seq")?;
 
-                    let current_lease = current_lane.release.op_lease.as_ref();
-                    if let Some(expected) = input.expected_lane_fence {
-                        match current_lease.map(|lease| lease.op_fence) {
-                            Some(actual) if actual == expected => {}
-                            Some(_) => return Err(WarmPoolV2StoreError::StaleFence),
-                            None => return Err(WarmPoolV2StoreError::Superseded),
-                        }
-                    } else if current_lease.is_some() {
-                        return Err(WarmPoolV2StoreError::StaleFence);
-                    }
-                    let promoted_lease = match current_lease {
-                        Some(lease) => lease
-                            .advance_for_promotion(input.owner_member.clone(), input.now_ms)
-                            .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?,
-                        None => PoolOpLease::successor(
-                            None,
-                            format!(
-                                "promote:{}:{}",
-                                input.lane.as_str(),
-                                promoted_release.release_seq
-                            ),
-                            PoolOpKind::PromoteCandidate,
-                            input.owner_member.clone(),
-                            input.now_ms,
-                        )
-                        .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?,
-                    };
-                    let promoted_lease_template = encode_preempt_lease_template(
-                        &promoted_lease.op_id,
-                        promoted_lease.op_kind,
-                        &promoted_lease.owner_member,
-                        (promoted_lease.originating_fence() != promoted_lease.op_fence)
-                            .then_some(promoted_lease.originating_fence()),
-                        promoted_lease.lease_until_ms,
-                        promoted_lease.deadline_at_ms,
-                        promoted_lease.phase,
+                    let (final_lease, write_op_lease) = plan_promotion_lease(
+                        current_lane.release.op_lease.as_ref(),
+                        input.expected_lane_fence,
+                        input.lane,
+                        promoted_release.release_seq,
+                        &input.owner_member,
+                        input.now_ms,
                     )?;
-                    let lane_mutation = doc! {
-                        "$set": {
-                            "release_seq": next_seq,
-                            "active_image": active_image,
-                            "active_default_pool_id": &input.candidate_pool_id,
-                            "candidate": Bson::Null,
-                            "updated_at_ms": input.now_ms,
-                        }
-                    };
-                    let promoted_fence = match preempt_with_known_fence(
-                        &self.lane_releases,
-                        tx,
+                    let lane_filter = lifecycle_admission_filter(
                         input.lane.as_str(),
                         input.expected_lane_fence,
-                        promoted_lease_template,
-                        lane_mutation,
-                    )
-                    .await?
-                    {
-                        PreemptionOutcome::Applied { fence } => fence,
-                        PreemptionOutcome::StaleFence => {
-                            return Err(WarmPoolV2StoreError::StaleFence);
-                        }
-                        PreemptionOutcome::Superseded => {
-                            return Err(WarmPoolV2StoreError::Superseded);
-                        }
+                        LANE_RELEASE_ACTIVE_STATUS,
+                        Document::new(),
+                    )?;
+                    let mut lane_set = doc! {
+                        "release_seq": next_seq,
+                        "active_image": active_image,
+                        "active_default_pool_id": &input.candidate_pool_id,
+                        "candidate": Bson::Null,
+                        "updated_at_ms": input.now_ms,
                     };
-                    let authority = Some((promoted_lease.op_id, promoted_fence));
+                    let current_last_fence = raw_lane
+                        .get_i64("last_op_fence")
+                        .ok()
+                        .and_then(|v| u64::try_from(v).ok())
+                        .unwrap_or(0);
+                    if write_op_lease {
+                        let next_last = current_last_fence.max(final_lease.op_fence);
+                        lane_set.insert("op_lease", encode_op_lease(&final_lease)?);
+                        lane_set.insert("last_op_fence", signed_u64(next_last, "last_op_fence")?);
+                    }
 
-                    // Promote candidate target Preparing -> Active (or keep Active idempotently),
-                    // strictly requiring a matching LaneDefault target on this lane and image.
-                    let cand_raw = self
-                        .targets
-                        .find_one(doc! { "_id": &input.candidate_pool_id })
-                        .session(&mut *tx)
-                        .await?
-                        .ok_or(WarmPoolV2StoreError::NotFound)?;
+                    // Validate candidate target before dispatching the single bulk_write.
+                    let cand_raw = cand_raw.ok_or(WarmPoolV2StoreError::NotFound)?;
                     let cand_doc = decode_target(&cand_raw)?;
                     if cand_doc.target.mode != WarmPoolMode::LaneDefault
                         || cand_doc.target.lane_machine != input.lane.is_machine()
@@ -361,33 +357,40 @@ impl MongoWarmPoolV2Store {
                     {
                         return Err(WarmPoolV2StoreError::Conflict("candidate_not_lane_default"));
                     }
+
+                    let mut models: Vec<WriteModel> = Vec::with_capacity(3);
+                    models.push(
+                        UpdateOneModel::builder()
+                            .namespace(self.lane_releases.namespace())
+                            .filter(lane_filter)
+                            .update(doc! { "$set": lane_set })
+                            .build()
+                            .into(),
+                    );
                     if cand_doc.target.status != WarmPoolStatus::Active {
                         validate_status_transition(
                             cand_doc.target.status,
                             WarmPoolStatus::Active,
                             cand_doc.target.active_claims,
                         )?;
-                        let updated = self
-                            .targets
-                            .update_one(
-                                doc! {
+                        models.push(
+                            UpdateOneModel::builder()
+                                .namespace(self.targets.namespace())
+                                .filter(doc! {
                                     "_id": &input.candidate_pool_id,
                                     "status": cand_doc.target.status.as_str(),
                                     "mode": WarmPoolMode::LaneDefault.as_str(),
                                     "lane_machine": input.lane.is_machine(),
-                                },
-                                doc! {
+                                })
+                                .update(doc! {
                                     "$set": {
                                         "status": WarmPoolStatus::Active.as_str(),
                                         "updated_at_ms": input.now_ms,
                                     }
-                                },
-                            )
-                            .session(&mut *tx)
-                            .await?;
-                        if updated.matched_count != 1 {
-                            return Err(WarmPoolV2StoreError::Conflict("candidate_promote_raced"));
-                        }
+                                })
+                                .build()
+                                .into(),
+                        );
                     }
 
                     // Move superseded active default pool into Draining with cooldown window.
@@ -395,17 +398,14 @@ impl MongoWarmPoolV2Store {
                         .as_deref()
                         .filter(|old| *old != input.candidate_pool_id.as_str())
                     {
-                        if let Some(old_raw) = self
-                            .targets
-                            .find_one(doc! { "_id": old_pool_id })
-                            .session(&mut *tx)
-                            .await?
-                        {
+                        if let Some(old_raw) = old_raw {
                             let old_doc = decode_target(&old_raw)?;
-                            if matches!(
-                                old_doc.target.status,
-                                WarmPoolStatus::Preparing | WarmPoolStatus::Active
-                            ) {
+                            if old_doc.target.pool_id == old_pool_id
+                                && matches!(
+                                    old_doc.target.status,
+                                    WarmPoolStatus::Preparing | WarmPoolStatus::Active
+                                )
+                            {
                                 validate_status_transition(
                                     old_doc.target.status,
                                     WarmPoolStatus::Draining,
@@ -415,14 +415,14 @@ impl MongoWarmPoolV2Store {
                                     input.now_ms.checked_add(input.cooldown_ms).ok_or(
                                         WarmPoolV2StoreError::Invalid("retire_eligible_after_ms"),
                                     )?;
-                                let updated = self
-                                    .targets
-                                    .update_one(
-                                        doc! {
+                                models.push(
+                                    UpdateOneModel::builder()
+                                        .namespace(self.targets.namespace())
+                                        .filter(doc! {
                                             "_id": old_pool_id,
                                             "status": old_doc.target.status.as_str(),
-                                        },
-                                        doc! {
+                                        })
+                                        .update(doc! {
                                             "$set": {
                                                 "status": WarmPoolStatus::Draining.as_str(),
                                                 "target_replicas": 0_i64,
@@ -430,37 +430,50 @@ impl MongoWarmPoolV2Store {
                                                 "updated_at_ms": input.now_ms,
                                             },
                                             "$inc": { "revision": 1_i64 },
-                                        },
-                                    )
-                                    .session(&mut *tx)
-                                    .await?;
-                                if updated.matched_count != 1 {
-                                    return Err(WarmPoolV2StoreError::Conflict(
-                                        "superseded_pool_drain_raced",
-                                    ));
-                                }
+                                        })
+                                        .build()
+                                        .into(),
+                                );
                             }
                         }
                     }
 
-                    let updated_lane = decode_lane_release(
-                        &self
-                            .lane_releases
-                            .find_one(doc! { "_id": input.lane.as_str() })
-                            .session(&mut *tx)
-                            .await?
-                            .ok_or(WarmPoolV2StoreError::NotFound)?,
-                    )?;
-                    Ok((
+                    let authority = Some((final_lease.op_id.clone(), final_lease.op_fence));
+                    promoted_release.op_lease = Some(final_lease);
+                    promoted_release
+                        .validate()
+                        .map_err(|_| WarmPoolV2StoreError::Invalid("lane_release"))?;
+
+                    let expected_matched = i64::try_from(models.len())
+                        .map_err(|_| WarmPoolV2StoreError::Invalid("promote_bulk_len"))?;
+                    let summary = self
+                        .client
+                        .bulk_write(models)
+                        .ordered(true)
+                        .session(&mut *tx)
+                        .await?;
+                    if summary.matched_count != expected_matched {
+                        return Err(WarmPoolV2StoreError::Conflict("lane_promote_raced"));
+                    }
+
+                    let updated_lane = LaneReleaseDoc {
+                        release: promoted_release,
+                        candidate_target_replicas: None,
+                        updated_at_ms: input.now_ms,
+                    };
+                    Ok(Some((
                         updated_lane,
                         superseded_pool_id,
                         release_seq_before,
                         authority,
-                    ))
+                        started,
+                    )))
                 })
             })
-            .await?;
-        let (lane, superseded_pool_id, release_seq_before, authority) = promoted;
+            .await?
+            .ok_or(WarmPoolV2StoreError::Conflict("lane_promote_raced"))?;
+        let committed = Stamp::now();
+        let (lane, superseded_pool_id, release_seq_before, authority, started) = promoted;
         Ok(LanePromotionOutcome {
             lane,
             promoted_pool_id: input.candidate_pool_id.clone(),
@@ -468,7 +481,124 @@ impl MongoWarmPoolV2Store {
             release_seq_before,
             op_id: authority.as_ref().map(|(op_id, _)| op_id.clone()),
             op_fence: authority.map(|(_, op_fence)| op_fence),
-            txn,
+            txn: TxnWindow { started, committed },
         })
+    }
+}
+
+fn take_first_lookup_doc(
+    batch: &mut Document,
+    field: &'static str,
+) -> Result<Option<Document>, WarmPoolV2StoreError> {
+    let Some(Bson::Array(items)) = batch.remove(field) else {
+        return Err(WarmPoolV2StoreError::Invalid(field));
+    };
+    match items.into_iter().next() {
+        None => Ok(None),
+        Some(Bson::Document(doc)) => Ok(Some(doc)),
+        Some(_) => Err(WarmPoolV2StoreError::Invalid(field)),
+    }
+}
+
+fn plan_promotion_lease(
+    current_lease: Option<&PoolOpLease>,
+    expected_lane_fence: Option<u64>,
+    lane: WarmPoolLane,
+    next_release_seq: u64,
+    owner_member: &str,
+    now_ms: i64,
+) -> Result<(PoolOpLease, bool), WarmPoolV2StoreError> {
+    if let Some(expected) = expected_lane_fence {
+        match current_lease.map(|lease| lease.op_fence) {
+            Some(actual) if actual == expected => {}
+            Some(_) => return Err(WarmPoolV2StoreError::StaleFence),
+            None => return Err(WarmPoolV2StoreError::Superseded),
+        }
+    } else if current_lease.is_some() {
+        return Err(WarmPoolV2StoreError::StaleFence);
+    }
+    match current_lease {
+        Some(lease) if lease.owner_member == owner_member => Ok((lease.clone(), false)),
+        Some(lease) => {
+            let advanced = lease
+                .advance_for_promotion(owner_member.to_owned(), now_ms)
+                .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?;
+            Ok((advanced, true))
+        }
+        None => {
+            let fresh = PoolOpLease::successor(
+                None,
+                format!("promote:{}:{next_release_seq}", lane.as_str()),
+                PoolOpKind::PromoteCandidate,
+                owner_member.to_owned(),
+                now_ms,
+            )
+            .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?;
+            Ok((fresh, true))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotion_lease_keeps_fence_for_same_owner_and_advances_only_on_takeover() {
+        let staged = PoolOpLease::successor(
+            None,
+            "stage:1".into(),
+            PoolOpKind::PrepareCandidate,
+            "member-a".into(),
+            10_000,
+        )
+        .unwrap();
+        let (same, write_same) = plan_promotion_lease(
+            Some(&staged),
+            Some(staged.op_fence),
+            WarmPoolLane::Agent,
+            2,
+            "member-a",
+            20_000,
+        )
+        .unwrap();
+        assert!(!write_same);
+        assert_eq!(same, staged);
+
+        let (takeover, write_takeover) = plan_promotion_lease(
+            Some(&staged),
+            Some(staged.op_fence),
+            WarmPoolLane::Agent,
+            2,
+            "member-b",
+            20_000,
+        )
+        .unwrap();
+        assert!(write_takeover);
+        assert_eq!(takeover.op_id, staged.op_id);
+        assert_eq!(takeover.op_fence, staged.op_fence + 1);
+        assert_eq!(takeover.originating_fence(), staged.op_fence);
+        assert_eq!(takeover.owner_member, "member-b");
+
+        let (fresh, write_fresh) =
+            plan_promotion_lease(None, None, WarmPoolLane::Agent, 2, "member-a", 20_000).unwrap();
+        assert!(write_fresh);
+        assert_eq!(fresh.op_fence, 1);
+
+        assert!(matches!(
+            plan_promotion_lease(
+                Some(&staged),
+                Some(99),
+                WarmPoolLane::Agent,
+                2,
+                "member-a",
+                20_000
+            ),
+            Err(WarmPoolV2StoreError::StaleFence)
+        ));
+        assert!(matches!(
+            plan_promotion_lease(None, Some(1), WarmPoolLane::Agent, 2, "member-a", 20_000),
+            Err(WarmPoolV2StoreError::Superseded)
+        ));
     }
 }
