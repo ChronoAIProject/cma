@@ -1,4 +1,4 @@
-import { expect, test as historyTest, type Page } from '@playwright/test';
+import { expect, test as historyTest, type Locator, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { documentId, LocalDocuments } from './documents.fixture';
 import { expectFocusAndNextTab } from './helpers/ui-contracts';
@@ -45,18 +45,26 @@ test('LOCAL Tasks clear and Show all recover the filter keyboard position', asyn
   const clear = navigation.getByRole('button', { name: 'Clear filters', exact: true });
   await clear.press('Enter');
   const account = navigation.getByRole('button', { name: /Account menu for/ });
-  await expectFocusAndNextTab(page, status, account);
+  const services = navigation.getByRole('navigation', { name: 'Services' });
+  const artifacts = services.getByRole('link', { name: 'Artifacts', exact: true });
+  const gateway = services.getByRole('link', { name: 'Event Gateway', exact: true });
+  const expectRecovery = async (control: Locator) => {
+    await expectFocusAndNextTab(page, control, artifacts);
+    await expectFocusAndNextTab(page, artifacts, gateway);
+    await expectFocusAndNextTab(page, gateway, account);
+  };
+  await expectRecovery(status);
 
   await selectWorking();
   const showAll = navigation.getByRole('button', { name: 'Show all', exact: true });
   await showAll.press('Enter');
-  await expectFocusAndNextTab(page, status, account);
+  await expectRecovery(status);
 
   await selectWorking();
   const filter = navigation.getByRole('button', { name: 'Filter', exact: true });
   await filter.press('Enter');
   await showAll.press('Enter');
-  await expectFocusAndNextTab(page, filter, account);
+  await expectRecovery(filter);
 });
 
 test('LOCAL Environments clear restores the status filter keyboard position', async ({
