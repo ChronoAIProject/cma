@@ -19,10 +19,22 @@ export function customExecutionSelected(discovery: RelayDiscovery, draft: Fields
   );
 }
 
+export const automaticRepliesRequired =
+  'Existing Agents require automatic final answers for durable Custom events.';
+
+export function requiresAutomaticReplies(discovery: RelayDiscovery, draft: Fields): boolean {
+  return (
+    object(object(draft.provider).target).type === 'existing_agent' &&
+    customExecutionSelected(discovery, draft)
+  );
+}
+
 /** Only submission creates the channel; discovery never admits or upgrades work. */
 export function customExecutionRequest(discovery: RelayDiscovery, draft: Fields): Fields {
   if (customExecutionWaiting(discovery, draft))
     throw new Error('Check channel support before creating this channel. Your draft is retained.');
+  if (object(draft.reply).auto_final !== true && requiresAutomaticReplies(discovery, draft))
+    throw new Error(`/reply/auto_final: ${automaticRepliesRequired}`);
   return customExecutionSelected(discovery, draft) ? { durable_custom_execution: true } : {};
 }
 
