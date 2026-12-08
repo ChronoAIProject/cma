@@ -219,8 +219,11 @@ async fn put_binding(
         Err(_) => return error(BindingError::InvalidRequest("invalid agent key".into())),
     };
     let endpoint = url::Url::parse(&body.tools.native_mcp_url);
+    let slug = &body.tools.nyxid_service_slug;
+    let valid_slug_byte = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_');
     if body.schema_version != 1
-        || body.tools.nyxid_service_slug != "cmaeg"
+        || !(1..=32).contains(&slug.len())
+        || !slug.bytes().all(valid_slug_byte)
         || !endpoint.as_ref().is_ok_and(|url| {
             matches!(url.scheme(), "https" | "http")
                 && url.username().is_empty()
