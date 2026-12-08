@@ -18,7 +18,9 @@ impl AgentSandboxPools {
             "SandboxClaim" => (&self.claims, false),
             _ => return Err(rejected("unsupported metric controller")),
         };
-        let parent = api.get(&owner.name).await.map_err(api_error)?;
+        let parent = crate::agent_sandbox::watch_read::get(api, &owner.name, self.has_reflector())
+            .await
+            .map_err(api_error)?;
         if member.namespace().as_deref() != Some(&self.config.namespace)
             || parent.namespace().as_deref() != Some(&self.config.namespace)
             || parent.uid().as_deref() != Some(&owner.uid)

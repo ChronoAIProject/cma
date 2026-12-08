@@ -14,12 +14,12 @@ pub(super) async fn observe_snapshot(
     deployment: &str,
     request: &NativeHomeSnapshotRequest,
     snapshot: &DynamicObject,
+    use_watch: bool,
 ) -> Result<NativeHomeSnapshotObservation> {
     let facts = validate_snapshot(snapshot, namespace, deployment, request)?;
     let (content_uid, handle) = match facts.content_name.as_deref() {
         Some(content_name) => {
-            let content = contents
-                .get(content_name)
+            let content = crate::agent_sandbox::watch_read::get(contents, content_name, use_watch)
                 .await
                 .map_err(super::super::api_error)?;
             let (uid, handle) = validate_content(

@@ -126,10 +126,12 @@ async fn an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retire
         step(&harness, &reconciler, &pool_id, idle + 4_000).await,
         PoolStep::WaitingForProvider
     );
+    harness.wake.take();
     assert_eq!(
         step(&harness, &reconciler, &pool_id, idle + 5_000).await,
         PoolStep::Retired
     );
+    assert!(harness.wake.take().is_empty());
     assert_eq!(
         harness.store.target(&pool_id).target.status,
         WarmPoolStatus::Retired
@@ -634,4 +636,36 @@ fn matching_replicas_pending_upstream_observation_does_not_retrigger_converge() 
     assert!(!needs_converge(&record, Some(unobserved_match), 3));
     assert!(needs_converge(&record, Some(unobserved_match), 4));
     assert!(needs_converge(&record, None, 3));
+}
+
+#[tokio::test]
+async fn only_lane_default_retirement_wakes_the_lane_release_controller() {
+    for (lane, mode, expected_wakes) in [
+        (WarmPoolLane::Agent, WarmPoolMode::OnDemandCold, Vec::new()),
+        (
+            WarmPoolLane::Machine,
+            WarmPoolMode::OperatorCustom,
+            Vec::new(),
+        ),
+        (
+            WarmPoolLane::Agent,
+            WarmPoolMode::LaneDefault,
+            vec![Wake::Lane(WarmPoolLane::Agent)],
+        ),
+        (
+            WarmPoolLane::Machine,
+            WarmPoolMode::LaneDefault,
+            vec![Wake::Lane(WarmPoolLane::Machine)],
+        ),
+    ] {
+        let harness = Harness::new();
+        let record = target(lane, mode, WarmPoolStatus::Removing, 61, 0);
+        let pool_id = record.target.pool_id.clone();
+        harness.store.insert(record);
+        assert_eq!(
+            step(&harness, &harness.reconciler(), &pool_id, NOW).await,
+            PoolStep::Retired
+        );
+        assert_eq!(harness.wake.take(), expected_wakes, "{lane:?} {mode:?}");
+    }
 }

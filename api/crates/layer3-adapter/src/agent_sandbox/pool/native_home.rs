@@ -1,4 +1,5 @@
 //! CRD-owned homes retain the complete Claim → Sandbox → PVC UID chain.
+use super::super::watch_read;
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
@@ -109,10 +110,13 @@ impl AgentSandboxPools {
             .as_deref()
             .ok_or_else(|| unavailable("native claim has no assigned Sandbox"))?;
         let volume_name = format!("home-{name}");
+        let use_watch = self.has_reflector();
         // Only validated Claim assignment supplies these names. Retain this
         // Claim's resourceVersion for publication and member-before-PVC errors.
-        let (member, volume) =
-            tokio::join!(self.members.get(name), self.volumes.get(&volume_name),);
+        let (member, volume) = tokio::join!(
+            watch_read::get(&self.members, name, use_watch),
+            watch_read::get(&self.volumes, &volume_name, use_watch),
+        );
         let member = member.map_err(api_error)?;
         self.member_owned(&member, &current)?;
         let volume = volume.map_err(api_error)?;
@@ -177,10 +181,11 @@ impl AgentSandboxPools {
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox missing"))?;
         let storage = origin.storage_reference()?;
+        let use_watch = self.has_reflector();
         let (claim, member, volume) = tokio::join!(
-            self.claims.get(&original.name),
-            self.members.get(name),
-            self.volumes.get(&storage),
+            watch_read::get(&self.claims, &original.name, use_watch),
+            watch_read::get(&self.members, name, use_watch),
+            watch_read::get(&self.volumes, &storage, use_watch),
         );
         let claim = claim.map_err(api_error)?;
         super::claims::verify_claim(&claim, &desired)?;
@@ -320,7 +325,10 @@ impl AgentSandboxPools {
         else {
             return Ok(None);
         };
-        let Some(member) = self.members.get_opt(&owner.name).await.map_err(api_error)? else {
+        let Some(member) = watch_read::get_opt(&self.members, &owner.name, self.has_reflector())
+            .await
+            .map_err(api_error)?
+        else {
             return Ok(None);
         };
         if member.uid().as_deref() != Some(&owner.uid) {

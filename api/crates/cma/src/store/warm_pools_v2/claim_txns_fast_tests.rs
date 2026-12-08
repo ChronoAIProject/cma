@@ -114,8 +114,17 @@ fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round
     };
     let encoded = mongodb::bson::serialize_to_document(&authority).unwrap();
     let receipt_doc = encoded.get_document("home_receipt").unwrap();
-    assert_eq!(receipt_doc.len(), 1);
     assert_eq!(receipt_doc.get_str("volume_id").unwrap(), "vol-compact-1");
+    assert_eq!(
+        receipt_doc.get_str("storage_reference").unwrap(),
+        "home-cma-pool-1"
+    );
     let decoded: DetachedHomeAuthority = mongodb::bson::deserialize_from_document(encoded).unwrap();
     assert_eq!(decoded, authority);
+
+    let mut legacy_compact = mongodb::bson::serialize_to_document(&authority).unwrap();
+    legacy_compact.insert("home_receipt", doc! { "volume_id": "vol-compact-1" });
+    let decoded_compact: DetachedHomeAuthority =
+        mongodb::bson::deserialize_from_document(legacy_compact).unwrap();
+    assert_eq!(decoded_compact, authority);
 }

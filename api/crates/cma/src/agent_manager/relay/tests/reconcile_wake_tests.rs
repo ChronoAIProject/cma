@@ -8,7 +8,6 @@ use axum::{
     extract::Request,
     http::{HeaderMap, Method, StatusCode, Uri},
     middleware::{from_fn, Next},
-    response::Response,
 };
 use futures_util::FutureExt as _;
 use layer2_core::{agent_ownership::OwnershipToken, sandbox_shard_id, SandboxId};

@@ -3,6 +3,7 @@ use kube::api::{DynamicObject, Patch, PatchParams};
 use kube::{Api, ResourceExt};
 use serde_json::json;
 
+use super::super::super::watch_read;
 use super::super::v2_cleanup::foreground_delete_params;
 use super::super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::super::{
@@ -105,14 +106,17 @@ impl AgentSandboxPools {
             model::verify(&actual, &baseline)?;
 
             let pool_name = actual.name_any();
+            let use_watch = self.has_reflector();
             if existing_replicas == target_replicas
                 && existing_fence.is_some_and(|current| current <= op_fence)
             {
                 // A lagged Watch entry with an older fence can hide a concurrent higher fence or
-                // deletionTimestamp; confirm with one live GET before declaring Unchanged.
+                // deletionTimestamp; confirm with one live read before declaring Unchanged.
                 if allow_stale_cache_retry && existing_fence != Some(op_fence) {
                     allow_stale_cache_retry = false;
-                    let Some(fresh) = self.pools.get_opt(&pool_name).await.map_err(api_error)?
+                    let Some(fresh) = watch_read::get_opt(&self.pools, &pool_name, use_watch)
+                        .await
+                        .map_err(api_error)?
                     else {
                         return Err(AdapterError::NativePoolTargetSuperseded);
                     };
@@ -143,7 +147,9 @@ impl AgentSandboxPools {
                     if allow_stale_cache_retry && matches!(err.code, 404 | 409 | 412) =>
                 {
                     allow_stale_cache_retry = false;
-                    let Some(fresh) = self.pools.get_opt(&pool_name).await.map_err(api_error)?
+                    let Some(fresh) = watch_read::get_opt(&self.pools, &pool_name, use_watch)
+                        .await
+                        .map_err(api_error)?
                     else {
                         return Err(AdapterError::NativePoolTargetSuperseded);
                     };

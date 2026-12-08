@@ -70,6 +70,7 @@ pub(super) async fn create(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
     post: AllocationPost,
+    use_watch: bool,
     send: impl AsyncFnOnce(&DynamicObject) -> Result<kube::Result<DynamicObject>>,
     verify: impl FnOnce(&DynamicObject, &DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
@@ -89,7 +90,7 @@ pub(super) async fn create(
             return Err(rejected("provider refused the original Create POST"))
         }
         AllocationSend::Observe(expected) => {
-            let object = read_post(api, &post.name).await?;
+            let object = read_post(api, &post.name, use_watch).await?;
             (object, expected.map(|expected| expected.uid))
         }
         AllocationSend::Send => {
@@ -99,7 +100,7 @@ pub(super) async fn create(
                     dispatch.journal.refuse_post(&post).await?;
                     return Err(api_error(error));
                 }
-                Err(_) => read_post(api, &post.name).await?,
+                Err(_) => read_post(api, &post.name, use_watch).await?,
             };
             (object, None)
         }
@@ -152,8 +153,8 @@ pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<A
     })
 }
 
-async fn read_post(api: &Api<DynamicObject>, name: &str) -> Result<DynamicObject> {
-    api.get_opt(name)
+async fn read_post(api: &Api<DynamicObject>, name: &str, use_watch: bool) -> Result<DynamicObject> {
+    super::watch_read::get_opt(api, name, use_watch)
         .await
         .map_err(api_error)?
         .ok_or_else(|| unavailable("original Create POST remains unconfirmed"))

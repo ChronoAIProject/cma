@@ -219,6 +219,10 @@ impl AgentSandboxPools {
         self.reflector.as_ref()
     }
 
+    pub fn has_reflector(&self) -> bool {
+        self.reflector.is_some()
+    }
+
     /// Reconcile one immutable pool's replica target. The caller records its target
     /// before I/O and serializes target updates; replicas are not part of pool identity.
     pub async fn configure(
@@ -246,15 +250,18 @@ impl AgentSandboxPools {
         replicas: u32,
         desired_template: &DynamicObject,
     ) -> Result<NativePoolStatus> {
-        let template = ensure_observed(&self.templates, desired_template).await?;
+        let use_watch = self.has_reflector();
+        let template = ensure_observed(&self.templates, desired_template, use_watch).await?;
         let desired = model::pool(&self.config, spec, &template, replicas)?;
-        let pool = match self
-            .pools
-            .get_opt(&desired.name_any())
-            .await
-            .map_err(api_error)?
+        let pool = match crate::agent_sandbox::watch_read::get_opt(
+            &self.pools,
+            &desired.name_any(),
+            use_watch,
+        )
+        .await
+        .map_err(api_error)?
         {
-            None => create_observed(&self.pools, &desired).await?,
+            None => create_observed(&self.pools, &desired, use_watch).await?,
             Some(actual) => self.apply_target(actual, &desired).await?,
         };
         model::verify(&pool, &desired)?;
@@ -269,11 +276,13 @@ impl AgentSandboxPools {
         if policy.is_native_vct() {
             return Ok(());
         }
-        let seed = self
-            .seeds
-            .get(&policy.template_name)
-            .await
-            .map_err(api_error)?;
+        let seed = crate::agent_sandbox::watch_read::get(
+            &self.seeds,
+            &policy.template_name,
+            self.has_reflector(),
+        )
+        .await
+        .map_err(api_error)?;
         if seed.uid().as_deref() != Some(&policy.template_generation)
             || seed.metadata.deletion_timestamp.is_some()
             || seed
@@ -343,26 +352,34 @@ fn cluster_resource(
 async fn ensure_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
+    use_watch: bool,
 ) -> Result<DynamicObject> {
-    match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
+    match crate::agent_sandbox::watch_read::get_opt(api, &desired.name_any(), use_watch)
+        .await
+        .map_err(api_error)?
+    {
         Some(actual) => {
             model::verify(&actual, desired)?;
             Ok(actual)
         }
-        None => create_observed(api, desired).await,
+        None => create_observed(api, desired, use_watch).await,
     }
 }
 
 async fn create_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
+    use_watch: bool,
 ) -> Result<DynamicObject> {
     let actual = match api.create(&PostParams::default(), desired).await {
         Ok(actual) => actual,
         Err(error) => {
             // An exact readback reconciles the resource. A transport error can
             // still leave the original write in flight at the API server.
-            match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
+            match crate::agent_sandbox::watch_read::get_opt(api, &desired.name_any(), use_watch)
+                .await
+                .map_err(api_error)?
+            {
                 Some(actual) => actual,
                 None => return Err(api_error(error)),
             }
@@ -395,6 +412,9 @@ mod retirement_witness_tests;
 
 #[cfg(test)]
 mod v2_claim_tests;
+
+#[cfg(test)]
+mod watch_read_tests;
 
 #[cfg(test)]
 mod home_tests;

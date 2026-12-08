@@ -120,8 +120,7 @@ impl AgentSandboxClient {
             return Ok(None);
         };
         let volume = self
-            .claims
-            .get(&first.pvc.claim_name)
+            .pvc_get(&first.pvc.claim_name)
             .await
             .map_err(api_error)?;
         let Some(origin) = self.pools.volume_origin(&volume).await? else {
@@ -165,8 +164,7 @@ impl AgentSandboxClient {
             // A lost foreground delete reply may leave only the retained PVC.
             // Its origin pins the original claim even after the CRD is gone.
             let Some(volume) = self
-                .claims
-                .get_opt(&format!("home-{name}"))
+                .pvc_get_opt(&format!("home-{name}"))
                 .await
                 .map_err(api_error)?
             else {
@@ -292,7 +290,7 @@ impl AgentSandboxClient {
                 .sandbox_name
                 .as_deref()
                 .ok_or_else(|| unavailable("native claim is not assigned"))?;
-            let actual = self.sandboxes.get(name).await.map_err(api_error)?;
+            let actual = self.sandbox_get(name).await.map_err(api_error)?;
             self.pools.member_owned(&actual, &current)?;
             timing.completed("admission_home_proof");
             (current, actual)

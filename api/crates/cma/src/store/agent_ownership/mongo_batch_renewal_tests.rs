@@ -939,7 +939,7 @@ fn batch_confirmed_count(scrape: &str) -> u64 {
 }
 
 async fn measured_batch<F: std::future::Future>(future: F) -> (F::Output, String) {
-    use std::future::{poll_fn, Future as _};
+    use std::future::poll_fn;
 
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();

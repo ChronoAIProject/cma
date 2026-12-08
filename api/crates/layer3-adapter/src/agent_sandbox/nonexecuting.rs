@@ -61,7 +61,7 @@ impl AgentSandboxClient {
         tokio::time::timeout(Duration::from_secs(30), async {
             let (member, pod, policy) = tokio::join!(
                 self.pools.prove_native_home(home),
-                self.pods.get_opt(name),
+                self.pod_get_opt(name),
                 self.verify_native_runtime_policy(runtime, home),
             );
             let member = member?;
@@ -100,7 +100,7 @@ impl AgentSandboxClient {
                 .inspect_idle_bootstrap(pod, &member, home, request)
                 .await?
             {
-                let fresh_pod = self.pods.get(&pod.name_any()).await.map_err(api_error)?;
+                let fresh_pod = self.pod_get(&pod.name_any()).await.map_err(api_error)?;
                 let fresh_member = self
                     .get(runtime)
                     .await?

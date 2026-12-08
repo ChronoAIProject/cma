@@ -183,7 +183,7 @@ async fn publisher_fallback_rechecks_authority_and_assigns_again_after_lost_ack(
             drop(state);
             assert_eq!(
                 *homes.checks.lock().unwrap(),
-                [(before + 1, 0), (before + 2, 0), (before + 2, 1)]
+                [(before + 1, 0), (before + 2, 0)]
             );
         }
     }

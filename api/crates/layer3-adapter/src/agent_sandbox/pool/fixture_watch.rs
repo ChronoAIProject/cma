@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
 use super::fixture::State;
@@ -99,6 +99,9 @@ pub(super) async fn serve_watch(
         .query_pairs()
         .find(|(k, _)| k == "fieldSelector")
         .map(|(_, v)| v.into_owned());
+    let send_initial_events = url
+        .query_pairs()
+        .any(|(k, v)| k == "sendInitialEvents" && v == "true");
     let (script, notify) = {
         let mut locked = state.lock().unwrap();
         locked.calls.push((
@@ -149,6 +152,74 @@ pub(super) async fn serve_watch(
 
     if write_chunked_header(&mut socket).await.is_err() {
         return;
+    }
+
+    // Kubernetes 1.27+ WatchList single-object stream (`sendInitialEvents=true` +
+    // `fieldSelector=metadata.name={name}`): immediately emit `ADDED` if the named row
+    // exists, followed immediately by the `k8s.io/initial-events-end` BOOKMARK, then
+    // stream subsequent live row mutations while the client keeps the stream open.
+    if send_initial_events {
+        if let Some(target_name) = field_selector
+            .as_deref()
+            .and_then(|s| s.strip_prefix("metadata.name="))
+        {
+            let key = format!("{path}/{target_name}");
+            let (mut last_seen, rv) = {
+                let locked = state.lock().unwrap();
+                (locked.rows.get(&key).cloned(), locked.version_string())
+            };
+            if let Some(ref row) = last_seen {
+                if write_json_chunk(&mut socket, &json!({"type": "ADDED", "object": row}))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let (api_version, kind) = bookmark_type_for_path(&path);
+            let bookmark = json!({
+                "type": "BOOKMARK",
+                "object": {
+                    "apiVersion": api_version,
+                    "kind": kind,
+                    "metadata": {
+                        "resourceVersion": rv,
+                        "annotations": { "k8s.io/initial-events-end": "true" }
+                    }
+                }
+            });
+            if write_json_chunk(&mut socket, &bookmark).await.is_err() {
+                return;
+            }
+            loop {
+                let notified = notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let current = state.lock().unwrap().rows.get(&key).cloned();
+                if current != last_seen {
+                    let event = match (&last_seen, &current) {
+                        (None, Some(row)) => json!({"type": "ADDED", "object": row}),
+                        (Some(_), Some(row)) => json!({"type": "MODIFIED", "object": row}),
+                        (Some(prev), None) => json!({"type": "DELETED", "object": prev}),
+                        (None, None) => unreachable!(),
+                    };
+                    last_seen = current;
+                    if write_json_chunk(&mut socket, &event).await.is_err() {
+                        return;
+                    }
+                } else {
+                    let mut eof_buf = [0u8; 1];
+                    tokio::select! {
+                        _ = notified => {}
+                        res = socket.read(&mut eof_buf) => {
+                            if matches!(res, Ok(0) | Err(_)) {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Field-selected single-claim watch: emit MODIFIED as soon as status.sandbox.name appears.
@@ -224,4 +295,22 @@ async fn write_json_chunk(
     let frame = format!("{:x}\r\n{line}\r\n", line.len());
     socket.write_all(frame.as_bytes()).await?;
     socket.flush().await
+}
+
+fn bookmark_type_for_path(path: &str) -> (&'static str, &'static str) {
+    if path.ends_with("/pods") {
+        ("v1", "Pod")
+    } else if path.ends_with("/persistentvolumeclaims") {
+        ("v1", "PersistentVolumeClaim")
+    } else if path.ends_with("/networkpolicies") {
+        ("networking.k8s.io/v1", "NetworkPolicy")
+    } else if path.ends_with("/sandboxes") {
+        ("agents.x-k8s.io/v1beta1", "Sandbox")
+    } else if path.ends_with("/sandboxclaims") {
+        ("extensions.agents.x-k8s.io/v1beta1", "SandboxClaim")
+    } else if path.ends_with("/sandboxtemplates") {
+        ("extensions.agents.x-k8s.io/v1beta1", "SandboxTemplate")
+    } else {
+        ("extensions.agents.x-k8s.io/v1beta1", "SandboxWarmPool")
+    }
 }

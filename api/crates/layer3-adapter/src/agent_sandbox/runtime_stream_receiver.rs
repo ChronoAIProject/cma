@@ -127,7 +127,7 @@ impl AgentSandboxClient {
             ));
         }
         let absent = || unavailable("Retired Sandbox receiver absence is unconfirmed");
-        if let Some(obj) = self.sandboxes.get_opt(name).await.map_err(api_error)? {
+        if let Some(obj) = self.sandbox_get_opt(name).await.map_err(api_error)? {
             if obj.uid().as_deref() == Some(uid) {
                 self.owned(&obj)?;
                 if obj.name_any() != name

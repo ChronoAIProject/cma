@@ -1,7 +1,6 @@
 use super::*;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::background::{BackgroundBudget, BackgroundWork};
-use crate::binding_diagnostics::LocalSource;
 use crate::sandbox::reconciliation::binding_holds::observation::{BindingObservation, Publication};
 use crate::sandbox::reconciliation::startup::{ScopedBindingStore, StartupPage};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

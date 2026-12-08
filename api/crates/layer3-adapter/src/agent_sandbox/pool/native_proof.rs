@@ -1,4 +1,5 @@
 //! A single read of each known, durable native-home authority resource.
+use super::super::watch_read;
 use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolHomeOrigin, NATIVE_HOME_ANNOTATION,
@@ -68,12 +69,13 @@ impl AgentSandboxPools {
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
         let volume_name = origin.storage_reference()?;
+        let use_watch = self.has_reflector();
         // These names and UIDs come from the persisted attachment, not fresh
         // unvalidated Claim metadata. Preserve Claim/member/volume precedence.
         let (claim, member, volume) = tokio::join!(
-            self.claims.get_opt(&origin.claim.name),
-            self.members.get_opt(name),
-            self.volumes.get_opt(&volume_name),
+            watch_read::get_opt(&self.claims, &origin.claim.name, use_watch),
+            watch_read::get_opt(&self.members, name, use_watch),
+            watch_read::get_opt(&self.volumes, &volume_name, use_watch),
         );
         let claim = claim
             .map_err(api_error)?

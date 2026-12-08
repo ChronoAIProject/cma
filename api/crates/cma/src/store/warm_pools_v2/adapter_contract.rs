@@ -46,13 +46,6 @@ pub(crate) struct DetachedHomeAuthority {
     pub home_receipt: HomeVolumeReceipt,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-enum HomeReceiptWireRef<'a> {
-    Compact { volume_id: &'a str },
-    Full(&'a HomeVolumeReceipt),
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CompactHomeReceipt {
@@ -77,7 +70,7 @@ struct DetachedHomeAuthorityWireRef<'a> {
     pool_id: &'a str,
     image: &'a str,
     home_attachment: &'a HomeVolumeAttachment,
-    home_receipt: HomeReceiptWireRef<'a>,
+    home_receipt: &'a HomeVolumeReceipt,
 }
 
 #[derive(Deserialize)]
@@ -97,13 +90,6 @@ struct DetachedHomeAuthorityWireOwned {
 
 impl Serialize for DetachedHomeAuthority {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let home_receipt = if self.home_receipt == self.home_attachment.receipt {
-            HomeReceiptWireRef::Compact {
-                volume_id: self.home_receipt.volume_id.as_str(),
-            }
-        } else {
-            HomeReceiptWireRef::Full(&self.home_receipt)
-        };
         DetachedHomeAuthorityWireRef {
             claim_name: &self.claim_name,
             claim_uid: &self.claim_uid,
@@ -114,7 +100,7 @@ impl Serialize for DetachedHomeAuthority {
             pool_id: &self.pool_id,
             image: &self.image,
             home_attachment: &self.home_attachment,
-            home_receipt,
+            home_receipt: &self.home_receipt,
         }
         .serialize(serializer)
     }

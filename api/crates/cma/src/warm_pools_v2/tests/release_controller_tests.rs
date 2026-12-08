@@ -438,19 +438,23 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
         Some(pool_a_gen1.as_str())
     );
     assert_eq!(harness.store.target(&pool_a_gen0), tombstone_before);
+    let lane_snapshot = harness.store.lane(lane);
+    let reads_before_current = harness.store.state().reads;
     assert_eq!(
         controller
-            .evaluate(&harness.store.lane(lane), MEMBER, NOW + 6_000)
+            .evaluate(&lane_snapshot, MEMBER, NOW + 6_000)
             .await
             .unwrap(),
         LaneStep::Current
     );
+    assert_eq!(harness.store.state().reads, reads_before_current + 1);
     let mut lane_doc = harness.store.lane(lane);
     lane_doc.active_operator_replicas = Some(4);
-    harness.store.set_lane(lane_doc);
+    harness.store.set_lane(lane_doc.clone());
+    let reads_before_retarget = harness.store.state().reads;
     assert_eq!(
         controller
-            .evaluate(&harness.store.lane(lane), MEMBER, NOW + 7_000)
+            .evaluate(&lane_doc, MEMBER, NOW + 7_000)
             .await
             .unwrap(),
         LaneStep::Retargeted {
@@ -458,6 +462,7 @@ async fn switching_back_after_retirement_stages_new_generation_without_reviving_
             target_replicas: 4,
         }
     );
+    assert_eq!(harness.store.state().reads, reads_before_retarget + 1);
 }
 
 #[tokio::test]

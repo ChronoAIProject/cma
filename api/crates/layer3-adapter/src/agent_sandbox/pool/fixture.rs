@@ -104,8 +104,10 @@ impl Fixture {
                     }
                 };
                 let head = String::from_utf8_lossy(&input[..end]);
-                if head.lines().next().unwrap().contains("/exec?") {
-                    let relay = head.lines().next().unwrap().contains("command=-u");
+                let first_line = head.lines().next().unwrap();
+                if first_line.contains("/exec?") {
+                    let relay =
+                        first_line.contains("command=-u") || first_line.contains("command=--relay");
                     let (reader, writer) = socket.into_split();
                     let reader = std::io::Cursor::new(input).chain(reader);
                     let socket = tokio::io::join(reader, writer);

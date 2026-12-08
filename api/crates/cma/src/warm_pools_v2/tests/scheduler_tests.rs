@@ -568,3 +568,43 @@ async fn held_reconcile_does_not_block_other_targets_or_superseding_retirement()
     // Exactly 2 take_pool_op calls on C1: rev 1 PrepareCandidate + rev 3 RetirePool.
     assert_eq!(store.take_count(&c1), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn steady_step_metric_counts_once_per_scheduler_pass_not_once_per_target() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _local = ::metrics::set_default_local_recorder(&recorder);
+    super::super::metrics::initialize();
+
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let pool_ids = pools(&harness);
+    assert_eq!(pool_ids.len(), 20);
+
+    let scheduler = Arc::new(harness.scheduler(harness.shards.clone()));
+    let first = scheduler.pass(NOW).await.unwrap();
+    assert_eq!(first.steps.len(), 20);
+    for pool_id in &pool_ids {
+        harness.control.set_ready(pool_id, 1);
+    }
+    let second = scheduler.pass(NOW + 1_000).await.unwrap();
+    assert_eq!(second.steps.len(), 20);
+
+    // Two `run()` sweeps across 20 steady targets (8 immediate + 12 queued per sweep)
+    // emit one `steady` step per sweep rather than multiplying by 20 targets.
+    let pool_wake = Arc::new(Notify::new());
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(scheduler.run(pool_wake, harness.control.changed(), stopped));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(SAFETY_SWEEP).await;
+    stop.send(true).unwrap();
+    task.await.unwrap();
+
+    let scrape = handle.render();
+    for row in [
+        "cma_warm_pool_controller_steps_total{controller=\"pool_target\",step=\"converged\"} 20",
+        "cma_warm_pool_controller_steps_total{controller=\"pool_target\",step=\"steady\"} 3",
+    ] {
+        assert!(scrape.contains(row), "{row}\n{scrape}");
+    }
+}
