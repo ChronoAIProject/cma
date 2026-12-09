@@ -13,6 +13,12 @@ import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { TelegramMemberJoinFields } from './TelegramMemberJoinFields';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
 import { optional, strings, without, type Fields } from './model';
+
+// Keep the established picker order independently of the default relay preference.
+const messagingPlatforms = [...relayPlatforms].sort(
+  (left, right) => Number(left === 'slack') - Number(right === 'slack'),
+);
+
 export function SourceFields({
   value,
   onChange,
@@ -72,7 +78,7 @@ export function SourceFields({
             <Choice
               label="Messaging platform"
               value={value.platform}
-              options={relayPlatforms.map((platform) => ({
+              options={messagingPlatforms.map((platform) => ({
                 value: platform,
                 label: platform,
                 unavailable: relayPlatformUnavailable(discovery, otherSources, platform),
