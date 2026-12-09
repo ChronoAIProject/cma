@@ -20,6 +20,7 @@ import { ConnectFields } from './ConnectPanel';
 import type { Facts } from './ConnectionPanel';
 import { HmacCredentialsScope } from './CredentialFields';
 import { prepareStudioSave, validateChannel } from './compile';
+import { authoredAckDelay } from './contracts/replies';
 import { fieldLabel, fieldPointer } from './fieldRegistry';
 import { revealInvalidField } from './StudioFields';
 import { ReviewPanel as SetupReview } from './ReviewPanel';
@@ -69,6 +70,7 @@ function authoringDraft(
   const provider = object(draft.provider);
   const target = object(provider.target);
   const raw = object(draft.profile);
+  const reply = object(draft.reply);
   const profile = EventWorkerProfileSchema({
     ...raw,
     // The compiler reports the authored range error through the queue field reference.
@@ -85,7 +87,11 @@ function authoringDraft(
     profile: { ...profile, ...raw, model: { ...object(raw.model), ...profile.model } },
     sources: sourceDrafts(draft, entities),
     partition: PartitionRuleSchema(draft.partition),
-    reply: ReplyPolicySchema(draft.reply),
+    // The compiler validates the delay in the Agent step and before submission.
+    reply: {
+      ...ReplyPolicySchema({ ...reply, ack_after_ms: 0 }),
+      ack_after_ms: authoredAckDelay(reply.ack_after_ms),
+    },
     routing,
     credentials,
     definitions: draft,
