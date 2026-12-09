@@ -51,6 +51,16 @@ test('LOCAL Sandbox scope additions enable Save after a ready connection check',
   await page.getByRole('tab', { name: 'Access' }).click();
   await expect(page.getByRole('button', { name: 'Save scope' })).toBeDisabled();
   await page.getByRole('textbox', { name: 'Search services' }).fill('GitHub');
+  const brandIcon = page.getByRole('link', { name: 'GitHub', exact: true }).locator('svg');
+  await page.evaluate(() => document.fonts.ready);
+  const centerOffset = await brandIcon.evaluate((icon) => {
+    const range = document.createRange();
+    range.selectNodeContents(icon.parentElement!.lastChild!);
+    const label = range.getBoundingClientRect();
+    const mark = icon.getBoundingClientRect();
+    return Math.abs(mark.y + mark.height / 2 - (label.y + label.height / 2));
+  });
+  expect(centerOffset).toBeLessThanOrEqual(2);
   await page.getByRole('checkbox', { name: 'GitHub', exact: true }).check();
   await expect(page.getByText('Verify connections for GitHub before saving.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save scope' })).toBeDisabled();

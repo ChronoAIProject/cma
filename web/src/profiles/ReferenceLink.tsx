@@ -13,6 +13,7 @@ import type { AppRoute, ProfileKind } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { ServiceBrandIcon } from '../ui/icons/brands/ServiceBrandIcon';
 import type { ServiceCatalogEntry } from './client';
+import './ReferenceLink.css';
 
 type ReferenceKind = ProfileKind | 'service' | 'skill';
 type Resolved = {
@@ -166,7 +167,11 @@ export function ReferenceLink({
     <>
       {kind === 'service' && (
         <>
-          <ServiceBrandIcon serviceId={value?.id ?? id} label={label} />{' '}
+          <ServiceBrandIcon
+            serviceId={value?.id ?? id}
+            label={label}
+            className="reference-link__service-icon"
+          />{' '}
         </>
       )}
       {label ?? (loading ? 'Loading name' : fallback)}
