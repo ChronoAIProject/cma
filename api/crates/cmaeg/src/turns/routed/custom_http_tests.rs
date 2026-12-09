@@ -180,7 +180,8 @@ async fn public_custom_http_stream_refuses_immediately_when_binding_is_retired_o
         {
             let mut memory = app.provider.memory.lock().unwrap();
             memory.config.conversation_status = status;
-            memory.config.conversation_body = Some(serde_json::json!({"code": code}).to_string());
+            memory.config.conversation_problem =
+                Some(serde_json::json!({"code": code}).to_string());
         }
         let response = app
             .request(app.event(&format!("retired-{status}")).to_string(), true)

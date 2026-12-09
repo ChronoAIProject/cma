@@ -41,11 +41,12 @@ pub trait FrozenTurnBuilder: Send + Sync {
         target: &'a StoredTarget,
         current: &'a ResolvedChannel,
         generation: Option<u64>,
-    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
         Box::pin(async move {
             self.prepare_at_generation(plan, target, current, generation)
                 .await
-                .map(PrepareOutcome::ready)
+                .map(Box::new)
+                .map(PrepareOutcome::Ready)
         })
     }
 }
@@ -294,11 +295,10 @@ impl ExecutionPort for HttpExecutionPort {
                 .inspect_binding_preparation(plan, target, credential(current, target)?)
                 .await
             {
-                Ok(value) => Ok(PrepareOutcome::ready(value)),
-                Err(error) => match super::builder::terminal_preparation_refusal(&error) {
-                    Some(code) => Ok(PrepareOutcome::Refused { code }),
-                    None => Err(super::builder::provider_error(error)),
-                },
+                Ok(value) => Ok(PrepareOutcome::Ready(value)),
+                Err(error) => {
+                    super::builder::preparation_failure(target.launch.provider.slug.as_str(), error)
+                }
             }
         })
     }
@@ -344,11 +344,10 @@ impl ExecutionPort for HttpExecutionPort {
                 )
                 .await
             {
-                Ok(value) => Ok(PrepareOutcome::ready(value)),
-                Err(error) => match super::builder::terminal_preparation_refusal(&error) {
-                    Some(code) => Ok(PrepareOutcome::Refused { code }),
-                    None => Err(super::builder::provider_error(error)),
-                },
+                Ok(value) => Ok(PrepareOutcome::Ready(value)),
+                Err(error) => {
+                    super::builder::preparation_failure(target.launch.provider.slug.as_str(), error)
+                }
             }
         })
     }
@@ -368,7 +367,7 @@ impl ExecutionPort for HttpExecutionPort {
         target: &'a StoredTarget,
         current: &'a ResolvedChannel,
         generation: Option<u64>,
-    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
         self.builder
             .prepare_outcome_at_generation(plan, target, current, generation)
     }
