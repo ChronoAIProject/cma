@@ -168,6 +168,7 @@ pub(crate) mod measured_capture;
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;
+pub(crate) mod runtime_switches;
 
 fn mongo_request_unavailable(
     error: mongodb::error::Error,
