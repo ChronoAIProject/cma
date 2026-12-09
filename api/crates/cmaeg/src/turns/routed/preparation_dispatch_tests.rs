@@ -13,7 +13,14 @@ use std::{
     },
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum RefusalAt {
+    Inspection,
+    Reservation,
+}
+
 pub(super) struct PreparingPort {
+    refusal_at: Option<RefusalAt>,
     pub(super) base: Port,
     pub(super) inspect_count: AtomicUsize,
     pub(super) reservations: Mutex<Vec<PreparationIntent>>,
@@ -32,6 +39,7 @@ impl PreparingPort {
                 next: Mutex::new(None),
                 input_size: 100,
             },
+            refusal_at: None,
             inspect_count: AtomicUsize::new(0),
             reservations: Mutex::new(vec![]),
             on_inspect: Mutex::new(None),
@@ -66,25 +74,30 @@ impl ExecutionPort for PreparingPort {
             Ok(body)
         })
     }
-    fn inspect_binding<'a>(
+    fn inspect_binding_outcome<'a>(
         &'a self,
         plan: &'a AdmittedPlan,
         target: &'a StoredTarget,
         _: &'a ResolvedChannel,
-    ) -> BoxFuture<'a, Result<BindingPreparation, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<BindingPreparation>, ExecutionError>> {
         Box::pin(async move {
             self.inspect_count.fetch_add(1, Ordering::SeqCst);
             if let Some(callback) = self.on_inspect.lock().unwrap().as_ref() {
                 callback();
             }
+            if self.refusal_at == Some(RefusalAt::Inspection) {
+                return Ok(PrepareOutcome::Refused {
+                    code: "binding_not_found".into(),
+                });
+            }
             if self.healthy {
-                return Ok(BindingPreparation::Pinned {
+                return Ok(PrepareOutcome::Ready(BindingPreparation::Pinned {
                     version: 1,
                     binding_id: target.launch.provider.binding_id.to_string(),
                     generation: 4,
-                });
+                }));
             }
-            Ok(BindingPreparation::Pending {
+            Ok(PrepareOutcome::Ready(BindingPreparation::Pending {
                 intent: PreparationIntent {
                     version: 1,
                     admission_id: plan.admission_id.clone(),
@@ -101,28 +114,33 @@ impl ExecutionPort for PreparingPort {
                     admitted_at: plan.admitted_at,
                     expires_at: target.launch.event.expires_at.min(plan.retained_until),
                 },
-            })
+            }))
         })
     }
-    fn reserve_binding<'a>(
+    fn reserve_binding_outcome<'a>(
         &'a self,
         _: &'a StoredTarget,
         _: &'a ResolvedChannel,
         intent: &'a PreparationIntent,
-    ) -> BoxFuture<'a, Result<PreparationReceipt, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<PreparationReceipt>, ExecutionError>> {
         Box::pin(async move {
             self.reservations.lock().unwrap().push(intent.clone());
             if self.lose_reply.swap(false, Ordering::SeqCst) {
                 return Err(ExecutionError::Unavailable);
             }
-            Ok(PreparationReceipt {
+            if self.refusal_at == Some(RefusalAt::Reservation) {
+                return Ok(PrepareOutcome::Refused {
+                    code: "binding_resources_unavailable".into(),
+                });
+            }
+            Ok(PrepareOutcome::Ready(PreparationReceipt {
                 version: 1,
                 operation_id: intent.operation_id()?,
                 intent_fingerprint: intent.fingerprint()?,
                 generation: if self.corrupt_receipt { 5 } else { 4 },
                 sandbox_id: "sbx_reserved".into(),
                 workspace_id: "wks_reserved".into(),
-            })
+            }))
         })
     }
     fn start<'a>(
@@ -185,6 +203,29 @@ impl PreparationSetup {
         self.dispatcher
             .dispatch(&self.plan.identity, &self.plan.targets[0].id, "worker")
             .await
+    }
+}
+
+#[tokio::test]
+async fn binding_preparation_refusals_survive_redispatch_without_another_provider_call() {
+    for (stage, code) in [
+        (RefusalAt::Inspection, "binding_not_found"),
+        (RefusalAt::Reservation, "binding_resources_unavailable"),
+    ] {
+        let mut port = PreparingPort::new(false, false, false);
+        Arc::get_mut(&mut port).unwrap().refusal_at = Some(stage);
+        let setup = PreparationSetup::new(port.clone(), true).await;
+        for _ in 0..2 {
+            assert!(matches!(setup.dispatch().await.unwrap(),
+                DispatchOutcome::Terminal(Phase::Refused { code: observed }) if observed == code));
+        }
+        assert_eq!(port.inspect_count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            port.reservations.lock().unwrap().len(),
+            usize::from(stage == RefusalAt::Reservation)
+        );
+        assert_eq!(port.base.prepares.load(Ordering::SeqCst), 0);
+        assert!(port.base.starts.lock().unwrap().is_empty());
     }
 }
 
