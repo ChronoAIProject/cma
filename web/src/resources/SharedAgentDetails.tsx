@@ -1,4 +1,5 @@
 import { focusElement } from '../ui/focus/focusElement';
+import { focusLostToDocument } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef } from 'react';
 import { useCmaClient } from '../api/context';
@@ -39,9 +40,15 @@ export function SharedAgentDetails({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
+    const panel = heading.current?.closest('aside');
     focusElement(heading.current);
     return () => {
-      if (previous instanceof HTMLElement) focusElement(previous);
+      if (
+        previous instanceof HTMLElement &&
+        (focusLostToDocument() || panel?.contains(document.activeElement))
+      ) {
+        focusElement(previous);
+      }
     };
   }, [open]);
 
