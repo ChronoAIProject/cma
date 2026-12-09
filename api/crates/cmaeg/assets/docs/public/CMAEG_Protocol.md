@@ -2045,8 +2045,11 @@ synchronous stream without setting the durable Custom channel marker.
 For an admitted ordinary routed stream, the original ingress observes the
 primary target once per second while its waiter remains live. If the durable
 target expires before starting, the waiter receives `cmaeg.failed` with detail
-`event_expired_before_start`. Other terminal states without confirmed stream
-delivery close the waiter with `sync_delivery_lost`. Status reads, including
+`event_expired_before_start`. When preparation proves the binding is missing or
+retired before the provider turn starts, the waiter receives `cmaeg.failed`
+with detail `binding_not_found` or `binding_resources_unavailable`. Other
+terminal states without confirmed stream delivery close the waiter with
+`sync_delivery_lost`. Status reads, including
 access to a shared pool of 32 observers, have a two-second bound. A failed
 observation closes the connection with `sync_delivery_observation_unavailable`
 while durable work can continue. These controls preserve durable delivery
