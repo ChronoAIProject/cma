@@ -38,9 +38,7 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByRole('button', { name: 'Default model' })).toHaveCount(0);
         if (state === 'empty') {
           await expect(page.locator('.task-home__first-mascot')).toHaveCSS('background-image', dot);
-          await expect(
-            page.getByRole('button', { name: 'Research a topic', exact: true }),
-          ).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Research', exact: true })).toBeVisible();
           await expect(page.locator('.task-home__templates button')).toHaveCount(5);
           await expect(page.locator('.task-home__first-mascot .agent-mascot__poster')).toHaveCount(
             1,
@@ -87,8 +85,8 @@ for (const theme of ['dark', 'light']) {
         if (state === 'crew' || state === 'empty') {
           await expect(page.getByRole('link', { name: 'Help starting a task' })).toBeVisible();
           await expect(
-            page.getByRole('button', { name: 'Research a topic', exact: true }),
-          ).toHaveAccessibleDescription('Sources and summary');
+            page.getByRole('button', { name: 'Research', exact: true }),
+          ).toHaveAccessibleDescription('Sources & summary');
           const composer = (await page.locator('.task-home__composer').boundingBox())!;
           const intro = (await page.locator('.task-home__intro').boundingBox())!;
           expect(composer.y - intro.y - intro.height).toBe(width === 390 ? 16 : 22);
@@ -102,7 +100,7 @@ for (const theme of ['dark', 'light']) {
           animations: 'disabled',
         });
         if (state === 'crew' || state === 'empty') {
-          const starter = page.getByRole('button', { name: 'Write code', exact: true });
+          const starter = page.getByRole('button', { name: 'Code', exact: true });
           await starter.scrollIntoViewIfNeeded();
           await expect(starter).toBeInViewport({ ratio: 1 });
           if (state === 'crew') {
@@ -136,9 +134,7 @@ for (const theme of ['dark', 'light']) {
             expect(tracks).toBe(1);
             expect(
               await starter.evaluate((button) => {
-                const title = [...button.childNodes].find(
-                  (node) => node.textContent === 'Write code',
-                );
+                const title = [...button.childNodes].find((node) => node.textContent === 'Code');
                 if (!title) throw new Error('Expected a visible Code starter title');
                 const text = document.createRange();
                 text.selectNodeContents(title);
@@ -211,7 +207,7 @@ for (const theme of ['dark', 'light']) {
       const input = page.getByLabel('Your task', { exact: true });
       await input.fill('Independent draft with [brackets]');
       const starters = page.getByRole('group', { name: 'Task templates' });
-      const first = starters.getByRole('button', { name: 'Research a topic', exact: true });
+      const first = starters.getByRole('button', { name: 'Research', exact: true });
       await expect(starters.getByRole('button')).toHaveCount(5);
       await page.getByRole('button', { name: 'Start task' }).focus();
       await page.keyboard.press('Tab');

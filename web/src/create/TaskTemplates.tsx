@@ -18,12 +18,12 @@ const icons = {
   website: <IconGlobeOutline16 />,
   code: <IconCodeBracketsOutline16 />,
 };
-const descriptions = {
-  research: 'Sources and summary',
-  spreadsheet: 'CSV or sheet',
-  document: 'Brief or report',
-  website: 'Preview in Sandbox',
-  code: 'Repository and pull request',
+const starterCopy = {
+  research: { title: 'Research', caption: 'Sources & summary' },
+  spreadsheet: { title: 'Analyze data', caption: 'CSV or sheet' },
+  document: { title: 'Write a doc', caption: 'Brief or report' },
+  website: { title: 'Build a site', caption: 'Preview in sandbox' },
+  code: { title: 'Code', caption: 'Repo & pull request' },
 };
 
 export function TaskTemplates({
@@ -95,18 +95,18 @@ export function TaskTemplates({
   return (
     <div className="task-home__templates" role="group" aria-label="Task templates">
       <p className="task-home__section-label">Start from</p>
-      {taskTemplates.map(({ id, name }) => (
+      {taskTemplates.map(({ id }) => (
         <Button
-          key={name}
+          key={id}
           placement="task-home__template"
           variant="outline"
           icon={icons[id]}
-          aria-label={name}
-          aria-description={descriptions[id]}
+          aria-label={starterCopy[id].title}
+          aria-description={starterCopy[id].caption}
           onClick={() => onSelect(id)}
         >
-          {name}
-          <small aria-hidden="true">{descriptions[id]}</small>
+          {starterCopy[id].title}
+          <small aria-hidden="true">{starterCopy[id].caption}</small>
         </Button>
       ))}
     </div>
