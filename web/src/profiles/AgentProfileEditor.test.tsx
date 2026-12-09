@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Component, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_PROFILE, profileClient, SKILL_CATALOG } from '../test/profiles';
+import { requestNavigation } from '../routing/navigationGuard';
 import { AgentProfileEditor } from './AgentProfileEditor';
 import { ApiError } from '@cma/client';
 
@@ -26,6 +27,26 @@ describe('Agent profile editing', () => {
     expect(screen.getByLabelText('System prompt')).toHaveAccessibleDescription(
       'These plain-text instructions apply alongside repository instructions such as AGENTS.md, not in place of them.',
     );
+  });
+
+  it('preserves a dirty draft when staying and releases the guard after save', async () => {
+    const actor = userEvent.setup();
+    const proceed = vi.fn();
+    const target = { url: '/profiles', state: null };
+    render(<AgentProfileEditor client={profileClient()} />);
+
+    const name = screen.getByLabelText('Name');
+    await actor.type(name, 'Retained setup');
+    act(() => requestNavigation(target, proceed));
+    const dialog = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+    expect(proceed).not.toHaveBeenCalled();
+    await actor.click(within(dialog).getByRole('button', { name: 'Stay' }));
+    expect(name).toHaveValue('Retained setup');
+
+    await actor.click(screen.getByRole('button', { name: 'Save draft' }));
+    await screen.findByText('Draft saved.');
+    act(() => requestNavigation(target, proceed));
+    expect(proceed).toHaveBeenCalledOnce();
   });
 
   it('creates a private draft and reports its new profile identity', async () => {
@@ -64,7 +85,7 @@ describe('Agent profile editing', () => {
       target: { value: '# Plain text\n' + 'a'.repeat(32768) },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Review 4 fields');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Review 4 fields');
     expect(screen.getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Name')).toHaveFocus();
     expect(screen.queryByRole('heading', { name: 'Plain text' })).not.toBeInTheDocument();
@@ -110,7 +131,7 @@ describe('Agent profile editing', () => {
     await actor.click(await screen.findByRole('button', { name: 'Add Research' }));
     expect(screen.getByRole('button', { name: 'Version for Research' })).toHaveTextContent('1.2');
     await actor.click(screen.getByRole('button', { name: 'Version for Research' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: '1.1' }));
+    await actor.click(screen.getByRole('option', { name: '1.1' }));
     await actor.click(screen.getByRole('radio', { name: 'Very high' }));
     await actor.click(screen.getByRole('radio', { name: 'Autonomous' }));
     await actor.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -289,10 +310,7 @@ describe('Agent profile publication and sharing', () => {
     );
     await screen.findByRole('heading', { name: AGENT_PROFILE.name });
     await actor.click(screen.getByRole('button', { name: 'Visibility' }));
-    expect(screen.getByRole('menuitemradio', { name: /Public/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.getByRole('option', { name: /Public/ })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByText('Publish a revision first.')).toBeInTheDocument();
   });
 
@@ -309,7 +327,7 @@ describe('Agent profile publication and sharing', () => {
     );
     await screen.findByRole('heading', { name: AGENT_PROFILE.name });
     await actor.click(screen.getByRole('button', { name: 'Visibility' }));
-    await actor.click(screen.getByRole('menuitemradio', { name: 'Public' }));
+    await actor.click(screen.getByRole('option', { name: 'Public' }));
     await screen.findByText('Sharing updated.');
     expect(setProfileVisibility).toHaveBeenCalledWith(
       AGENT_PROFILE.id,

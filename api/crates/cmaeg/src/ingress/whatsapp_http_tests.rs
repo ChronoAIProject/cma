@@ -318,7 +318,6 @@ async fn native_whatsapp_signed_group_ingress_applies_original_participant_and_g
         source["admission"] = json!({"type":"scoped","senders":{"type":"allowlist","ids":[if defect==1 {GROUP} else {"447700900123"}]},"chats":{"type":"allowlist","ids":[if defect==2 {"447700900123"} else {GROUP}]},"groups":if defect==3 {"deny"} else {"all"}});
         Arc::make_mut(&mut setup.channel).definition.sources =
             vec![serde_json::from_value(source).unwrap()];
-        setup.state = setup.state.with_whatsapp_groups(true);
         let app = setup.http();
         let body = envelope(vec![current(group_text("wamid.http-group"))]);
         let response = call(app.clone(), setup.callback(body.clone(), false)).await;
@@ -351,9 +350,6 @@ async fn native_whatsapp_signed_group_ingress_applies_original_participant_and_g
 async fn signed_whatsapp_quote_batch_conflicts_before_any_admission() {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut setup = Setup::at(now).await;
-    Arc::get_mut(setup.state.routed.as_mut().unwrap())
-        .unwrap()
-        .quoted_context_enabled = true;
     let app = setup.http();
     let mut one = current(text("wamid.quote", "hello"));
     one["context"] = json!({"id":"wamid.parent","from":"16505551234"});

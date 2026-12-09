@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
-import { retainPreparationDraftOwner } from './preparationDraftIdentity';
+import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import {
   preparationDraftKey,
   preparationDraftReadError,
@@ -11,7 +11,7 @@ import {
   type PreparationDraftBinding,
   type PreparationDraftRecord,
   type PreparationDraftScope,
-} from './preparationDraftStorage';
+} from '../state/preparationDraftStorage';
 
 interface Entry {
   readonly text: string;

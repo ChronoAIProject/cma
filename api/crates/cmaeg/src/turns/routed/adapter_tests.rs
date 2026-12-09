@@ -65,6 +65,7 @@ async fn exact_frozen_post_accepts_then_restarts_with_get_only_and_fresh_credent
         body,
         response_id,
         durable_cursor,
+        ..
     } = dispatch(&setup, &port).await.unwrap()
     else {
         panic!("accepted")

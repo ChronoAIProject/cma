@@ -6,7 +6,6 @@ use crate::whatsapp::{
 use cmaeg_core::channel::{Secret, Source};
 impl Setup {
     pub(super) fn changes(&mut self) {
-        self.state.native_whatsapp_message_events_enabled = true;
         let Source::Whatsapp { message_events, .. } =
             &mut Arc::make_mut(&mut self.channel).definition.sources[0]
         else {
@@ -25,7 +24,7 @@ async fn plan(setup: &Setup, message: &str) -> super::super::routing_store::Admi
         .unwrap()
 }
 #[tokio::test]
-async fn native_whatsapp_changes_preserve_original_targets_rebatch_and_gate_off_replay() {
+async fn native_whatsapp_changes_preserve_original_targets_and_replay_across_batches() {
     let mut setup = Setup::new().await;
     setup.changes();
     admitted(
@@ -74,7 +73,6 @@ async fn native_whatsapp_changes_preserve_original_targets_rebatch_and_gate_off_
         json!(original.activity.actor)
     );
     assert!(attachments.is_empty());
-    setup.state.native_whatsapp_message_events_enabled = false;
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     admitted(
         setup
@@ -86,10 +84,6 @@ async fn native_whatsapp_changes_preserve_original_targets_rebatch_and_gate_off_
     assert!(
         matches!(setup.launch(setup.verified(edited_text("wamid.edit", "wamid.original", "changed facts"), vec![])).await, LaunchOutcome::Refused(p) if p.status==409)
     );
-    assert!(
-        matches!(setup.launch(setup.verified(revoke("wamid.revoke", "wamid.original"), vec![])).await, LaunchOutcome::Refused(p) if p.status==422)
-    );
-    setup.state.native_whatsapp_message_events_enabled = true;
     admitted(
         setup
             .launch(setup.verified(revoke("wamid.revoke", "wamid.original"), vec![]))
@@ -198,7 +192,7 @@ async fn native_whatsapp_changes_refuse_rotations_sender_source_and_missing_orig
     assert!(matches!(setup.launch(missing).await, LaunchOutcome::Refused(p) if p.status==422));
 }
 #[tokio::test]
-async fn native_whatsapp_changes_do_not_upgrade_legacy_originals_or_gate_off_messages() {
+async fn native_whatsapp_changes_do_not_upgrade_legacy_originals_without_consent_evidence() {
     let mut setup = Setup::new().await;
     let message = text("wamid.legacy", "ordinary");
     admitted(setup.launch(setup.verified(message.clone(), vec![])).await);
@@ -206,16 +200,6 @@ async fn native_whatsapp_changes_do_not_upgrade_legacy_originals_or_gate_off_mes
     admitted(setup.launch(setup.verified(message, vec![])).await);
     assert!(
         matches!(setup.launch(setup.verified(revoke("wamid.revoke", "wamid.legacy"), vec![])).await, LaunchOutcome::Refused(p) if p.status==403)
-    );
-    setup.state.native_whatsapp_message_events_enabled = false;
-    admitted(
-        setup
-            .launch(setup.verified(text("wamid.off", "ordinary"), vec![]))
-            .await,
-    );
-    setup.state.native_whatsapp_message_events_enabled = true;
-    assert!(
-        matches!(setup.launch(setup.verified(revoke("wamid.off-revoke", "wamid.off"), vec![])).await, LaunchOutcome::Refused(p) if p.status==403)
     );
 }
 #[tokio::test]
@@ -231,12 +215,6 @@ async fn native_whatsapp_changes_execution_rechecks_original_credentials_and_cur
     admitted(setup.launch(setup.verified(edited, vec![])).await);
     let plan = plan(&setup, "wamid.edit").await;
     let keys = Arc::new(fixture::keys());
-    assert!(
-        message_context::current(&setup.server.records, &keys, &setup.channel, &plan)
-            .await
-            .is_ok()
-    );
-    setup.state.native_whatsapp_message_events_enabled = false;
     assert!(
         message_context::current(&setup.server.records, &keys, &setup.channel, &plan)
             .await

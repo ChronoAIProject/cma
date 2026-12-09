@@ -124,3 +124,41 @@ fn invalid_size_identity_and_lifetime_are_refused_before_relay() {
     let oversized = alter(&envelope, |value| value["chunks"] = json!(vec![""; 7]));
     assert!(open(&oversized).is_err());
 }
+
+#[test]
+fn ordinary_relay_request_omits_optional_form_selector_and_roundtrips_both_forms() {
+    use super::Request;
+    use crate::replicas::partition::PartitionFence;
+    use cmaeg_core::seal::EventRef;
+
+    let mut req = Request {
+        caller_key_hash: [7; 32],
+        event: EventRef::from_sealed("cmaeg1.ev.fixture-token".into()),
+        message: serde_json::from_value(json!({"text":"hello"})).unwrap(),
+        idempotency_key: Some("stable-key".into()),
+        expected: PartitionFence {
+            instance: "node-a".into(),
+            claim: "claim-1".into(),
+            epoch: 3,
+            until_ms: 99_000,
+        },
+        form_preparation_ref: None,
+    };
+    let ordinary = serde_json::to_value(&req).unwrap();
+    assert!(ordinary.get("form_preparation_ref").is_none());
+    let decoded: Request = serde_json::from_value(ordinary).unwrap();
+    assert!(decoded.form_preparation_ref.is_none());
+
+    let selector = uuid::Uuid::new_v4().to_string();
+    req.form_preparation_ref = Some(selector.clone());
+    let with_form = serde_json::to_value(&req).unwrap();
+    assert_eq!(
+        with_form["form_preparation_ref"].as_str(),
+        Some(selector.as_str())
+    );
+    let decoded: Request = serde_json::from_value(with_form).unwrap();
+    assert_eq!(
+        decoded.form_preparation_ref.as_deref(),
+        Some(selector.as_str())
+    );
+}

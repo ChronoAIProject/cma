@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { focusTarget } from '../../ui/focus';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
 import { Badge } from '../../ui/Badge';
 import { UsageHistory } from '../UsageHistory';
+import { UsageReceiptPanel } from './UsageReceiptPanel';
 import { MetricChart } from './MetricChart';
 import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSummary';
 import { MetricsNotice } from './MetricsNotice';
 import { usageRowStatusPresentation } from './lifecyclePresentation';
-import { useUsageRead } from './useReport';
+import { useUsageSandboxDetail } from '../../data/usageMembers';
 import { metricLabels, type MetricsClient } from './model';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import { sandboxRowIdentity } from './sandboxRowIdentity';
@@ -19,6 +22,7 @@ export function MetricDetail({
   history,
   reportId,
   sandboxId,
+  receiptAtMs,
   active,
   admin,
   measured,
@@ -32,6 +36,7 @@ export function MetricDetail({
   readonly history: Pick<Cma['usage'], 'events'>;
   readonly reportId: string;
   readonly sandboxId: string;
+  readonly receiptAtMs?: number;
   readonly active: boolean;
   readonly admin: boolean;
   readonly measured: boolean;
@@ -50,28 +55,16 @@ export function MetricDetail({
   useEffect(() => {
     if (!active || focusedOnMount.current) return;
     focusedOnMount.current = true;
-    sectionRef.current
-      ?.querySelector<HTMLButtonElement>('[data-usage-detail-close]')
-      ?.focus({ preventScroll: true });
+    focusTarget(sectionRef.current?.querySelector('[data-usage-detail-close]'), {
+      preventScroll: true,
+    });
   }, [active]);
   function closeHistory() {
-    historyToggle.current?.focus();
+    focusTarget(historyToggle.current);
     setShowHistory(false);
   }
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      const [row, ...series] = await Promise.all([
-        api.sandbox(reportId, sandboxId, { signal }),
-        ...(measured ? (['cpu', 'memory', 'disk'] as const) : []).map((metric) =>
-          api.series(reportId, { metric, group_by: 'sandbox', series_id: sandboxId, signal }),
-        ),
-      ]);
-      return { row, series };
-    },
-    [api, reportId, sandboxId, measured],
-  );
   // Keep the mounted detail interactive while the same selection is revalidated.
-  const detail = useUsageRead(load, active, api, measured ? 'measured' : 'allocated');
+  const detail = useUsageSandboxDetail(api, reportId, sandboxId, measured, active);
   useEffect(() => {
     if (detail.error && invalidatesUsageReport(detail.error)) onFailure(detail.error);
   }, [detail.error, onFailure]);
@@ -87,7 +80,11 @@ export function MetricDetail({
         Close usage details
       </Button>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />
-      {detail.loading && <p role="status">Loading Sandbox usage details…</p>}
+      {detail.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading Sandbox usage details…
+        </AsyncStatus>
+      )}
       {detail.data && statusPresentation && (
         <>
           <div className="usage-detail-identity">
@@ -138,6 +135,9 @@ export function MetricDetail({
             <AllocatedCapacity value={detail.data.row.allocation} />
           )}
           <AllocatedPeriod value={detail.data.row.allocated_period} />
+          {api.receipt && receiptAtMs !== undefined && (
+            <UsageReceiptPanel api={api} sandbox={sandboxId} atMs={receiptAtMs} active={active} />
+          )}
           {detail.data.series.map((series) => (
             <MetricChart
               key={series.metric}

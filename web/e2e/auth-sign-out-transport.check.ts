@@ -470,7 +470,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     });
     await signOut(page);
     await expect(composer(sibling)).toHaveCount(0);
-    await expect(reader.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await readCancelled;
     expect(await sibling.evaluate((key) => localStorage.getItem(key), noticeKey)).toBeNull();
     release();
@@ -487,7 +487,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     const restoreResponse = restored.waitForResponse(`${server.origin}/auth/session`);
     releaseRestore();
     expect((await restoreResponse).status()).toBe(401);
-    await expect(restored.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(restored.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
   } finally {
     release();
     releaseRestore();

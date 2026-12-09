@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::ActivityKind;
 use crate::{
@@ -25,7 +24,8 @@ const ADDRESSING_COMMAND: &str = "to";
 /// Which consumers an event reaches and why. Present only on routed events;
 /// an activity without it is exactly the activity a channel without routing
 /// has always produced.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivityRouting {
     /// The source slot the event arrived on; `agent` for a hand-off.
@@ -47,7 +47,8 @@ pub struct ActivityRouting {
 }
 
 /// How an event's targets were resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RouteResolution {
     /// The policy's `default_targets`.
@@ -67,7 +68,8 @@ pub enum RouteResolution {
 }
 
 /// One consumer an event reaches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConsumerTarget {
     pub id: ConsumerId,
@@ -75,18 +77,19 @@ pub struct ConsumerTarget {
 }
 
 /// What caused a hand-off: the event it continues and the chain it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Causation {
     /// The event whose turn published this one.
     pub parent_event_id: EventId,
     /// The chain's record-scoped root id: 32 lowercase hex digits.
-    #[schema(pattern = "^[0-9a-f]{32}$")]
+    #[cfg_attr(feature = "openapi", schema(pattern = "^[0-9a-f]{32}$"))]
     pub root: String,
     /// The consumer that published this event.
     pub published_by: ConsumerId,
     /// The hand-off's position in its chain, 1..=4.
-    #[schema(minimum = 1, maximum = 4)]
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 4))]
     pub hop: u8,
     /// Where the targets' automatic replies go.
     pub reply: ReplyChoice,

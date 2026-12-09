@@ -17,6 +17,7 @@ impl SourcePort for AuthorityPort {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        recovery_revision: Option<&'a str>,
         stop: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -37,7 +38,7 @@ impl SourcePort for AuthorityPort {
             status.lease_acquired(Duration::from_secs(30));
             status.heartbeat_ack(Duration::from_secs(30));
             status.ready();
-            self.port.connect(record, stop, status)
+            self.port.connect(record, recovery_revision, stop, status)
         }
     }
 }

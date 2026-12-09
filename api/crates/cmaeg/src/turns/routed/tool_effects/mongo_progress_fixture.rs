@@ -82,6 +82,7 @@ impl TargetExecutor for NoParent {
 
 pub(super) async fn sweep(h: &Harness, id: &str) {
     let work = WorkItem {
+        admitted: None,
         identity: h.plan.identity.clone(),
         target_id: id.into(),
     };

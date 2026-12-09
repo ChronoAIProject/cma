@@ -1,24 +1,16 @@
 //! Bounded ordinary native transport capabilities.
 use super::Capabilities;
+use cmaeg_tools::context::{baseline, Transport};
 
 impl Capabilities {
     pub fn native_discord() -> Self {
-        Self {
-            max_text_chars: 2000,
-            ..Self::plain_text()
-        }
+        Self::from_baseline(baseline(Transport::NativeDiscord, false))
     }
     pub fn native_lark() -> Self {
-        Self {
-            max_text_chars: 6000,
-            ..Self::plain_text()
-        }
+        Self::from_baseline(baseline(Transport::NativeLark, false))
     }
     pub fn native_whatsapp() -> Self {
-        Self {
-            max_text_chars: 4096,
-            ..Self::plain_text()
-        }
+        Self::from_baseline(baseline(Transport::NativeWhatsapp, false))
     }
 }
 
@@ -31,7 +23,7 @@ impl super::ToolsState {
     ) -> Option<Vec<String>> {
         use cmaeg_core::seal::ReplyAddress;
         let enabled = match event.reply {
-            ReplyAddress::Telegram { .. } => self.native_telegram_structured_replies_enabled,
+            ReplyAddress::Telegram { .. } => true,
             ReplyAddress::Whatsapp { .. } => self.native_whatsapp_structured_replies_enabled,
             _ => false,
         };

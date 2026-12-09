@@ -82,3 +82,20 @@ it('keeps the existing Telegram connection selector in new-channel setup', () =>
     screen.getByLabelText('Use an existing CMA-managed Telegram connection'),
   ).not.toBeChecked();
 });
+
+it.each(['a'.repeat(80), '测'.repeat(26) + 'AB'])(
+  'validates channel names at the UTF-8 byte boundary',
+  (name) => {
+    const editor = (value: string) => (
+      <ChannelPolicyFields value={{ name: value }} onChange={vi.fn()} part="identity" />
+    );
+    const view = render(editor(name));
+    const field = screen.getByRole('textbox', { name: 'Channel name' });
+    expect(field).toBeValid();
+    view.rerender(editor(name + 'C'));
+    expect(field).toHaveAccessibleDescription(/80 UTF-8 bytes/);
+    expect(field).toBeInvalid();
+    view.rerender(editor(name));
+    expect(field).toBeValid();
+  },
+);

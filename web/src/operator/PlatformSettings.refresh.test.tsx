@@ -1,9 +1,84 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { ApiError } from '@cma/client';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
 import { operatorClient, settings, stored } from './testFixtures';
+
+it.each([408, 503])('retains drafts until review after HTTP %i', async (status) => {
+  const client = operatorClient();
+  const latest = { ...stored, revision: 9, settings: { ...settings, future: 'newer' } };
+  client.admin.readSettings
+    .mockResolvedValueOnce(stored)
+    .mockRejectedValueOnce(new ApiError(status, 'Settings unavailable'))
+    .mockResolvedValue(latest);
+  render(<PlatformSettings client={client} />);
+  await openSettingsEditors();
+  const label = 'Agent log retention (days)';
+  fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), {
+    target: { value: '45' },
+  });
+
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(45);
+  expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
+
+  const review = screen.getByRole('button', { name: 'Review retained draft' });
+  await waitFor(() => expect(review).toBeEnabled());
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(45);
+  expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await userEvent.click(review);
+  await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await waitFor(() =>
+    expect(client.admin.replaceSettings).toHaveBeenCalledExactlyOnceWith(
+      {
+        expected_revision: 9,
+        settings: { ...latest.settings, retention: { agent_log_days: 45 } },
+      },
+      { signal: expect.any(AbortSignal) },
+    ),
+  );
+});
+
+it.each([401, 403])('keeps drafts withdrawn after HTTP %i', async (status) => {
+  const client = operatorClient();
+  client.admin.readSettings
+    .mockResolvedValueOnce(stored)
+    .mockRejectedValueOnce(new ApiError(status, 'Settings access denied'))
+    .mockRejectedValueOnce(new ApiError(503, 'Settings unavailable'))
+    .mockResolvedValue(stored);
+  render(<PlatformSettings client={client} />);
+  await openSettingsEditors();
+  const label = 'Agent log retention (days)';
+  fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), {
+    target: { value: '45' },
+  });
+
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings access denied');
+  expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Settings unavailable');
+  expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
+  await openSettingsEditors();
+  expect(screen.getByLabelText(label, { selector: 'input' })).toHaveValue(
+    stored.settings.retention.agent_log_days,
+  );
+  expect(screen.queryByRole('button', { name: 'Review retained draft' })).not.toBeInTheDocument();
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+});
 
 it('refreshes clean settings after edited numeric values are restored', async () => {
   const client = operatorClient();
@@ -44,10 +119,13 @@ it('loads a newer revision on a clean refresh and preserves compatibility fields
   expect(screen.getByLabelText('Agent log retention (days)')).toHaveValue(45);
   await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   await waitFor(() =>
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 9,
-      settings: latest.settings,
-    }),
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 9,
+        settings: latest.settings,
+      },
+      { signal: expect.any(AbortSignal) },
+    ),
   );
 });
 

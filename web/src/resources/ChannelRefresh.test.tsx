@@ -71,7 +71,8 @@ it('retains the open history page across a buffered focus recheck while clearing
     },
   });
   render(<ChannelUsage client={client} id="agt_1" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Channel history' }));
+  const opener = await screen.findByRole('button', { name: 'Channel history' });
+  fireEvent.click(opener);
   expect(await screen.findByText('first-page-manager')).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Next channel events' }));
   expect(await screen.findByText('second-page-manager')).not.toBeVisible();
@@ -81,7 +82,7 @@ it('retains the open history page across a buffered focus recheck while clearing
   act(() => window.dispatchEvent(new Event('focus')));
   await waitFor(() => expect(finishSummary).toBeDefined());
   expect(screen.getByText('Previously linked to a channel')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Channel history' })).toBeDisabled();
+  expect(opener).toBeDisabled();
   expect(screen.getByRole('dialog', { name: 'Channel history' })).toBeInTheDocument();
   expect(screen.queryByText(/^(first|second)-page-manager$/)).not.toBeInTheDocument();
   expect(pages).toHaveLength(beforeFocus);

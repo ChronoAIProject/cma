@@ -49,6 +49,10 @@ async fn conflicting_first_bindings_cannot_make_the_winning_answer_unreadable() 
             let expected = DeliveryOutcome::Confirmed {
                 platform_message_id: Some("fixture-message".into()),
             };
+            super::super::tool_operation::OperationStore(setup.journal().clone())
+                .prepare_claim(&claim)
+                .await
+                .unwrap();
             store
                 .finish(&claim, &receipt_for(expected.clone()))
                 .await
@@ -92,7 +96,6 @@ async fn interrupted_prepare_preserves_dispatch_evidence_in_both_alias_orders() 
         )
         .await;
         let target = setup.target();
-        let mut lease = accepted(&setup).await;
         let (mut delivery, mut sends) = lane(&setup);
         delivery.journal.accepted_answer_receipts = true;
         let answer = AcceptedAnswerIdentity {
@@ -118,6 +121,10 @@ async fn interrupted_prepare_preserves_dispatch_evidence_in_both_alias_orders() 
                 "cmaeg_delivery":"primary_v1","content":[{"type":"output_text","text":outbound}]}
         });
         let store = ReplyStore(setup.journal().clone(), None);
+        let frame_op = FrameOperation {
+            id: operation.clone(),
+            payload: Some((digest.clone(), answer.clone())),
+        };
         let late = || {
             store.admit_delayed_answer(
                 &setup.plan,
@@ -129,21 +136,21 @@ async fn interrupted_prepare_preserves_dispatch_evidence_in_both_alias_orders() 
         };
         let version_id =
             storage::identifier(&("ordinary_route_tool_operation_v1", &target.id, &operation));
-        setup.server.fault(version_id, prepare_wrote, prepare_wrote);
-        if frame_first {
-            assert!(delivery
-                .deliver_frame(
-                    &setup.plan.identity,
-                    &target.id,
-                    &mut lease,
-                    &frame,
-                    effect()
-                )
-                .await
-                .is_err());
+        let first = if frame_first {
+            frame_op.admit(&store, &setup.plan, target).await
         } else {
-            assert!(late().await.is_err());
-        }
+            late().await
+        };
+        let Admission::Claimed(claim) = first.unwrap() else {
+            panic!("expected first alias to claim deferred operation")
+        };
+        setup.server.fault(version_id, prepare_wrote, prepare_wrote);
+        assert!(
+            super::super::tool_operation::OperationStore(setup.journal().clone())
+                .prepare_claim(&claim)
+                .await
+                .is_err()
+        );
         assert!(matches!(late().await.unwrap(), Admission::Pending));
         setup.server.memory.clock.fetch_add(31, Ordering::SeqCst);
         let mut successor = accepted(&setup).await;
@@ -399,6 +406,10 @@ async fn accepted_answer_aliases_share_the_saved_operation_in_both_orders() {
         let outcome = DeliveryOutcome::Confirmed {
             platform_message_id: Some("fixture-message".into()),
         };
+        super::super::tool_operation::OperationStore(setup.journal().clone())
+            .prepare_claim(&claim)
+            .await
+            .unwrap();
         store
             .finish(&claim, &receipt_for(outcome.clone()))
             .await

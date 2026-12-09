@@ -77,10 +77,18 @@ for (const admin of [false, true]) {
       ? page.getByRole('region', { name: 'Sandbox resource dashboard' })
       : page.getByRole('dialog', { name: 'Your usage' });
     const table = surface.getByRole('table', { name: 'Sandboxes and allocated usage' });
-    const assertPage = async (sort: string, order: string, second: boolean) => {
-      await expect.poll(() => reads.at(-1)?.searchParams.get('sort')).toBe(sort);
-      await expect.poll(() => reads.at(-1)?.searchParams.get('order')).toBe(order);
-      await expect.poll(() => reads.at(-1)?.searchParams.has('cursor')).toBe(second);
+    const assertPage = async (sort: string, order: string, second: boolean, reportId?: string) => {
+      await expect
+        .poll(() => {
+          const url = reads.at(-1);
+          return {
+            sort: url?.searchParams.get('sort'),
+            order: url?.searchParams.get('order'),
+            second: url?.searchParams.has('cursor'),
+            reportMatches: !reportId || url?.pathname.includes(`/reports/${reportId}/`),
+          };
+        })
+        .toEqual({ sort, order, second, reportMatches: true });
       await expect(table).not.toHaveAttribute('aria-busy', 'true');
       await expect(table.getByRole('button', { name: /^Subtotal / })).toHaveText(
         delivered.map((row) => row.name),
@@ -110,8 +118,7 @@ for (const admin of [false, true]) {
     const oldReport = metrics.creates.at(-1)!.id;
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
     await expect.poll(() => metrics.creates.at(-1)!.id).not.toBe(oldReport);
-    await assertPage('allocated_disk_gib_hours', 'desc', false);
-    expect(reads.at(-1)!.pathname).toContain(metrics.creates.at(-1)!.id);
+    await assertPage('allocated_disk_gib_hours', 'desc', true, metrics.creates.at(-1)!.id);
     expect(reads.every((url) => url.pathname.includes('/admin/') === admin)).toBe(true);
     expect(boundary.writes).toEqual([]);
     expect(boundary.errors).toEqual([]);
@@ -213,7 +220,7 @@ for (const admin of [false, true]) {
       history.getByText(/Missing intervals are excluded.*does not mean zero/),
     ).toBeVisible();
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Last 7 days', exact: true }).click();
+    await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory(
       'Coverage unverified',
@@ -225,10 +232,15 @@ for (const admin of [false, true]) {
     await surface
       .getByRole('button', { name: admin ? 'Sandbox: All Sandboxes' : 'Sandbox: All my Sandboxes' })
       .click();
-    if (!admin) await surface.getByRole('button', { name: 'Choose sandbox' }).click();
-    await page
-      .getByRole('menuitemradio', { name: admin ? 'Research 00000' : /^Research Sandbox \(/ })
-      .click();
+    if (admin) {
+      await page.getByRole('menuitemradio', { name: 'Research 00000', exact: true }).click();
+    } else {
+      await surface.getByRole('button', { name: 'Choose sandbox' }).click();
+      await page
+        .getByRole('listbox', { name: 'Choose sandbox', exact: true })
+        .getByRole('option', { name: /^Research Sandbox \(/ })
+        .click();
+    }
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory('Coverage verified', 'How this is calculated', 'None', 'None');
     expect(metrics.creates.at(-1)!.input.filters?.sandbox_id).toBe(

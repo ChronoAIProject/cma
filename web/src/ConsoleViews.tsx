@@ -1,20 +1,25 @@
-import { LandingCharacter } from './landing/LandingCharacter';
+import { AgentMascot } from './brand/AgentMascot';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
 import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import type { AppRoute } from './routing/routes';
+import { useContext } from 'react';
+import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
 
 export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
+  const navigation = useContext(RouteNavigationContext);
   useDocumentTitle(
     route.kind === 'home' || route.kind === 'agent_manager'
       ? 'Agent Manager'
       : route.kind === 'not_found'
         ? 'Page not found'
         : undefined,
-    route.kind === 'agent' && agentAvailable ? 'inherit' : 'product',
+    route.kind === 'sandbox' || (route.kind === 'agent' ? agentAvailable : navigation !== undefined)
+      ? 'inherit'
+      : 'product',
   );
 }
 
@@ -102,9 +107,7 @@ export function WelcomeView({
 }) {
   return (
     <section className="console__empty" aria-labelledby="empty-title">
-      <div className="brand-home brand-home--compact">
-        <LandingCharacter autoRotate />
-      </div>
+      <AgentMascot visual={{ action: 'ready', label: heading }} size={96} decorative />
       <h1 id="empty-title">{heading}</h1>
       {description === undefined ? null : <p>{description}</p>}
       {onNewAgent === undefined ? null : (

@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5390,
+    "source": "src/services/ServicePage.tsx",
+    "primitive": "data",
+    "browserSpec": "migration/s2b-04.check.ts",
+    "scenario": "service selection follows access refusal and a fresh sign-in",
+    "status": "migrated"
+  }
+]

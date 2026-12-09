@@ -39,7 +39,7 @@ async function settingsRequest(id: string, init: RequestInit): Promise<AgentSett
   if (
     !value ||
     typeof value.model !== 'string' ||
-    value.model.trim() === '' ||
+    (value.model.trim() === '' && (value.model !== '' || init.method === 'PATCH')) ||
     !['minimal', 'low', 'medium', 'high', 'x_high'].includes(value.reasoning_effort) ||
     !['guarded', 'autonomous'].includes(value.permission_mode) ||
     (value.pending !== undefined && typeof value.pending !== 'boolean')

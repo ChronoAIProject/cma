@@ -1,10 +1,9 @@
 .agent-settings__summary {
-  grid-area: settings;
-  justify-self: start;
+  flex: 1 1 auto;
 }
 
 .agent-settings__panel {
-  grid-area: settings-panel;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -14,6 +13,23 @@
 
 .agent-settings__panel[hidden] {
   display: none;
+}
+
+.agent-settings__usage {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 4px 8px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.agent-settings__usage > p {
+  margin: 0;
 }
 
 .agent-settings__permission {
@@ -27,7 +43,7 @@
 }
 
 .agent-settings__loading {
-  grid-area: settings;
+  flex: 1;
   min-width: 0;
   margin: 0;
   padding: 0 8px;
@@ -41,7 +57,7 @@
 }
 
 .agent-settings__status {
-  grid-area: status;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -238,11 +254,6 @@
 }
 
 @container agent-conversation (max-width: 30rem) {
-  .agent-settings__summary {
-    justify-content: flex-start;
-    width: 100%;
-  }
-
   .agent-settings__model {
     max-width: 160px;
   }

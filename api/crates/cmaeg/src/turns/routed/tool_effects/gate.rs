@@ -1,4 +1,8 @@
-use super::super::{answer_dispatch::DispatchBoundary, live_scope::Scope};
+use super::super::{
+    answer_dispatch::{ArmGuard, DispatchBoundary},
+    live_scope::Scope,
+    tool_reply_gate::arm_deferred,
+};
 use super::{
     model::{Payload, Root, State},
     store::Store,
@@ -23,6 +27,7 @@ pub(super) struct Gate {
     pub channel_version: u64,
     pub deadline: Instant,
     pub boundary: DispatchBoundary,
+    pub arm_guard: Option<ArmGuard>,
 }
 impl Gate {
     fn live(&self) -> bool {
@@ -90,6 +95,17 @@ impl SendGate for Gate {
     fn attempt<'a>(&'a self) -> BoxFuture<'a, Result<AttemptPermit, GateRefusal>> {
         Box::pin(async move {
             self.check().await?;
+            if let Some(arm_guard) = &self.arm_guard {
+                arm_deferred(
+                    &self.tools.journal,
+                    arm_guard,
+                    &self.boundary,
+                    refused,
+                    || self.scope.reply(),
+                    || self.live(),
+                )
+                .await?;
+            }
             Ok(AttemptPermit::empty())
         })
     }

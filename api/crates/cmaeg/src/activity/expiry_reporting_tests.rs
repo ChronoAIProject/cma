@@ -33,6 +33,14 @@ async fn expired_non_admission_repairs_both_reasons_through_public_activity_api(
         event.conversation_id = conversation;
     });
     let setup = Setup::with_request(supported(), request).await;
+    let execution_budget = Duration::from_secs(
+        u64::try_from(
+            setup.target().launch.event.expires_at
+                - setup.server.memory.clock.load(Ordering::SeqCst),
+        )
+        .unwrap()
+            + 60,
+    );
     let http = HttpServer::start().await;
     let cases: Vec<Value> = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -46,6 +54,7 @@ async fn expired_non_admission_repairs_both_reasons_through_public_activity_api(
         memory.config.post_error_retry_after = Some("5".into());
     }
     let work = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };
@@ -55,17 +64,20 @@ async fn expired_non_admission_repairs_both_reasons_through_public_activity_api(
         http.client(true, Duration::from_secs(1)),
         setup.port.clone(),
         setup.server.store(),
-        setup.journal().clone(),
+        setup.journal().clone().with_turn_timeout(execution_budget),
         setup.current.clone(),
     ))
     .dispatcher();
-    for _ in 0..2 {
+    for attempt in 0..2 {
+        if attempt > 0 {
+            setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
+        }
         assert!(matches!(
             first
                 .dispatch(&work.identity, &work.target_id, "before-restart")
                 .await
                 .unwrap(),
-            crate::turns::routed::DispatchOutcome::Retry
+            crate::turns::routed::DispatchOutcome::Retry(_)
         ));
     }
     assert_eq!(

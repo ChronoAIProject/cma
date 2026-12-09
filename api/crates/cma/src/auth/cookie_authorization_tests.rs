@@ -99,6 +99,7 @@ impl Reply {
 struct ProviderControl {
     scope_allowed: std::sync::atomic::AtomicBool,
     discovery: RwLock<Reply>,
+    jwks: RwLock<Reply>,
     userinfo: RwLock<Reply>,
     introspection: RwLock<Reply>,
     introspection_arrival: RwLock<Option<Arc<Gate>>>,
@@ -143,6 +144,10 @@ async fn respond(control: &ProviderControl, reply: &RwLock<Reply>) -> Response {
 
 async fn discovery(State(control): State<Arc<ProviderControl>>) -> Response {
     respond(&control, &control.discovery).await
+}
+
+async fn jwks(State(control): State<Arc<ProviderControl>>) -> Response {
+    respond(&control, &control.jwks).await
 }
 
 async fn userinfo(State(control): State<Arc<ProviderControl>>) -> Response {
@@ -191,6 +196,7 @@ impl Fixture {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let control = Arc::new(ProviderControl {
             scope_allowed: std::sync::atomic::AtomicBool::new(true),
+            jwks: RwLock::new(Reply::json(json!({"keys": []}))),
             discovery: RwLock::new(Reply::json(json!({
                 "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/token"),
@@ -216,6 +222,7 @@ impl Fixture {
         });
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
+            .route("/.well-known/jwks.json", get(jwks))
             .route("/userinfo", get(userinfo))
             .route("/introspect", post(introspection))
             .route("/oauth/introspect", post(introspection))
@@ -360,3 +367,9 @@ mod cooldown_tests;
 mod live_evidence_tests;
 #[path = "cookie_authorization_tests/replica_verification_tests.rs"]
 mod replica_verification_tests;
+
+#[path = "cookie_authorization_tests/fix2_retry_policy_tests.rs"]
+mod fix2_retry_policy_tests;
+
+#[path = "cookie_authorization_tests/nyxid_outage_matrix/mod.rs"]
+mod nyxid_outage_matrix;

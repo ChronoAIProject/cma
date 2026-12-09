@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import {
   ackDelayHint,
   ackDelayMessage,
@@ -6,22 +7,31 @@ import {
 } from './replyValidation';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { AdmissionFields } from './AdmissionFields';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
 import {
   customGroupingApplies,
+  fitPartition,
   nextSink,
   partitionKeys,
+  partitionIssue,
   partitionKeyUnavailable,
   sinkTypeUsedBy,
+  synchronousReplyUnavailable,
 } from './authoringRules';
+import { automaticRepliesRequired, hasCustomSource } from './customExecution';
 import { object, optional, records, strings, text, type Fields } from './model';
-import { useHmacCredentials } from './HmacCredentialsScope';
-import { hmacReferenceMessage } from './hmacCredentials';
+import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
   ['fixed', 'event_subject', 'per_event'].includes(option.value),
 );
-export const channelNameRequired = 'Enter a channel name.';
+const channelNameLimit = 'Use no more than 80 UTF-8 bytes.';
+
+export function channelNameError(name: string) {
+  if (!name) return 'Enter a channel name.';
+  if (new TextEncoder().encode(name).length > 80) return channelNameLimit;
+}
 
 export function ChannelPolicyFields({
   value,
@@ -29,22 +39,35 @@ export function ChannelPolicyFields({
   hideConnection = false,
   part = 'all',
   retainedAckDelay,
+  requireAutomaticReplies = false,
 }: {
   value: Fields;
   onChange: (v: Fields) => void;
   hideConnection?: boolean;
   part?: 'all' | 'identity' | 'policy';
   retainedAckDelay?: unknown;
+  requireAutomaticReplies?: boolean;
 }) {
   const discovery = useRelayCapabilities();
-  const credentials = useHmacCredentials();
+  const hmacErrors = useHmacReferenceErrors();
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const removedDestination = useRef<number | undefined>(undefined);
   const name = text(value.name);
+  const nameError = name ? channelNameError(name.trim()) : undefined;
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
+  const supportsSync = hasCustomSource(value);
   const partition = object(value.partition),
     reply = object(value.reply),
     sinks = records(reply.sinks),
     thread = object(reply.thread_contract);
+  useLayoutEffect(() => {
+    const index = removedDestination.current;
+    if (index === undefined) return;
+    removedDestination.current = undefined;
+    recoverFocus(removeButtons.current[Math.max(0, index - 1)] ?? addButton.current);
+  });
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const setReply = (key: string, next: unknown) => set('reply', optional(reply, key, next));
   return (
@@ -59,7 +82,8 @@ export function ChannelPolicyFields({
             label="Channel name"
             value={name}
             onChange={(v) => set('name', v)}
-            validationMessage={name && !name.trim() ? channelNameRequired : undefined}
+            hint={part === 'identity' && !nameError ? channelNameLimit : undefined}
+            validationMessage={nameError}
             required
           />
           {!hideConnection ? (
@@ -99,19 +123,18 @@ export function ChannelPolicyFields({
               path="/partition/key"
               label="Group incoming messages by"
               value={partition.key}
+              includeValueInName
               options={partitionKeys.map((option) => ({
                 ...option,
                 unavailable: partitionKeyUnavailable(discovery, option.value, value.sources),
               }))}
               onChange={(key) =>
-                set('partition', {
-                  // A separate custom-event grouping applies only beneath a chat grouping.
-                  ...(['conversation_and_sender', 'conversation', 'thread'].includes(key)
-                    ? partition
-                    : optional(partition, 'custom_key', undefined)),
-                  version: partition.version ?? 1,
-                  key,
-                })
+                onChange(
+                  fitPartition(discovery, {
+                    ...value,
+                    partition: { ...partition, version: partition.version ?? 1, key },
+                  }),
+                )
               }
             />
             {customGroupingApplies(discovery, value.sources) || partition.custom_key != null ? (
@@ -119,6 +142,7 @@ export function ChannelPolicyFields({
                 path="/partition/custom_key"
                 label="Group custom events by"
                 value={partition.custom_key ?? ''}
+                includeValueInName
                 options={[
                   {
                     value: '',
@@ -129,7 +153,14 @@ export function ChannelPolicyFields({
                       records(value.sources).filter((source) => source.type === 'custom'),
                     ),
                   },
-                  ...customPartitionKeys,
+                  ...customPartitionKeys.map((option) => ({
+                    ...option,
+                    unavailable: partitionIssue(
+                      discovery,
+                      { ...partition, custom_key: option.value },
+                      value.sources,
+                    )?.message,
+                  })),
                 ]}
                 onChange={(v) =>
                   set('partition', optional(partition, 'custom_key', v || undefined))
@@ -142,9 +173,15 @@ export function ChannelPolicyFields({
             description="Choose when answers are sent and where they go. The original conversation returns the answer to the sender."
           >
             <Toggle
+              path="/reply/auto_final"
               label="Send final answers automatically"
-              hint="Send the agent’s completed answer without requiring an explicit reply tool call."
+              hint={
+                requireAutomaticReplies
+                  ? automaticRepliesRequired
+                  : 'Send the agent’s completed answer without requiring an explicit reply tool call.'
+              }
               value={reply.auto_final}
+              disabled={requireAutomaticReplies && reply.auto_final === true}
               onChange={(v) => setReply('auto_final', v)}
             />
             <NumberField
@@ -169,7 +206,11 @@ export function ChannelPolicyFields({
                   options={[
                     { value: 'source', label: 'Original conversation' },
                     { value: 'result_webhook', label: 'Result webhook' },
-                    { value: 'sync', label: 'Synchronous response' },
+                    {
+                      value: 'sync',
+                      label: 'Synchronous response',
+                      unavailable: supportsSync ? undefined : synchronousReplyUnavailable,
+                    },
                   ].map((option) => {
                     const used = sinkTypeUsedBy(sinks, index, option.value);
                     return used
@@ -206,15 +247,7 @@ export function ChannelPolicyFields({
                       path={`/reply/sinks/${index}/hmac_key_id`}
                       label={`Destination ${index + 1} HMAC key ID`}
                       hint="Use the exact key ID from your HMAC credentials."
-                      validationMessage={
-                        credentials
-                          ? hmacReferenceMessage(
-                              sink.hmac_key_id,
-                              credentials.value,
-                              credentials.create,
-                            )
-                          : undefined
-                      }
+                      validationMessage={hmacErrors?.get(`/reply/sinks/${index}/hmac_key_id`)}
                       value={sink.hmac_key_id}
                       onChange={(hmac_key_id) =>
                         setReply(
@@ -227,20 +260,25 @@ export function ChannelPolicyFields({
                   </>
                 ) : null}
                 <Button
-                  onClick={() =>
+                  ref={(element) => {
+                    removeButtons.current[index] = element;
+                  }}
+                  onClick={() => {
+                    removedDestination.current = index;
                     setReply(
                       'sinks',
                       sinks.filter((_, i) => i !== index),
-                    )
-                  }
+                    );
+                  }}
                 >
                   Remove destination {index + 1}
                 </Button>
               </Section>
             ))}
             <Button
+              ref={addButton}
               disabled={sinks.length >= 3}
-              onClick={() => setReply('sinks', [...sinks, nextSink(sinks)])}
+              onClick={() => setReply('sinks', [...sinks, nextSink(sinks, supportsSync)])}
             >
               Add reply destination
             </Button>

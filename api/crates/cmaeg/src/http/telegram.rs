@@ -37,8 +37,8 @@ const SOURCE: &str = "telegram";
 
 #[path = "telegram_events.rs"]
 mod events;
-enum Admitted {
-    Chat(AdmittedChat),
+enum Admitted<Captured> {
+    Chat(AdmittedChat<Captured>),
     Event(crate::ingress::message_event::VerifiedMessageEvent),
 }
 
@@ -59,6 +59,15 @@ pub async fn callback(
     Path(channel_id): Path<String>,
     request: Request,
 ) -> Response {
+    callback_with::<super::admission::Durable>(State(state), Path(channel_id), request).await
+}
+
+#[doc(hidden)]
+pub async fn callback_with<A: super::admission::Admission>(
+    State(state): State<IngressState>,
+    Path(channel_id): Path<String>,
+    request: Request,
+) -> Response {
     let timing = request
         .extensions()
         .get::<IngressTiming>()
@@ -73,7 +82,7 @@ pub async fn callback(
     };
     // The request is consumed by admission so its body is released before
     // the acceptance wait; the launcher decides how long the permit is held.
-    match admit_update(&state, &channel_id, request, &timing).await {
+    match admit_update::<A>(&state, &channel_id, request, &timing).await {
         Ok(Admitted::Chat(admitted)) => {
             let context = if admitted.callback.is_none() {
                 telegram::events::Context::capture(&state, &admitted.request, admitted.now)
@@ -96,7 +105,7 @@ pub async fn callback(
                 );
             }
             let response =
-                super::chat_dispatch::dispatch(state.clone(), admitted, timing, permit).await;
+                super::chat_dispatch::dispatch::<A>(state.clone(), admitted, timing, permit).await;
             if response.status() == StatusCode::ACCEPTED {
                 if let Some(context) = context {
                     if let Err(error) = context.remember(&state, &channel).await {
@@ -117,12 +126,12 @@ pub async fn callback(
 /// durable ingress retains bounded authenticated wire bytes through commit;
 /// legacy ingress releases its body before acceptance waits. Callback-query
 /// acknowledgement stays here so it still precedes dispatch.
-async fn admit_update(
+async fn admit_update<A: super::admission::Admission>(
     state: &IngressState,
     channel_id: &str,
     request: Request,
     timing: &IngressTiming,
-) -> Result<Admitted, Response> {
+) -> Result<Admitted<A::Captured>, Response> {
     let (parts, body) = request.into_parts();
     if !verify::single(&parts.headers, "content-type", false)
         .ok()
@@ -326,7 +335,7 @@ async fn admit_update(
         Ok(Built::Refused(reason)) => return Err(refuse(reason)),
         Err(error) => return Err(reject(error)),
     };
-    let routed_source = state.capture_routed(&request, &body, true);
+    let routed_source = A::capture(state, &request, &body, true);
     Ok(Admitted::Chat(AdmittedChat {
         routed_source,
         request,

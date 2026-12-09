@@ -16,7 +16,7 @@ use std::{
 
 #[path = "http/context.rs"]
 mod context;
-pub(crate) use context::Enabled as ContextDiagnosticsEnabled;
+pub(crate) use context::RuntimePolicy as ContextRuntimePolicy;
 
 pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     let route = request

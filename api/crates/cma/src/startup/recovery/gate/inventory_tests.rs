@@ -115,7 +115,16 @@ async fn healthy_inventory_get_and_head_reach_headers_after_4_2_seconds() {
             .route(PROVENANCE_PATH, get(slow_inventory))
             .route(SANDBOX_PATH, get(slow_inventory)),
     );
-    for path in [AGENTS_PATH, AGENTS_PAGE, PROVENANCE_PAGE, SANDBOX_PAGE] {
+    for path in [
+        AGENTS_PATH,
+        AGENTS_PAGE,
+        PROVENANCE_PAGE,
+        SANDBOX_PATH,
+        SANDBOX_PAGE,
+        "/api/v1/sandboxes?status=retired&limit=100",
+        "/api/v1/sandboxes?limit=1&cursor=sbx_fixture",
+        "/api/v1/sandboxes?status=active&limit=1",
+    ] {
         for method in [Method::GET, Method::HEAD] {
             let started = Instant::now();
             fixture.dependency.checked(started, true);

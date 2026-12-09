@@ -4,7 +4,7 @@ import { loadAgent, transientReadFailure, type ReadyAgent } from './loadAgent';
 import type { CmaWebClient } from '../api/client';
 import { observeRead } from './transport/readObserver';
 import { rateLimitDelay } from './transport/readRetry';
-import { errorMessage } from './controllerError';
+import { agentReadFailure } from './controllerError';
 import type { ConversationHydration } from './transport/hydration';
 
 /** History publications reconcile hydration with events already received on the live stream. */
@@ -105,7 +105,7 @@ export function useHistoryRetry({
           actionAbortRef.current?.abort();
           replayAbortRef.current?.abort();
           hydration.current.reset();
-          setState({ status: 'error', message: errorMessage(error) });
+          setState(agentReadFailure(error));
         }
       },
       {

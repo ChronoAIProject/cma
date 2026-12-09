@@ -104,6 +104,38 @@ it('renders measured memory, network and context and derives live CPU on the nex
   expect(readSandboxAllocation).not.toHaveBeenCalled();
 });
 
+it.each([
+  [1000, 1000, '1 core', '1 core'],
+  [10, 1000, '0.01 cores', '1 core'],
+  [0, 2000, '0 cores', '2 cores'],
+])(
+  'formats %s millicores of %s in the CPU reading and its accessible value',
+  async (used, capacity, expectedUsed, expectedCapacity) => {
+    vi.useFakeTimers();
+    const sample = { ...reading, cpu_millis_limit: capacity };
+    const readAgentResources = vi
+      .fn()
+      .mockResolvedValueOnce(sample)
+      .mockResolvedValue({
+        ...sample,
+        uptime_ms: sample.uptime_ms + 5000,
+        cpu_usage_usec: sample.cpu_usage_usec! + used * 5000,
+      });
+    render(
+      <CmaClientProvider client={testClient({ readAgentResources })}>
+        <Resources agentId="agt_1" sandboxId="sbx_1" availability={liveAvailability} />
+      </CmaClientProvider>,
+    );
+    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByText(`CPU · ${expectedUsed} / ${expectedCapacity}`)).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'CPU' })).toHaveAttribute(
+      'aria-valuetext',
+      `${expectedUsed} of ${expectedCapacity}`,
+    );
+  },
+);
+
 it('retains last readings and explicitly marks a failed refresh', async () => {
   vi.useFakeTimers();
   const read = vi.fn().mockResolvedValueOnce(reading).mockRejectedValue(new Error('offline'));

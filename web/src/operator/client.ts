@@ -7,7 +7,7 @@ import type {
   ResourcePage,
 } from '@cma/client';
 import { measuredUsageReader } from '../usage/metrics/readMeasuredUsage';
-import type { ReadMeasuredUsage } from '../usage/metrics/useMeasuredUsage';
+import type { ReadMeasuredUsage } from '../data/usage';
 import type { MetricsClient } from '../usage/metrics/model';
 
 export interface OperatorClient {
@@ -27,6 +27,7 @@ export interface OperatorClient {
     | 'listProfiles'
     | 'retireProfile'
     | 'readSettings'
+    | 'readEffectiveConfig'
     | 'replaceSettings'
     | 'readSpend'
     | 'recordSpendObservation'

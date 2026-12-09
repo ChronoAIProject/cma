@@ -10,7 +10,7 @@ use super::Error;
 pub(crate) use authority::eligible;
 pub use authority::Authority;
 use serde::{Deserialize, Serialize};
-pub(crate) use store::slot;
+pub(crate) use store::{slot, slot_for};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]

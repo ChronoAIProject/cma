@@ -3,6 +3,7 @@
 import {AdminMatrix} from './admin_matrix.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {performance} from 'node:perf_hooks';
+import {reportOwnerPages} from './report_owner_pages.mjs';
 const P='/api/v1/admin';
 const check=(v,c)=>{if(!v)throw Error(c);};
 const other=x=>x==='a'?'b':'a';
@@ -10,6 +11,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const id=x=>{check(typeof x==='string'&&/^[-a-zA-Z0-9_]{1,160}$/.test(x),'fixture_id_required');return encodeURIComponent(x);};
 const controls=v=>{const x=structuredClone(v);if(x.inactivity)delete x.inactivity.grace_started_at;return x;};
 export class ExtendedAdminMatrix extends AdminMatrix {
+  async usage(iteration) {
+    await super.usage(iteration, async (window, report) => {
+      if (window === '24h') await reportOwnerPages(this, iteration, report);
+    });
+  }
   async replaceRestore(iteration,caseId,change,verify) {
     const am=iteration%2?'a':'b',peer=other(am),path=`${P}/settings`;
     await this.runCase(caseId,iteration,async()=>{

@@ -122,6 +122,7 @@ export function ConsumerPolicyFields({
         required
       />
       <TextField
+        path={path ? `${path}/label` : undefined}
         label="Reply display name"
         value={value.label}
         onChange={(v) => set('label', v || undefined)}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
@@ -119,6 +119,24 @@ describe('mcpServerUrlError', () => {
   });
 });
 
+it.each(['keyboard', 'pointer'])(
+  'focuses Add MCP server after %s removal of the only server',
+  async (method) => {
+    const user = userEvent.setup();
+    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    await user.click(screen.getByText('Advanced Agent tools and environment'));
+    const add = screen.getByRole('button', { name: 'Add MCP server' });
+    await user.click(add);
+    const remove = screen.getByRole('button', { name: 'Remove server 1' });
+    if (method === 'keyboard') {
+      remove.focus();
+      await user.keyboard('{Enter}');
+    } else await user.click(remove);
+    expect(remove).not.toBeInTheDocument();
+    expect(add).toHaveFocus();
+  },
+);
+
 describe('MCP server URL validation in ChannelEditor', () => {
   it('rejects bare https:// and malformed endpoints across recreated rows, and saves valid HTTPS endpoints', async () => {
     const channel = channelFixture();
@@ -141,13 +159,16 @@ describe('MCP server URL validation in ChannelEditor', () => {
       />,
     );
 
-    const user = userEvent.setup();
     const save = screen.getByRole('button', { name: 'Save agent settings' });
+    const form = save.closest('form')!;
+    const servers = within(screen.getByRole('group', { name: 'MCP servers' }));
+    const add = servers.getByRole('button', { name: 'Add MCP server' });
     expect(save).toBeEnabled();
 
     // First row: bare https:// and other malformed variants are rejected.
-    await user.click(screen.getByRole('button', { name: 'Add MCP server' }));
-    const firstInput = screen.getByLabelText('Server 1 URL') as HTMLInputElement;
+    fireEvent.click(add);
+    const firstRow = within(servers.getByRole('group', { name: 'MCP server 1' }));
+    const firstInput = firstRow.getByRole<HTMLInputElement>('textbox', { name: 'Server 1 URL' });
     expect(firstInput).toHaveAttribute('type', 'url');
     expect(firstInput).toHaveAttribute('required');
     expect(firstInput).toHaveAttribute('maxlength', String(maxMcpServerUrlBytes));
@@ -173,18 +194,20 @@ describe('MCP server URL validation in ChannelEditor', () => {
       expect(firstInput).toBeInvalid();
       expect(firstInput.validity.valid).toBe(false);
       expect(firstInput).toHaveAccessibleDescription(`Required. ${mcpServerUrlErrorMessage}`);
-      expect(screen.getByText(mcpServerUrlErrorMessage)).toBeVisible();
+      expect(firstRow.getByText(mcpServerUrlErrorMessage)).toBeVisible();
       expect(save).toBeDisabled();
-      fireEvent.submit(save.closest('form')!);
+      fireEvent.submit(form);
       expect(fetcher).not.toHaveBeenCalled();
     }
 
     // Removing the invalid row restores Save, and recreating a fresh row rejects https:// again.
-    await user.click(screen.getByRole('button', { name: 'Remove server 1' }));
+    fireEvent.click(firstRow.getByRole('button', { name: 'Remove server 1' }));
+    expect(firstInput).not.toBeInTheDocument();
     expect(save).toBeEnabled();
 
-    await user.click(screen.getByRole('button', { name: 'Add MCP server' }));
-    const recreated = screen.getByLabelText('Server 1 URL') as HTMLInputElement;
+    fireEvent.click(add);
+    const recreatedRow = within(servers.getByRole('group', { name: 'MCP server 1' }));
+    const recreated = recreatedRow.getByRole<HTMLInputElement>('textbox', { name: 'Server 1 URL' });
     fireEvent.change(recreated, { target: { value: 'https://' } });
     expect(recreated).toHaveAttribute('aria-invalid', 'true');
     expect(recreated).toBeInvalid();
@@ -200,13 +223,13 @@ describe('MCP server URL validation in ChannelEditor', () => {
       expect(recreated).not.toHaveAttribute('aria-invalid');
       expect(recreated).toBeValid();
       expect(recreated.validity.valid).toBe(true);
-      expect(screen.queryByText(mcpServerUrlErrorMessage)).not.toBeInTheDocument();
+      expect(recreatedRow.queryByText(mcpServerUrlErrorMessage)).not.toBeInTheDocument();
       expect(save).toBeEnabled();
     }
 
     fireEvent.change(recreated, { target: { value: 'https://tools.example/mcp' } });
-    await user.click(save);
-    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    await act(async () => fireEvent.click(save));
+    expect(fetcher).toHaveBeenCalledOnce();
     expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toMatchObject({
       expected_version: 7,
       profile: {
@@ -215,7 +238,7 @@ describe('MCP server URL validation in ChannelEditor', () => {
         },
       },
     });
-    await screen.findByText('Changes saved.');
+    expect(screen.getByText('Changes saved.')).toBeVisible();
   });
 
   it('targets the specific invalid server URL when multiple MCP servers are present', async () => {

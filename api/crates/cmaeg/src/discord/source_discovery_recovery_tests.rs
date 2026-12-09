@@ -19,6 +19,7 @@ impl SourcePort for RecoveringPort {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         mut stop: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -30,6 +31,7 @@ impl SourcePort for RecoveringPort {
                 self.fixture.api.clone(),
                 Arc::new(crate::turns::observer::NoopObserver),
                 status,
+                None,
             )
             .await;
             let result = match journal {
@@ -124,6 +126,7 @@ impl SourcePort for RefusingPort {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         _: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {

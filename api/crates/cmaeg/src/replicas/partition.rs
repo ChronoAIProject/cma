@@ -17,6 +17,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, RwLock,
     },
+    time::Duration,
 };
 use tokio::{sync::Notify, time::Instant};
 
@@ -61,6 +62,24 @@ pub struct PartitionOwner {
 }
 
 impl PartitionLease {
+    #[cfg(test)]
+    pub(crate) fn fixture() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            owner: "fixture-owner".into(),
+            target: uuid::Uuid::new_v4().to_string(),
+            work_id: uuid::Uuid::new_v4().to_string(),
+            token: Authority {
+                instance: "a".repeat(64),
+                claim: uuid::Uuid::new_v4().to_string(),
+                epoch: 1,
+                until_ms: LEASE.as_millis() as i64,
+            },
+            deadline: Instant::now() + LEASE,
+            retained_until: None,
+        }
+    }
+
     pub(crate) fn is_lane(&self) -> bool {
         self.retained_until.is_some()
     }
@@ -321,7 +340,7 @@ impl Partitions {
     }
 
     pub async fn renew(&self, lease: &mut PartitionLease) -> Result<(), Error> {
-        for _ in 0..8 {
+        for attempt in 0..8 {
             if !lease.live() {
                 return Err(Error::Lost);
             }
@@ -354,7 +373,12 @@ impl Partitions {
             match result {
                 // Queue insertion or a co-holder can change the physical version.
                 // Re-read and prove the SAME live generation; never adopt a peer.
-                Err(Error::Busy) => continue,
+                Err(Error::Busy) => {
+                    if attempt < 7 {
+                        tokio::time::sleep(Duration::from_millis(5 << attempt.min(4))).await;
+                    }
+                    continue;
+                }
                 Err(error) => return Err(error),
                 Ok(_) => {}
             }

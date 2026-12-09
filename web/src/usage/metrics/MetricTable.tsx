@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { focusTarget } from '../../ui/focus';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { UsageMetricPage, UsageMetricRow, UsageMetricSort } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
-import { useUsageRead } from './useReport';
+import { useUsageSandboxPage } from '../../data/usageMembers';
+import { useUsageSandboxPagination } from '../../data/usageSandboxPagination';
 import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
@@ -50,32 +52,74 @@ export function MetricTable({
   readonly onFailure: (failure: MetricsFailure) => void;
   readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
 }) {
-  const pageKey = `${sort}:${order}`;
-  const [paging, setPaging] = useState<{ key: string; cursors: readonly (string | undefined)[] }>({
-    key: pageKey,
-    cursors: [undefined],
+  const inventoryRef = useRef<HTMLElement>(null);
+  const sortPickerId = useId();
+  const restoredSortPicker = useRef<HTMLElement | null>(null);
+  const [headerClipped, setHeaderClipped] = useState(false);
+  useLayoutEffect(() => {
+    const header = inventoryRef.current?.querySelector('.usage-inventory-table thead');
+    if (!header) return;
+    const update = () => {
+      const clipped =
+        getComputedStyle(header).getPropertyValue('--usage-header-clipped').trim() === '1';
+      const document = header.ownerDocument;
+      // Move focus before removing the action to keep the user at the sort controls.
+      if (clipped && header.contains(document.activeElement)) {
+        const picker = document.getElementById(sortPickerId);
+        restoredSortPicker.current = picker;
+        focusTarget(picker, { preventScroll: true });
+      }
+      setHeaderClipped(clipped);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [sortPickerId]);
+  const [visibility, setVisibility] = useState({
+    reportId,
+    active,
+    seenActive: active,
+    reopened: false,
   });
-  if (paging.key !== pageKey) setPaging({ key: pageKey, cursors: [undefined] });
-  const cursors = paging.key === pageKey ? paging.cursors : [undefined];
-  const setCursors = (
-    update: (previous: readonly (string | undefined)[]) => readonly (string | undefined)[],
-  ) => setPaging({ key: pageKey, cursors: update(cursors) });
-  const cursor = cursors[cursors.length - 1];
-  const [visibility, setVisibility] = useState({ active, seenActive: active, reopened: false });
   const reopened =
-    visibility.active === active
-      ? visibility.reopened
-      : visibility.reopened || (active && visibility.seenActive);
-  if (visibility.active !== active) {
-    setVisibility({ active, seenActive: visibility.seenActive || active, reopened });
+    visibility.reportId === reportId &&
+    (visibility.reopened || (visibility.active !== active && active && visibility.seenActive));
+  if (visibility.reportId !== reportId || visibility.active !== active) {
+    setVisibility({
+      reportId,
+      active,
+      seenActive: (visibility.reportId === reportId && visibility.seenActive) || active,
+      reopened,
+    });
   }
-  const load = useCallback(
-    (signal: AbortSignal) => api.sandboxes(reportId, { signal, limit: 50, cursor, sort, order }),
-    [api, reportId, cursor, sort, order],
+  const pagination = useUsageSandboxPagination(
+    api,
+    reportId,
+    { sort, order },
+    reopened ? undefined : initialPage,
   );
-  const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
-  const records = useUsageRead(load, active && !useInitialPage, api);
-  const page = useInitialPage ? initialPage : records.data;
+  const query = useUsageSandboxPage(
+    api,
+    reportId,
+    { sort, order, cursor: pagination.cursor },
+    active && !pagination.useInitialPage,
+  );
+  const records = pagination.resolvePage(query);
+  const page = records.data;
+  const loading = records.loading;
+  useLayoutEffect(() => {
+    const picker = restoredSortPicker.current;
+    if (!picker) return;
+    if (!headerClipped || picker.ownerDocument.activeElement !== picker) {
+      restoredSortPicker.current = null;
+      return;
+    }
+    // A pending sort can add the chart back above the picker as its rows arrive.
+    picker.scrollIntoView?.({ block: 'nearest' });
+    if (!loading) restoredSortPicker.current = null;
+  }, [headerClipped, loading]);
   const disambiguators = page ? sandboxRowDisambiguators(page.items) : undefined;
   const rowStale = reportStale || records.revalidating;
   useEffect(() => {
@@ -91,7 +135,7 @@ export function MetricTable({
                 ? ('ascending' as const)
                 : ('descending' as const)
               : undefined,
-          onSort: () => onSort(key),
+          onSort: headerClipped ? undefined : () => onSort(key),
         }
       : {}),
   });
@@ -118,7 +162,7 @@ export function MetricTable({
       : []),
   ];
   return (
-    <section className="usage-inventory" aria-label="Usage inventory">
+    <section ref={inventoryRef} className="usage-inventory" aria-label="Usage inventory">
       <AllocationChart
         page={page}
         admin={admin}
@@ -137,6 +181,7 @@ export function MetricTable({
         </div>
         <div className="usage-metric-actions">
           <Picker
+            id={sortPickerId}
             label="Sort usage inventory"
             value={sort}
             options={sortOptions}
@@ -157,7 +202,7 @@ export function MetricTable({
         label={measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage'}
         columns={columns}
         placement="usage-inventory-table"
-        loading={records.loading && !page}
+        loading={loading}
         loadingLabel="Loading usage page"
         empty={page ? 'No Sandboxes match this selection.' : undefined}
       >
@@ -180,25 +225,12 @@ export function MetricTable({
       </Table>
       <div className="usage-metric-actions">
         <span>
-          {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {cursors.length}
+          {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}
         </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={records.loading || cursors.length === 1}
-          onClick={() => setCursors((previous) => previous.slice(0, -1))}
-        >
+        <Button size="sm" variant="outline" disabled={!records.previous} onClick={records.previous}>
           Previous usage page
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={records.loading || !page?.next}
-          onClick={() => {
-            const next = page?.next;
-            if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
-          }}
-        >
+        <Button size="sm" variant="outline" disabled={!records.next} onClick={records.next}>
           Next usage page
         </Button>
       </div>

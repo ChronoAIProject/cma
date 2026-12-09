@@ -301,3 +301,24 @@ it('reopens the same card with fresh state after a failed download', async () =>
   fireEvent.click(card);
   expect(await panel().findByRole('textbox')).toHaveValue('abc');
 });
+
+it('aborts an unmounted preview body and discards its late bytes', async () => {
+  const item = await delivery('fixture.txt', 'Fixture body');
+  let respond!: (response: Response) => void;
+  const download = vi.fn<
+    (item: AnswerDeliverable, signal?: AbortSignal | null) => Promise<Response>
+  >(
+    () =>
+      new Promise((resolve) => {
+        respond = resolve;
+      }),
+  );
+  const view = harness([item], download);
+  fireEvent.click(await screen.findByRole('button', { name: /preview.*fixture\.txt/i }));
+  await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+  const signal = download.mock.calls[0]?.[1];
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => respond(opaque('Fixture body')));
+  expect(screen.queryByText('Fixture body')).not.toBeInTheDocument();
+});

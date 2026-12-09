@@ -8,7 +8,9 @@ import type { PlatformSettings } from '@cma/client';
 async function fixture(
   page: Page,
   baseURL: string,
-  availability: { value?: boolean; request?: boolean; budget?: unknown } = { value: true },
+  availability: { value?: boolean; request?: boolean; budget?: unknown; zones?: string[] } = {
+    value: true,
+  },
 ) {
   let available = availability.value;
   let requestAvailable = availability.request;
@@ -94,6 +96,7 @@ async function fixture(
         settings,
         model_budget_writes_available: available,
         model_request_budget_writes_available: requestAvailable,
+        owner_day_timezones: availability.zones,
         setting_changes: {
           spend_controls: {
             actor_reference: 'fixture-admin',
@@ -161,6 +164,42 @@ async function openSettingsEditors(page: Page) {
   }
 }
 
+test('LOCAL Platform period cap validates on input and blur without a settings write', async ({
+  page,
+  baseURL,
+}) => {
+  const local = await fixture(page, baseURL!, {
+    value: true,
+    budget: { enabled: false, owners: [] },
+  });
+  await page.goto('/operations?tab=settings');
+  await page.getByRole('button', { name: 'Edit Platform period' }).click();
+  await page.getByRole('button', { name: 'Configure platform period' }).click();
+  const cap = page.getByRole('textbox', { name: 'Platform period cap (accounting units)' });
+  const save = page.getByRole('button', { name: 'Save settings' });
+
+  await cap.fill('-1');
+  await expect(cap).toHaveAttribute('aria-invalid', 'true');
+  await expect(save).toBeDisabled();
+  await cap.press('Tab');
+  await expect(page.getByRole('textbox', { name: 'Warning threshold (%)' })).toBeFocused();
+  await expect(cap).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+  await expect(cap).toHaveJSProperty(
+    'validationMessage',
+    'Enter a whole number from 1 to 9007199254740991, without decimals or exponents.',
+  );
+
+  await cap.fill('10000');
+  await cap.press('Tab');
+  await expect(cap).toHaveAttribute('aria-invalid', 'false');
+  await expect(cap).not.toHaveAttribute('aria-describedby');
+  await expect(cap).toHaveJSProperty('validationMessage', '');
+  await expect(save).toBeEnabled();
+  await expect(page.getByText('Revision 4')).toBeVisible();
+  expect(local.writes).toEqual([]);
+  expect(local.boundary.errors).toEqual([]);
+});
+
 test('LOCAL admin spend save, disable and exact-number validation', async ({ page, baseURL }) => {
   const local = await fixture(page, baseURL!);
   await openSettingsEditors(page);
@@ -173,7 +212,7 @@ test('LOCAL admin spend save, disable and exact-number validation', async ({ pag
   await page.getByLabel('Enable spend controls').check();
   const cap = page.getByLabel('Platform period cap (accounting units)', { exact: true });
   await cap.fill('9007199254740991.1');
-  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
   await expect(cap).toHaveAttribute('aria-invalid', 'true');
   expect(local.writes).toHaveLength(0);
   await cap.fill(String(testBudget.platform!.period_cap));
@@ -189,6 +228,23 @@ test('LOCAL admin spend save, disable and exact-number validation', async ({ pag
   });
   expect(local.boundary.writes).toEqual([]);
   expect(local.boundary.errors).toEqual([]);
+});
+
+test('LOCAL owner policy preserves a server-advertised timezone', async ({ page, baseURL }) => {
+  const policy = { ...testBudget.default_policy!, day_timezone: 'posixrules' };
+  const local = await fixture(page, baseURL!, {
+    value: true,
+    budget: { ...testBudget, default_policy: policy },
+    zones: ['UTC', 'Etc/Unknown', 'posixrules'],
+  });
+  await openSettingsEditors(page);
+  await page.getByLabel('Per-turn cap (accounting units)', { exact: true }).fill('80');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved at revision 5.')).toBeVisible();
+  expect(local.writes[0]?.settings.model_budget).toMatchObject({
+    default_policy: { ...policy, turn_limit: 80 },
+  });
+  expect(local.writes[0]).not.toHaveProperty('owner_day_timezones');
 });
 
 test('LOCAL conflicts require review and server validation errors retain the draft', async ({
@@ -359,7 +415,7 @@ test('LOCAL isolated owner and request-model editing saves explicit policy and v
   await expect(overhead).toHaveValue('');
   await model.fill('fixture-model');
   await overhead.fill('1.5');
-  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
   await expect(overhead).toHaveAttribute('aria-invalid', 'true');
   expect(local.writes).toHaveLength(0);
   await overhead.fill('1');

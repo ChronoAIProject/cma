@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createClient, ProtocolError } from '../index.js';
+import { parseEffectiveConfig } from '../admin/effective-config.js';
+import { configSnapshot } from './effective-config.fixture.js';
+
+describe('startup configuration client', () => {
+  it.each([
+    ['agent-manager', '/api/v1/admin/effective-config'],
+    ['event-gateway', '/api/event-gateway/v1/admin/effective-config'],
+  ] as const)(
+    'reads %s using the existing browser route without caching',
+    async (service, path) => {
+      const body = configSnapshot(service);
+      const fetch = vi.fn(async () => Response.json(body));
+      const result = await createClient({ fetch }).admin.readEffectiveConfig(service);
+      expect(fetch).toHaveBeenCalledWith(
+        path,
+        expect.objectContaining({
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          redirect: 'error',
+        }),
+      );
+      expect(result.settings).toEqual(body.settings);
+    },
+  );
+
+  it.each([401, 403, 404, 503])('preserves HTTP %s for the caller', async (status) => {
+    const fetch = vi.fn(async () =>
+      Response.json({ status, detail: 'Snapshot request refused' }, { status }),
+    );
+    await expect(
+      createClient({ fetch }).admin.readEffectiveConfig('agent-manager'),
+    ).rejects.toMatchObject({ status });
+  });
+
+  it.each([401, 403, 404])('preserves a bare upstream HTTP %s response', async (status) => {
+    const fetch = vi.fn(async () => new Response(null, { status }));
+    await expect(
+      createClient({ fetch }).admin.readEffectiveConfig('agent-manager'),
+    ).rejects.toMatchObject({ status });
+  });
+
+  it('projects a fixed mask even when a protected row carries unexpected data', () => {
+    const body = configSnapshot();
+    const fixture = 'synthetic sentinel';
+    body.settings[2] = { ...body.settings[2]!, redacted: false, value: fixture };
+    body.settings.push({
+      ...body.settings[1]!,
+      name: 'EXAMPLE_PROJECTION',
+      redacted: true,
+      value: fixture,
+    });
+    const snapshot = parseEffectiveConfig(body, 'event-gateway');
+    expect(snapshot.settings.slice(2).map(({ redacted, value }) => [redacted, value])).toEqual([
+      [true, '[REDACTED]'],
+      [true, '[REDACTED]'],
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain(fixture);
+  });
+
+  it('rejects invalid identity, schema and metadata', () => {
+    const body = configSnapshot();
+    expect(() => parseEffectiveConfig(body, 'agent-manager')).toThrow(ProtocolError);
+    for (const invalid of [
+      { ...body, schema_version: 2 },
+      { ...body, captured_at: 'invalid' },
+      { ...body, effective_hash: 'invalid' },
+      { ...body, effects: [body.settings[0]] },
+    ])
+      expect(() => parseEffectiveConfig(invalid, 'event-gateway')).toThrow(ProtocolError);
+  });
+
+  it('rejects malformed public values and unknown sources', () => {
+    const body = configSnapshot();
+    for (const row of [
+      { ...body.settings[0], source: null },
+      { ...body.settings[0], source: 'unknown' },
+      { ...body.settings[0], value: 'false' },
+      { ...body.settings[0], state: 'deferred' },
+      { ...body.settings[0], kind: 'http_origin', value: 'https://name:fixture@example.test' },
+      { ...body.settings[0], kind: 'http_origin', value: 'https://example.test/path' },
+    ])
+      expect(() => parseEffectiveConfig({ ...body, settings: [row] }, 'event-gateway')).toThrow(
+        ProtocolError,
+      );
+  });
+
+  it('accepts deferred settings, the shared primitive representations and derived rows', () => {
+    const body = configSnapshot();
+    const row = body.settings[0]!;
+    const settings = [
+      { ...row, name: 'LATE', state: 'deferred', source: null, value: null },
+      { ...row, name: 'UNSET', kind: 'optional_bool', value: null },
+      { ...row, name: 'DELAY', kind: 'duration_ns', value: '1200000000' },
+      { ...row, name: 'FLOAT', kind: 'f32', value: '3f800000' },
+      { ...row, name: 'FLOAT64', kind: 'f64', value: '3ff0000000000000' },
+      { ...row, name: 'MODE', kind: 'enum', value: 'sample-mode' },
+      { ...row, name: 'ORIGIN', kind: 'http_origin', value: 'https://[::1]:443/' },
+      { ...row, name: 'ORIGINS', kind: 'http_origin_list', value: ['https://example.test'] },
+      { ...row, name: 'BUNDLE', kind: 'bundle', value: '[EXPANDED]' },
+    ];
+    const effects = [{ ...row, name: 'example.effect', via: 'derived', depends_on: ['LATE'] }];
+    const snapshot = parseEffectiveConfig({ ...body, settings, effects }, 'event-gateway');
+    expect(snapshot.settings).toEqual(settings);
+    expect(snapshot.effects).toEqual(effects);
+  });
+});

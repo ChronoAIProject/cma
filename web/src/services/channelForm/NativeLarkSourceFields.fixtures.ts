@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { enterChannelField as enter } from './fields.test-support';
 import type { Channel } from '../ChannelEditor';
 import type { RelayDiscovery } from '../RelayCapabilities';
 import { defaultSource } from './model';
@@ -49,8 +49,7 @@ export const channel: Channel = {
     native_lark_webhook_url: 'https://example.test/native-lark/owned',
   },
 };
-export const enter = (name: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+export { enter };
 export const enterBundle = () => {
   enter('App secret', bundle.app_secret);
   enter('Encrypt Key', bundle.encrypt_key);

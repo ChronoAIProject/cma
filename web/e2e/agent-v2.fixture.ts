@@ -30,6 +30,7 @@ export class LocalAgentV2 {
   readonly items: EventItem[] = [];
   readonly writes: CapturedWrite[] = [];
   readonly receiptReads: CapturedWrite[] = [];
+  readonly controlReceiptReads: CapturedWrite[] = [];
   readonly reads: string[] = [];
   readonly errors: string[] = [];
   readonly streams = new Set<ServerResponse>();
@@ -301,6 +302,11 @@ export class LocalAgentV2 {
           response,
           this.revealInputReceipt && admitted ? commandStatus(this.started) : null,
         );
+      }
+      if (/^\/api\/v2\/agents\/agt_contract\/responses\/[^/]+\/controls\/lookup$/.test(path)) {
+        // Receipt lookup uses POST for the immutable intent, but never admits a control.
+        this.controlReceiptReads.push(captured);
+        return this.json(response, { state: 'unknown' });
       }
       this.writes.push(captured);
       if (this.queued.handle('POST', path, response, body, key)) return;

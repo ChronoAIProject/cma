@@ -52,6 +52,11 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static LEGACY_KUBE_FIXTURE: kube::Client;
+}
+
 pub(super) struct ProductionAdapters {
     pub verification: Vec<ProviderVerification>,
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
@@ -95,7 +100,7 @@ pub(super) async fn production_adapter(
     use layer3_adapter::hosted::{
         HostedDeployment, ProviderHostedBackend, ProviderHostedControlTransport,
     };
-    use layer3_adapter::provider::{BatchSandboxReclaimer, SandboxClient};
+    use layer3_adapter::provider::SandboxClient;
 
     let mut owner_controls = Vec::new();
     let mut verification: Vec<ProviderVerification> = Vec::new();
@@ -461,4 +466,17 @@ fn register_owner_control(
         Arc::new(transport.with_owner_router(route.clone()));
     routes.push((route, transport.clone()));
     transport
+}
+
+async fn legacy_reclaimer(
+    config: &Config,
+) -> Result<layer3_adapter::provider::BatchSandboxReclaimer, layer3_adapter::provider::ProviderError>
+{
+    use layer3_adapter::provider::BatchSandboxReclaimer;
+    let namespace = config.runtime.sandbox_namespace.clone();
+    #[cfg(test)]
+    if let Ok(client) = LEGACY_KUBE_FIXTURE.try_with(Clone::clone) {
+        return Ok(BatchSandboxReclaimer::namespaced(client, namespace));
+    }
+    BatchSandboxReclaimer::infer_namespaced(namespace).await
 }

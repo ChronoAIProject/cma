@@ -1,9 +1,4 @@
-import type {
-  LaunchBlockedReason,
-  LaunchState,
-  LaunchStepStatus,
-  ServiceRequirementState,
-} from '@cma/client';
+import type { LaunchBlockedReason, LaunchState, LaunchStepStatus } from '@cma/client';
 
 export const stepStates = {
   pending: 'Waiting',
@@ -32,9 +27,3 @@ export const blockedStates = {
   sandbox_paused_reviving: 'In progress',
   recovery_required: 'Needs you',
 } satisfies Record<LaunchBlockedReason['type'], string>;
-export const requirementStates = {
-  satisfied: 'Connected',
-  inactive: 'Needs you',
-  missing: 'Needs you',
-  unknown: 'Checking',
-} satisfies Record<ServiceRequirementState, string>;

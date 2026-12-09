@@ -90,8 +90,12 @@ export function Details({
           </details>
         </>
       ) : null}
-      <h3>{publicCopy.firstMessage}</h3>
-      <pre>{preview.first_message}</pre>
+      {preview.first_message.trim() ? (
+        <>
+          <h3>{publicCopy.firstMessage}</h3>
+          <pre>{preview.first_message}</pre>
+        </>
+      ) : null}
     </details>
   );
 }

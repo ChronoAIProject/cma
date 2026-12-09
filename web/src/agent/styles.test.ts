@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { assert, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 function sheet(name: string): CSSRuleList {
   const element = document.createElement('style');
@@ -37,68 +37,41 @@ describe('conversation geometry with readable labels', () => {
   it('draws the composer as one rounded box whose draft grows to a cap and scrolls', () => {
     const rules = sheet('Composer.css');
     const box = declaration(rules, '.agent-composer__box');
-    expect(box.getPropertyValue('border-radius')).toBe('16px');
+    expect(box.getPropertyValue('border-radius')).toBe('18px');
     expect(box.getPropertyValue('border')).toBe('1px solid var(--dsw-alias-border-l2)');
     expect(box.getPropertyValue('background')).toBe('var(--dsw-specific-menu)');
-    expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1)');
+    expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1), var(--dsw-shadow-lv3)');
     const field = declaration(rules, '.agent-composer textarea');
-    expect(field.getPropertyValue('min-height')).toBe('40px');
-    expect(field.getPropertyValue('max-height')).toBe('min(336px, 40dvh)');
+    expect(field.getPropertyValue('min-height')).toBe('48px');
+    expect(field.getPropertyValue('max-height')).toBe('min(240px, 40dvh)');
     expect(field.getPropertyValue('overflow-y')).toBe('auto');
-    expect(field.getPropertyValue('padding')).toBe('8px 16px');
-    expect(field.getPropertyValue('font-size')).toBe('16px');
+    expect(field.getPropertyValue('padding')).toBe('12px var(--space-4) 6px');
+    expect(field.getPropertyValue('font-size')).toBe('15px');
     expect(field.getPropertyValue('line-height')).toBe('24px');
     expect(
       declaration(rules, '.agent-composer textarea::placeholder').getPropertyValue('color'),
     ).toBe('var(--dsw-alias-label-caption)');
-    const stopScope = "'stop-scope stop-scope stop-scope stop-scope'";
-    const settingsPanel = "'settings-panel settings-panel settings-panel settings-panel'";
-    const status = "'status status status status'";
-    expect(
-      declaration(rules, '.agent-composer__controls')
-        .getPropertyValue('grid-template-areas')
-        .replace(/\s+/g, ' '),
-    ).toBe([stopScope, "'attach steering settings send'", settingsPanel, status].join(' '));
-
-    const narrow = Array.from(rules)
-      .filter((rule) => rule instanceof CSSContainerRule)
-      .find((rule) => rule.conditionText === 'agent-conversation (max-width: 30rem)');
-    assert.isDefined(narrow, 'narrow conversation container rule');
-    expect(
-      declaration(narrow.cssRules, '.agent-composer__controls')
-        .getPropertyValue('grid-template-areas')
-        .replace(/\s+/g, ' '),
-    ).toBe(
-      [
-        "'settings settings settings settings'",
-        stopScope,
-        "'attach steering . send'",
-        settingsPanel,
-        status,
-      ].join(' '),
-    );
-    expect(declaration(rules, '.agent-composer__stop-scope').getPropertyValue('grid-area')).toBe(
-      'stop-scope',
-    );
+    const controls = declaration(rules, '.agent-composer__controls');
+    expect(controls.getPropertyValue('display')).toBe('flex');
+    expect(controls.getPropertyValue('flex-wrap')).toBe('wrap');
+    expect(declaration(rules, '.agent-composer__stop-scope').getPropertyValue('order')).toBe('-1');
   });
 
-  it('uses a 32px Send circle with 44px mobile targets and a neutral empty state', () => {
+  it('uses 34px action circles with 44px mobile targets and a neutral empty state', () => {
     const rules = sheet('Composer.css');
     const submit = declaration(rules, '.agent-composer .agent-composer__submit');
-    expect(submit.getPropertyValue('width')).toBe('32px');
-    expect(submit.getPropertyValue('height')).toBe('32px');
+    expect(submit.getPropertyValue('width')).toBe('34px');
+    expect(submit.getPropertyValue('height')).toBe('34px');
     expect(submit.getPropertyValue('border-radius')).toBe('50%');
     const empty = declaration(rules, '.agent-composer .agent-composer__submit:disabled');
-    expect(empty.getPropertyValue('background')).toBe('var(--dsw-alias-bg-layer-3)');
+    expect(empty.getPropertyValue('background')).toBe('var(--dsw-alias-bg-layer-2)');
     expect(empty.getPropertyValue('opacity')).toBe('1');
     const media = Array.from(rules).find(
       (rule) => rule instanceof CSSMediaRule && rule.conditionText === '(max-width: 30rem)',
     ) as CSSMediaRule;
-    const narrow = declaration(
-      media.cssRules,
-      '.agent-composer .agent-composer__submit:not(.agent-composer__submit--stop)',
-    );
-    expect(narrow.getPropertyValue('width')).toBe('44px');
+    const narrow = declaration(media.cssRules, '.agent-composer .agent-composer__submit');
+    expect(narrow.getPropertyValue('min-width')).toBe('44px');
+    expect(narrow.getPropertyValue('height')).toBe('44px');
     const stop = declaration(rules, '.agent-composer .agent-composer__submit--stop');
     expect(stop.getPropertyValue('background')).toBe('var(--dsw-alias-workspace-control-bg)');
   });
@@ -129,7 +102,7 @@ describe('conversation geometry with readable labels', () => {
     const rules = sheet('AgentHeader.css');
     const toolbar = declaration(rules, '.agent-toolbar');
     expect(toolbar.getPropertyValue('display')).toBe('flex');
-    expect(toolbar.getPropertyValue('min-height')).toBe('48px');
+    expect(toolbar.getPropertyValue('min-height')).toBe('60px');
     expect(toolbar.getPropertyValue('position')).toBe('');
     expect(toolbar.getPropertyValue('opacity')).toBe('');
   });

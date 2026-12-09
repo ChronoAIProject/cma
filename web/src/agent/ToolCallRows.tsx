@@ -11,10 +11,11 @@ import { toolOutcome, toolOutcomeWord } from './toolStatus';
 import { ComputerContext } from './environment/context';
 import { toolTimingLabel } from './toolTiming';
 import { toolCategory, summarizeTools, conciseToolError } from './toolSummary';
+import { StateDot } from '../ui/StateDot';
 import { ToolIcon } from './ToolIcon';
 import './ToolCallRows.css';
 
-function ToolCallLine({
+export function ToolCallLine({
   tool,
   activeRunId,
 }: {
@@ -25,10 +26,12 @@ function ToolCallLine({
   const computer = useContext(ComputerContext);
   const outcome = toolOutcome(tool, activeRunId);
   const category = toolCategory(tool);
+  const running = outcome === 'running' && category === 'command';
   const title = tool.title.trim() ? tool.title : category === 'command' ? 'Command' : 'Tool call';
   const screen = screenOperation(tool);
   const duration = toolTimingLabel(tool);
   const detailsId = useId();
+  const outcomeLabel = toolOutcomeWord(outcome, tool.status);
   return (
     <article
       className="agent-event--tool"
@@ -75,23 +78,15 @@ function ToolCallLine({
                 {duration}
               </span>
             )}
-            <span
-              className="tool-call__outcome"
-              role="img"
-              aria-label={toolOutcomeWord(outcome, tool.status)}
-              title={toolOutcomeWord(outcome, tool.status)}
-            >
-              {outcome === 'completed'
-                ? '✓'
-                : outcome === 'failed'
-                  ? '!'
-                  : outcome === 'cancelled'
-                    ? '■'
-                    : '·'}
+            <span className="tool-call__outcome" role="img" aria-label={outcomeLabel}>
+              <StateDot
+                size={8}
+                state={
+                  outcome === 'running' ? 'ongoing' : outcome === 'failed' ? 'error' : 'neutral'
+                }
+              />
+              {outcomeLabel}
             </span>
-            {category === 'command' ? null : (
-              <span className="tool-call__terminal" aria-hidden="true" />
-            )}
           </button>
           {category === 'command' ? (
             <button
@@ -102,7 +97,7 @@ function ToolCallLine({
               disabled={!computer}
               onClick={(event) => {
                 event.stopPropagation();
-                computer?.selectTerminal(tool.id);
+                computer?.selectTerminal(tool.id, event.currentTarget);
               }}
             >
               <IconRightUpOutline16 />
@@ -111,14 +106,25 @@ function ToolCallLine({
         </div>
       )}
       {outcome === 'failed' ? <p className="tool-call__error">{conciseToolError(tool)}</p> : null}
-      {open ? (
-        <div id={detailsId} className="tool-call__details">
-          <pre>{tool.detail ?? title}</pre>
-          {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
-          {tool.output ? (
-            <>
-              <pre aria-label={category === 'edit' ? 'Recorded diff' : 'Recorded output'}>
-                {category === 'edit'
+      {open || running ? (
+        <div id={open ? detailsId : undefined} className="tool-call__details">
+          {open ? <pre>{tool.detail ?? title}</pre> : null}
+          {open && tool.exitCode !== undefined ? <p>Exit code {tool.exitCode}</p> : null}
+          {tool.output || (running && !open) ? (
+            <pre
+              className={open ? undefined : 'tool-call__live-output'}
+              aria-live={running ? 'off' : undefined}
+              aria-label={
+                open
+                  ? category === 'edit'
+                    ? 'Recorded diff'
+                    : 'Recorded output'
+                  : 'Latest recorded output'
+              }
+            >
+              {!open
+                ? tool.output?.text.slice(-2000) || 'Waiting for command output'
+                : category === 'edit' && tool.output
                   ? tool.output.text.split('\n').map((line, index) => (
                       <span
                         key={index}
@@ -134,11 +140,10 @@ function ToolCallLine({
                         {'\n'}
                       </span>
                     ))
-                  : tool.output.text}
-              </pre>
-              {tool.output.truncated ? <p>Output truncated</p> : null}
-            </>
+                  : tool.output?.text}
+            </pre>
           ) : null}
+          {open && tool.output?.truncated ? <p>Output truncated</p> : null}
         </div>
       ) : null}
     </article>

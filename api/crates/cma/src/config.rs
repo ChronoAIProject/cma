@@ -42,6 +42,7 @@ pub(crate) use agent_manager::AgentManagerReplicas;
 mod execution;
 mod gateway;
 mod home;
+mod nyxid;
 mod oauth_resource;
 mod profiles;
 mod public_streams;
@@ -62,7 +63,7 @@ mod runtime_capacity;
 mod runtime_migration;
 mod shell_settings;
 pub(crate) use relay_capacity::RelayCapacityConfig;
-pub(crate) use shell_settings::BackendFreeConfig;
+pub(crate) use shell_settings::{BackendFreeConfig, StartupConfig};
 
 mod feature_switches;
 mod migration;
@@ -166,6 +167,10 @@ impl TrustedProxyConfig {
 /// Complete process configuration for the temporary discovery boundary.
 #[derive(Clone)]
 pub struct Config {
+    pub(crate) runtime_policy:
+        std::sync::Arc<std::sync::OnceLock<std::sync::Arc<cma_runtime_policy::SnapshotCell>>>,
+    pub(crate) runtime_switch_source: cma_runtime_policy::SourceMode,
+    pub(crate) runtime_switch_writes: bool,
     pub(crate) creation_outcomes: Option<CreationOutcomesConfig>,
     pub(crate) creation_writer_epoch: Option<String>,
     pub(crate) account_deletion_enabled: bool,
@@ -242,37 +247,6 @@ pub struct Config {
     pub document_storage: Option<DocumentStorageConfig>,
 }
 
-pub(crate) enum StartupConfig {
-    Execution(Box<Config>),
-    BackendFree(Box<BackendFreeConfig>),
-}
-
-impl StartupConfig {
-    pub(crate) fn from_env() -> Result<Self, String> {
-        Self::from_lookup_with_names(strict_env, feature_switches::env_names())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_lookup(
-        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-    ) -> Result<Self, String> {
-        Self::from_lookup_with_names(lookup, [])
-    }
-
-    fn from_lookup_with_names(
-        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-        names: impl IntoIterator<Item = String>,
-    ) -> Result<Self, String> {
-        let mut lookup = feature_switches::with_bundle(lookup, names)?;
-        match runtime::RuntimeMode::from_lookup(&mut lookup)? {
-            runtime::RuntimeMode::Execution(provider) => Config::with_provider(lookup, provider)
-                .map(|config| Self::Execution(Box::new(config))),
-            runtime::RuntimeMode::BackendFree => BackendFreeConfig::from_lookup(lookup)
-                .map(|config| Self::BackendFree(Box::new(config))),
-        }
-    }
-}
-
 fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String>, String> {
     let mut images = BTreeSet::new();
     for image in raw
@@ -328,8 +302,6 @@ impl Config {
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
-        let agent_log_fleet_percent =
-            admission_log::fleet_percent(&mut lookup, &bounded_admission_agents)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
         let shell_settings::DatabaseSettings {
@@ -375,7 +347,14 @@ impl Config {
         if features.agent_shared_observation && agent_manager_replicas.is_none() {
             return Err("CHRONO_AGENT_SHARED_OBSERVATION_ENABLED requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED".into());
         }
+        let runtime_switch_source =
+            crate::runtime_policy::source_mode(lookup("CHRONO_RUNTIME_SWITCH_SOURCE")?.as_deref())?;
+        let runtime_switch_writes =
+            features::flag(&mut lookup, "CHRONO_RUNTIME_SWITCH_WRITES_ENABLED")?;
         Ok(Self {
+            runtime_policy: Default::default(),
+            runtime_switch_source,
+            runtime_switch_writes,
             global_sandbox_limit,
             public_owner_sandbox_limit,
             account_deletion_enabled,
@@ -450,7 +429,8 @@ impl Config {
             agent_manager_replicas,
             task_experience: task_experience::from_lookup(&mut lookup)?,
             bounded_admission_agents,
-            agent_log_fleet_percent,
+            // The explicit cohort remains the sole startup opt-in for bounded admission.
+            agent_log_fleet_percent: 0,
             gateway: GatewayConfig::from_lookup(&mut lookup)?,
             usage_billing: UsageBillingConfig::from_lookup(&mut lookup)?,
             usage_capture: UsageCaptureConfig::from_lookup(&mut lookup)?,

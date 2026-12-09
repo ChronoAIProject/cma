@@ -153,7 +153,7 @@ async fn readiness_retry_rechecks_original_expiry_and_current_authority() {
                 .dispatch(&setup.plan.identity, &setup.target().id, "first")
                 .await
                 .unwrap(),
-            DispatchOutcome::Retry
+            DispatchOutcome::Retry(_)
         ));
         assert_eq!(stored(&setup).await.phase, Phase::Prepared);
         http.memory.lock().unwrap().config.post_status = 200;
@@ -164,6 +164,7 @@ async fn readiness_retry_rechecks_original_expiry_and_current_authority() {
                 .clock
                 .store(setup.target().launch.event.expires_at, Ordering::SeqCst);
         } else {
+            setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
             setup.current.revoke_at.store(0, Ordering::SeqCst);
         }
         let result = dispatcher
@@ -265,7 +266,7 @@ async fn sender_context_refusals_are_strict_and_expire_without_another_post() {
                 );
                 assert_eq!(stored(&setup).await.phase, Phase::Unknown);
             } else if status == 503 {
-                assert!(matches!(result, DispatchOutcome::Retry));
+                assert!(matches!(result, DispatchOutcome::Retry(_)));
                 setup
                     .server
                     .memory

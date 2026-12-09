@@ -11,6 +11,7 @@ pub(super) struct TailFlags {
     pub(super) github_repository_preflight: bool,
     pub(super) github_connection_approval: bool,
     pub(super) github_connection_recovery: bool,
+    pub(super) create_refusal_evidence: bool,
     pub(super) nyxid_resource_request: bool,
     pub(super) nyxid_proxy: bool,
     pub(super) nyxid_proxy_require_request_proof: bool,
@@ -34,6 +35,7 @@ pub(super) fn read(
         github_repository_preflight: flag(lookup, "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED")?,
         github_connection_approval: flag(lookup, "CHRONO_GITHUB_CONNECTION_APPROVAL_ENABLED")?,
         github_connection_recovery: flag(lookup, "CHRONO_GITHUB_CONNECTION_RECOVERY_ENABLED")?,
+        create_refusal_evidence: flag(lookup, "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED")?,
         nyxid_resource_request: flag(lookup, "CHRONO_NYXID_RESOURCE_REQUEST_ENABLED")?,
         nyxid_proxy: flag(lookup, "CHRONO_NYXID_PROXY_ENABLED")?,
         nyxid_proxy_require_request_proof: flag(

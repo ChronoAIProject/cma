@@ -5,6 +5,7 @@ import { createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { Console } from '../Console';
 import { agentClient } from '../test/agent';
+import { renderAgentRoute } from '../test/renderAgentRoute';
 import { WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { chooseOption, expandNavigationFilters } from '../test/select';
 import { loadSandbox, loadWorkspace } from './loadHierarchy';
@@ -154,20 +155,22 @@ it.each([false, true])(
   async (shared) => {
     const test = fixture(shared);
     const web = agentClient({ resourceViews: test.sdk });
-    render(
-      <CmaClientProvider client={web}>
-        <Console
-          user={{
-            id: 'owner',
-            handle: 'Owner',
-            visitor: false,
-            capabilities: ['use_own_sandboxes'],
-          }}
-          route={{ kind: 'agent', agentId: 'agt_1' }}
-          onNavigate={vi.fn()}
-          onSignOut={vi.fn()}
-        />
-      </CmaClientProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <CmaClientProvider client={web}>
+          <Console
+            user={{
+              id: 'owner',
+              handle: 'Owner',
+              visitor: false,
+              capabilities: ['use_own_sandboxes'],
+            }}
+            route={{ kind: 'agent', agentId: 'agt_1' }}
+            onNavigate={vi.fn()}
+            onSignOut={vi.fn()}
+          />
+        </CmaClientProvider>,
+      ),
     );
     const user = userEvent.setup();
     const composer = await screen.findByRole('textbox', { name: 'Message' });
@@ -233,7 +236,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
         expect(url.searchParams.get('shared')).toBe('true');
         return Response.json({ items: [] });
       }
-      if (url.pathname === '/api/v1/resource-access/agent/agt_shared')
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/'))
         return Response.json({
           owner: { kind: 'person', is_current_person: false },
           capabilities: ['view_details'],
@@ -247,18 +250,19 @@ it('pages shared navigation without parent reads and clears it on revocation', a
           { code: 'resource_not_found', detail: 'Access removed' },
           { status: 404 },
         );
-      if (!url.searchParams.has('cursor')) return Response.json({ items: [], next: 'agt_scanned' });
+      if (!url.searchParams.has('cursor'))
+        return Response.json({ items: [], next: 'agt_previous' });
       return Response.json({
         items: [
-          {
-            agent_id: 'agt_shared',
-            title: 'Narrow shared Agent',
-            status: 'ready',
-            created_at: at,
-            updated_at: at,
-            creation_origin: 'manual',
-          },
-        ],
+          { agent_id: 'agt_review', title: 'Review Agent' },
+          { agent_id: 'agt_shared', title: 'Narrow shared Agent' },
+        ].map((row) => ({
+          ...row,
+          status: 'ready',
+          created_at: at,
+          updated_at: at,
+          creation_origin: 'manual',
+        })),
       });
     },
   });
@@ -275,6 +279,10 @@ it('pages shared navigation without parent reads and clears it on revocation', a
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Next Agents' }));
   await screen.findByRole('link', { name: /Narrow shared Agent/ });
+  const tree = within(screen.getByRole('tree', { name: 'Shared Agents' }));
+  tree.getByRole('treeitem', { name: /Narrow shared Agent/ }).focus();
+  await user.keyboard('r');
+  expect(tree.getByRole('treeitem', { name: /Review Agent/ })).toHaveFocus();
   expect(screen.getByRole('link', { name: 'All authorized Agents' })).toHaveAttribute(
     'href',
     '/shared/agents',
@@ -284,7 +292,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
       .filter((url) => url.pathname === '/api/v1/agents/provenance')
       .at(-1)
       ?.searchParams.get('cursor'),
-  ).toBe('agt_scanned');
+  ).toBe('agt_previous');
   revoked = true;
   await user.click(screen.getByRole('button', { name: 'Refresh Agents' }));
   expect(screen.queryByText('Narrow shared Agent')).not.toBeInTheDocument();
@@ -377,6 +385,9 @@ it('uses the Personal tree rows for organization links, selected state and keybo
   await actor.click(sandboxLink);
   expect(test.navigate).toHaveBeenLastCalledWith({ kind: 'sandbox', sandboxId: sandbox.id });
   expect(rows[0]).toHaveAttribute('aria-selected', 'true');
+  rows[0]!.focus();
+  await actor.keyboard('review c');
+  expect(rows[2]).toHaveFocus();
   rows[0]!.focus();
   await actor.keyboard('{ArrowDown}{Enter}');
   expect(test.navigate).toHaveBeenLastCalledWith({ kind: 'workspace', workspaceId: workspace.id });

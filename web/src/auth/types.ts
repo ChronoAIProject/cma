@@ -55,6 +55,7 @@ export interface User {
   readonly serviceAuthorization?: boolean;
   readonly privacyExport?: boolean;
   readonly bindingDiagnostics?: boolean;
+  readonly modelCreditsManagementUrl?: string;
   readonly legalTerms?: LegalTerms;
 }
 

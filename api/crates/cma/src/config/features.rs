@@ -220,6 +220,10 @@ impl FeatureFlags {
             )?,
             retained_context_lookup: flag(lookup, "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED")?,
             control_receipt_lookup: flag(lookup, "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED")?,
+            read_only_input_receipts: flag(
+                lookup,
+                "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED",
+            )?,
             context_diagnostics: flag(lookup, "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED")?,
             event_driven_reconciliation: flag(
                 lookup,
@@ -255,6 +259,10 @@ impl FeatureFlags {
             stale_turn_terminal: flag(lookup, "CHRONO_STALE_TURN_TERMINAL_ENABLED")?,
             bounded_approval_reads: flag(lookup, "CHRONO_AGENT_APPROVAL_BOUNDED_READS_ENABLED")?,
             model_budget_writes_enabled: flag(lookup, "CHRONO_MODEL_BUDGET_WRITES_ENABLED")?,
+            owner_day_timezone_catalog_enabled: flag(
+                lookup,
+                "CHRONO_OWNER_DAY_TIMEZONE_CATALOG_ENABLED",
+            )?,
             model_credit_required: flag(lookup, "CHRONO_AGENT_MODEL_CREDIT_REQUIRED")?,
             model_request_budget_writes_enabled: flag(
                 lookup,
@@ -289,6 +297,7 @@ impl FeatureFlags {
             bounded_title_reads: flag(lookup, "CHRONO_AGENT_TITLE_BOUNDED_READS_ENABLED")?,
             bounded_response_reads: flag(lookup, "CHRONO_AGENT_RESPONSE_BOUNDED_READS_ENABLED")?,
             active_log_proofs: flag(lookup, "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED")?,
+            legacy_answer_proofs: flag(lookup, "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED")?,
             bounded_transcript_reads: flag(
                 lookup,
                 "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED",
@@ -305,6 +314,7 @@ impl FeatureFlags {
             github_connection_approval: tail.github_connection_approval,
             github_connection_recovery: tail.github_connection_recovery,
             nyxid_resource_request: tail.nyxid_resource_request,
+            create_refusal_evidence: tail.create_refusal_evidence,
             nyxid_proxy: tail.nyxid_proxy,
             nyxid_proxy_require_request_proof: tail.nyxid_proxy_require_request_proof,
             nyxid_proxy_replay_principal: tail.nyxid_proxy_replay_principal,

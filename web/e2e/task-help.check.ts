@@ -27,6 +27,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('menuitem', { name: 'Docs', exact: true }).click();
       await expect(page).toHaveURL(/\/docs$/);
       await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeFocused();
+      await expect(page).toHaveTitle('Docs · CMA');
       const cards = page.locator('.task-docs__cards');
       await expect(cards.getByRole('heading')).toHaveText(topics.map(([title]) => title));
       const boxes = await cards.getByRole('link').evaluateAll((links) =>
@@ -46,6 +47,7 @@ for (const theme of ['light', 'dark']) {
         await page.keyboard.press('Enter');
         await expect(page).toHaveURL(new RegExp(`/docs/${path}$`));
         await expect(page.getByRole('heading', { name: title, exact: true })).toBeFocused();
+        await expect(page).toHaveTitle(`${title} · CMA`);
         await expect(page.getByRole('article')).toContainText('What you can do next');
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
@@ -59,6 +61,7 @@ for (const theme of ['light', 'dark']) {
         await page.goBack();
         await expect(page).toHaveURL(/\/docs$/);
         await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeFocused();
+        await expect(page).toHaveTitle('Docs · CMA');
       }
       const protocol = page.getByRole('link', { name: /Event Gateway Protocol/ });
       await expect(protocol).toHaveAttribute('href', '/docs/event-gateway');
@@ -182,8 +185,20 @@ test('LOCAL Artifacts links to output guidance without changing documents', asyn
   await expect(page.getByRole('article')).toContainText(
     'Registration alone does not guarantee a successful download',
   );
-  await expect(page.getByRole('article')).toContainText(
-    'unconfirmed save is not evidence of a saved revision',
+  const savedDocument = page
+    .getByRole('article')
+    .locator('section')
+    .filter({
+      has: page.getByRole('heading', { name: 'Find a saved document', exact: true }),
+    });
+  await expect(savedDocument).toContainText(
+    'After editing, select Save and check that the document is saved.',
+  );
+  await expect(savedDocument).toContainText(
+    'For a document you own, use Export saved document (JSON) when available.',
+  );
+  await expect(savedDocument).toContainText(
+    'The JSON contains the latest saved Markdown and a SHA-256 checksum.',
   );
   await page.goBack();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();

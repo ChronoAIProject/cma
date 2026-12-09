@@ -17,7 +17,6 @@ use layer2_core::{
 };
 
 use super::{profile::Profile, AuthMode, AuthState};
-
 mod descriptor;
 mod verification;
 
@@ -86,13 +85,26 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
             ))
         }
     }
-    let verified = match verification::verify(auth, &proof, &descriptor).await {
+    let verification = verification::verify(auth, &proof, &descriptor).await;
+    let verified = match verification {
         Ok(value) => value,
         Err(verification::Error::Rejected) => {
             return observation.rejected(refusal(
                 StatusCode::UNAUTHORIZED,
                 "resource_request_invalid",
             ))
+        }
+        Err(verification::Error::Retryable(error)) => {
+            observation.finish("unavailable", Consumer::Unknown);
+            let (_, hint) = super::identity_throttle::capture(async {
+                error.record_unavailable();
+            })
+            .await;
+            return problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "resource_request_unavailable",
+                Some(hint.unwrap_or(3)),
+            );
         }
         Err(verification::Error::Unavailable) => {
             observation.finish("unavailable", Consumer::Unknown);
@@ -194,14 +206,35 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
 }
 
 fn refusal(status: StatusCode, code: &'static str) -> Response {
-    (
+    problem(status, code, None)
+}
+fn problem(status: StatusCode, code: &'static str, retry_after: Option<u64>) -> Response {
+    let mut body = serde_json::json!({
+        "type": "about:blank", "title": "Request authorization unavailable",
+        "status": status.as_u16(), "code": code,
+        "detail": "This credential cannot authorize the requested read.",
+    });
+    if retry_after.is_some() {
+        body["retryable"] = true.into();
+    }
+    let mut response = (
         status,
         [(header::CONTENT_TYPE, "application/problem+json")],
-        Json(serde_json::json!({
-            "type": "about:blank", "title": "Request authorization unavailable",
-            "status": status.as_u16(), "code": code,
-            "detail": "This credential cannot authorize the requested read.",
-        })),
+        Json(body),
     )
-        .into_response()
+        .into_response();
+    if let Some(seconds) = retry_after {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            seconds.max(1).to_string().parse().unwrap(),
+        );
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    }
+    response
 }
+
+#[cfg(test)]
+#[path = "nyxid_timeout_tests.rs"]
+mod timeout_tests;

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import './DeliveryFlowCanvas';
@@ -24,7 +25,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function select(label: string, value: string) {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: (name) => name === value }));
+  fireEvent.click(screen.getByRole('option', { name: (name) => name === value }));
 }
 
 function fill(label: string, value: string) {
@@ -161,7 +162,7 @@ it.each([
     const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
     fireEvent.click(await sidebar.findByRole('button', { name: new RegExp('^' + channelName) }));
     const map = within(await screen.findByRole('region', { name: 'Delivery map' }));
-    fireEvent.click(await map.findByRole('button', { name: 'Producer: Telegram (NyxID relay)' }));
+    fireEvent.click(await map.findByRole('button', { name: /^Producer: Telegram, NyxID relay,/ }));
     const editor = within(screen.getByRole('dialog'));
     expect(editor.getByLabelText('Chats IDs 1')).toHaveValue(firstGroup);
     expect(editor.getByLabelText('Chats IDs 2')).toHaveValue(secondGroup);

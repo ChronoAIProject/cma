@@ -86,7 +86,6 @@ impl IngressState {
         now: i64,
     ) -> Result<(), LaunchOutcome> {
         if existing
-            || !self.native_whatsapp_message_events_enabled
             || !message_context::opted_in(&verified.source)
             || verified.message.group_id.is_some()
             || verified.message.timestamp <= now - message_context::TTL

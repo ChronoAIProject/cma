@@ -11,7 +11,10 @@ use cmaeg_core::{
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use tokio::sync::{broadcast, Mutex};
 
 #[path = "batch.rs"]
@@ -20,6 +23,9 @@ mod batch;
 mod history_backfill;
 #[path = "receipt.rs"]
 mod receipt;
+#[cfg(test)]
+#[path = "receipt_tests.rs"]
+mod receipt_tests;
 #[path = "refresh.rs"]
 mod refresh;
 #[cfg(test)]
@@ -49,6 +55,12 @@ struct Bucket {
     has_more: bool,
     items: Vec<ChannelActivity>,
 }
+
+enum BucketWrite {
+    Normal,
+    PreserveItems,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Cursor {
     record: String,
@@ -92,10 +104,14 @@ impl ActivityStore {
             .map(|value| value.as_ref().map_or(0, |(_, version)| *version))
             .collect();
         let mut items = Vec::new();
+        let mut refusals = BTreeSet::new();
         let mut has_more = false;
-        for (bucket, _) in buckets.into_iter().flatten() {
+        for (bucket, _) in buckets.into_iter().rev().flatten() {
             has_more |= bucket.has_more;
-            items.extend(bucket.items);
+            // Older writers could place the same refusal in multiple buckets.
+            items.extend(bucket.items.into_iter().filter(|row| {
+                row.source_refusal.is_none() || refusals.insert(row.event_id.clone())
+            }));
         }
         items.sort_by(|a, b| {
             b.received_at
@@ -325,13 +341,15 @@ impl ActivityStore {
         edit: impl Fn(&mut Bucket),
     ) -> Result<(), RecordError> {
         let _guard = self.writes[stripe(record)].lock().await;
-        self.modify_inner(owner, record, day, edit).await
+        self.modify_inner(owner, record, day, BucketWrite::Normal, edit)
+            .await
     }
     async fn modify_inner(
         &self,
         owner: &str,
         record: &str,
         day: i64,
+        write: BucketWrite,
         edit: impl Fn(&mut Bucket),
     ) -> Result<(), RecordError> {
         let id = identifier(owner, record, day);
@@ -351,20 +369,27 @@ impl ActivityStore {
             bucket
                 .items
                 .sort_by(|a, b| a.received_at.cmp(&b.received_at));
-            while bucket.items.len() > LIMIT {
-                bucket.items.remove(0);
-                bucket.has_more = true;
+            let trim = matches!(write, BucketWrite::Normal);
+            if trim {
+                while bucket.items.len() > LIMIT {
+                    bucket.items.remove(0);
+                    bucket.has_more = true;
+                }
             }
             let mut bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
-            while bytes.len() > MAX_PLAINTEXT && bucket.items.len() > 1 {
-                bucket.items.remove(0);
-                bucket.has_more = true;
-                bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
+            if trim {
+                while bytes.len() > MAX_PLAINTEXT && bucket.items.len() > 1 {
+                    bucket.items.remove(0);
+                    bucket.has_more = true;
+                    bytes = serde_json::to_vec(&bucket).map_err(invalid)?;
+                }
             }
             if bytes == before {
                 return Ok(());
             }
-            if bytes.len() > MAX_PLAINTEXT {
+            // Repairing retained timestamps may use the sealing budget so it
+            // cannot evict unrelated Activity to fit the normal write budget.
+            if trim && bytes.len() > MAX_PLAINTEXT {
                 return Err(malformed());
             }
             let blob = seal_interaction(&self.keys, &id, &bytes).map_err(invalid)?;

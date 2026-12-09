@@ -5,6 +5,7 @@ use super::{
     NativeVideoCapabilities, ResolvedChannel, ToolsState,
 };
 use cmaeg_core::activity::SourceKind;
+use cmaeg_tools::context::{self as pure, NativeTransport};
 pub use presentations::NativePresentationProfile;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -75,16 +76,7 @@ pub struct MediaControlsCapabilities {
 }
 impl MediaControlsCapabilities {
     pub(super) fn single(caption_max_chars: u32) -> Self {
-        Self {
-            kinds: None,
-            max_attachments: 1,
-            buttons: true,
-            choices: true,
-            caption_max_chars,
-            update: false,
-            replace_media: None,
-            clear_media: None,
-        }
+        pure::single_controls(caption_max_chars).into()
     }
 }
 
@@ -100,13 +92,11 @@ impl NativeMediaCapabilities {
             event.reply,
             cmaeg_core::seal::ReplyAddress::WhatsappGroup(_)
         ) {
-            Self::native_whatsapp_group(
-                state.native_whatsapp_outbound_media_enabled
-                    && state.native_whatsapp_groups_enabled
-                    && native_whatsapp_templates(true, channel, event, activity, verified),
-            )
+            native_whatsapp_templates(channel, event, activity, verified)
+                .then(Self::native_whatsapp_group)
         } else if matches!(activity.source, SourceKind::NativeLark(_)) {
-            Self::native_lark(state.native_lark_outbound_media_enabled).map(|mut capabilities| {
+            crate::native_lark::credentials(&channel.definition, &event.reply).map(|_| {
+                let mut capabilities = Self::native_lark();
                 if verified
                     && state.native_lark_media_controls_enabled
                     && crate::interactions::native_lark::eligible(channel, event, activity)
@@ -125,31 +115,24 @@ impl NativeMediaCapabilities {
                 capabilities
             })
         } else if matches!(activity.source, SourceKind::Whatsapp { .. }) {
-            Self::native_whatsapp(state.native_whatsapp_outbound_media_enabled).map(
-                |mut capabilities| {
-                    if verified
-                        && state.native_media_presentations_enabled
-                        && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
-                    {
-                        capabilities.kinds.push("voice".into());
-                        capabilities.presentation_profiles =
-                            Some(vec![NativePresentationProfile::voice(false)]);
-                    }
-                    if verified
-                        && state.native_whatsapp_media_controls_enabled
-                        && state.native_whatsapp_interactions_enabled
-                        && (event.consumer.is_none() || state.consumer_interactions_enabled)
-                        && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
-                        && crate::interactions::whatsapp::eligible(channel, event, activity)
-                    {
-                        let mut controls = MediaControlsCapabilities::single(0);
-                        controls.kinds = Some(["image", "file", "video"].map(String::from).into());
-                        controls.choices = false;
-                        capabilities.controls = Some(controls);
-                    }
-                    capabilities
-                },
-            )
+            let mut capabilities = Self::native_whatsapp();
+            if verified && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. }) {
+                capabilities.kinds.push("voice".into());
+                capabilities.presentation_profiles =
+                    Some(vec![NativePresentationProfile::voice(false)]);
+            }
+            if verified
+                && state.native_whatsapp_interactions_enabled
+                && (event.consumer.is_none() || state.consumer_interactions_enabled)
+                && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
+                && crate::interactions::whatsapp::eligible(channel, event, activity)
+            {
+                let mut controls = MediaControlsCapabilities::single(0);
+                controls.kinds = Some(["image", "file", "video"].map(String::from).into());
+                controls.choices = false;
+                capabilities.controls = Some(controls);
+            }
+            Some(capabilities)
         } else {
             Self::for_source(&activity.source, state.native_media_enabled).map(
                 |mut capabilities| {
@@ -169,20 +152,12 @@ impl NativeMediaCapabilities {
                         }
                         capabilities.presentation_profiles = Some(profiles);
                     }
-                    if verified
-                        && state.native_media_presentations_enabled
-                        && telegram_album_destination(channel, event, activity)
-                    {
+                    if verified && telegram_album_destination(channel, event, activity) {
                         capabilities
                             .kinds
                             .extend(["voice", "animation", "sticker"].map(String::from));
                         capabilities.presentation_profiles =
                             Some(NativePresentationProfile::telegram());
-                    }
-                    if verified
-                        && state.native_telegram_albums_enabled
-                        && telegram_album_destination(channel, event, activity)
-                    {
                         capabilities.albums = Some(NativeAlbumCapabilities {
                             min_attachments: 2,
                             max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,
@@ -198,8 +173,8 @@ impl NativeMediaCapabilities {
                     let discord_controls = state.native_discord_media_controls_enabled
                         && state.discord_interactions_enabled
                         && crate::interactions::discord::eligible(channel, event, activity);
-                    let telegram_controls = state.native_telegram_media_controls_enabled
-                        && crate::interactions::telegram_media::eligible(channel, event, activity);
+                    let telegram_controls =
+                        crate::interactions::telegram_media::eligible(channel, event, activity);
                     if verified
                         && (event.consumer.is_none() || state.consumer_interactions_enabled)
                         && (discord_controls || telegram_controls)
@@ -214,8 +189,7 @@ impl NativeMediaCapabilities {
                         }
                         controls.update = (discord_controls
                             && state.native_discord_media_card_edits_enabled)
-                            || (telegram_controls
-                                && state.native_telegram_media_control_edits_enabled);
+                            || telegram_controls;
                         controls.replace_media = (discord_controls
                             && state.native_discord_media_card_edits_enabled
                             && state.native_discord_media_card_replacements_enabled)
@@ -232,87 +206,108 @@ impl NativeMediaCapabilities {
         }
     }
 
-    pub(super) fn native_lark(enabled: bool) -> Option<Self> {
-        enabled.then(|| Self {
-            presentation_profiles: None,
-            albums: None,
-            controls: None,
-            kinds: ["image", "file", "audio", "video"].map(String::from).into(),
-            sources: ["url", "base64"].map(String::from).into(),
-            max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,
-            max_inline_bytes: cmaeg_core::message::MAX_NATIVE_INLINE_BYTES,
-            mime_types: Some(
-                crate::native_lark::outbound::MIME_TYPES
-                    .map(String::from)
-                    .into(),
-            ),
-            max_total_bytes: Some(crate::media::outbound::MAX_OUTBOUND_BYTES),
-            max_image_bytes: Some(crate::media::outbound::MAX_OUTBOUND_BYTES),
-            max_caption_chars: Some(0),
-            sticker: None,
-            video: Some(NativeVideoCapabilities::bounded_baseline()),
-        })
+    pub(super) fn native_lark() -> Self {
+        pure::native_media(NativeTransport::Lark, true, limits())
+            .expect("native Lark media capabilities are always enabled")
+            .into()
     }
-
-    pub(super) fn native_whatsapp(enabled: bool) -> Option<Self> {
-        enabled.then(|| Self {
-            presentation_profiles: None,
-            albums: None,
-            controls: None,
-            kinds: ["image", "file", "audio", "sticker", "video"]
-                .map(String::from)
-                .into(),
-            sources: ["url", "base64"].map(String::from).into(),
-            max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,
-            max_inline_bytes: cmaeg_core::message::MAX_NATIVE_INLINE_BYTES,
-            mime_types: Some(
-                crate::whatsapp::outbound::MIME_TYPES
-                    .map(String::from)
-                    .into(),
-            ),
-            max_total_bytes: Some(crate::media::outbound::MAX_OUTBOUND_BYTES),
-            max_image_bytes: Some(crate::whatsapp::outbound::MAX_IMAGE_BYTES as u64),
-            max_caption_chars: Some(1024),
-            sticker: Some(NativeStickerCapabilities::whatsapp()),
-            video: Some(NativeVideoCapabilities::whatsapp()),
-        })
+    pub(super) fn native_whatsapp() -> Self {
+        pure::native_media(NativeTransport::Whatsapp, true, limits())
+            .expect("native WhatsApp media capabilities are always enabled")
+            .into()
     }
-    pub(super) fn native_whatsapp_group(enabled: bool) -> Option<Self> {
-        Self::native_whatsapp(enabled).map(|mut capabilities| {
-            capabilities.kinds.retain(|kind| kind != "sticker");
-            if let Some(mimes) = &mut capabilities.mime_types {
-                mimes.retain(|mime| mime != "image/webp");
-            }
-            capabilities.sticker = None;
-            capabilities
-        })
+    pub(super) fn native_whatsapp_group() -> Self {
+        pure::native_media(NativeTransport::WhatsappGroup, true, limits())
+            .expect("native WhatsApp group media capabilities are always enabled")
+            .into()
     }
     pub(super) fn for_source(source: &SourceKind, enabled: bool) -> Option<Self> {
-        let supported = match source {
-            SourceKind::Discord { .. } | SourceKind::Telegram { .. } => true,
-            SourceKind::NyxidRelay { platform, .. } => {
-                enabled && crate::delivery::relay_client::native_media_supported(*platform)
-            }
-            _ => false,
+        let transport = match source {
+            SourceKind::Discord { .. } => NativeTransport::Discord,
+            SourceKind::Telegram { .. } => NativeTransport::Telegram,
+            SourceKind::NyxidRelay { platform, .. } => NativeTransport::Relay {
+                supported: crate::delivery::relay_client::native_media_supported(*platform),
+            },
+            SourceKind::NativeLark(_)
+            | SourceKind::Whatsapp { .. }
+            | SourceKind::Github { .. }
+            | SourceKind::Custom => NativeTransport::Other,
         };
-        if !supported {
-            return None;
-        }
-        Some(Self {
+        pure::native_media(transport, enabled, limits()).map(Into::into)
+    }
+}
+
+fn limits() -> pure::NativeMediaLimits<'static> {
+    pure::NativeMediaLimits {
+        max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,
+        max_inline_bytes: cmaeg_core::message::MAX_NATIVE_INLINE_BYTES,
+        max_outbound_bytes: crate::media::outbound::MAX_OUTBOUND_BYTES,
+        whatsapp_max_image_bytes: crate::whatsapp::outbound::MAX_IMAGE_BYTES as u64,
+        lark_mime_types: &crate::native_lark::outbound::MIME_TYPES,
+        whatsapp_mime_types: &crate::whatsapp::outbound::MIME_TYPES,
+    }
+}
+
+impl From<pure::NativeMediaBase> for NativeMediaCapabilities {
+    fn from(base: pure::NativeMediaBase) -> Self {
+        let pure::NativeMediaBase {
+            kinds,
+            sources,
+            max_attachments,
+            max_inline_bytes,
+            mime_types,
+            max_total_bytes,
+            max_image_bytes,
+            max_caption_chars,
+            sticker,
+            video,
+        } = base;
+        Self {
             presentation_profiles: None,
             albums: None,
             controls: None,
-            kinds: ["image", "file", "audio", "video"].map(String::from).into(),
-            sources: ["url", "base64"].map(String::from).into(),
-            max_attachments: cmaeg_core::message::MAX_NATIVE_ATTACHMENTS,
-            max_inline_bytes: cmaeg_core::message::MAX_NATIVE_INLINE_BYTES,
-            mime_types: None,
-            max_total_bytes: None,
-            max_image_bytes: None,
-            max_caption_chars: None,
-            sticker: None,
-            video: None,
-        })
+            kinds,
+            sources,
+            max_attachments,
+            max_inline_bytes,
+            mime_types,
+            max_total_bytes,
+            max_image_bytes,
+            max_caption_chars,
+            sticker: sticker.then(NativeStickerCapabilities::whatsapp),
+            video: video.then(|| {
+                if sticker {
+                    NativeVideoCapabilities::whatsapp()
+                } else {
+                    NativeVideoCapabilities::bounded_baseline()
+                }
+            }),
+        }
+    }
+}
+
+impl From<pure::Controls> for MediaControlsCapabilities {
+    fn from(base: pure::Controls) -> Self {
+        let pure::Controls {
+            kinds,
+            max_attachments,
+            buttons,
+            choices,
+            caption_max_chars,
+            update,
+            replace_media,
+            clear_media,
+        } = base;
+        Self {
+            kinds,
+            max_attachments,
+            buttons,
+            choices,
+            caption_max_chars,
+            update,
+            replace_media,
+            clear_media,
+        }
     }
 }
 

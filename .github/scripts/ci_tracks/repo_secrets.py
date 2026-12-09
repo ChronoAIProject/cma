@@ -70,12 +70,13 @@ def discover_shards(bundle):
 
 
 def validate_gate(needs, sha):
-    required = {"structure", "secrets", "scanner-tests"}
+    shards = {f"scanner-tests-{shard}" for shard in SHARDS}
+    required = {"structure", "secrets"} | shards
     if set(needs) != required or any(needs[job].get("result") != "success" for job in required):
         raise ValueError("all repository checks and scanner shards must succeed")
-    expected = {f"shard_{shard}": sha for shard in SHARDS}
-    outputs = needs["scanner-tests"].get("outputs", {})
-    if not re.fullmatch(r"[0-9a-f]{40}", sha) or outputs != expected:
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or any(
+        needs[job].get("outputs") != {"candidate_sha": sha} for job in shards
+    ):
         raise ValueError("both scanner shards must report success on the candidate SHA")
 
 

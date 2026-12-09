@@ -16,6 +16,7 @@ impl SourcePort for Port {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         _: watch::Receiver<bool>,
         _: super::super::status::StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {
@@ -77,14 +78,7 @@ fn port(count: usize) -> Port {
     }
 }
 fn selection() -> Selection {
-    Selection::new(&crate::NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: BTreeSet::new(),
-    })
+    Selection::discovering(Default::default())
 }
 
 struct BackingOffSource {
@@ -112,6 +106,7 @@ impl SourcePort for BackingOffSource {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        _: Option<&'a str>,
         mut stop: watch::Receiver<bool>,
         _: super::super::status::StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {

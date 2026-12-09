@@ -66,11 +66,8 @@ it('offers an existing unavailable pin as unavailable without silently replacing
   );
   await screen.findByRole('button', { name: 'Add Research' });
   await user.click(screen.getByRole('button', { name: 'Version for Research' }));
-  expect(screen.getByRole('menuitemradio', { name: /1.1/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  expect(screen.getByRole('option', { name: /1.1/ })).toHaveAttribute('aria-disabled', 'true');
   expect(onChange).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('menuitemradio', { name: '1.2' }));
+  await user.click(screen.getByRole('option', { name: '1.2' }));
   expect(onChange).toHaveBeenCalledWith([{ source: 'ornn', id: 'research', version: '1.2' }]);
 });

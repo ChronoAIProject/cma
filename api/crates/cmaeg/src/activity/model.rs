@@ -201,6 +201,12 @@ impl ActivityConsumer {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ActivityDelivery {
     pub step: String,
+    /// Stable identity for one logical side message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_id: Option<String>,
+    /// Confirmed platform message IDs of accepted parts when reported separately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_part_ids: Vec<String>,
     pub destination: String,
     pub outcome: String,
     /// When the gateway observed the actual transport outcome.
@@ -227,7 +233,11 @@ impl ActivityDelivery {
         self.step == other.step
             && self.destination == other.destination
             && self.recipients == other.recipients
-            && (self.step == "heartbeat" || self.platform_message_id == other.platform_message_id)
+            && (self.step == "heartbeat"
+                || match (&self.effect_id, &other.effect_id) {
+                    (None, None) => self.platform_message_id == other.platform_message_id,
+                    (left, right) => left == right,
+                })
     }
 }
 

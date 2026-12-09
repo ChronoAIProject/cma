@@ -1,7 +1,7 @@
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import type { AgentResourceState } from '../controllerTypes';
 import type { AgentV2Session } from './client';
-import type { ExternalApprovalProjection } from '../../api-client/agent-events-v2/external-approval';
+import type { ExternalApprovalProjection } from '@cma/client';
 import { sameApprovalProjection, withApprovalProjection } from './externalApprovalProjection';
 
 const unavailable = { supported: false, canReview: false };

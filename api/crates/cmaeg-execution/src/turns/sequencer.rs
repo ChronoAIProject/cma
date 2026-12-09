@@ -121,12 +121,27 @@ impl Ticket {
         let Some(own) = self.own.take() else {
             return;
         };
-        // No receiver means no successor is waiting.
-        let _ = own.send(true);
-        if let Some(key) = &self.key {
-            let id = self.id;
-            self.chains.remove_if(key, |_, link| link.id == id);
+        let chains = self.chains.clone();
+        let key = self.key.clone();
+        let id = self.id;
+        let finish = move || {
+            let _ = own.send(true);
+            if let Some(key) = key {
+                chains.remove_if(&key, |_, link| link.id == id);
+            }
+        };
+        if let Some(mut predecessor) = self.predecessor.clone() {
+            if !*predecessor.borrow() && predecessor.has_changed().is_ok() {
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(async move {
+                        let _ = predecessor.wait_for(|released| *released).await;
+                        finish();
+                    });
+                    return;
+                }
+            }
         }
+        finish();
     }
 }
 
@@ -173,6 +188,25 @@ mod tests {
             "the successor is the newest link"
         );
         drop(second);
+        assert_eq!(sequencer.live_chains(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_middle_ticket_preserves_the_live_predecessor() {
+        let sequencer = Sequencer::default();
+        let first = sequencer.enter(key("a"), true);
+        let middle = sequencer.enter(key("a"), false);
+        drop(middle);
+        let mut last = sequencer.enter(key("a"), false);
+        assert!(last.waits());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), last.wait(Duration::from_secs(5)))
+                .await
+                .is_err()
+        );
+        drop(first);
+        assert!(last.wait(Duration::from_secs(1)).await);
+        drop(last);
         assert_eq!(sequencer.live_chains(), 0);
     }
 

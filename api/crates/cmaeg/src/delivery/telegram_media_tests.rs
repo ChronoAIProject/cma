@@ -104,6 +104,7 @@ async fn send(
         channel,
         first_send_done: false,
         gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, event, message).await;
     assert!(!effects.first_send_done);
@@ -340,15 +341,16 @@ async fn native_telegram_media_rechecks_authority_before_every_effect_and_stops_
     let f = Fixture::new().await;
     let (sender, channel, event) = setup(&f);
     let mut message = message();
-    message
-        .native_attachments
-        .push(message.native_attachments[0].clone());
+    let mut image = message.native_attachments[0].clone();
+    image.kind = cmaeg_core::message::NativeMediaKind::Image;
+    message.native_attachments.push(image);
     let gate = RevokeAfterFirst(std::sync::atomic::AtomicUsize::new(0));
     let receipt = send(&sender, &channel, &event, &message, &gate).await;
     assert!(
         matches!(receipt.delivery, DeliveryOutcome::Unknown { ref reason } if reason == "partial_delivery")
     );
     assert_eq!(f.calls().len(), 1);
+    assert!(f.calls()[0].path.ends_with("sendDocument"));
 }
 
 #[path = "telegram_media_presentation_tests.rs"]

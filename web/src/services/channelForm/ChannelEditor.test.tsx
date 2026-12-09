@@ -387,7 +387,7 @@ it('appends a producer through its own node without altering existing sources', 
     />,
   );
   await userEvent.click(screen.getByRole('button', { name: 'Producer 3 connection type' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Custom event' }));
   fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'events-key' } });
   await userEvent.click(screen.getByRole('button', { name: 'Save producer' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { Cmaeg, ValidationError } from '../index.js';
+import { Cmaeg, ProtocolError, ValidationError } from '../index.js';
 import { CredentialsRequestSchema, SourceRequestSchema } from '../cmaeg/types.js';
 
 const json = (value: unknown, status = 200) =>
@@ -33,6 +33,37 @@ describe('gateway connection client', () => {
       expect(headers.has('x-cmaeg-agent-authorization')).toBe(false);
       expect(call?.[1]?.body).toBeUndefined();
     }
+  });
+
+  it('preserves and validates routed Custom sync discovery in channel capabilities', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const client = new Cmaeg({
+      baseUrl: 'https://gateway.example',
+      credential: () => 'creator',
+      fetch,
+    });
+    const legacy = {
+      dynamic_sources_writes_enabled: false,
+      relay_raw_verification_writes_enabled: false,
+      multi_consumer_writes_enabled: false,
+      native_bot_mentions_writes_enabled: false,
+      thread_contract_writes_enabled: false,
+      platforms: [],
+    };
+    for (const capability of [
+      {},
+      { routed_custom_sync_enabled: true },
+      { routed_custom_sync_enabled: false },
+      { routed_custom_sync_enabled: null },
+    ]) {
+      const response = { platforms: [], relay_authoring: { ...legacy, ...capability } };
+      fetch.mockResolvedValueOnce(json(response));
+      expect(await client.getChannelCapabilities()).toEqual(response);
+    }
+    fetch.mockResolvedValueOnce(
+      json({ platforms: [], relay_authoring: { ...legacy, routed_custom_sync_enabled: 'true' } }),
+    );
+    await expect(client.getChannelCapabilities()).rejects.toBeInstanceOf(ProtocolError);
   });
 
   it('discovers existing current-subject regional resource connections without owner or key grants', async () => {

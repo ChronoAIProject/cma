@@ -104,6 +104,8 @@ async fn initial_namespace_proof_binds_scope_descriptor_state_generation_and_exp
             doc! {"admin":false},
             doc! {"row_count":99_i64},
             doc! {"chart_count":99_i64},
+            doc! {"chart_count":-1_i64},
+            doc! {"chart_count":i64::MAX},
             doc! {"lease_until":now() as i64+60},
             doc! {"logical_expires_at":now() as i64-1},
             doc! {"retire_after":now() as i64},

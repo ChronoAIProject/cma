@@ -1,7 +1,6 @@
 import './OwnerAllocationChart.css';
-import { MeasuredChart } from './MeasuredChart';
+import { UsageChart } from './UsageChart';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 import { Picker } from '../../ui/Picker';
 import { Button } from '../../ui/Button';
 import { OwnerAllocationTable } from './OwnerAllocationTable';
@@ -10,7 +9,7 @@ import { MetricsNotice } from './MetricsNotice';
 import { displayQuantity, type Metric, type MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
-import { useOwnerAllocations } from './useOwnerAllocations';
+import { useOwnerAllocations } from '../../data/usage';
 import { allocationCoverage } from './allocationCoverage';
 import { AllocationCoverageNote } from './AllocationCoverageStatus';
 
@@ -116,43 +115,45 @@ export function OwnerAllocationChart({
                 className="usage-owner-allocation__window"
                 style={{ top: start * ROW, height: rows.length * ROW }}
               >
-                <MeasuredChart className="usage-owner-allocation__bars">
-                  <BarChart
-                    data={rows}
-                    layout="vertical"
-                    margin={{ left: 136, right: 24, top: 0, bottom: 0 }}
-                    accessibilityLayer={false}
-                  >
-                    <CartesianGrid
-                      horizontal={false}
-                      stroke="var(--dsw-alias-border-l2)"
-                      strokeDasharray="3 3"
-                    />
-                    <XAxis type="number" domain={[0, max]} ticks={ticks} hide />
-                    <YAxis type="category" dataKey="position" hide />
-                    <Tooltip
-                      labelFormatter={(position) => {
-                        const row = rows.find((row) => row.position === Number(position));
-                        return row ? ownerAllocationText(row) : 'Owner';
-                      }}
-                      formatter={(value) => [displayQuantity(Number(value)), unit]}
-                      cursor={{ fill: 'var(--dsw-alias-interactive-bg-hover)' }}
-                      contentStyle={{
-                        background: 'var(--dsw-alias-bg-layer-2)',
-                        color: 'var(--dsw-alias-label-primary)',
-                        borderColor: 'var(--dsw-alias-border-l2)',
-                        borderRadius: 8,
-                      }}
-                    />
-                    <Bar
-                      dataKey="value"
-                      fill="var(--dsw-alias-brand-primary)"
-                      barSize={16}
-                      radius={[0, 4, 4, 0]}
-                      isAnimationActive={false}
-                    />
-                  </BarChart>
-                </MeasuredChart>
+                <UsageChart className="usage-owner-allocation__bars">
+                  {({ Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis }) => (
+                    <BarChart
+                      data={rows}
+                      layout="vertical"
+                      margin={{ left: 136, right: 24, top: 0, bottom: 0 }}
+                      accessibilityLayer={false}
+                    >
+                      <CartesianGrid
+                        horizontal={false}
+                        stroke="var(--dsw-alias-border-l2)"
+                        strokeDasharray="3 3"
+                      />
+                      <XAxis type="number" domain={[0, max]} ticks={ticks} hide />
+                      <YAxis type="category" dataKey="position" hide />
+                      <Tooltip
+                        labelFormatter={(position) => {
+                          const row = rows.find((row) => row.position === Number(position));
+                          return row ? ownerAllocationText(row) : 'Owner';
+                        }}
+                        formatter={(value) => [displayQuantity(Number(value)), unit]}
+                        cursor={{ fill: 'var(--dsw-alias-interactive-bg-hover)' }}
+                        contentStyle={{
+                          background: 'var(--dsw-alias-bg-layer-2)',
+                          color: 'var(--dsw-alias-label-primary)',
+                          borderColor: 'var(--dsw-alias-border-l2)',
+                          borderRadius: 8,
+                        }}
+                      />
+                      <Bar
+                        dataKey="value"
+                        fill="var(--dsw-alias-brand-primary)"
+                        barSize={16}
+                        radius={[0, 4, 4, 0]}
+                        isAnimationActive={false}
+                      />
+                    </BarChart>
+                  )}
+                </UsageChart>
                 <ol
                   className="usage-owner-allocation__labels"
                   aria-label="Owner allocation values"
@@ -177,28 +178,30 @@ export function OwnerAllocationChart({
               </div>
             </div>
           </div>
-          <MeasuredChart className="usage-owner-allocation__axis">
-            <BarChart
-              data={[{ value: max }]}
-              layout="vertical"
-              margin={{ left: 136, right: 24, top: 0, bottom: 0 }}
-              accessibilityLayer={false}
-            >
-              <XAxis
-                type="number"
-                domain={[0, max]}
-                ticks={ticks}
-                tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(value: number) =>
-                  Intl.NumberFormat('en-SG', { notation: 'compact' }).format(value)
-                }
-              />
-              <YAxis type="category" hide />
-              <Bar dataKey="value" fill="transparent" isAnimationActive={false} />
-            </BarChart>
-          </MeasuredChart>
+          <UsageChart className="usage-owner-allocation__axis">
+            {({ Bar, BarChart, XAxis, YAxis }) => (
+              <BarChart
+                data={[{ value: max }]}
+                layout="vertical"
+                margin={{ left: 136, right: 24, top: 0, bottom: 0 }}
+                accessibilityLayer={false}
+              >
+                <XAxis
+                  type="number"
+                  domain={[0, max]}
+                  ticks={ticks}
+                  tick={{ fill: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(value: number) =>
+                    Intl.NumberFormat('en-SG', { notation: 'compact' }).format(value)
+                  }
+                />
+                <YAxis type="category" hide />
+                <Bar dataKey="value" fill="transparent" isAnimationActive={false} />
+              </BarChart>
+            )}
+          </UsageChart>
         </div>
       )}
       {count === 'all' && data.next && (

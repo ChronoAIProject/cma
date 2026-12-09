@@ -155,8 +155,8 @@ it('allows specific recipients only after canonical user lookup and selection', 
   await screen.findByText('No active links.');
   await chooseOption(user, 'Share audience', 'Specific people');
   expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled();
-  await user.type(screen.getByRole('textbox', { name: 'Find share recipients' }), 'calvin');
-  await user.click(await screen.findByRole('button', { name: 'Add' }));
+  await user.type(screen.getByRole('combobox', { name: 'Find share recipients' }), 'calvin');
+  await user.click(await screen.findByRole('option', { name: /Calvin.*Add/ }));
   await user.click(screen.getByRole('button', { name: 'Create link' }));
   await screen.findByRole('textbox', { name: 'Share link 1 URL' });
   expect(test.requests.find((request) => request.method === 'POST')?.body?.audience).toEqual({

@@ -1,8 +1,11 @@
 import { expect, type Locator } from '@playwright/test';
 
 /** Check the actual rendered text paints, including inherited dialog/menu backgrounds. */
-export async function expectReadableText(surface: Locator) {
-  const result = await surface.evaluate((root) => {
+export async function expectReadableText(
+  surface: Locator,
+  options: { readonly includeAriaHidden?: boolean } = {},
+) {
+  const result = await surface.evaluate((root, includeAriaHidden) => {
     const rgba = (value: string) => {
       const parts = value.match(/[\d.]+/g)?.map(Number);
       if (!parts || parts.length < 3) throw new Error(`Unsupported computed paint: ${value}`);
@@ -29,9 +32,8 @@ export async function expectReadableText(surface: Locator) {
       const node = text.parentElement;
       if (
         !node ||
-        node.closest(
-          '[aria-hidden="true"], [inert], [hidden], :disabled, [aria-disabled="true"], .sr-only',
-        )
+        (!includeAriaHidden && node.closest('[aria-hidden="true"]')) ||
+        node.closest('[inert], [hidden], :disabled, [aria-disabled="true"], .sr-only')
       )
         continue;
       if (node.getBoundingClientRect().width === 0 || node.getBoundingClientRect().height === 0)
@@ -64,7 +66,7 @@ export async function expectReadableText(surface: Locator) {
         );
     }
     return { checked, failures };
-  });
+  }, options.includeAriaHidden ?? false);
   expect(result.checked).toBeGreaterThan(0);
   expect(result.failures).toEqual([]);
 }

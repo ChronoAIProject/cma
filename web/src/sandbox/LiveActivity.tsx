@@ -1,18 +1,32 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { ActivityEntry } from './activity';
 import { activityDisplayEntries } from './activity';
 import './LiveActivity.css';
 
+const localDateTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZoneName: 'short',
+});
+
 export function LiveActivity({
   entries,
+  agentNames,
   syncedAt,
   stale = false,
   loading = false,
+  status,
 }: {
   readonly entries: readonly ActivityEntry[];
+  readonly agentNames?: ReadonlyMap<string, string>;
   readonly syncedAt?: string;
   readonly stale?: boolean;
   readonly loading?: boolean;
+  readonly status?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -34,25 +48,27 @@ export function LiveActivity({
       scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [last]);
   return (
-    <section className="live-activity" aria-label="Live activity" aria-live="off">
+    <section className="live-activity" aria-label="Live activity">
       <div className="live-activity__heading">
         <strong>Live activity</strong>
         {syncedAt === undefined ? null : (
           <span>
-            Last synced: <time dateTime={syncedAt}>{new Date(syncedAt).toLocaleTimeString()}</time>
+            Last synced: <time dateTime={syncedAt}>{localDateTime.format(new Date(syncedAt))}</time>
           </span>
         )}
       </div>
-      {stale ? (
-        <p>Activity updates interrupted. Reconnecting.</p>
-      ) : loading ? (
-        <p>Syncing recorded activity.</p>
-      ) : null}
+      {status ??
+        (stale ? (
+          <p>Activity updates interrupted. Reconnecting.</p>
+        ) : loading ? (
+          <p>Syncing recorded activity.</p>
+        ) : null)}
       <div
         className="live-activity__scroll"
         ref={scroll}
         role="region"
         aria-label="Recorded activity"
+        aria-live="off"
         tabIndex={0}
         onScroll={(event) => {
           const node = event.currentTarget;
@@ -63,14 +79,17 @@ export function LiveActivity({
           <p>No activity recorded yet.</p>
         ) : (
           <ol>
-            {displayed.map((entry) => (
-              <li key={entry.id}>
-                <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>
-                  {new Date(entry.at).toLocaleTimeString()}
-                </time>
-                <span>{entry.message}</span>
-              </li>
-            ))}
+            {displayed.map((entry) => {
+              const { agentId, message } = entry;
+              const name = agentId === undefined ? undefined : agentNames?.get(agentId);
+              const subject = name ? `${name} (${agentId})` : `Agent ${agentId}`;
+              return (
+                <li key={entry.id}>
+                  <time dateTime={entry.at}>{localDateTime.format(new Date(entry.at))}</time>
+                  <span>{agentId === undefined ? message : `${subject}: ${message}`}</span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>

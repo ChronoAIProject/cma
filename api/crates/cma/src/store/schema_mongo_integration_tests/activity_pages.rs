@@ -13,7 +13,7 @@ async fn request_activity_survives_reopen_and_filters_before_paging() {
     let first = MongoActivityStore::open(&client, &name, retention)
         .await
         .unwrap();
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let uri = test_mongo_uri();
     let other_client = Client::with_uri_str(&uri).await.unwrap();
 
     let mut admitted = row(0);
@@ -316,5 +316,10 @@ async fn activity_projection_refuses_schema_and_required_field_corruption() {
 
 mod benchmark;
 mod commands;
+mod historical_range;
 
 mod ingress_parity;
+
+pub(super) fn test_mongo_uri() -> String {
+    std::env::var("CHRONO_TEST_MONGODB_URI").unwrap()
+}

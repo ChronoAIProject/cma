@@ -1,0 +1,26 @@
+[
+  { "source": "src/agent/AccessRequestDialog.tsx", "rules": ["data"] },
+  { "source": "src/agent/AgentAccessPending.tsx", "rules": ["data"] },
+  { "source": "src/agent/AgentPreferencesDialog.tsx", "rules": ["data"] },
+  {
+    "source": "src/agent/MessageFooter.tsx",
+    "rules": ["data"],
+    "exceptions": {
+      "data": "Visibility updates the local elapsed-time label."
+    }
+  },
+  { "source": "src/agent/MessageMedia.tsx", "rules": ["data"] },
+  {
+    "source": "src/agent/OriginalRequestReuse.tsx",
+    "rules": ["data"],
+    "exceptions": {
+      "data": "The exact-task import owns its explicit Cancel action and deadline."
+    }
+  },
+  { "source": "src/agent/OwnerAgentHeader.tsx", "rules": ["data"] },
+  { "source": "src/agent/provenance.tsx", "rules": ["data"] },
+  { "source": "src/agent/source.tsx", "rules": ["data"] },
+  { "source": "src/agent/useAccessRequests.ts", "rules": ["data"] },
+  { "source": "src/agent/useContextualSuggestions.ts", "rules": ["data"] },
+  { "source": "src/agent/useRetainedOutput.ts", "rules": ["data"] }
+]

@@ -5,6 +5,7 @@ use super::{
     Error,
 };
 use serde::Serialize;
+use std::time::Duration;
 
 impl Partitions {
     #[allow(clippy::too_many_arguments)]
@@ -35,7 +36,7 @@ impl Partitions {
         if token.owner != owner {
             return Err(Error::Lost);
         }
-        for _ in 0..4 {
+        for attempt in 0..8 {
             let guard = self.guard(token).await?;
             let result = self
                 .store
@@ -54,10 +55,14 @@ impl Partitions {
                 .await;
             match result {
                 Ok(version) => return Ok(version),
-                // Refresh physical version after a concurrent append, under the
-                // same captured authority. Target CAS and ambiguous commit errors
-                // are returned rather than interpreted as safe effect retries.
-                Err(Error::Lost) if token.live() => continue,
+                // Majority reads can lag a committed guard version. Refresh under
+                // the same captured authority; target CAS and ambiguous commits
+                // must not be interpreted as safe effect retries.
+                Err(Error::Lost) if token.live() => {
+                    if attempt < 7 {
+                        tokio::time::sleep(Duration::from_millis(5 << attempt.min(4))).await;
+                    }
+                }
                 Err(error) => return Err(error),
             }
         }

@@ -107,6 +107,12 @@ actions = Dir.glob(File.join(root, '.github/actions/**/action.{yml,yaml}')).to_h
   ["./#{File.dirname(file).delete_prefix(root + '/')}", YAML.load_file(file)]
 end
 validate(documents, actions)
+dag_step = {
+  'name' => 'CMAEG internal crate DAG rule',
+  'run' => "python3 -B .github/scripts/check_cmaeg_dag_tests.py\npython3 -B .github/scripts/check_cmaeg_dag.py --require-all-leaves\n"
+}
+require_check(documents.dig('ci-repo', 'jobs', 'structure', 'steps').select { |s| s['name'] == dag_step['name'] } == [dag_step],
+  'CMAEG DAG tests and gate must run unconditionally in Repository structure')
 check_repo_secret_gate(root)
 check_verification_archive_scan_paths(documents)
 workflows = Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).to_h do |file|
@@ -229,6 +235,7 @@ mutations = [
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].reject! { |s| s['name'] == 'Omarchy vulnerability gate' } },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Omarchy vulnerability gate' }['env']['BASE_SHA'] = '' },
   *image_scan_workflow_mutations,
+  *MongoHarnessCI.mutations,
   ->(d) { d['ci-rust']['jobs']['timing']['steps'].reject! { |s| s['name'] == 'API allocator qualification' } },
   ->(d) { d['ci-rust']['jobs']['timing']['steps'] << d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }.dup },
   ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['continue-on-error'] = true },
@@ -248,31 +255,21 @@ mutations = [
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['name'] == 'Retain tested Omarchy image' }['if'] = before_queue },
   ->(d) { d['ci-two-am']['jobs']['features']['steps'].find { |s| s['working-directory'] == 'web' }['if'] = "matrix.fixture == 'prepared'" },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Prepare API Cargo cache identity' }['if'] = "matrix.component == 'api'" },
+  ->(d) { d['ci-images']['jobs']['images']['timeout-minutes'] = 95 },
+  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['id'] == 'staging-image' }['timeout-minutes'] = 32 },
+  ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['id'] == 'staging-image' }['if'] = "matrix.component == 'api'" },
   ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == 'Synthetic authority and observer regressions' } },
   ->(d) { d['ci-repo']['jobs']['structure']['if'] = 'false' },
   ->(d) { d['ci-repo']['jobs']['structure']['continue-on-error'] = true },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s.dig('with', 'cache-from') }['with']['cache-to'] = 'type=gha,mode=max' },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s.dig('with', 'cache-from') }['with']['cache-from'].sub!("steps.layer-validate.outcome == 'success'", 'true') },
-  ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s.fetch('uses', '').start_with?('actions/setup-node@') }['with']['cache'] = 'npm' },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].delete_at(4) },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['continue-on-error'] = true },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['timeout-minutes'] = 120 },
-  ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-result']['needs'].delete('web-conversation') },
-  ->(d) { d['ci-web']['jobs']['web-result']['needs'].delete('web-design') },
-  ->(d) { d['ci-web']['jobs']['web-result']['if'] = 'success()' },
-  ->(d) { d['ci-web']['jobs'].delete('web-result') },
-  ->(d) { d['ci-web']['jobs']['web-result']['continue-on-error'] = true },
-  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['run'] = 'true' },
-  ->(d) { d['ci-web']['jobs']['web-result']['steps'].last['if'] = 'false' },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].reject! { |s| s['name'] == 'Install pinned local browser' } },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Tests and critical Agent browser coverage' }.dup },
-  ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Production build' }['env'].delete('CHRONO_BUILD_ARTIFACT') },
+  *WEB_JOB_MUTATIONS,
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Restore Trivy databases' }['with'].delete('restore-keys') },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Vulnerability scan' }['with'].delete('cache') },
   ->(d) { d['ci'][true].delete('push') },
   ->(d) { d['ci'][true].delete('schedule') },
+  ->(d) { d['ci'][true]['schedule'] = [{'cron' => '17 */2 * * *'}] },
+  ->(d) { d['ci'][true]['schedule'][1]['cron'] = '47 2-23/3 * * *' },
   ->(d) { d['ci'][true]['workflow_dispatch'] = {'inputs' => {'commit' => {'type' => 'string'}}} },
   ->(d) { d['ci'][true]['push']['paths'] = ['web/**'] },
   ->(d) { d['ci-pr-repo'][true]['pull_request']['branches'].delete('main') },
@@ -291,8 +288,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['web-images']['if'] = 'false' },
   ->(d) { d['ci']['jobs']['eg']['with']['packages'] = '["cmaeg"]' },
   ->(d) { d['ci']['permissions']['contents'] = 'write' },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = false },
-  ->(d) { d['ci']['concurrency']['cancel-in-progress'] = true },
+  *[false, true].map { |value| ->(d) { d['ci']['concurrency']['cancel-in-progress'] = value } },
+  ->(d) { d['ci']['concurrency']['queue'] = 'max' },
   ->(d) { d['ci']['jobs']['gate-eg']['needs'].delete('runtime-images') },
   ->(d) { d['ci']['jobs']['gate-am']['if'] = 'success()' },
   ->(d) { d['ci']['jobs']['gate-repo']['if'] = 'always()' },
@@ -302,11 +299,7 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['if'] = 'success()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'always()' },
   ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'success()' },
-  ->(d) { d['ci-pr-am'][true]['pull_request']['types'].delete('labeled') },
-  ->(d) { d['ci-pr-eg'][true]['pull_request']['types'].delete('unlabeled') },
-  ->(d) { d['ci-pr-web'][true]['pull_request']['paths-ignore'] = ['README.md'] },
-  ->(d) { d['ci-pr-am']['jobs']['runtime-images']['if'] = "needs.changes.outputs.am == 'true'" },
-  ->(d) { d['ci-pr-eg']['jobs']['gate-eg']['needs'] << 'runtime-images' },
+  *pr_workflow_mutations,
   ->(d) { d['ci-track-selection']['jobs']['changes']['steps'].last['run'] = 'true' },
   ->(d) { d['ci']['jobs']['gate-repo']['needs'].delete('version-label') },
   ->(d) { d['ci']['jobs']['version-label']['if'] = "needs.changes.outputs.deployables != '[]'" },
@@ -316,7 +309,8 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['continue-on-error'] = true },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env']['SELECTOR_RESULT'] = 'success' },
   ->(d) { d['ci']['jobs']['version-label']['steps'].last['env'].delete('GH_TOKEN') },
-  ->(d) { d['ci-rust']['jobs']['result']['needs'].delete('mongo') },
+  *KnownFailureCIContract.mutations,
+  ->(d) { d['ci-rust']['jobs']['tests']['steps'].pop },
   ->(d) { d['ci-rust']['jobs']['tests']['strategy']['matrix']['shard'] = [1, 2] },
   ->(d) { d['ci-rust']['jobs']['mongo']['name'] = 'Optional Mongo' },
   ->(d) { d['ci-rust']['jobs']['mongo']['if'] = 'success()' },
@@ -378,6 +372,8 @@ sdk_dependencies = "Install the Web SDK's locked dependencies"
  ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
  ->(d) { d['ci']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
+mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
 restore_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic home restore evidence regressions' }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].delete_at(restore_index) }
@@ -439,20 +435,7 @@ documents['ci-images']['jobs']['images']['steps'].each_with_index do |step, inde
   mutations << ->(d) { d['ci-images']['jobs']['images']['steps'][index]['with'].delete('package-manager-cache') }
   mutations << ->(d) { d['ci-images']['jobs']['images']['steps'][index]['with']['cache'] = 'npm' }
 end
-repo_jobs = ->(d) { d['ci-repo']['jobs'] }
-mutations.concat([
-  ->(d) { repo_jobs.call(d)['secrets']['steps'].first['with']['fetch-depth'] = 1 },
-  ->(d) { repo_jobs.call(d)['secrets']['steps'].pop },
-  ->(d) { repo_jobs.call(d)['scanner-tests'].delete('needs') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['steps'].first['with'].delete('ref') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['strategy']['fail-fast'] = true },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['strategy']['matrix']['shard'].pop },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['outputs'].delete('shard_1') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['steps'].last['continue-on-error'] = true },
-  ->(d) { repo_jobs.call(d)['result'].delete('if') },
-  ->(d) { repo_jobs.call(d)['result']['needs'].delete('scanner-tests') },
-  ->(d) { repo_jobs.call(d)['result']['steps'].last['run'] = 'true' }
-])
+mutations.concat(repo_secret_mutations)
 (mutations + KeyProviderCIContract.mutations).each do |mutate|
   copy = Marshal.load(Marshal.dump(documents))
   mutate.call(copy)

@@ -106,6 +106,25 @@ pub trait AgentLogStore: Send + Sync {
         Ok(entries)
     }
 
+    /// Read exactly `limit` consecutive legacy rows after `after` within
+    /// the authorized Agent's captured log. `None` means the byte budget
+    /// was exhausted. Persistent stores enforce the byte budget as they read.
+    async fn agent_log_answer_range(
+        &self,
+        agent: &Agent,
+        after: u64,
+        limit: u16,
+        _byte_budget: usize,
+    ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+        let through = after
+            .checked_add(u64::from(limit))
+            .filter(|through| *through <= agent.conversation.last_seq)
+            .ok_or(SandboxStoreError::InvalidPage)?;
+        self.agent_log_range(&agent.id, after, through, limit)
+            .await
+            .map(Some)
+    }
+
     /// Stream one validated source interval into a bounded projection. Mongo
     /// overrides this to retain only one raw BSON row at a time. The visitor is
     /// called for every row, even after its output byte budget has been filled.
@@ -376,4 +395,19 @@ pub trait AgentLogStore: Send + Sync {
     ) -> Result<Option<crate::sandbox::AgentUsageReading>, SandboxStoreError> {
         Ok(None)
     }
+}
+
+/// A boundary that prevents a legacy message from being part of the same turn.
+pub fn breaks_answer_turn(kind: &AgentLogKind) -> bool {
+    matches!(
+        kind,
+        AgentLogKind::TurnStarted { .. }
+            | AgentLogKind::ConversationGap { .. }
+            | AgentLogKind::TurnCompleted { .. }
+            | AgentLogKind::TurnFailed { .. }
+            | AgentLogKind::TurnInterrupted { .. }
+            | AgentLogKind::ConversationOpened { .. }
+            | AgentLogKind::RuntimeGenerationRetired { .. }
+            | AgentLogKind::Created { .. }
+    )
 }

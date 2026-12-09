@@ -5,7 +5,7 @@
 //! under the channel's agent key. Both bodies are compared, byte for byte,
 //! with the responses recorded before tool calls were bound to consumers, so
 //! a legacy event never gains a `consumer` key. Native Telegram explicitly
-//! asserts and strips only its additive native-media capability before comparison.
+//! asserts and strips only its additive media and structured-reply capabilities.
 //!
 //! Updating these fixtures is a reviewed contract change; see `fixture.rs`.
 use super::{
@@ -86,15 +86,34 @@ async fn pin(app: &GoldenApp, name: &str) {
         }
         let value: Value = serde_json::from_str(&body).unwrap();
         let capability = &value["capabilities"]["native_media"];
-        assert_eq!(
-            capability,
-            &json!({"kinds":["image","file","audio","video"],"sources":["url","base64"],"max_attachments":4,"max_inline_bytes":65536})
+        // Keep the wire order so only this additive field can be removed from the raw body.
+        let expected = concat!(
+            r#"{"presentation_profiles":["#,
+            r#"{"kind":"voice","mime_types":["audio/ogg"],"max_bytes":8388608,"caption":true,"#,
+            r#""profile":"One complete mono Opus Ogg stream; no transcoding","message_operations":false},"#,
+            r#"{"kind":"animation","mime_types":["image/gif","video/mp4"],"max_bytes":8388608,"caption":true,"#,
+            r#""profile":"GIF: at most 1920x1080 and 256 frames; MP4: bounded Baseline H.264 without audio","#,
+            r#""message_operations":false},"#,
+            r#"{"kind":"sticker","mime_types":["image/webp"],"max_bytes":100000,"caption":false,"#,
+            r#""profile":"Static WebP, exactly 512x512; animated WebP, TGS and WebM are unsupported","#,
+            r#""message_operations":false}],"#,
+            r#""albums":{"min_attachments":2,"max_attachments":4,"kind_groups":[["image","video"],["file"],["audio"]],"#,
+            r#""controls":false,"message_operations":false},"#,
+            r#""kinds":["image","file","audio","video","voice","animation","sticker"],"sources":["url","base64"],"#,
+            r#""max_attachments":4,"max_inline_bytes":65536}"#,
         );
-        // Remove only the reviewed additive field; keep all historical response bytes pinned.
-        // Value serialization sorts object keys, while the wire follows struct order.
-        let expected = ",\"native_media\":{\"kinds\":[\"image\",\"file\",\"audio\",\"video\"],\"sources\":[\"url\",\"base64\"],\"max_attachments\":4,\"max_inline_bytes\":65536}";
-        assert_eq!(body.matches(expected).count(), 1);
-        body.replacen(expected, "", 1)
+        let expected_capability: Value = serde_json::from_str(expected).unwrap();
+        assert_eq!(capability, &expected_capability);
+        let expected_field = format!(",\"native_media\":{expected}");
+        assert_eq!(body.matches(&expected_field).count(), 1);
+        assert_eq!(
+            value["capabilities"]["structured_replies"],
+            json!(["contact", "location", "venue"])
+        );
+        let structured = r#""structured_replies":["contact","location","venue"],"#;
+        assert_eq!(body.matches(structured).count(), 1);
+        body.replacen(&expected_field, "", 1)
+            .replacen(structured, "", 1)
     };
     assert_golden(
         &format!("tools/{name}_read.json"),
@@ -125,7 +144,7 @@ async fn legacy_relay_context_responses_keep_their_bytes() {
 }
 
 #[tokio::test]
-async fn native_telegram_context_adds_only_reviewed_media_capability() {
+async fn native_telegram_context_adds_only_reviewed_capabilities() {
     let mut app = GoldenApp::start().await;
     let channel = app
         .create(

@@ -16,6 +16,7 @@ fn interface_feature_flags_are_strict_independent_booleans() {
     assert!(!config.features.document_revocation_reserve);
     assert!(!config.features.retained_context_lookup);
     assert!(!config.features.control_receipt_lookup);
+    assert!(!config.features.read_only_input_receipts);
     assert!(!config.features.event_driven_reconciliation);
     for key in [
         "CHRONO_RETAINED_REOPEN_ENABLED",
@@ -30,6 +31,7 @@ fn interface_feature_flags_are_strict_independent_booleans() {
         "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED",
         "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
         "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED",
+        "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED",
         "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED",
     ] {
         let config = configured(&[(key, "true")]).unwrap();
@@ -108,6 +110,10 @@ fn interface_feature_flags_are_strict_independent_booleans() {
         assert_eq!(
             config.features.control_receipt_lookup,
             key == "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED"
+        );
+        assert_eq!(
+            config.features.read_only_input_receipts,
+            key == "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED"
         );
         assert_eq!(
             config.features.event_driven_reconciliation,

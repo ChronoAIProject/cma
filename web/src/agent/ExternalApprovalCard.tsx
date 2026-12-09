@@ -1,4 +1,4 @@
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import {
   approvalReviewUrl,
   type ExternalApprovalRequest,
@@ -29,11 +29,10 @@ export function ExternalApprovalCard({
     <section className="approval" aria-labelledby={heading}>
       <div className="approval__head">
         {waiting && !hideCharacter ? (
-          <CharacterAvatar
-            pose="approval"
-            tone="warning"
-            size={40}
-            className="approval__character"
+          <AgentMascot
+            visual={{ action: 'question', label: 'Waiting for approval' }}
+            size={32}
+            decorative
           />
         ) : null}
         <div className="approval__request">

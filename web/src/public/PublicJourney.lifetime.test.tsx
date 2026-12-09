@@ -2,9 +2,9 @@ import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, type Launch } from '@cma/client';
+import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { AuthContextProvider, useAuth } from '../auth/context';
-import { PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
+import { PUBLIC_PREVIEW, PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { PublicJourney } from './PublicJourney';
 import { createIntent, readIntent, writeIntent } from './intent';
 
@@ -90,6 +90,23 @@ afterEach(() => {
   sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('cancels the public preview read when leaving the Trigger route', async () => {
+  const pending = deferred<TriggerPreview>();
+  const client = publicClient();
+  const preview = vi.mocked(client.requests.preview);
+  preview.mockReturnValue(pending.promise);
+  const test = setup(client, false);
+  await waitFor(() => expect(preview.mock.lastCall?.[1]?.signal?.aborted).toBe(false));
+  const signal = preview.mock.lastCall?.[1]?.signal;
+
+  test.show(false);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(PUBLIC_PREVIEW));
+  expect(screen.getByText('Another route')).toBeVisible();
+  expect(test.navigate).not.toHaveBeenCalled();
+  expect(client.requests.createOrResumeBound).not.toHaveBeenCalled();
 });
 
 it('releases obsolete busy state when identity changes without a parent remount', async () => {

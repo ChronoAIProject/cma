@@ -4,6 +4,7 @@ use super::{
     fake_provider::FakeProvider,
     relay_support::{now_rfc3339, Envelope},
 };
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestDeps};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg::{
     auth::CreatorAuthenticator,
@@ -12,13 +13,13 @@ use cmaeg::{
         memory::{ConsoleMemory, Schedule, Sources},
         observer::{ConsoleObserver, Observers},
     },
-    delivery::{engine::DeliveryEngine, relay_client::RelayClient},
+    delivery::{custom::CustomDelivery, engine::DeliveryEngine, relay_client::RelayClient},
     http,
     ingress::IngressState,
     providers::{ProviderClient, ProviderRegistry},
     records::RecordClient,
     tools::ToolsState,
-    turns::{TurnRunner, TurnTracker},
+    turns::TurnTracker,
     ChannelCacheConfig, ConsoleMemoryConfig, ManagementConfig,
 };
 use cmaeg_core::{channel::Secret, seal::MasterKeyRing};
@@ -49,8 +50,11 @@ pub struct App {
     pub client: reqwest::Client,
     pub agent_key: String,
     pub engine: Option<DeliveryEngine>,
+    _routed: Arc<RoutedHarness>,
+    routed_records: FakeCma,
     pub restore_delay: u64,
     server: tokio::task::JoinHandle<()>,
+    _record_runtime: super::records_runtime::RecordsRuntime,
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -66,17 +70,20 @@ impl App {
     pub async fn with_console() -> Self {
         Self::build(true).await
     }
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     async fn build(console: bool) -> Self {
         let restore_delay = std::env::var("CMAEG_LATENCY_RESTORE_DELAY_MS")
             .map(|value| value.parse::<u64>().unwrap())
             .unwrap_or(50);
         assert!(restore_delay > 0);
-        let cma = FakeCma::start(false).await;
+        let (cma, routed_records, record_runtime) =
+            super::records_runtime::RecordsRuntime::start().await;
         cma.get_delay_ms.store(restore_delay, Ordering::SeqCst);
+        cma.get_delay_limit.store(1, Ordering::SeqCst);
         let identity = Identity::start().await;
-        let provider = FakeProvider::start(Default::default()).await;
+        let provider = FakeProvider::start_routed(Default::default()).await;
         let registry = ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{
-            "agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":256}]).to_string()).unwrap();
+            "agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":256}]).to_string()).unwrap();
         let providers = Arc::new(
             ProviderClient::new(
                 registry,
@@ -113,30 +120,41 @@ impl App {
         );
         let tracker = TurnTracker::new(state.readiness.clone());
         let (delivery, outcomes) = tokio::sync::mpsc::channel(256);
-        let waiters = Arc::default();
+        let waiters = Arc::new(cmaeg::delivery::sync::SyncRegistry::default());
         let engine = DeliveryEngine::start_observed(
             outcomes,
             keys.clone(),
             RelayClient::new(&identity.base, Duration::from_secs(5)).unwrap(),
             Default::default(),
             tracker.clone(),
-            cmaeg::delivery::custom::CustomDelivery::new("http://127.0.0.1:8090".into(), waiters),
+            cmaeg::delivery::custom::CustomDelivery::new(
+                "http://127.0.0.1:8090".into(),
+                waiters.clone(),
+            ),
             observers.activity.clone(),
         );
         let delivery = Arc::new(cmaeg::delivery::router::ShardedScheduler::new(delivery));
-        let runner = Arc::new(TurnRunner::new(
-            providers.clone(),
-            tracker.clone(),
-            delivery.clone(),
+        let routed = Arc::new(compose_test_routed(
+            RoutedTestDeps {
+                records: cmaeg::records::RecordClient::new(&routed_records.base_url, "cma-service")
+                    .unwrap(),
+                keys: keys.clone(),
+                providers: providers.clone(),
+                authority: Arc::new(state.resolver.clone()),
+                delivery: delivery.clone(),
+                tracker: tracker.clone(),
+                custom: CustomDelivery::new("http://127.0.0.1:8090".into(), waiters.clone()),
+            },
             Default::default(),
         ));
         let ingress = IngressState::new(
             state.resolver.clone(),
             keys.clone(),
             Default::default(),
-            observers.launcher(runner),
+            observers.launcher(routed.clone()),
         )
         .unwrap()
+        .with_routed(Some(routed.ingress.clone()))
         .with_activity_observer(observers.activity.clone());
         let console = observers.queue.take().map(|queue| {
             let memory = Arc::new(ConsoleMemory::new(
@@ -167,11 +185,8 @@ impl App {
             native_discord_media_card_sets_enabled: false,
             whatsapp_interactions_enabled: false,
             native_whatsapp_interactions_enabled: false,
-            native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -180,21 +195,14 @@ impl App {
             lark_effects: None,
             telegram_effects: None,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
-            native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
-            native_whatsapp_outbound_media_enabled: false,
+            native_lark_thread_start_ready: false,
             whatsapp_reactions: None,
-            native_whatsapp_templates_enabled: false,
-            native_whatsapp_groups_enabled: false,
             native_discord_edits_enabled: false,
             discord_effects_issuance_enabled: false,
             discord_effects: None,
@@ -204,7 +212,7 @@ impl App {
             keys,
             providers,
             delivery,
-            routed_replies: None,
+            routed_replies: Some(routed.tool_replies.clone()),
             tracker: tracker.clone(),
             public_origin: "http://127.0.0.1:8090".into(),
             public_api_url: "http://127.0.0.1:8090".into(),
@@ -273,6 +281,7 @@ impl App {
             }
             None => None,
         };
+        cma.get_delay_limit.store(1, Ordering::SeqCst);
         Self {
             batch_gate,
             console,
@@ -286,8 +295,11 @@ impl App {
             client,
             agent_key,
             engine: Some(engine),
+            _routed: routed,
+            routed_records,
             server,
             restore_delay,
+            _record_runtime: record_runtime,
         }
     }
     pub async fn callback(&self, id: &str, lane: usize) -> reqwest::Response {
@@ -304,6 +316,7 @@ impl App {
             .iter()
             .map(|(id, lane)| self.callback_request(id, *lane))
             .collect();
+        self.cma.get_delay_limit.store(1, Ordering::SeqCst);
         self.batch_gate.arm(events.into_iter().map(|(id, _)| id));
         self.state.resolver.invalidate(&self.channel);
         requests
@@ -326,6 +339,9 @@ impl App {
             .body(body)
     }
     pub async fn quiet(&self) {
+        self.routed_records
+            .routed_settled(&self.state.master_keys)
+            .await;
         tokio::time::timeout(Duration::from_secs(5), async {
             while !self.tracker.is_empty() {
                 tokio::task::yield_now().await;
@@ -335,6 +351,9 @@ impl App {
         .unwrap();
     }
     pub async fn drain(&mut self) {
+        self.routed_records
+            .routed_settled(&self.state.master_keys)
+            .await;
         let deadline = Instant::now() + Duration::from_secs(5);
         assert!(self.tracker.drain(deadline).await);
         assert!(self.engine.take().unwrap().drain(deadline).await);

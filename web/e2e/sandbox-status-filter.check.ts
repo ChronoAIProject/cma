@@ -6,6 +6,10 @@ async function filters(page: Page) {
   const toggle = page.getByRole('button', { name: 'Filter', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
+async function choose(page: Page, picker: string, option: string) {
+  await page.getByRole('button', { name: picker, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
 async function environments(page: Page) {
   await page
     .getByRole('group', { name: 'Navigation view' })
@@ -105,12 +109,10 @@ test('LOCAL distinct lifecycle states preserve filters through Tasks, reload and
   await environments(page);
   for (const status of ['Provisioning', 'Pausing']) {
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
-    await expect(
-      page.getByRole('menuitemradio', { name: 'Provisioning', exact: true }),
-    ).toHaveCount(1);
-    await expect(page.getByRole('menuitemradio', { name: 'Pausing', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('menuitemradio', { name: 'Starting', exact: true })).toHaveCount(0);
-    await page.getByRole('menuitemradio', { name: status, exact: true }).click();
+    await expect(page.getByRole('option', { name: 'Provisioning', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: 'Installing', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: 'Starting', exact: true })).toHaveCount(0);
+    await page.getByRole('option', { name: status, exact: true }).click();
     const group = page.getByRole('region', { name: `${status} sandboxes`, exact: true });
     await expect(group.locator('.resource-tree__count')).toHaveText('1');
     await expect(group.getByRole('treeitem')).toHaveCount(1);
@@ -351,7 +353,7 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     await expect(liveRows).toHaveCount(2);
     expect(await liveRows.allTextContents()).toEqual(liveNames);
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
-    const updateOption = page.getByRole('menuitemradio', { name: 'Updating runtime', exact: true });
+    const updateOption = page.getByRole('option', { name: 'Updating runtime', exact: true });
     await expect(updateOption).toHaveCount(1);
     await updateOption.click();
     const updating = page.getByRole('region', { name: 'Updating runtime sandboxes', exact: true });

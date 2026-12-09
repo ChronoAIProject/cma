@@ -38,9 +38,6 @@ fn engine(
         Arc::new(fixture::keys()),
         RelayClient::new("https://nyx.example", Duration::from_secs(5))
             .unwrap()
-            .with_native_whatsapp_templates(true)
-            .with_native_whatsapp_groups(true)
-            .with_native_whatsapp_outbound_media(true)
             .with_whatsapp(
                 whatsapp::Client::production()
                     .unwrap()

@@ -29,6 +29,7 @@ impl SourcePort for Port {
     fn connect<'a>(
         &'a self,
         _: &'a str,
+        _: Option<&'a str>,
         mut stop: watch::Receiver<bool>,
         _: StatusAttempt,
     ) -> BoxFuture<'a, Attempt> {

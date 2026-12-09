@@ -4,7 +4,7 @@ import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
-  new URL("../workflows/ci-web.yml", import.meta.url),
+  new URL("../workflows/ci-web-journeys.yml", import.meta.url),
   "utf8",
 );
 const config = readFileSync(

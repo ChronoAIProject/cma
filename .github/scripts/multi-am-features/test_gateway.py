@@ -35,7 +35,7 @@ class GatewayFixtureTests(unittest.TestCase):
         client.k.side_effect = [json.dumps(role('cma_eg_runtime')), json.dumps(role('cma_eg_migrator'))]
         client.kjson.side_effect = [
             {'status': {'phase': 'Succeeded'}}, {'status': {'phase': 'Succeeded'}},
-            {'status': {'phase': 'Succeeded'}},
+            {'status': {'phase': 'Succeeded'}}, {'status': {'phase': 'Succeeded'}},
             {'spec': {'containers': [{'image': image}]}, 'status': {'phase': 'Running',
                 'containerStatuses': [{'name': 'gateway', 'ready': True}]}},
         ]
@@ -55,7 +55,20 @@ class GatewayFixtureTests(unittest.TestCase):
         objects = [obj for call in client.apply.call_args_list for obj in call.args[0]]
         pods = [obj['spec']['containers'][0] for obj in objects if obj['kind'] == 'Pod']
         self.assertEqual([pod.get('args', []) for pod in pods],
-                         [['--print-runtime-role'], ['--print-migration-role'], ['--migrate'], []])
+                         [['--print-runtime-role'], ['--print-migration-role'],
+                          ['--migrate'], ['--migrate-replicas'], []])
+        for migration in pods[2:4]:
+            self.assertEqual(migration['env'], [
+                {'name': 'CMAEG_MONGODB_DATABASE', 'value': DATABASE},
+                {'name': 'CMAEG_MONGODB_URI', 'valueFrom': {
+                    'configMapKeyRef': {'name': 'gateway-migration', 'key': 'CMAEG_MONGODB_URI'}}},
+            ])
+        self.assertEqual(pods[-1]['name'], 'gateway')
+        self.assertEqual(pods[-1]['env'], [
+            {'name': 'POD_IP', 'valueFrom': {'fieldRef': {'fieldPath': 'status.podIP'}}},
+            {'name': 'CMAEG_REPLICAS_ENABLED', 'value': 'true'},
+            {'name': 'CMAEG_REPLICA_ADDRESS', 'value': 'http://$(POD_IP):8090'},
+        ])
         self.assertTrue(all(pod['image'] == image and pod['imagePullPolicy'] == 'Never' for pod in pods))
         self.assertEqual({obj['kind'] for obj in objects}, {'Pod', 'ConfigMap'})
         self.assertIn('gateway.getCollectionNames().length !== 0', fixture.mongo.call_args.args[0])

@@ -1,3 +1,6 @@
+import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
@@ -146,24 +149,24 @@ function QueueRow({
 }) {
   const [editing, setEditing] = useState<QueuedMessageItem>();
   const [editSequence, setEditSequence] = useState(0);
-  const [working, setWorking] = useState<'remove' | 'recover'>();
   const [error, setError] = useState<string>();
   const active = useRef(false);
+  const row = useRef<HTMLElement>(null);
   const opener = useRef<HTMLDivElement>(null);
-  const restoreFocus = useRef(false);
-  const busy = disabled || (!unavailable && item.busy === true) || working !== undefined;
+  const { itemRef } = useFocusRecovery({
+    rootRef: row,
+    keys: editing ? ['editor'] : [],
+    fallbackRef: editing ? row : opener,
+  });
+  const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
+    action(item),
+  );
+  const busy = disabled || (!unavailable && item.busy === true) || working.isPending;
   const locked = busy || item.needsRecovery === true || unavailable;
   const close = () => {
-    restoreFocus.current = true;
     setEditing(undefined);
     onEditingChange(false);
   };
-  useEffect(() => {
-    if (!editing && restoreFocus.current) {
-      restoreFocus.current = false;
-      opener.current?.focus();
-    }
-  }, [editing]);
   const edit = () => {
     if (!locked) {
       setError(undefined);
@@ -177,20 +180,20 @@ function QueueRow({
     const action = kind === 'remove' ? onRemove : onRecover;
     if (!action) return;
     active.current = true;
-    setWorking(kind);
     setError(undefined);
     try {
-      await action(item);
+      await working.mutateAsync(action);
       if (kind === 'recover') close();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The request could not be confirmed.');
     } finally {
       active.current = false;
-      setWorking(undefined);
     }
   }
   return (
     <article
+      ref={row}
+      tabIndex={-1}
       className="queued-message"
       aria-label={`${unavailable ? 'Retained message draft' : 'Queued message'} ${String(position)}`}
     >
@@ -220,7 +223,7 @@ function QueueRow({
         </div>
         <Presence>
           {editing ? (
-            <div className="queued-message__editor-frame">
+            <div className="queued-message__editor-frame" ref={itemRef('editor')}>
               <QueuedMessageEditor
                 key={editSequence}
                 input={editing.input}
@@ -252,7 +255,9 @@ function QueueRow({
             ></Button>
             {item.needsRecovery && onRecover ? (
               <Button size="sm" disabled={busy} onClick={() => void run('recover')}>
-                {working === 'recover' ? 'Recovering…' : 'Recover request'}
+                {working.isPending && working.variables === onRecover
+                  ? 'Recovering…'
+                  : 'Recover request'}
               </Button>
             ) : null}
           </div>
@@ -356,11 +361,16 @@ function SavedQueuedEdit({
           Dismiss draft
         </Button>
       ) : null}
-      {copy === 'copied' ? <p role="status">Edit copied.</p> : null}
+      {copy === 'copied' ? <AsyncStatus kind="complete" message="Edit copied." /> : null}
       {copy === 'failed' ? (
-        <p role="status">Copy was unavailable. Select and copy the edit above.</p>
+        <AsyncStatus
+          kind="refresh"
+          message="Copy was unavailable. Select and copy the edit above."
+        />
       ) : null}
-      {dismissFailed ? <p role="status">The draft could not be dismissed.</p> : null}
+      {dismissFailed ? (
+        <AsyncStatus kind="refresh" message="The draft could not be dismissed." />
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { openSettingsEditors } from './settingsTestSupport';
 import { readFileSync } from 'node:fs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { ApiError, createClient } from '@cma/client';

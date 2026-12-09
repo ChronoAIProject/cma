@@ -1,0 +1,86 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { ApiError } from '@cma/client';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { useAuthenticatedSubject, useSessionReadSignal } from '../auth/context';
+import { testClient } from '../test/client';
+import { sandboxFixture } from '../test/hierarchy';
+import type { CmaWebClient } from '../api/client';
+import { useNavigation } from './navigation';
+import { deferred } from './testing/deferred.test-support';
+
+vi.mock('../auth/context', async (original) => ({
+  ...(await original<typeof import('../auth/context')>()),
+  useAuthenticatedSubject: vi.fn(),
+  useSessionReadSignal: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(useAuthenticatedSubject).mockReset();
+  vi.mocked(useSessionReadSignal).mockReset();
+});
+
+it('reports loading, an empty hierarchy, and a permanent denial without retrying', async () => {
+  const response = deferred<{ items: [] }>();
+  const list = vi
+    .fn<CmaWebClient['listSandboxes']>()
+    .mockReturnValueOnce(response.promise)
+    .mockRejectedValueOnce(new ApiError(403, 'Hierarchy access denied'));
+  const readSandbox = vi.fn<CmaWebClient['readSandbox']>();
+  const client = testClient({ listSandboxes: list, readSandbox });
+  const { result } = renderHook(() => useNavigation(client));
+  expect(result.current.status).toBe('loading');
+  await act(async () => response.resolve({ items: [] }));
+  expect(result.current).toMatchObject({ status: 'ready', items: [] });
+  expect(readSandbox).not.toHaveBeenCalled();
+
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  expect(result.current).not.toHaveProperty('items');
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('withdraws the former account hierarchy immediately and cancels a late refresh', async () => {
+  const former = new AbortController();
+  const current = new AbortController();
+  vi.mocked(useAuthenticatedSubject).mockReturnValue('former');
+  vi.mocked(useSessionReadSignal).mockReturnValue(former.signal);
+  const sandbox = { ...sandboxFixture(), workspaces: [] };
+  const oldRefresh = deferred<{ items: (typeof sandbox)[] }>();
+  const newRead = deferred<{ items: [] }>();
+  const list = vi
+    .fn<CmaWebClient['listSandboxes']>()
+    .mockResolvedValueOnce({ items: [sandbox] })
+    .mockReturnValueOnce(oldRefresh.promise)
+    .mockReturnValueOnce(newRead.promise);
+  const details = vi.fn<CmaWebClient['readSandbox']>().mockResolvedValue(sandbox);
+  const client = testClient({ listSandboxes: list, readSandbox: details });
+  const hook = renderHook(() => useNavigation(client));
+  await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+  act(() => hook.result.current.refresh());
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+  act(() => former.abort());
+  vi.mocked(useAuthenticatedSubject).mockReturnValue('current');
+  vi.mocked(useSessionReadSignal).mockReturnValue(current.signal);
+  hook.rerender();
+  expect.soft(hook.result.current.status).toBe('loading');
+  expect.soft(list.mock.calls[1]?.[0]?.signal?.aborted).toBe(true);
+  await act(async () => oldRefresh.resolve({ items: [sandbox] }));
+  expect.soft(details).toHaveBeenCalledTimes(1);
+  await act(async () => newRead.resolve({ items: [] }));
+  expect(hook.result.current).toMatchObject({ status: 'ready', items: [] });
+});
+
+it('aborts a pending hierarchy read on unmount without expanding a late page', async () => {
+  const sandbox = sandboxFixture();
+  const response = deferred<{ items: (typeof sandbox)[] }>();
+  const list = vi.fn<CmaWebClient['listSandboxes']>().mockReturnValue(response.promise);
+  const details = vi.fn<CmaWebClient['readSandbox']>();
+  const client = testClient({ listSandboxes: list, readSandbox: details });
+  const hook = renderHook(() => useNavigation(client));
+  await waitFor(() => expect(list).toHaveBeenCalledOnce());
+  hook.unmount();
+  expect(list.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+  await act(async () => response.resolve({ items: [sandbox] }));
+  expect(details).not.toHaveBeenCalled();
+});

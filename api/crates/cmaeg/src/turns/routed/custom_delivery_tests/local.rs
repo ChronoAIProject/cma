@@ -42,6 +42,7 @@ async fn expired_executor_closes_only_original_primary_stream_without_content_or
     let (runner, mut rx) = make_executor();
     assert!(setup.plan.targets.len() > 1);
     let secondary = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.plan.targets[1].id.clone(),
     };
@@ -51,6 +52,7 @@ async fn expired_executor_closes_only_original_primary_stream_without_content_or
     ));
     assert_eq!(waiters.len(), 1);
     let primary = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };

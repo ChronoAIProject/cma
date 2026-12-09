@@ -1,12 +1,13 @@
 //! Full event context travels atomically with a turn and is read from its provider.
-use super::{context_retry, ContextFailure, ProviderClient, ProviderError};
+use super::{context_failure, ContextFailure, ProviderClient, ProviderError};
+use cma_runtime_policy::RuntimeSwitchKey::GatewayContextDiagnostics;
 use cmaeg_core::{
     activity::Activity,
     channel::Secret,
     ids::{BindingId, ChannelId, ConversationId, EventId, ProviderSlug},
     seal::EventRef,
 };
-use context_retry::diagnostics::{self, Attempt};
+use context_failure::diagnostics::{self, Attempt};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -67,33 +68,21 @@ impl ProviderClient {
         event: &EventId,
         agent_key: &Secret,
     ) -> Result<Option<EventContextSnapshot>, ProviderError> {
+        let diagnostics = self
+            .runtime_policy_for_operation()
+            .map_or(self.context_diagnostics_enabled, |policy| {
+                policy.enabled(GatewayContextDiagnostics) == Some(true)
+            });
         self.find_event_context_once(
             provider,
             binding,
             conversation,
             event,
             agent_key,
-            Attempt::new(
-                diagnostics::lookup(self.context_diagnostics_enabled).as_deref(),
-                1,
-            ),
+            Attempt::new(diagnostics::lookup(diagnostics).as_deref(), 1),
         )
         .await
         .map_err(|failure| failure.error)
-    }
-
-    pub(crate) async fn find_event_context_with_retry(
-        &self,
-        provider: &ProviderSlug,
-        binding: &BindingId,
-        conversation: &ConversationId,
-        event: &EventId,
-        agent_key: &Secret,
-    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
-        context_retry::retry(self.context_diagnostics_enabled, |attempt| {
-            self.find_event_context_once(provider, binding, conversation, event, agent_key, attempt)
-        })
-        .await
     }
 
     async fn find_event_context_once(
@@ -150,10 +139,7 @@ impl ProviderClient {
                 .into());
             }
             if !response.status().is_success() {
-                return Err(ContextFailure::response(
-                    response.status().as_u16(),
-                    response.headers().get(reqwest::header::RETRY_AFTER),
-                ));
+                return Err(ContextFailure::response(response.status().as_u16()));
             }
             if response.content_length().is_some_and(|len| len > 1_048_576) {
                 return Err(ProviderError::ResponseMalformed(

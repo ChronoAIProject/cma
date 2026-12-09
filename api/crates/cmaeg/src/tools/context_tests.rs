@@ -3,7 +3,7 @@ use crate::channels::routing_fixture;
 use cmaeg_core::{ids::ChannelId, seal::ChannelPointer};
 
 #[tokio::test]
-async fn native_lark_thread_start_discovery_requires_verified_original_group_and_gate() {
+async fn native_lark_thread_start_discovery_requires_verified_original_group_and_readiness() {
     let mut app = crate::tools::message_effects::lark_fixture::App::new(Platform::Lark).await;
     for mode in ["root", "private", "thread", "forged"] {
         let mut f = if mode == "root" || mode == "forged" {
@@ -23,9 +23,9 @@ async fn native_lark_thread_start_discovery_requires_verified_original_group_and
         if mode == "forged" {
             f.context.activity.actor.id = "ou_other".into();
         }
-        for enabled in [false, true] {
+        for ready in [false, true] {
             for verified in [false, true] {
-                app.state.native_lark_thread_start_enabled = enabled;
+                app.state.native_lark_thread_start_ready = ready;
                 let consumer =
                     consumer_view(&f.channel, f.event.consumer.as_ref().unwrap()).unwrap();
                 let response = project(
@@ -39,7 +39,7 @@ async fn native_lark_thread_start_discovery_requires_verified_original_group_and
                 );
                 assert_eq!(
                     response.capabilities.native_thread_start,
-                    (enabled && verified && mode == "root").then_some(true)
+                    (ready && verified && mode == "root").then_some(true)
                 );
                 if response.capabilities.native_thread_start.is_none() {
                     assert!(serde_json::to_value(response.capabilities)
@@ -212,8 +212,7 @@ fn a_removed_consumer_is_answered_as_an_expired_reference() {
 
 #[test]
 fn native_whatsapp_media_discovery_is_independent_and_reports_exact_subset() {
-    assert!(NativeMediaCapabilities::native_whatsapp(false).is_none());
-    let capability = NativeMediaCapabilities::native_whatsapp(true).unwrap();
+    let capability = NativeMediaCapabilities::native_whatsapp();
     assert_eq!(
         capability.kinds,
         ["image", "file", "audio", "sticker", "video"]
@@ -273,7 +272,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
         whatsapp::tests::{credentials, source},
     };
     use cmaeg_core::{activity::ConversationKind, channel::Secret, seal::ReplyAddress};
-    for defect in 0..11 {
+    for defect in [0, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
         let mut request = fixture::request(|_| {}, fixture::message("invoice please"));
         let channel = std::sync::Arc::make_mut(&mut request.channel);
         channel.definition.sources = vec![source()];
@@ -297,7 +296,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
             message_id: "wamid.original".into(),
         };
         match defect {
-            0..=2 => {}
+            0 | 2 => {}
             3 => channel.definition.sources.clear(),
             4 => channel.definition.secrets.whatsapp = None,
             5 => {
@@ -324,7 +323,7 @@ fn native_whatsapp_template_discovery_requires_verified_private_destination_and_
             _ => unreachable!(),
         }
         assert_eq!(
-            native_whatsapp_templates(defect != 1, channel, &event, &request.activity, defect != 2),
+            native_whatsapp_templates(channel, &event, &request.activity, defect != 2),
             defect == 0,
             "{defect}"
         );
@@ -360,21 +359,12 @@ fn native_whatsapp_group_discovery_retains_exact_participant_and_supported_subse
         .payload;
     event.reply = ReplyAddress::WhatsappGroup(reply());
     assert!(native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
         true
     ));
     assert!(!native_whatsapp_templates(
-        false,
-        channel,
-        &event,
-        &request.activity,
-        true
-    ));
-    assert!(!native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
@@ -382,13 +372,12 @@ fn native_whatsapp_group_discovery_retains_exact_participant_and_supported_subse
     ));
     request.activity.actor.id = "447700900999".into();
     assert!(!native_whatsapp_templates(
-        true,
         channel,
         &event,
         &request.activity,
         true
     ));
-    let media = NativeMediaCapabilities::native_whatsapp_group(true).unwrap();
+    let media = NativeMediaCapabilities::native_whatsapp_group();
     assert_eq!(media.kinds, vec!["image", "file", "audio", "video"]);
     assert!(media.sticker.is_none());
     assert!(media.video.is_some());
@@ -397,10 +386,9 @@ fn native_whatsapp_group_discovery_retains_exact_participant_and_supported_subse
 
 #[test]
 fn native_lark_media_discovery_is_independent_and_reports_bounded_subset() {
-    assert!(NativeMediaCapabilities::native_lark(false).is_none());
     let source = SourceKind::NativeLark(crate::native_lark::test_support::identity());
     assert!(NativeMediaCapabilities::for_source(&source, true).is_none());
-    let capability = NativeMediaCapabilities::native_lark(true).unwrap();
+    let capability = NativeMediaCapabilities::native_lark();
     assert_eq!(capability.kinds, ["image", "file", "audio", "video"]);
     assert_eq!(
         capability.mime_types.unwrap(),
@@ -443,30 +431,24 @@ async fn native_lark_image_control_discovery_is_image_only_and_requires_current_
         app.state.native_lark_media_card_replacements_enabled = replacement;
         for multiple in [false, true] {
             app.state.native_lark_multi_image_controls_enabled = multiple;
-            for media in [false, true] {
-                for controls in [false, true] {
-                    for verified in [false, true] {
-                        app.state.native_lark_outbound_media_enabled = media;
-                        app.state.native_lark_media_controls_enabled = controls;
-                        let caps = NativeMediaCapabilities::for_event(
-                            &app.state,
-                            &f.channel,
-                            &f.event,
-                            &f.context.activity,
-                            verified,
-                        );
-                        assert_eq!(caps.is_some(), media);
-                        let combination = caps.and_then(|caps| caps.controls);
-                        assert_eq!(combination.is_some(), media && controls && verified);
-                        if let Some(combination) = combination {
-                            assert_eq!(combination.kinds, Some(vec!["image".into()]));
-                            assert_eq!(combination.max_attachments, if multiple { 4 } else { 1 });
-                            assert_eq!(combination.caption_max_chars, 0);
-                            assert!(
-                                combination.buttons && combination.choices && combination.update
-                            );
-                            assert_eq!(combination.replace_media, replacement.then_some(true));
-                        }
+            for controls in [false, true] {
+                for verified in [false, true] {
+                    app.state.native_lark_media_controls_enabled = controls;
+                    let caps = NativeMediaCapabilities::for_event(
+                        &app.state,
+                        &f.channel,
+                        &f.event,
+                        &f.context.activity,
+                        verified,
+                    );
+                    let combination = caps.expect("current native destination").controls;
+                    assert_eq!(combination.is_some(), controls && verified);
+                    if let Some(combination) = combination {
+                        assert_eq!(combination.kinds, Some(vec!["image".into()]));
+                        assert_eq!(combination.max_attachments, if multiple { 4 } else { 1 });
+                        assert_eq!(combination.caption_max_chars, 0);
+                        assert!(combination.buttons && combination.choices && combination.update);
+                        assert_eq!(combination.replace_media, replacement.then_some(true));
                     }
                 }
             }
@@ -474,13 +456,12 @@ async fn native_lark_image_control_discovery_is_image_only_and_requires_current_
     }
     let mut channel = f.channel.as_ref().clone();
     channel.definition.sources.clear();
-    let caps = NativeMediaCapabilities::for_event(
+    assert!(NativeMediaCapabilities::for_event(
         &app.state,
         &channel,
         &f.event,
         &f.context.activity,
         true,
     )
-    .unwrap();
-    assert!(caps.controls.is_none());
+    .is_none());
 }

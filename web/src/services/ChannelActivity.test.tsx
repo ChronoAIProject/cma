@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { renderWithQueryClient as render } from '../test/query';
 import { ChannelActivity } from './ChannelActivity';
 import type { ActivityPage } from './useChannelActivity';
 
@@ -179,14 +180,37 @@ it('shows the recorded refusal reason without claiming a chat reply', () => {
   act(() => Feed.instances[0]!.snapshot(page));
   expandDetails();
   expect(screen.getByText('Refusal reason')).toBeVisible();
-  expect(screen.getByText('event_expired_before_start')).toBeVisible();
+  expect(
+    within(screen.getByText('Response details').parentElement!).getByText(
+      'The event expired before the Agent started.',
+    ),
+  ).toBeVisible();
   expect(screen.getByText('Last admission refusal')).toBeVisible();
-  expect(screen.getByText('verified_sender_context_unavailable')).toBeVisible();
+  expect(screen.getByText('The sender could not be verified for this request.')).toBeVisible();
   expect(screen.getByText('No recipient delivery receipt recorded.')).toBeVisible();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   Feed.instances = [];
+});
+it('keeps known receipts and accepts another snapshot after a future consumer state', () => {
+  vi.stubGlobal('EventSource', Feed);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  const feed = Feed.instances[0]!;
+  const page = snapshot('produced');
+  const event = page.items[0]!;
+  const consumer = snapshot().items[0]!.consumers[0]!;
+  const future = { ...consumer, consumer_id: 'second', state: 'future_consumer_state' };
+  act(() =>
+    feed.snapshot({ ...page, items: [{ ...event, consumers: [...event.consumers, future] }] }),
+  );
+  expect(feed.closed).toBe(false);
+  expect(screen.getByText('Agent response produced')).toBeVisible();
+  expect(screen.getByText('Outcome unknown')).toBeVisible();
+  expect(screen.queryByText(/future_consumer_state/)).not.toBeInTheDocument();
+  act(() => feed.snapshot(snapshot()));
+  expect(screen.getByText('Queued')).toBeVisible();
+  expect(Feed.instances).toEqual([feed]);
 });
 it('shows the initial and pushed snapshots without refresh and never calls queued work delivered', async () => {
   vi.stubGlobal('EventSource', Feed);
@@ -311,11 +335,13 @@ it.each(['activity', 'reset'])(
     expect(screen.getByRole('article')).toBe(receipt);
     expect(screen.getByText('Queued')).toBeVisible();
     expect(screen.queryByText('event-two')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Live activity disconnected');
+    expect(
+      screen.getByText('Live activity disconnected', { selector: '[role="status"]' }),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
     expect(Feed.instances).toHaveLength(2);
     act(() => Feed.instances[1]!.snapshot({ ...replacement, items: [next] }));
-    expect(screen.getByRole('status')).toHaveTextContent('Live activity');
+    expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
     expect(screen.getByText('event-two')).toBeVisible();
     expect(screen.queryByText('event-one')).not.toBeInTheDocument();
   },
@@ -351,7 +377,7 @@ it('renders an older snapshot with optional receipt fields omitted', () => {
       ],
     }),
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Live activity');
+  expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
   expect(screen.getByText('Event received · custom')).toBeVisible();
   expect(screen.getByText('Recipient not reported')).toBeVisible();
 });
@@ -368,7 +394,10 @@ it('keeps native recoverable reconnects alive beyond five errors and accepts the
     expect(screen.getByText('Reconnecting live activity…')).toBeVisible();
   }
   expect(screen.getByText('Queued')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   act(() => feed.snapshot(snapshot('produced')));
   expect(screen.getByText('Live activity')).toBeVisible();
   expect(screen.getByText('Response produced', { selector: 'span' })).toBeVisible();
@@ -438,21 +467,27 @@ it('shows asynchronous WhatsApp recipient outcomes separately from API acceptanc
   expect(Feed.instances).toHaveLength(1);
 });
 
-it('refreshes the same read-only stream once and disables refresh until a snapshot arrives', async () => {
+it('keeps the focused activity refresh available for retry when the read settles', async () => {
   vi.stubGlobal('EventSource', Feed);
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const { rerender } = render(<ChannelActivity owner="owner" channelId="first" active />);
   act(() => Feed.instances[0]!.snapshot(snapshot()));
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  const actor = userEvent.setup();
+  const refresh = screen.getByRole('button', { name: 'Refresh activity' });
+  refresh.focus();
+  await actor.keyboard('{Enter}');
   expect(Feed.instances[0]!.closed).toBe(true);
   expect(Feed.instances[1]!.url).toBe(Feed.instances[0]!.url);
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  expect(refresh).toHaveFocus();
   expect(screen.getByText('event-one')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await actor.keyboard('{Enter} ');
+  await actor.click(refresh);
   expect(Feed.instances).toHaveLength(2);
   act(() => Feed.instances[1]!.snapshot(snapshot('produced')));
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeEnabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'false');
+  expect(refresh).toHaveFocus();
   rerender(<ChannelActivity owner="owner" channelId="second" active />);
   expect(Feed.instances[1]!.closed).toBe(true);
   expect(screen.queryByText('event-one')).not.toBeInTheDocument();

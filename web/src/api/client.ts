@@ -25,15 +25,15 @@ import type {
   AgentAttachment,
   AgentProvenance,
   AgentResources,
+  RepositoryAccessRefusal,
+  RepositoryScopeRepair,
+  TaskTemplate,
+  MessageFeedback,
 } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { BotClient } from '../bots/model';
 import type { createAgentTransport } from '../agent/transport/client';
 import type { ConnectionTarget } from '../connections/client';
-import type {
-  RepositoryAccessRefusal,
-  RepositoryScopeRepair,
-} from '../api-client/agents/lifecycle';
 import type { AgentFilesClient } from './agentFiles';
 import type { AgentBrowserClient, AgentBrowserControlClient } from '@cma/client';
 import type { DocumentsClient } from './documents';
@@ -60,7 +60,7 @@ export interface AgentLifecycleCreateInput {
   readonly name: string;
   readonly title_mode?: 'automatic' | 'named';
   readonly initial_message?: string;
-  readonly template?: import('../api-client/agents/task-template').TaskTemplate;
+  readonly template?: TaskTemplate;
   readonly desktop?: boolean;
   readonly machine_included?: boolean;
   readonly workspace_id?: string;
@@ -118,11 +118,8 @@ export interface AgentSettingsView {
   readonly permission_mode: 'guarded' | 'autonomous';
 }
 
-export type MessageVote = 'up' | 'down' | null;
-export interface MessageFeedback {
-  readonly message_id: string;
-  readonly vote: MessageVote;
-}
+export type MessageVote = MessageFeedback['vote'];
+export type { MessageFeedback } from '@cma/client';
 
 export interface AgentLifecycleCreateReceipt {
   readonly id: string;
@@ -140,6 +137,7 @@ export interface AgentLifecycleOperationEvent {
 export interface AgentLifecycleOperationView {
   readonly id: string;
   readonly accepted_at?: string;
+  readonly responseTime?: number;
   readonly status: string;
   readonly phase: string;
   readonly agent_id?: string;
@@ -172,6 +170,7 @@ export class AgentLifecycleCreateError extends Error {
     code?: string,
     connection?: AgentLifecycleConnectionRequired,
     failure?: import('@cma/client').AgentLifecycleFailure,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'AgentLifecycleCreateError';
@@ -185,18 +184,14 @@ export class AgentLifecycleCreateError extends Error {
 /** A transport-free view of the public CMA operations consumed by the web app. */
 export interface CmaWebClient {
   readonly usageViews?: import('../usage/client').UsageClient;
+  readonly accountDeletion?: Pick<Cma['accountDeletion'], 'status'>;
   /** The verified owner's acceptance of the deployment's published terms. */
   readonly legalConsent?: Pick<Cma['legalConsent'], 'status' | 'accept'>;
-  readonly readSuggestedReplies?: (
-    agentId: string,
-    scope: { readonly turn_sequence: number; readonly answer_sequence: number },
-    options?: { readonly signal?: AbortSignal },
-  ) => Promise<import('@cma/client').SuggestedReplyReading>;
   readonly deliverables?: Pick<
     Cma['agents'],
     'answerDeliverables' | 'readAnswerDeliverable' | 'downloadAnswerDeliverable'
   > &
-    Partial<Pick<Cma['agents'], 'confirmTaskDelivery'>>;
+    Partial<Pick<Cma['agents'], 'confirmTaskDelivery' | 'retainedOutput' | 'suggestions'>>;
   readonly readFeedbackDetails?: (
     agentId: string,
     messageId: string,
@@ -249,6 +244,7 @@ export interface CmaWebClient {
   readonly taskExperience?: import('@cma/client').TaskExperienceClient;
   readonly readTaskTemplateSupport?: (options?: ReadOptions) => Promise<boolean>;
   readonly readTaskTemplateV2Support?: (options?: ReadOptions) => Promise<boolean>;
+  readonly readWebsiteTemplateV3Support?: (options?: ReadOptions) => Promise<boolean>;
   readonly readTaskRepositorySupport?: (options?: ReadOptions) => Promise<boolean>;
   readonly createAgentLifecycle?: (
     input: AgentLifecycleCreateInput,
@@ -302,10 +298,6 @@ export interface CmaWebClient {
     id: string,
     options?: PageOptions<number> & { readonly cache?: 'no-store' },
   ): Promise<ResourcePage<AgentEvent, number>>;
-  readonly readRetainedOutput?: (
-    id: string,
-    options?: import('@cma/client').RetainedOutputOptions,
-  ) => Promise<import('@cma/client').RetainedOutputPage>;
   readonly readAgentReplyPreview?: (
     id: string,
     options?: ReadOptions,

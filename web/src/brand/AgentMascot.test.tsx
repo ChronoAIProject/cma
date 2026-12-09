@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyAppearance } from '../theme/appearance';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { AgentMascot } from './AgentMascot';
 import { agentMascotAssets } from './agentMascotAssets';
 import { agentVisual, type AgentVisualAction } from './agentVisual';
@@ -44,6 +45,8 @@ describe('AgentMascot', () => {
     [32, 32, 32],
     [48, 48, 48],
     [96, 48, 96],
+    [144, 48, 144],
+    [192, 48, 192],
   ] as const)(
     'renders size %s in a fixed slot using the appropriate poster',
     (size, source, slot) => {
@@ -61,6 +64,20 @@ describe('AgentMascot', () => {
       expect(ref.current).toContainElement(image);
     },
   );
+
+  it('requires dedicated artwork for the 128px landing size', () => {
+    const visual = agentVisual({ status: 'ready' });
+    // @ts-expect-error Standard 48px frames cannot scale to 128px.
+    const standard128: Parameters<typeof AgentMascot>[0] = { visual, size: 128 };
+    const { container } = render(
+      <AgentMascot {...standard128} artwork={landingMascotAssets.ready} appearance="light" />,
+    );
+    expect(container.querySelector('img')).toHaveAttribute(
+      'src',
+      landingMascotAssets.ready.light.poster,
+    );
+    expect(container.querySelector('img')).toHaveAttribute('width', '128');
+  });
 
   it('follows the applied theme even when it differs from the device setting', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));

@@ -39,6 +39,8 @@ pub struct FrozenTurn {
     pub metadata: BTreeMap<String, String>,
     pub event_context: EventContextSnapshot,
     pub delivery: FrozenDelivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_binding: Option<crate::turns::execution_receipt::ExecutionCommandBinding>,
 }
 
 /// Reply presentation and policy are frozen with the provider request. The
@@ -61,14 +63,21 @@ impl FrozenTurn {
     /// unchanged; delivery policy is a local journal field, never provider input.
     pub fn provider_body(&self) -> Vec<u8> {
         let mut body = serde_json::json!({
-            "conversation":self.conversation_id,"stream":true,"input":self.input,
-            "metadata":self.metadata,"event_context":self.event_context,
+            "conversation": self.conversation_id,
+            "event_context": self.event_context,
+            "input": self.input,
+            "metadata": self.metadata,
+            "stream": true,
         });
         if let Some(generation) = self.binding_generation {
             body["binding_generation"] = generation.into();
         }
+        if let Some(binding) = &self.execution_binding {
+            body["execution_binding"] = serde_json::json!(binding);
+        }
         cmaeg_core::profile::canonical_json(body).into_bytes()
     }
+
     pub fn event_ref(
         plan: &AdmittedPlan,
         target: &StoredTarget,
@@ -138,6 +147,12 @@ impl FrozenTurn {
         opened: &cmaeg_core::seal::EventRefPayload,
     ) -> Result<(), ExecutionError> {
         if self.conversation_id != target.launch.event.conversation_id
+            || self.execution_binding.as_ref().is_some_and(|binding| {
+                binding
+                    != &crate::turns::execution_receipt::ExecutionCommandBinding::for_target(
+                        plan, target,
+                    )
+            })
             || self.binding_generation == Some(0)
             || (self.binding_generation.is_some() && !plan.prepares_binding(target))
             || self.idempotency_key != target.launch.idempotency_key
@@ -200,7 +215,7 @@ pub(super) struct Ownership {
     pub until: i64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetState {
     pub(super) kind: String,
@@ -211,6 +226,18 @@ pub struct TargetState {
     pub retained_until: i64,
     pub event_expires_at: i64,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) retry_not_before_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) busy_retry_deadline_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) deadline_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) accepted_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) timed_out: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) timeout_settled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding_preparation: Option<super::BindingPreparation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,9 +264,14 @@ impl std::fmt::Debug for TargetState {
 pub struct Lease {
     pub(super) state: TargetState,
     pub(super) partition: Option<crate::replicas::partition::PartitionLease>,
+    pub(super) verified: std::sync::Arc<std::sync::Mutex<Option<super::journal::VerifiedState>>>,
 }
 impl Lease {
     pub fn state(&self) -> &TargetState {
         &self.state
     }
 }
+
+#[cfg(test)]
+#[path = "provider_body_tests.rs"]
+mod provider_body_tests;

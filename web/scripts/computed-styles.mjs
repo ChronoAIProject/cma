@@ -29,7 +29,9 @@ const DIST = 'dist/assets';
  * is the same failure as no check at all, and each of these is a decision
  * somebody made rather than a name that happened to be absent.
  */
-const EXEMPT = new Map();
+const EXEMPT = new Map([
+  ['--trigger-width', 'Menu and Picker positioners receive the measured width of their trigger.'],
+]);
 
 /** Every custom property the built sheets reference, with its owning scope. */
 function referenced() {
@@ -65,8 +67,8 @@ async function fills(page) {
   for (const size of sizes) {
     await page.setViewport({ width: size.width, height: size.height });
     const short = await page.evaluate(() => {
-      const root = document.getElementById('root');
-      const surface = root?.firstElementChild;
+      // Route navigation mounts its announcement alongside the service shell.
+      const surface = document.querySelector('#root > .service-shell');
       if (!surface) {
         return { missing: true };
       }
@@ -78,7 +80,7 @@ async function fills(page) {
       };
     });
     if (short.missing) {
-      problems.push(`${size.label}: nothing is mounted under #root`);
+      problems.push(`${size.label}: no service shell is mounted under #root`);
       continue;
     }
     /*

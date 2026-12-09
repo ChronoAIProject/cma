@@ -1,5 +1,6 @@
 import { Presence } from './Presence';
 import { useState, type ReactNode } from 'react';
+import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { IconWarningOutline16 } from './icons';
@@ -39,6 +40,8 @@ interface RiskConfirmationProps {
   readonly busy?: boolean;
   /** Current authority or revisions can prevent confirmation while keeping Cancel available. */
   readonly confirmDisabled?: boolean;
+  /** Keep an acknowledged confirmation focused if its target becomes unavailable. */
+  readonly preserveConfirmFocus?: boolean;
   /** An unresolved write cannot be dismissed until its same-key result is known. */
   readonly dismissible?: boolean;
   /** A command failure announced without replacing the consequence. */
@@ -59,11 +62,14 @@ export function RiskConfirmation({
   onConfirm,
   busy = false,
   confirmDisabled = false,
+  preserveConfirmFocus = false,
   dismissible = true,
   failure,
   status,
 }: RiskConfirmationProps) {
   const [acknowledged, setAcknowledged] = useState(false);
+  const unavailable = busy || confirmDisabled || !acknowledged;
+  const focusableRefusal = preserveConfirmFocus && acknowledged && confirmDisabled && !busy;
 
   const close = () => {
     if (!dismissible) return;
@@ -91,8 +97,11 @@ export function RiskConfirmation({
           <Button
             variant={actionEmphasis === 'cancel' ? 'outline' : 'primary'}
             placement="risk__confirm"
-            disabled={busy || confirmDisabled || !acknowledged}
+            disabled={unavailable && !focusableRefusal}
+            aria-disabled={focusableRefusal || undefined}
+            tabIndex={focusableRefusal ? -1 : undefined}
             onClick={() => {
+              if (unavailable) return;
               setAcknowledged(false);
               onConfirm();
             }}
@@ -119,9 +128,9 @@ export function RiskConfirmation({
       </label>
       <Presence>
         {status === undefined ? null : (
-          <p className="risk__status" role="status" aria-live="polite">
+          <AsyncStatus as="p" live="polite" className="risk__status">
             {status}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
       <Presence>

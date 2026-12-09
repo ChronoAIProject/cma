@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { type UsageMetricPage, type UsageMetricQuantity } from '@cma/client';
@@ -76,11 +77,11 @@ it('compares page allocation with distinct units, explicit scope and keyboard-ac
   const table = await screen.findByRole('table', { name: 'Allocation chart data' });
   expect(within(table).getByRole('cell', { name: '24' })).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Memory' }));
+  await actor.click(screen.getByRole('option', { name: 'Memory' }));
   expect(screen.getByRole('img')).toHaveAccessibleName('Memory allocated GiB-hours by sandbox');
   expect(within(table).getByRole('cell', { name: '48' })).toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+  await actor.click(screen.getByRole('option', { name: 'By owner' }));
   expect(
     await screen.findByRole('region', { name: 'Scrollable owner allocations' }),
   ).toBeInTheDocument();
@@ -234,7 +235,11 @@ it('copies the complete identity and shows a selectable fallback when clipboard 
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const value = `registry.example.test/runtime@sha256:${'a'.repeat(64)}`;
   render(<UsageIdentity label="runtime image" value={value} />);
-  expect(screen.getByTitle(value)).toHaveTextContent('…');
+  const identifier = screen.getByRole('group', { name: `runtime image: ${value}` });
+  expect(identifier).toHaveAttribute('title', value);
+  expect(identifier).toHaveTextContent('…');
+  await actor.tab();
+  expect(identifier).toHaveFocus();
   await actor.click(screen.getByRole('button', { name: 'Copy runtime image' }));
   expect(copy).toHaveBeenCalledWith(value);
   expect(await screen.findByRole('status')).toHaveTextContent('runtime image copied');

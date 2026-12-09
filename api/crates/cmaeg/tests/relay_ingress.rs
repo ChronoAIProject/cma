@@ -48,3 +48,6 @@ mod managed_creation;
 #[path = "relay/thread_follow.rs"]
 mod thread_follow;
 use cmaeg::providers;
+
+#[path = "relay/runner_startup_tests.rs"]
+mod runner_startup_tests;

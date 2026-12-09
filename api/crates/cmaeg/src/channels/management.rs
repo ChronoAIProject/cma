@@ -227,6 +227,14 @@ pub(crate) async fn update_with_receipt(
             current.record.version,
         )? {
             tracing::debug!("replayed a committed channel update");
+            state
+                .sender_stop
+                .recover_publication(
+                    &current.definition,
+                    current.record.version,
+                    super::sender_stop::operation(&replay.fingerprint()),
+                )
+                .await;
             return Ok((current, Some(result)));
         }
     }
@@ -315,6 +323,7 @@ pub(crate) async fn update_with_receipt(
     if replay.is_none() {
         seal_definition(&state.master_keys, &definition)?;
     }
+    let stop_operation = super::sender_stop::operation(&fingerprint);
     let (mut reservation, projected) = super::mutation::Reservation::acquire_prepared(
         &state.records,
         &state.master_keys,
@@ -384,9 +393,27 @@ pub(crate) async fn update_with_receipt(
         }
         _ => None,
     };
+    let stopped = if super::sender_stop::revokes_threads(&current.definition, &definition) {
+        Some(
+            state
+                .sender_stop
+                .close_channel(
+                    &current.definition,
+                    request.expected_version,
+                    stop_operation,
+                )
+                .await
+                .map_err(super::sender_stop::pending)?,
+        )
+    } else {
+        None
+    };
     let (blob, version) = reservation
         .publish(&state.records, &state.master_keys, &definition)
         .await?;
+    if let Some(stopped) = stopped {
+        stopped.published(version).await;
+    }
     state
         .index
         .changed(&definition.record_id, &creator.subject, version);
@@ -461,3 +488,7 @@ pub(super) fn binding_request(
         },
     })
 }
+
+#[cfg(test)]
+#[path = "management_sender_stop_tests.rs"]
+mod sender_stop_tests;

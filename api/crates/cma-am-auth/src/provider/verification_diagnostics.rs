@@ -102,6 +102,7 @@ pub fn record(
         Error::Unavailable(_) => "unavailable",
         Error::Transient(_) => "transient",
         Error::RateLimited(_) => "rate_limited",
+        Error::Incomplete { .. } => "incomplete",
     };
     // Single-flight leaders emit the actual provider failure in their request
     // context. Shared callers retain the existing final dependency counter.

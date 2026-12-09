@@ -83,7 +83,7 @@ impl BatchGate {
     fn pending(&self, round: &Round) {
         if round.arrived.fetch_add(1, Ordering::SeqCst) + 1 == round.expected {
             self.read.lock().unwrap().take();
-            round.release.add_permits(1);
+            round.release.close();
         }
         round.changed.notify_waiters();
     }
@@ -109,6 +109,17 @@ async fn callback(
     Path(channel): Path<String>,
     request: Request,
 ) -> Response {
+    let timing = request
+        .extensions()
+        .get::<cmaeg::telemetry::timing::IngressTiming>()
+        .expect("instrumented HTTP ingress")
+        .clone();
+    let mut response = callback_inner(state, channel, request).await;
+    super::observation::retain(timing, &mut response);
+    response
+}
+
+async fn callback_inner(state: CallbackState, channel: String, request: Request) -> Response {
     let Some(round) = state.gate.claim(&request) else {
         return http::callbacks::callback(State(state.ingress), Path(channel), request).await;
     };

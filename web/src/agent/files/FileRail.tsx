@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import type { ComponentProps } from 'react';
 import { IconFolderOpen16 } from '../../ui/icons';
 import { FilePath } from './FilePaths';
@@ -25,7 +26,7 @@ export function FileRail({
         <span>Sandbox root /home/</span>
       </button>
       <FilePath label="Tree root" path={root} />
-      {tree.loading.has(root) ? <p role="status">Loading files…</p> : null}
+      {tree.loading.has(root) ? <AsyncStatus kind="loading" message="Loading files…" /> : null}
       <FileTree {...tree} />
       {!tree.loading.has(root) && tree.directories.get(root)?.length === 0 ? (
         <p>No files yet.</p>

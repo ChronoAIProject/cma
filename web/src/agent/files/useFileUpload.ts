@@ -1,39 +1,10 @@
-import { useState } from 'react';
 import {
   AgentFileError,
   fileBase64,
   MAX_FILE_BYTES,
   type AgentFilesClient,
 } from '../../api/agentFiles';
-import { absoluteFilePath } from './filePath';
-
-interface PendingUpload {
-  readonly id: string;
-  readonly directory: string;
-}
-
-function isPendingUpload(value: unknown): value is PendingUpload {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'directory' in value &&
-    typeof value.directory === 'string' &&
-    absoluteFilePath(value.directory) === `/home/${value.directory}`
-  );
-}
-
-function readPending(key: string | undefined): PendingUpload[] | undefined {
-  if (key === undefined) return undefined;
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]');
-    return Array.isArray(value) ? value.filter(isPendingUpload) : [];
-  } catch {
-    // Session storage can be unavailable. In that case feedback lasts in this panel.
-    return undefined;
-  }
-}
+import { useFileUploadRecovery, type PendingUpload } from '../../state/fileUploadRecovery';
 
 function knownRefusal(cause: unknown) {
   return (
@@ -43,21 +14,7 @@ function knownRefusal(cause: unknown) {
 }
 
 export function useFileUpload(client: AgentFilesClient, agentId: string, viewerId?: string) {
-  const key = viewerId
-    ? `cma:files:pending-upload:${JSON.stringify([viewerId, agentId])}`
-    : undefined;
-  const [pending, setPending] = useState(() => readPending(key) ?? []);
-  const update = (change: (entries: PendingUpload[]) => PendingUpload[]) => {
-    const next = change(readPending(key) ?? pending);
-    setPending(next);
-    if (key === undefined) return;
-    try {
-      if (next.length === 0) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Keep the in-panel feedback if the browser rejects the write.
-    }
-  };
+  const { recovery, update } = useFileUploadRecovery(viewerId, agentId);
   const finish = (id: string) => update((entries) => entries.filter((entry) => entry.id !== id));
   const upload = async (
     files: readonly File[],
@@ -103,5 +60,5 @@ export function useFileUpload(client: AgentFilesClient, agentId: string, viewerI
       if (attempt && !signal.aborted && !awaitingResult) finish(attempt.id);
     }
   };
-  return { recovery: pending.at(-1), dismissRecovery: finish, upload };
+  return { recovery, dismissRecovery: finish, upload };
 }

@@ -106,7 +106,7 @@ async function fixture(page: Page, baseURL: string) {
 }
 async function select(page: Page, range: '7' | '30') {
   await page.getByRole('button', { name: 'Usage time range' }).click();
-  await page.getByRole('menuitemradio', { name: `Last ${range} days`, exact: true }).click();
+  await page.getByRole('option', { name: `Last ${range} days`, exact: true }).click();
   await page.getByRole('button', { name: 'Apply usage filters' }).click();
 }
 async function complete(page: Page, range: string) {

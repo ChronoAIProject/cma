@@ -120,7 +120,17 @@ pub(super) async fn open(
     };
     if prepare_bound_page {
         if let Err(failure) = open.refresh().await {
-            return stream::http_error(failure);
+            return match failure {
+                // A source-only failure has passed the read's release fence.
+                ReadFailure::Source(AgentReadError::InvalidPage) if after.is_some() => {
+                    error::field(
+                        "starting_after",
+                        "invalid_replay_cursor",
+                        "The cursor is ahead of this response's durable events.",
+                    )
+                }
+                failure => stream::http_error(failure),
+            };
         }
         if let Err(failure) = open.release_frame().await {
             return stream::http_error(failure);

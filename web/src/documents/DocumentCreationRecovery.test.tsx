@@ -12,6 +12,7 @@ function client() {
     read: vi.fn(),
     source: vi.fn(),
     update: vi.fn(),
+    delete: vi.fn(),
     revisions: vi.fn(),
     shares: vi.fn(),
     shareRecipients: vi.fn(),
@@ -105,6 +106,17 @@ it.each([
   expect(onNavigate).not.toHaveBeenCalled();
 });
 
+it('sends a blank body for a titled document', async () => {
+  const api = client();
+  api.create.mockResolvedValue(created);
+  begin(api);
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  expect(api.create.mock.calls[0]?.[0]).toEqual({
+    title: 'Original title',
+    markdown: '\n',
+  });
+});
+
 it('prevents duplicate submission and waits for confirmed success before navigation', async () => {
   const api = client();
   const pending = pendingDocument();
@@ -116,7 +128,7 @@ it('prevents duplicate submission and waits for confirmed success before navigat
   ).toBeVisible();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   expect(screen.getByRole('textbox', { name: 'Title' })).toBeDisabled();
-  expect(api.create).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
   expect(onNavigate).not.toHaveBeenCalled();
   await act(() => pending.resolve(created));
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'document', documentId: created.id });
@@ -225,6 +237,7 @@ it('aborts on unmount and ignores a late success', async () => {
   const pending = pendingDocument();
   api.create.mockReturnValue(pending.promise);
   const { unmount, onNavigate } = begin(api);
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
   unmount();
   expect(api.create.mock.calls[0]![1].signal?.aborted).toBe(true);
   await act(() => pending.resolve(created));
@@ -236,6 +249,7 @@ it('recovers an in-flight request on reload and dispatches only when the same ow
   const pending = pendingDocument();
   api.create.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(created);
   const { unmount, onNavigate } = begin(api);
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
   unmount();
   const other = render(
     <DocumentRegistry client={api} viewer="other" canCreate onNavigate={onNavigate} />,

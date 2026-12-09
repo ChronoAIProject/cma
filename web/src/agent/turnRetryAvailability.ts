@@ -1,15 +1,6 @@
 import type { AgentController } from './controllerTypes';
 import type { AgentDraft } from './draft';
 
-export function nativeApprovalBusy(controller: AgentController, controlReady: boolean) {
-  return (
-    controller.pending === 'approval' ||
-    !controlReady ||
-    !controller.inputAvailability.allowed ||
-    controller.controlsUnavailable === true
-  );
-}
-
 export function turnRetryAvailable(
   controller: AgentController,
   authorized: boolean,

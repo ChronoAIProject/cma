@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { IconCloseOutline16, IconPaperclipOutline16, IconPlusOutline16 } from '../ui/icons';
 import { describeAttachment, type DraftAttachment } from './attachments';
@@ -65,8 +66,24 @@ function AttachmentRow({
       </span>
       <div className="composer-attachments__info">
         <span title={name}>{name}</span>
-        <small role="status" title={item.error}>
-          {previewUnavailable && item.status === 'ready' ? 'Ready · Preview unavailable' : status}
+        <small title={item.error}>
+          {status === undefined ? null : (
+            <AsyncStatus
+              as="span"
+              kind={
+                item.status === 'ready'
+                  ? 'complete'
+                  : item.status === 'error' || item.status === 'reselect'
+                    ? 'error'
+                    : 'loading'
+              }
+              message={
+                previewUnavailable && item.status === 'ready'
+                  ? 'Ready · Preview unavailable'
+                  : status
+              }
+            />
+          )}
         </small>
       </div>
       {item.status === 'error' ? (

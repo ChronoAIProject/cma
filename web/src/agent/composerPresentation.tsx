@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentStatus } from '../api/types';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
@@ -25,7 +26,13 @@ export function canMessage(status: AgentStatus): boolean {
   return status === 'ready' || status === 'working' || status === 'paused';
 }
 
-export function placeholder(status: AgentStatus, restartAvailable = false): string {
+export function placeholder(
+  status: AgentStatus,
+  restartAvailable: boolean,
+  queueAvailable?: boolean,
+): string {
+  if (queueAvailable === false) return 'Keep a draft until sending is available';
+  if (queueAvailable === true) return "Add a follow-up — it'll be queued while the agent works";
   if (status === 'starting') return 'Message Agent';
   if (status === 'waiting_approval') return 'Resolve the approval to continue.';
   if (status === 'stopped')
@@ -38,7 +45,9 @@ export function placeholder(status: AgentStatus, restartAvailable = false): stri
 export function FirstTextSendNotice({ onCancel }: { readonly onCancel: () => void }) {
   return (
     <div className="agent-composer__notice">
-      <span role="status">Checking connections before sending…</span>{' '}
+      <AsyncStatus as="span" live="polite">
+        Checking connections before sending…
+      </AsyncStatus>{' '}
       <Button size="sm" onClick={onCancel}>
         Cancel send
       </Button>
@@ -55,10 +64,17 @@ export function ComposerStatusNotice({
 }) {
   return (
     <Presence>
-      {notice === undefined ? null : (
-        <p id={id} className="agent-composer__notice" role="status">
+      {notice === undefined && savingStartedAt === undefined ? null : (
+        <AsyncStatus as="p" id={id} className="agent-composer__notice" live="polite">
           {notice}
-        </p>
+          {savingStartedAt === undefined ? null : (
+            <>
+              {' '}
+              Saving started{' '}
+              <time dateTime={savingStartedAt}>{new Date(savingStartedAt).toLocaleString()}</time>.
+            </>
+          )}
+        </AsyncStatus>
       )}
     </Presence>
   );

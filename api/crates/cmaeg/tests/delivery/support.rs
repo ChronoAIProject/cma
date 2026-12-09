@@ -3,6 +3,7 @@ use super::{
     fake_provider::{FakeProvider, FakeProviderConfig},
     relay_support::{Envelope, Fixture},
 };
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestDeps};
 use cmaeg::{
     delivery::{
         engine::DeliveryEngine,
@@ -19,9 +20,9 @@ use cmaeg::{
     turns::{
         observer::{ActivityObserver, NoopObserver},
         outcomes::TurnOutcome,
-        TurnRunner, TurnTracker,
+        TurnTracker,
     },
-    DeliveryConfig, TurnConfig,
+    DeliveryConfig,
 };
 use cmaeg_core::{message::OutboundMessage, seal::EventRefPayload};
 use serde_json::{json, Value};
@@ -46,6 +47,8 @@ pub struct App {
     pub base: String,
     pub key: String,
     server: JoinHandle<()>,
+    pub routed: Arc<RoutedHarness>,
+    pub routed_records: crate::fake_cma::FakeCma,
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -189,11 +192,11 @@ impl App {
             .payload;
         let tracker = TurnTracker::new(http::readiness::Readiness::initialized());
         let (commands, receiver) = mpsc::channel(256);
-        let provider = FakeProvider::start(provider_config).await;
-        let registry=ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":8}]).to_string()).unwrap();
+        let request_timeout = provider_config.terminal_delay + Duration::from_secs(2);
+        let provider = FakeProvider::start_routed(provider_config).await;
+        let registry=ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":8}]).to_string()).unwrap();
         let providers = Arc::new(
-            ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8)
-                .unwrap(),
+            ProviderClient::new(registry, Duration::from_secs(1), request_timeout, 8).unwrap(),
         );
         let mut relay = RelayClient::new(&fake.base, config.reply_timeout).unwrap();
         if interactive {
@@ -208,27 +211,45 @@ impl App {
             receiver,
             fixture.state.master_keys.clone(),
             relay,
-            config,
+            config.clone(),
             tracker.clone(),
             cmaeg::delivery::custom::CustomDelivery::new(
                 "https://gateway.example".into(),
                 Arc::default(),
             ),
-            observer,
+            observer.clone(),
         );
-        let runner = Arc::new(TurnRunner::new(
-            providers.clone(),
-            tracker.clone(),
-            Arc::new(ShardedScheduler::new(commands.clone())),
-            TurnConfig::default(),
+        let routed_records = crate::fake_cma::FakeCma::start(false).await;
+        let routed = Arc::new(compose_test_routed(
+            RoutedTestDeps {
+                records: cmaeg::records::RecordClient::new(&routed_records.base_url, "cma-service")
+                    .unwrap(),
+                keys: fixture.state.master_keys.clone(),
+                providers: providers.clone(),
+                authority: Arc::new(fixture.state.resolver.clone()),
+                delivery: Arc::new(ShardedScheduler::new(commands.clone())),
+                tracker: tracker.clone(),
+                custom: cmaeg::delivery::custom::CustomDelivery {
+                    activity: observer,
+                    ..cmaeg::delivery::custom::CustomDelivery::new(
+                        "https://gateway.example".into(),
+                        Arc::default(),
+                    )
+                },
+            },
+            crate::routed_harness::RoutedTestConfig {
+                delivery: config,
+                ..Default::default()
+            },
         ));
         let ingress = IngressState::new(
             fixture.state.resolver.clone(),
             fixture.state.master_keys.clone(),
             Default::default(),
-            runner,
+            routed.clone(),
         )
-        .unwrap();
+        .unwrap()
+        .with_routed(Some(routed.ingress.clone()));
         let tools = ToolsState {
             discord_thread_history: None,
             telegram_topics: None,
@@ -245,11 +266,8 @@ impl App {
             native_discord_media_card_sets_enabled: false,
             whatsapp_interactions_enabled: false,
             native_whatsapp_interactions_enabled: false,
-            native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -258,21 +276,14 @@ impl App {
             lark_effects: None,
             telegram_effects: None,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
-            native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
-            native_whatsapp_outbound_media_enabled: false,
+            native_lark_thread_start_ready: false,
             whatsapp_reactions: None,
-            native_whatsapp_templates_enabled: false,
-            native_whatsapp_groups_enabled: false,
             native_discord_edits_enabled: false,
             discord_effects_issuance_enabled: false,
             discord_effects: None,
@@ -282,7 +293,7 @@ impl App {
             keys: fixture.state.master_keys.clone(),
             providers,
             delivery: Arc::new(ShardedScheduler::new(commands.clone())),
-            routed_replies: None,
+            routed_replies: Some(routed.tool_replies.clone()),
             tracker: tracker.clone(),
             public_origin: "https://gateway.example".into(),
             public_api_url: "https://gateway.example".into(),
@@ -306,6 +317,8 @@ impl App {
             event,
             commands,
             engine: Some(engine),
+            routed,
+            routed_records,
             tracker,
             base,
             key,
@@ -328,7 +341,6 @@ impl App {
                 outcome,
                 answer_response_id: None,
                 accepted_deadline: None,
-                recovery: None,
             })
             .await
             .unwrap();
@@ -352,7 +364,21 @@ impl App {
             .unwrap()
             .unwrap()
     }
+    pub async fn stop(&mut self) {
+        self.routed.stop();
+        self.routed.stopped().await;
+        assert!(
+            self.engine
+                .take()
+                .unwrap()
+                .drain(Instant::now() + Duration::from_secs(5))
+                .await
+        );
+    }
     pub async fn drain(&mut self) {
+        self.routed_records
+            .routed_settled(&self.fixture.state.master_keys)
+            .await;
         assert!(
             self.engine
                 .take()

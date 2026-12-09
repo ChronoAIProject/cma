@@ -1,0 +1,10 @@
+[
+  {
+    "issue": 5417,
+    "source": "src/operator/PlatformSettings.tsx",
+    "primitive": "form",
+    "status": "migrated",
+    "browserSpec": "migration/s3f-07.check.ts",
+    "scenario": "Platform Settings retains a draft after a revision conflict"
+  }
+]

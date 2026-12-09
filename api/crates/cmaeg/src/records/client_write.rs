@@ -112,21 +112,12 @@ impl RecordClient {
             url.set_path(&format!("/test/whatsapp-reaction-records/{record_id}"));
         }
         let response = self
-            .client
-            .put(url)
-            .bearer_auth(
-                self.service_token
-                    .bearer()
-                    .await
-                    .map_err(|error| RecordError::Unavailable(error.to_string()))?
-                    .as_str(),
-            )
-            .json(&PutRequest {
-                owner,
-                blob: STANDARD.encode(blob),
-                expected_version,
-                expires_at,
-            })
+            .service_token
+            .authorize(self.client.put(url))
+            .await
+            .map_err(|error| RecordError::Unavailable(error.to_string()))?
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(encode_request(owner, blob, expected_version, expires_at))
             .timeout(Duration::from_secs(5))
             .send()
             .await
@@ -138,5 +129,74 @@ impl RecordClient {
         read_json::<PutResponse>(response)
             .await
             .map(|body| body.version)
+    }
+}
+
+fn encode_request(
+    owner: &str,
+    blob: &[u8],
+    expected_version: Option<u64>,
+    expires_at: Option<i64>,
+) -> Vec<u8> {
+    #[derive(serde::Serialize)]
+    struct Header<'a> {
+        owner: &'a str,
+        expected_version: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expires_at: Option<i64>,
+    }
+    let mut bytes = serde_json::to_vec(&Header {
+        owner,
+        expected_version,
+        expires_at,
+    })
+    .expect("record header fields serialize");
+    bytes.pop();
+    bytes.extend_from_slice(b",\"blob\":\"");
+    let start = bytes.len();
+    let encoded_len = blob.len().div_ceil(3) * 4;
+    bytes.reserve(encoded_len + 2);
+    bytes.resize(start + encoded_len, 0);
+    // STANDARD base64 contains no JSON escape characters.
+    STANDARD
+        .encode_slice(blob, &mut bytes[start..])
+        .expect("base64 output has its exact size");
+    bytes.extend_from_slice(b"\"}");
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoded_record_writes_match_the_serde_transport_contract() {
+        for size in [1, 2, 3, 255, 65_536] {
+            let blob: Vec<u8> = (0..size).map(|value| (value % 256) as u8).collect();
+            for owner in ["fixture", "quoted\"\\\n café"] {
+                for (expected_version, expires_at) in [
+                    (None, None),
+                    (None, Some(1_800_000_000)),
+                    (Some(7), None),
+                    (Some(7), Some(1_800_000_000)),
+                ] {
+                    let actual: serde_json::Value = serde_json::from_slice(&encode_request(
+                        owner,
+                        &blob,
+                        expected_version,
+                        expires_at,
+                    ))
+                    .unwrap();
+                    let expected = serde_json::to_value(PutRequest {
+                        owner,
+                        blob: STANDARD.encode(&blob),
+                        expected_version,
+                        expires_at,
+                    })
+                    .unwrap();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 }

@@ -292,6 +292,7 @@ pub struct HierarchyReadService {
     store: Arc<dyn HierarchyReadStore>,
     access: Option<Arc<ResourceAccessService>>,
     detail_timings: bool,
+    detail_projection: Option<bool>,
 }
 
 pub struct SandboxSnapshotDownload {
@@ -329,6 +330,7 @@ impl HierarchyReadService {
             store,
             access: None,
             detail_timings: false,
+            detail_projection: None,
         })
     }
 
@@ -337,6 +339,7 @@ impl HierarchyReadService {
             store: self.store.clone(),
             access: Some(access),
             detail_timings: self.detail_timings,
+            detail_projection: self.detail_projection,
         })
     }
 
@@ -373,13 +376,26 @@ impl HierarchyReadService {
             return self.sandbox_personal(caller, id).await;
         }
         let record = self
-            .store
-            .read_sandbox_detail(id)
+            .read_detail(id)
             .await
             .map_err(store_error)?
             .filter(|record| record.sandbox().owner == caller.subject)
             .ok_or(HierarchyReadError::NotFound)?;
         sandbox_view(record)
+    }
+
+    async fn read_detail(
+        &self,
+        id: &SandboxId,
+    ) -> Result<Option<SandboxDetailRecord>, SandboxStoreError> {
+        match self.detail_projection {
+            Some(projection) => {
+                self.store
+                    .read_sandbox_detail_with_projection(id, projection)
+                    .await
+            }
+            None => self.store.read_sandbox_detail(id).await,
+        }
     }
 
     pub async fn workspaces(

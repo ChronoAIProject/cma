@@ -135,7 +135,11 @@ async fn stream_binding_refuses_conflicting_delayed_intake_and_replays_without_q
                 reason: "fixture_stream_refused".into(),
             };
             replies
-                .finish(&claim, &receipt_for(expected.clone()))
+                .finish_deferred(
+                    &claim,
+                    &receipt_for(expected.clone()),
+                    super::super::answer_dispatch::AnswerDispatch::NotDispatched,
+                )
                 .await
                 .unwrap();
             let replay = h.tools[1]

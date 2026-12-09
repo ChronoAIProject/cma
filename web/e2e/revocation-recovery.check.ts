@@ -83,7 +83,7 @@ test('LOCAL Sandbox revision refusal allows an explicit fresh revoke after reloa
   await open();
   const previousReads = grantReads;
   await page.getByRole('button', { name: 'Access for Research team', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'View only', exact: true }).click();
+  await page.getByRole('option', { name: 'View only', exact: true }).click();
   await page.getByRole('button', { name: 'Save access', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('share change was rejected');
   await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
@@ -254,7 +254,7 @@ for (const success of [false, true]) {
         await page.getByRole('button', { name: 'Revoke grant', exact: true }).click();
       } else {
         await page.getByRole('button', { name: 'Access for Research team', exact: true }).click();
-        await page.getByRole('menuitemradio', { name: 'View only', exact: true }).click();
+        await page.getByRole('option', { name: 'View only', exact: true }).click();
         await page.getByRole('button', { name: 'Save access', exact: true }).click();
       }
       await expect(page.getByRole('button', { name: 'Retry saved share change' })).toBeEnabled();

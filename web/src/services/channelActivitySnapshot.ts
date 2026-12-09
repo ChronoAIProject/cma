@@ -2,8 +2,6 @@ import {
   ActivityRecipientSchema,
   ConsumerStateSchema,
   QuotedContextSummarySchema,
-} from '../api-client/cmaeg/types/channel-activity';
-import {
   array,
   boolean,
   integer,
@@ -12,7 +10,7 @@ import {
   optional,
   text,
   type Output,
-} from '../api-client/schema';
+} from '@cma/client';
 
 const optionalText = optional(nullable(text));
 
@@ -23,6 +21,8 @@ const delivery = object({
   observed_at: text,
   confirmed_at: optionalText,
   platform_message_id: optionalText,
+  effect_id: optionalText,
+  confirmed_part_ids: optional(array(text)),
   recipients: optional(nullable(array(ActivityRecipientSchema))),
 });
 

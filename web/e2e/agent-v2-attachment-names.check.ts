@@ -118,8 +118,13 @@ for (const theme of ['light', 'dark']) {
           { times: 1 },
         );
         await page.reload();
-        const loading = page.getByText('Loading conversation activity.', { exact: true });
+        const loading = page
+          .getByRole('main')
+          .getByText('Loading conversation activity.', { exact: true });
         await expect(loading).toBeVisible();
+        await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+          'Loading conversation activity.',
+        );
         const bubbles = page.locator('.message--user').filter({ hasText: message });
         await expect(page.locator('[data-message-key="message:event:2"]')).toContainText(message);
         await expect(bubbles).toHaveCount(1);

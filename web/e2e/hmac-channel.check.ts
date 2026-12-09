@@ -7,7 +7,7 @@ async function configureCustom(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Synthetic HMAC channel');
   await page.getByLabel('Provider agent key', { exact: true }).fill('synthetic-provider');
   await page.getByRole('button', { name: 'Producer 1 connection type', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Custom event', exact: true }).click();
+  await page.getByRole('option', { name: 'Custom event', exact: true }).click();
   await page.getByLabel('HMAC key ID', { exact: true }).fill('events');
   await page.getByRole('button', { name: 'Add HMAC credential', exact: true }).click();
 }

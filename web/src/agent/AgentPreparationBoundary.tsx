@@ -1,18 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useEffect, useRef, useState } from 'react';
 import {
   AgentLifecycleFollowup,
   type LifecycleFollowupView,
 } from '../create/AgentLifecycleFollowup';
 import { lifecycleFailureMessage } from '../create/lifecycleFailure';
 import { PreparationView } from '../preparation/PreparationView';
+import { OpeningPreparation } from '../preparation/OpeningPreparation';
 import { PreparationDraft } from '../preparation/PreparationDraft';
 import { PreparationDraftRecovery } from '../preparation/PreparationDraftRecovery';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
+import { usePreparationTimestampFocus } from '../preparation/usePreparationTimestampFocus';
 import { derivePreparationView } from '../preparation/preparationPresentation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Button } from '../ui/Button';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { agentDisplayTitle } from './presentation';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
@@ -95,10 +99,17 @@ function PreparationHost(
     hasRequest &&
     !started &&
     (intent !== undefined || detail.status === 'starting' || first?.purpose === 'task');
-  useDocumentTitle(
-    preparing ? detail?.ownerTitle || detail?.title || 'New agent' : undefined,
-    preparing ? 'task' : 'inherit',
-  );
+  const [wasPreparing, setWasPreparing] = useState(false);
+  const loading = controller.state.status === 'loading' || controller.state.status === 'idle';
+  const checkingPreparation =
+    !started &&
+    (wasPreparing || hasRequest || detail?.status === 'starting') &&
+    (loading || (!authorized && detail !== undefined));
+  const holdPreparation = preparing || checkingPreparation;
+  if (wasPreparing !== holdPreparation) setWasPreparing(holdPreparation);
+  const preparationRef = usePreparationTimestampFocus(preparing, checkingPreparation);
+  const preparationTitle = detail === undefined ? undefined : agentDisplayTitle(detail);
+  useDocumentTitle(preparing ? preparationTitle : undefined, preparing ? 'task' : 'inherit');
   const clearAttempt = useRef<typeof operation>(undefined);
   useEffect(() => {
     if (!authorized || !detail || !matched || !operation || !lifecycle) return;
@@ -127,32 +138,27 @@ function PreparationHost(
   if (opening && !props.accessUncertain) {
     const observed = matched && operation?.id === opening.id ? operation : undefined;
     return (
-      <section className="agent-surface agent-preparation">
-        <PreparationView
-          model={derivePreparationView({
-            receipt: { id: opening.id },
-            operation: observed ?? (failure ? undefined : opening),
-            agentId,
-            readError: failure,
-          })}
-          motion={{
-            client,
-            viewerId,
-            ...props.firstSendContext,
-            requestKey: intent?.key ?? opening.id,
-            agentId,
-          }}
-          actions={
-            failure && lifecycle ? (
-              <Button variant="outline" onClick={lifecycle.retryStatus}>
-                Retry setup status
-              </Button>
-            ) : undefined
-          }
-        />
-      </section>
+      <OpeningPreparation
+        opening={opening}
+        observed={observed}
+        failure={failure}
+        motion={{ client, viewerId, ...props.firstSendContext, requestKey: intent?.key }}
+        actions={
+          failure && lifecycle ? (
+            <Button variant="outline" onClick={lifecycle.retryStatus}>
+              Retry setup status
+            </Button>
+          ) : undefined
+        }
+      />
     );
   }
+  if (checkingPreparation)
+    return (
+      <section ref={preparationRef} className="agent-surface agent-preparation">
+        <AsyncStatus kind="loading" message="Checking setup access…" />
+      </section>
+    );
   if (!preparing || !detail)
     return (
       <ActiveAgentSurface
@@ -211,12 +217,12 @@ function PreparationHost(
           failureDetail?.remediation ?? 'Review its environment before trying again.',
         ].join(' ')
       : undefined,
-    canonicalTitle: detail.ownerTitle || detail.title,
+    canonicalTitle: preparationTitle,
     initialTask: first?.purpose === 'task' && first.state === 'queued' ? 'not-started' : 'unknown',
     environmentReady: sandboxStatus === 'active' && detail.status !== 'starting',
   });
   return (
-    <section className="agent-surface agent-preparation">
+    <section ref={preparationRef} className="agent-surface agent-preparation">
       <PreparationView
         model={model}
         motion={{
@@ -252,9 +258,9 @@ function PreparationHost(
             ) : null}
             {controller.actionError ? <p role="alert">{controller.actionError}</p> : null}
             {controller.progressObservation?.stale ? (
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 Environment updates interrupted. Showing the last confirmed observation.
-              </p>
+              </AsyncStatus>
             ) : null}
           </>
         }
@@ -269,18 +275,16 @@ function PreparationHost(
           ) : undefined
         }
         draft={
-          intent ? (
-            <PreparationDraft draft={pendingDraft} />
-          ) : draft ? (
-            <PreparationDraft
-              draft={{
-                text: draft.content,
-                change: draft.setContent,
-                error: draft.error,
-                retryStorage: draft.retryStorage,
-              }}
-            />
-          ) : undefined
+          intent
+            ? pendingDraft
+            : draft
+              ? {
+                  text: draft.content,
+                  change: draft.setContent,
+                  error: draft.error,
+                  retryStorage: draft.retryStorage,
+                }
+              : undefined
         }
       />
     </section>

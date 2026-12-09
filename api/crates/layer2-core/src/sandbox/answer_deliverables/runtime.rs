@@ -41,13 +41,15 @@ impl AnswerDeliverableService {
         };
         let result = match resource {
             DeliverableResource::LiveFile { path } => {
-                self.describe_agent_file(&access, &requester.agent_id, &lineage.worktree, &path)
-                    .await?
+                Box::pin(self.describe_agent_file(
+                    &access,
+                    &requester.agent_id,
+                    &lineage.worktree,
+                    &path,
+                ))
+                .await?
             }
-            resource => {
-                self.describe(&access, &requester.agent_id, resource)
-                    .await?
-            }
+            resource => Box::pin(self.describe(&access, &requester.agent_id, resource)).await?,
         };
         if auth
             .authenticate(capability)
@@ -86,14 +88,11 @@ impl AnswerDeliverableService {
             return Err(DeliverableError::File(AgentFileError::Invalid));
         }
         if let Some(home_relative) = file_path_under_sandbox_home(path) {
-            return self
-                .describe(access, agent, live(home_relative.to_owned()))
-                .await;
+            return Box::pin(self.describe(access, agent, live(home_relative.to_owned()))).await;
         }
         let relative = path.strip_prefix("./").unwrap_or(path);
-        let first = self
-            .describe(access, agent, live(relative.to_owned()))
-            .await;
+        // Each candidate read can hold substantial verification state while pending.
+        let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
         let Some(prefix) = file_path_under_sandbox_home(&worktree.path) else {
             return first;
         };
@@ -101,8 +100,7 @@ impl AnswerDeliverableService {
             Err(DeliverableError::File(AgentFileError::NotFound))
                 if !relative.is_empty() && !relative.starts_with(&format!("{prefix}/")) =>
             {
-                self.describe(access, agent, live(format!("{prefix}/{relative}")))
-                    .await
+                Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
             }
             result => result,
         }

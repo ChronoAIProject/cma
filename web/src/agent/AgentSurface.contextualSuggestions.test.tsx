@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SuggestedReplyReading } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { connectionClient } from '../connections/client';
+import { agentDeliverables } from '../test/agent';
 import { accessRequests } from './accessRequests';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
@@ -14,7 +16,10 @@ import {
   completedInputReceipt,
 } from './transport/controller.fixture';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const saved = {
   status: 'ready',
@@ -27,9 +32,9 @@ const saved = {
     source: { kind: 'generated', version: 'contextual-v1' },
     items: [{ id: 'saved-a:0', text: 'Explain SQLite backup options.', rank: 0 }],
   },
-};
+} satisfies SuggestedReplyReading;
 
-async function setup(read: () => Promise<unknown>) {
+async function setup(read: () => Promise<SuggestedReplyReading>) {
   sessionStorage.clear();
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
     owner: 'alice',
@@ -39,7 +44,7 @@ async function setup(read: () => Promise<unknown>) {
   });
   vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
   const fixture = harness();
-  Object.assign(fixture.client, { readSuggestedReplies: read });
+  Object.assign(fixture.client, { deliverables: agentDeliverables({ suggestions: read }) });
   fixture.snapshot.mockResolvedValue(
     json(
       page(
@@ -95,15 +100,16 @@ async function setup(read: () => Promise<unknown>) {
 }
 
 it('never reopens answer A when its saved suggestions arrive after another message is accepted', async () => {
-  let deliver: (value: unknown) => void = () => {};
+  let deliver: (value: SuggestedReplyReading) => void = () => {};
   const read = vi.fn(
     () =>
-      new Promise((resolve) => {
+      new Promise<SuggestedReplyReading>((resolve) => {
         deliver = resolve;
       }),
   );
   const { fixture } = await setup(read);
   await waitFor(() => expect(read).toHaveBeenCalled());
+  expect(read.mock.contexts[0]).toBe(fixture.client.deliverables);
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   const composer = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Use SQLite.' } });
@@ -214,17 +220,24 @@ it('shows a saved generated result after a pending read, reopens it, and recover
         ? [event.detail]
         : [],
     );
+  let pending!: (value: unknown) => void;
   const read = vi
     .fn()
-    .mockResolvedValueOnce({ status: 'pending', set: null })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          pending = resolve;
+        }),
+    )
     .mockResolvedValue(saved);
   const initial = await setup(read);
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  await act(async () => pending({ status: 'pending', set: null }));
   expect(screen.queryByText('Suggested follow-ups')).not.toBeInTheDocument();
-  const button = await screen.findByRole(
-    'button',
-    { name: saved.set.items[0]!.text },
-    { timeout: 3000 },
-  );
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  const button = screen.getByRole('button', { name: saved.set.items[0]!.text });
+  vi.useRealTimers();
   expect(button).toBeEnabled();
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['agt_1', saved.set.scope]);
   initial.view.unmount();
@@ -273,7 +286,7 @@ it('shows a saved generated result after a pending read, reopens it, and recover
   );
 });
 
-it.each(['empty', 'failed', 'unavailable', 'expired'])(
+it.each(['empty', 'failed', 'unavailable', 'expired'] as const)(
   'leaves the answer and composer usable for %s generation',
   async (status) => {
     await setup(async () => ({ status, set: null }));
@@ -284,10 +297,10 @@ it.each(['empty', 'failed', 'unavailable', 'expired'])(
 );
 
 it.each(['account', 'permission'])('ignores a late result after %s changes', async (change) => {
-  let deliver: (value: unknown) => void = () => {};
+  let deliver: (value: SuggestedReplyReading) => void = () => {};
   const read = vi.fn(
     () =>
-      new Promise((resolve) => {
+      new Promise<SuggestedReplyReading>((resolve) => {
         deliver = resolve;
       }),
   );
@@ -328,7 +341,7 @@ it('counts visible exposure and confirmed send separately from the bound task ou
       intersect!();
       expect(metrics).toEqual([]);
       visibility.mockReturnValue('visible');
-      fireEvent(document, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     });
     await waitFor(() =>
       expect(metrics).toEqual([expect.objectContaining({ kind: 'exposure', setId: 'metric-set' })]),

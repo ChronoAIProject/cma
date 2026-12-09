@@ -2,11 +2,11 @@
 use super::SourceKind;
 use crate::ValidationError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 pub const MAX_QUOTED_TEXT_BYTES: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct QuotedMessage {
     /// Explicit platform reply, or a context reference whose reply semantics are not asserted.
@@ -19,7 +19,8 @@ pub struct QuotedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<QuotedContent>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct QuotedContent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,7 +29,8 @@ pub struct QuotedContent {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<QuotedContentKind>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct QuotedText {
     /// Untrusted user content, at most 4096 UTF-8 bytes.
@@ -36,14 +38,16 @@ pub struct QuotedText {
     pub truncated: bool,
     pub origin: QuoteTextOrigin,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum QuoteTextOrigin {
     SelectedQuote,
     ParentText,
     ParentCaption,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum QuotedContentKind {
     Image,
@@ -56,7 +60,8 @@ pub enum QuotedContentKind {
     Poll,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum QuoteRelation {
     Reply,

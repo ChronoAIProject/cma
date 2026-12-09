@@ -72,6 +72,37 @@ fn observation_is_scoped_to_retained_context_get() {
         .is_none());
 }
 
+#[test]
+fn runtime_policy_toggles_manager_context_observation_per_read() {
+    use cma_runtime_policy::{RuntimeSwitchKey, Scope, SnapshotCell};
+    let cell = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let epoch = uuid::Uuid::new_v4();
+    let start = |route| {
+        let mut request = request();
+        request.extensions_mut().insert(RuntimePolicy(cell.clone()));
+        Read::start(&mut request, route)
+    };
+    assert!(start(ROUTE).is_none());
+    crate::runtime_policy::install_test_policy(
+        &cell,
+        epoch,
+        1,
+        [(RuntimeSwitchKey::GatewayContextDiagnostics, true)],
+    );
+    assert!(start(ROUTE).is_none());
+    crate::runtime_policy::install_test_policy(
+        &cell,
+        epoch,
+        2,
+        [(RuntimeSwitchKey::ManagerContextDiagnostics, true)],
+    );
+    let existing = start(ROUTE).unwrap();
+    assert!(start("/other").is_none());
+    crate::runtime_policy::install_test_policy(&cell, epoch, 3, []);
+    assert!(start(ROUTE).is_none());
+    assert_eq!(existing.hash.len(), 64);
+}
+
 #[derive(Clone, Default)]
 struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
 impl std::io::Write for Logs {

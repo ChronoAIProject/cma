@@ -19,6 +19,18 @@ use super::sandbox_mongo::{record_bson, MongoSandboxStore};
 
 #[async_trait::async_trait]
 impl AgentReadQueryStore for MongoSandboxStore {
+    async fn agent_log_prepared_answer(
+        &self,
+        agent: &Agent,
+        sequence: u64,
+    ) -> Result<Option<layer2_core::sandbox::store::AgentLogFinalAnswer>, SandboxStoreError> {
+        if !self.legacy_answer_proofs {
+            return Ok(None);
+        }
+        let mut session = super::agent_log_reads::snapshot_session(self).await?;
+        super::legacy_answer::read(self, agent, sequence, &mut session).await
+    }
+
     async fn retained_agent_output(
         &self,
         agent: &Agent,

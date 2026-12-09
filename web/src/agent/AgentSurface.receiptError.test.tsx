@@ -61,9 +61,11 @@ async function setup() {
 it('removes only the resolved send error when its automatic receipt confirms acceptance', async () => {
   const { h, receipt, field } = await setup();
   await act(async () => receipt.resolve(json(status(1, 'completed'))));
-  await screen.findByText('Sent');
+  await screen.findByText('Sent', { selector: '.message__delivery' });
   expect(field).toHaveValue('');
-  expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
   expect(screen.queryByText('Checking your message receipt')).not.toBeInTheDocument();
   await waitFor(() =>
     expect(
@@ -97,8 +99,8 @@ it('reveals an independent live-stream failure after the send receipt resolves',
   const { h, receipt, field } = await setup();
   await act(async () => h.live('text_delta', 'Invalid fixture frame', -1));
   await act(async () => receipt.resolve(json(status(1, 'completed'))));
-  await screen.findByText('Sent');
+  await screen.findByText('Sent', { selector: '.message__delivery' });
   expect(field).toHaveValue('');
-  await screen.findByText(/Live Agent updates are unavailable/);
+  await screen.findByText(/Live Agent updates are unavailable/, { selector: '.agent-surface *' });
   expect(h.post).toHaveBeenCalledOnce();
 });

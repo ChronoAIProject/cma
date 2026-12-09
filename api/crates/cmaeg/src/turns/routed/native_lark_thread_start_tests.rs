@@ -109,7 +109,7 @@ async fn native_lark_thread_start_durable_confirmed_unknown_replay_and_revocatio
                     Arc::new(fixture::keys()),
                     RelayClient::new("https://nyx.example", Duration::from_secs(5))
                         .unwrap()
-                        .with_native_lark_thread_start(true)
+                        .with_native_lark_thread_start_readiness(true)
                         .with_native_lark(
                             native_lark::Client::production()
                                 .unwrap()

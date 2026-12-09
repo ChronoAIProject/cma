@@ -2,6 +2,44 @@ use super::{test_support::*, *};
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
+async fn fresh_dispatch_sends_the_committed_execution_binding() {
+    let request = fixture::request(
+        |value| value["routing"]["default_targets"] = serde_json::json!([fixture::NYX]),
+        fixture::message("hello"),
+    );
+    let setup = Setup::with_request(supported(), request).await;
+    let mut journal = setup.journal().clone();
+    journal.execution_verifiers =
+        std::sync::Arc::new(crate::turns::execution_receipt::ExecutionVerifiers::configured(true));
+    let dispatcher = Dispatcher::new(
+        setup.server.store(),
+        journal.clone(),
+        setup.current.clone(),
+        setup.port.clone(),
+    );
+    let DispatchOutcome::Replay { lease, body, .. } = dispatcher
+        .dispatch(&setup.plan.identity, &setup.target().id, "worker")
+        .await
+        .unwrap()
+    else {
+        panic!("fresh dispatch must reach the provider");
+    };
+    let binding = body.execution_binding.as_ref().unwrap();
+    assert_eq!(binding.provider, "nyxbot");
+    assert_eq!(
+        binding.command_id,
+        setup.target().launch.idempotency_key.as_str()
+    );
+    let retained = journal.body(&lease).await.unwrap();
+    let encoded = super::storage::bytes(&retained).unwrap();
+    assert_eq!(super::storage::bytes(&body).unwrap(), encoded);
+    let starts = setup.port.starts.lock().unwrap();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].0, encoded);
+    assert_eq!(setup.port.prepares.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn concurrent_claims_and_expired_workers_are_fenced() {
     let setup = Setup::new(supported()).await;
     let (first, second) = tokio::join!(

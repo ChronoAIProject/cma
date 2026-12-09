@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import type { EventWorkerProfileRecord, EventWorkerProfiles } from '@cma/client';
+import { useEffect } from 'react';
+import type { EventWorkerProfiles } from '@cma/client';
 import type { AppRoute } from '../../routing/routes';
 import { routePath } from '../../routing/routes';
+import { useProfilePages } from '../../data/profileReads';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import '../ProfileCard.css';
 import { problem } from '../../bots/model';
@@ -15,47 +17,29 @@ export function EventWorkersHome({
   readonly onNavigate: (route: AppRoute) => void;
   readonly canManage: boolean;
 }) {
-  const [rows, setRows] = useState<readonly EventWorkerProfileRecord[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [next, setNext] = useState<string>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string>();
-  const [reload, setReload] = useState(0);
+  const {
+    items: rows,
+    loading,
+    error,
+    next,
+    more,
+    retry,
+  } = useProfilePages(
+    undefined,
+    client,
+    ['event-workers'],
+    async (after, signal) => {
+      const page = await client.list({ after, signal });
+      return { items: page.items, next: page.next_after ?? undefined };
+    },
+    canManage,
+  );
   useEffect(() => {
     document.title = 'Event Worker Profiles · CMA';
     return () => {
       document.title = 'CMA';
     };
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    if (!canManage) return;
-    void client
-      .list({ after: cursor, signal: controller.signal })
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        if (page.next_after === cursor && cursor !== undefined)
-          throw new Error('Profile page did not advance.');
-        setRows((current) =>
-          cursor === undefined
-            ? page.items
-            : [
-                ...current,
-                ...page.items.filter((row) => !current.some((item) => item.id === row.id)),
-              ],
-        );
-        setNext(page.next_after ?? undefined);
-        setLoading(false);
-        setError(undefined);
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(problem(failure));
-          setLoading(false);
-        }
-      });
-    return () => controller.abort();
-  }, [client, cursor, reload, canManage]);
   return (
     <section className="profiles-home">
       <header className="profiles-home__header">
@@ -115,32 +99,19 @@ export function EventWorkersHome({
               );
             })}
           </ul>
-          {loading ? <p role="status">Loading worker profiles</p> : null}
-          {error === undefined ? (
+          {loading ? <AsyncStatus kind="loading" message="Loading worker profiles" /> : null}
+          {error === null ? (
             !loading && rows.length === 0 ? (
               <p>No Event Worker Profiles yet. Create one from your published CMA profiles.</p>
             ) : null
           ) : (
             <div role="alert">
-              <p>{error}</p>
-              <Button
-                onClick={() => {
-                  setLoading(true);
-                  setReload((n) => n + 1);
-                }}
-              >
-                Try again
-              </Button>
+              <p>{problem(error)}</p>
+              <Button onClick={retry}>Try again</Button>
             </div>
           )}
-          {next === undefined ? null : (
-            <Button
-              disabled={loading}
-              onClick={() => {
-                setLoading(true);
-                setCursor(next);
-              }}
-            >
+          {!next ? null : (
+            <Button disabled={loading} onClick={more}>
               More worker profiles
             </Button>
           )}

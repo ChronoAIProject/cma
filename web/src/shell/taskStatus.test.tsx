@@ -1,6 +1,14 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { taskStateMeta } from './taskStatus';
+import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { taskStateMeta, observedTaskStatus } from './taskStatus';
+
+it('keeps an in-progress Sandbox pause distinct from a completed pause for the selected task', () => {
+  const agent = { ...workspaceFixture().agents[0]!, status: 'working' as const };
+  expect(observedTaskStatus(agent, sandboxFixture('pausing'))).toBe('pausing');
+  expect(observedTaskStatus(agent, sandboxFixture('paused'))).toBe('paused');
+  expect(observedTaskStatus(agent, sandboxFixture('active'))).toBe('working');
+});
 
 it('gives Ready to start and Turn ended distinct static dot tones', () => {
   render(

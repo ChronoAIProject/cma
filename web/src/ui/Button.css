@@ -33,6 +33,11 @@
   cursor: not-allowed;
 }
 
+/* A visible pending label and the focus ring still need their full contrast. */
+.button[data-visible-pending] {
+  opacity: 1;
+}
+
 .button--md {
   height: 40px;
 }
@@ -111,8 +116,9 @@
   border-color: var(--dsw-alias-label-primary);
 }
 
-/* A control sitting on chrome rather than on a page. */
+/* A control sitting on dark chrome, with a light label in either theme. */
 .button--toolbar {
+  color: var(--dsw-static-zinc-0);
   background: var(--dsw-alias-button-tool-bar-fill);
 }
 

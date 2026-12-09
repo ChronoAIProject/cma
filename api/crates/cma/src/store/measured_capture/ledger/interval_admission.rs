@@ -74,7 +74,9 @@ impl MeasuredLedger {
         if evidence.revision() == 1 {
             self.serialize_sandbox(scope, generation, session).await?;
         }
-        let (history, bytes) = self.history_at(&stream_id, scope, session, false).await?;
+        let (history, bytes) = self
+            .history_at(&stream_id, scope, session, false, true)
+            .await?;
         if let Some(retained) = history
             .iter()
             .find(|entry| entry.revision() == evidence.revision())

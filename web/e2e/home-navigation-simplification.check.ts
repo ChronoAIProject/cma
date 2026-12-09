@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { navigation, noEffects, taskAdmission } from './resource-lifecycle.fixture';
+import { expectReadableText } from './themeContrast';
 
 test('LOCAL the last live environment scrolls fully into view in a short sidebar', async ({
   page,
@@ -147,10 +148,8 @@ for (const width of [1440, 390, 320]) {
           .getByRole('list', { name: 'Environments with failed updates' })
           .locator(':scope > li'),
       ).toHaveCount(2);
-      await expect(disclosure.locator('.character-avatar').first()).toHaveAttribute(
-        'data-motion',
-        'still',
-      );
+      await expect(summary.locator('.agent-mascot__poster')).toBeVisible();
+      await expect(disclosure.locator('.agent-mascot__sprite')).toHaveCount(0);
       const name = disclosure.getByRole('button', { name: empty.name, exact: true });
       await expect(disclosure.getByText(empty.id, { exact: true })).toBeVisible();
       expect(
@@ -175,7 +174,7 @@ for (const width of [1440, 390, 320]) {
       await sidebar.getByRole('button', { name: 'Environments', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Sandbox status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Paused', exact: true }).click();
+      await page.getByRole('option', { name: 'Paused', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Tasks', exact: true }).click();
       await navigation(page, false);
       await expect(
@@ -307,7 +306,7 @@ for (const width of [1440, 390, 320]) {
       await expect(sidebar.getByText('No other agents to show.')).toBeVisible();
       await sidebar.getByRole('button', { name: 'Filter', exact: true }).click();
       await sidebar.getByRole('button', { name: 'Agent status filter' }).click();
-      await page.getByRole('menuitemradio', { name: 'Working', exact: true }).click();
+      await page.getByRole('option', { name: 'Working', exact: true }).click();
       await expect(sidebar.getByText('No agents match these filters.')).toBeVisible();
       await expect(group).toBeVisible();
       await sidebar.getByRole('button', { name: 'Show all', exact: true }).click();
@@ -360,4 +359,57 @@ for (const width of [1440, 390, 320]) {
       noEffects(boundary);
     });
   }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL task-group labels meet AA contrast at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const boundary = new LocalStartup();
+      await install(page, baseURL!, boundary, theme === 'dark');
+      await page.goto('/agent-manager');
+      await navigation(page, true);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const headings = page
+        .getByRole('tree', { name: 'Personal Agents' })
+        .locator('.task-group__heading');
+      await expect(headings.first()).toBeVisible();
+      for (const heading of await headings.all()) {
+        // The parent group supplies the accessible name, but its visible label still needs contrast.
+        await expectReadableText(heading, { includeAriaHidden: true });
+      }
+      noEffects(boundary);
+    });
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL mobile drawer reserves the brand focus ring in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const boundary = new LocalStartup();
+    await install(page, baseURL!, boundary, theme === 'dark');
+    await page.goto('/agent-manager');
+    await navigation(page, true);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+    const brand = sidebar.getByRole('link', { name: 'CMA home' });
+    const newAgent = sidebar.getByRole('button', { name: 'New agent', exact: true });
+    await brand.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(brand).toBeFocused();
+    await expect(brand).not.toHaveCSS('box-shadow', 'none');
+    const brandBox = (await brand.boundingBox())!;
+    const newAgentBox = (await newAgent.boundingBox())!;
+    expect(newAgentBox.y - (brandBox.y + brandBox.height)).toBeGreaterThanOrEqual(4);
+    noEffects(boundary);
+  });
 }

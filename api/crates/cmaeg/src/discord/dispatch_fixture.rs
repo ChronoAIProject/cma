@@ -94,14 +94,11 @@ impl Setup {
         )
         .unwrap();
         let selected = BTreeSet::from([fixture.record.clone()]);
-        let selection = super::selection::Selection::new(&crate::NativeDiscordConfig {
-            enabled: true,
-            discovery_enabled: discovery,
-            rich_content_enabled: false,
-            forwards_enabled: false,
-            authority_refused_backoff_enabled: false,
-            records: selected.clone(),
-        });
+        let selection = if discovery {
+            super::selection::Selection::discovering(selected.clone())
+        } else {
+            super::selection::Selection::explicit(selected.clone())
+        };
         let routing = RoutedIngress::new(
             plans.clone(),
             handle,

@@ -147,6 +147,7 @@ impl DiscordRest {
         Ok(body)
     }
     /// Never retry ambiguous writes: an error after dispatch can mean Discord accepted it.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send(
         &self,
         token: &Secret,
@@ -155,8 +156,9 @@ impl DiscordRest {
         reply_to: Option<&str>,
         text: &str,
         files: &[PreparedFile],
+        nonce: Option<&str>,
     ) -> Result<String, RestError> {
-        self.send_components(token, bot, channel, reply_to, text, files, None)
+        self.send_components(token, bot, channel, reply_to, text, files, None, nonce)
             .await
     }
     #[allow(clippy::too_many_arguments)]
@@ -169,9 +171,12 @@ impl DiscordRest {
         text: &str,
         files: &[PreparedFile],
         components: Option<&Value>,
+        nonce: Option<&str>,
     ) -> Result<String, RestError> {
         let body = self
-            .send_components_result(token, bot, channel, reply_to, text, files, components)
+            .send_components_result(
+                token, bot, channel, reply_to, text, files, components, nonce,
+            )
             .await?;
         Ok(body["id"].as_str().ok_or(RestError::Unknown)?.to_owned())
     }
@@ -185,10 +190,12 @@ impl DiscordRest {
         text: &str,
         files: &[PreparedFile],
         components: Option<&Value>,
+        nonce: Option<&str>,
     ) -> Result<Value, RestError> {
         if !valid_id(bot)
             || !valid_id(channel)
             || reply_to.is_some_and(|id| !valid_id(id))
+            || nonce.is_some_and(|value| value.is_empty() || value.len() > 25)
             || text.chars().map(char::len_utf16).sum::<usize>() > 2000
             || (text.is_empty() && files.is_empty() && components.is_none())
             || files.len() > 4
@@ -205,6 +212,10 @@ impl DiscordRest {
         self.ready(token)?;
         let mut payload =
             json!({"content":text,"allowed_mentions":{"parse":[],"replied_user":false}});
+        if let Some(nonce) = nonce {
+            payload["nonce"] = json!(nonce);
+            payload["enforce_nonce"] = json!(true);
+        }
         if let Some(components) = components {
             payload["components"] = components.clone();
         }

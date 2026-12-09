@@ -19,6 +19,19 @@ impl ServiceAuthorizationConfig {
             let value = lookup(key)?.ok_or_else(|| {
                 format!("{key} is required when service authorization is enabled")
             })?;
+            if value.is_empty()
+                || value
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+                || !value.split_once("://").is_some_and(|(scheme, rest)| {
+                    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+                    scheme.eq_ignore_ascii_case("https")
+                        && !authority.is_empty()
+                        && !authority.contains('@')
+                })
+            {
+                return Err(format!("{key} must be an HTTPS origin"));
+            }
             let url = Url::parse(&value).map_err(|_| format!("{key} must be an HTTPS origin"))?;
             if url.scheme() != "https"
                 || !url.username().is_empty()
@@ -37,6 +50,10 @@ impl ServiceAuthorizationConfig {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "service_config_t4_tests.rs"]
+mod t4_tests;
 
 #[cfg(test)]
 mod tests {

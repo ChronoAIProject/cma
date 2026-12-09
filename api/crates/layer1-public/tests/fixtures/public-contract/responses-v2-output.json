@@ -64,6 +64,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {

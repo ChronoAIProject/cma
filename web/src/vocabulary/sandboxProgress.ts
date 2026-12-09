@@ -18,9 +18,7 @@ export const sandboxProgressCopy = {
   disconnected: 'Status updates interrupted. Reconnecting; the last confirmed stage is shown.',
   unavailable: 'Sandbox progress is unavailable. Reconnecting.',
   checking: 'Checking sandbox progress',
-  background: 'Preparation continues if you close this page.',
-  savedHome: 'Your sandbox keeps its files and installed software on its saved home.',
-  parkedStage: 'Runtime update stopped',
+  background: 'This operation continues if you close this page.',
   parked:
     'The runtime update stopped. Your home and conversations are retained. Review the runtime update before retrying.',
   elapsed: 'Elapsed',

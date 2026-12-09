@@ -41,8 +41,7 @@ pub struct ToolsState {
     pub complete_replies_enabled: bool,
     pub commonmark_relay: crate::config::CommonmarkRelay,
     pub telegram_effects_issuance_enabled: bool,
-    pub native_telegram_media_controls_enabled: bool,
-    pub native_telegram_media_control_edits_enabled: bool,
+
     pub telegram_effects: Option<Arc<super::MessageEffectsClient>>,
     /// Advertise new Lark effects; retained references remain executable when false.
     pub lark_effects_issuance_enabled: bool,
@@ -57,27 +56,18 @@ pub struct ToolsState {
     pub whatsapp_interactions_enabled: bool,
     /// Native issuance only; retained callback consumption is independent.
     pub native_whatsapp_interactions_enabled: bool,
-    pub native_whatsapp_media_controls_enabled: bool,
     pub consumer_interactions_enabled: bool,
     /// Advertise native relay media only after the deployed NyxID contract is verified.
     pub native_media_enabled: bool,
-    /// Bounded native Lark image/document/audio/video uploads, independently default-off.
-    pub native_lark_outbound_media_enabled: bool,
     pub native_lark_sticker_replies_enabled: bool,
     pub native_lark_media_controls_enabled: bool,
     pub native_lark_multi_image_controls_enabled: bool,
     pub native_lark_media_card_replacements_enabled: bool,
-    pub native_media_presentations_enabled: bool,
     pub native_discord_voice_enabled: bool,
-    pub native_telegram_structured_replies_enabled: bool,
     pub native_whatsapp_structured_replies_enabled: bool,
-    pub native_telegram_albums_enabled: bool,
-    pub native_lark_thread_start_enabled: bool,
+    pub native_lark_thread_start_ready: bool,
     /// Bounded native WhatsApp image/document/audio/sticker/video uploads, independently gated.
-    pub native_whatsapp_outbound_media_enabled: bool,
     /// Approved native template replies, independently default-off from relay templates/uploads.
-    pub native_whatsapp_templates_enabled: bool,
-    pub native_whatsapp_groups_enabled: bool,
     /// Issue and advertise ordinary relay text edits after all readers are upgraded.
     pub relay_text_edits_enabled: bool,
     /// Advertise native Discord text/card editing after the selected reader rollout.

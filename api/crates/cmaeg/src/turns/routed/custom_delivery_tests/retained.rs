@@ -4,7 +4,9 @@ use super::*;
 async fn expired_accepted_custom_closes_the_original_stream_without_extending_reply_authority() {
     let waiters = Arc::new(SyncRegistry::default());
     let (id, waiter) = waiters.register().unwrap();
-    let setup = setup(&id, 1, true).await;
+    let setup = setup(&id, 1, true)
+        .await
+        .with_turn_timeout(std::time::Duration::from_secs(3600));
     let mut lease = accepted(&setup).await;
     setup.journal().release(&mut lease).await.unwrap();
     setup
@@ -74,7 +76,9 @@ async fn expired_accepted_custom_closes_the_original_stream_without_extending_re
 
 #[tokio::test]
 async fn retained_settlement_still_rejects_a_reference_from_a_different_admitted_event() {
-    let setup = setup("waiter", 0, false).await;
+    let setup = setup("waiter", 0, false)
+        .await
+        .with_turn_timeout(std::time::Duration::from_secs(3600));
     let mut lease = accepted(&setup).await;
     let mut body = setup.journal().body(&lease).await.unwrap();
     setup.journal().release(&mut lease).await.unwrap();

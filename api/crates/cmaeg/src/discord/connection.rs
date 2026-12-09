@@ -26,6 +26,8 @@ impl DurableJournal {
         )
         .inspect_err(|error| self.status.failure((*error).into()))?
         .with_status(self.status.clone());
+        #[cfg(test)]
+        let gateway = gateway.with_fixture_gateway(self.api.fixture_gateway.clone());
         let resume = self.checkpoint().await?;
         let (stop, receiver) = watch::channel(*shutdown.borrow());
         let connection = gateway.connect(resume, self.clone(), receiver);

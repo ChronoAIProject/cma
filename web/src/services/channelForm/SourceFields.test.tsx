@@ -22,7 +22,7 @@ function selectPlatform(value: Fields, platform: string): Fields {
   const onChange = vi.fn();
   render(<SourceFields value={value} onChange={onChange} />);
   fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: platform }));
+  fireEvent.click(screen.getByRole('option', { name: platform }));
   expect(onChange).toHaveBeenCalledTimes(1);
   return onChange.mock.calls[0]![0] as Fields;
 }
@@ -83,10 +83,11 @@ it('retains a saved raw mode on an older gateway and disables new selection with
     'Verify original platform event',
   );
   fireEvent.click(screen.getByRole('button', { name: 'Incoming message verification' }));
-  expect(
-    screen.getByRole('menuitemradio', { name: /Verify original platform event/ }),
-  ).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /Verify original platform event/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   expect(screen.getByText(/no automatic switch to normalized trust/)).toBeVisible();
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Verify original platform event/ }));
+  fireEvent.click(screen.getByRole('option', { name: /Verify original platform event/ }));
   expect(onChange).not.toHaveBeenCalled();
 });

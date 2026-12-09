@@ -3,84 +3,82 @@ import { useDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './channelForm/HmacCredentialsScope';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
-import { useDraftReloadWarning } from './channelForm/useDraftReloadWarning';
+import { useChannelDraftGuard } from './channelForm/useChannelDraftGuard';
 import {
   clearNewChannelDraft,
   releaseNewChannelDraft,
   writeNewChannelDraft,
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
-import { validateConnectorFields } from './channelForm/connectorValidation';
-import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentifiers';
-import { channelNameRequired } from './channelForm/ChannelPolicyFields';
-import { validateReplyFields } from './channelForm/replyValidation';
+import { providerSlugMessage } from './channelForm/connectorValidation';
+import { hasInvalidProfile } from './channelForm/profileIdentifiers';
 import { revealInvalidField } from './channelForm/AdvancedFields';
+import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/ChannelSaveFeedback';
 import { ValidationError } from './channelForm/ValidationError';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
-import { segment, ServiceError, serviceRequest, type Denied } from './client';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Form } from '../ui/Form';
+import { focusElement } from '../ui/focus/focusElement';
+import { useChannelForm, type ChannelFormValues } from './channelForm/formState';
+import { prepareChannelSave } from './channelForm/prepareSave';
+import { useChannelSave, useChannelRecoveryCheck } from '../data/services/channels/save';
+import { ServiceError, type Denied } from './client';
 import { useRelayCapabilities } from './RelayCapabilities';
-import { validateRelayAuthoring } from './channelForm/relayAuthoring';
-import { validateAuthoringRules } from './channelForm/authoringRules';
-import { NodeFields, nodeCredentials } from './channelForm/NodeFields';
+import { NodeFields } from './channelForm/NodeFields';
 import {
   consumerNameError,
   ConsumerPolicyFields,
-  initialRouting,
   RoutingFields,
   routingLimitErrors,
-  routingRequest,
   selectedConsumer,
 } from './channelForm/RoutingFields';
 import { hasInvalidRouting } from './channelForm/routingValidation';
 import {
   channelDraft,
-  channelCredentials,
-  channelRequest,
   confirmedDraft,
-  newChannelDraft,
   object,
   records,
-  selectedDraft,
-  text,
-  validChannelModel,
+  routingProjection,
   type EditorSection,
   type Fields,
 } from './channelForm/model';
-import { customExecutionRequest, customExecutionWaiting } from './channelForm/customExecution';
+import { customExecutionWaiting } from './channelForm/customExecution';
 export type { EditorSection } from './channelForm/model';
-import { hasChannelAddress, type Channel, type ChannelListItem } from './channelTypes';
+import { hasChannelAddress, type Channel } from './channelTypes';
 export { hasChannelAddress, type Channel, type ChannelListItem } from './channelTypes';
-interface Pending {
-  uncertain?: boolean;
-  key: string;
-  body: string;
-  record: string;
-  path: string;
-  method: 'POST' | 'PUT';
-  section: EditorSection;
-  kind: 'channel' | 'routing';
-  credentialKeys: readonly string[];
+export { DeleteChannel } from './DeleteChannel';
+
+function focusInvalidField(event: FormEvent<HTMLFormElement>) {
+  const first = event.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid');
+  revealInvalidField(first ?? (event.target as HTMLElement));
+  focusElement(first);
 }
+
 export function ChannelEditor({
   channel,
   active = true,
+  resumeDraftOnOpen = true,
   writable = true,
   section = { kind: 'channel' },
   ownerSubject = '',
   recoverDraft = false,
   initialDraft,
+  renderEditor,
   onPendingChange,
   onDone,
   denied,
 }: {
   readonly channel?: Channel;
   readonly active?: boolean;
+  readonly resumeDraftOnOpen?: boolean;
   readonly writable?: boolean;
   readonly section?: EditorSection;
   readonly ownerSubject?: string;
   readonly recoverDraft?: boolean;
   readonly initialDraft?: NewChannelDraft;
+  /** The inspector wraps the fields while the navigation prompt stays outside it. */
+  readonly renderEditor?: (editor: ReactNode) => ReactNode;
   readonly onPendingChange?: (pending: boolean) => void;
   readonly onDone: (channel?: Channel) => void;
   readonly denied: Denied;
@@ -88,20 +86,22 @@ export function ChannelEditor({
   const editor = useRef<HTMLDivElement>(null);
   const discovery = useRelayCapabilities();
   const [baseline, setBaseline] = useState(channel);
-  const [draft, setDraft] = useState(
-    () => initialDraft?.fields ?? (channel ? channelDraft(channel) : newChannelDraft(ownerSubject)),
-  );
-  const [routing, setRouting] = useState(() =>
-    channel?.definition.routing ? object(channel.definition.routing) : initialRouting(),
-  );
-  const [credentials, setCredentials] = useState<Fields>({});
-  const [pending, setPending] = useState<Pending>();
+  const channelForm = useChannelForm(channel, ownerSubject, initialDraft);
+  const { form, draft, routing, credentials } = channelForm;
+  const save = useChannelSave();
+  const recoveryCheck = useChannelRecoveryCheck();
+  const activeRequest = useRef(false);
+  const [pending, setPending] = useState<PendingChannelSave>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [savedProducer, setSavedProducer] = useState<{ index: number; version: number }>();
   const [busy, setBusy] = useState(false);
-  const [edited, setEdited] = useState(false);
+  const edited = channelForm.isDirty;
   const create = !baseline;
+  const hmacValidation = { draft, value: credentials, create, saved: baseline?.definition };
   const canWrite = useChannelWriteGuard(create || writable);
+  const canEdit = useChannelWriteGuard(active && (create || writable));
+  const isMounted = useChannelWriteGuard(true);
   const profile = object(draft.profile);
   const model = object(profile.model);
   const provider = object(draft.provider);
@@ -117,9 +117,16 @@ export function ChannelEditor({
       model.model === undefined,
     ownerSubject,
     (value) => {
-      if (model.model !== undefined) return;
-      const next = { ...draft, profile: { ...profile, model: { ...model, model: value } } };
-      setDraft(next);
+      const current = form.getValues();
+      const currentProfile = object(current.draft.profile);
+      const currentModel = object(currentProfile.model);
+      if (activeRequest.current || currentModel.model !== undefined) return;
+      const next = {
+        ...current.draft,
+        profile: { ...currentProfile, model: { ...currentModel, model: value } },
+      };
+      if (edited) channelForm.edit('draft', next);
+      else form.reset({ ...current, draft: next });
       if (recoverDraft && edited)
         writeNewChannelDraft(
           ownerSubject,
@@ -128,15 +135,22 @@ export function ChannelEditor({
         );
     },
   );
-  useDraftReloadWarning(active && ((create && edited) || pending !== undefined));
+  const retainedDraft = (active || !create) && (edited || pending !== undefined);
+  const navigation = useChannelDraftGuard(
+    retainedDraft,
+    pending !== undefined,
+    active && resumeDraftOnOpen,
+  );
   useEffect(() => {
     onPendingChange?.(pending !== undefined);
   }, [onPendingChange, pending]);
   function editDraft(next: Fields) {
-    if (!canWrite() || pending || busy) return;
-    setEdited(true);
+    if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
-    setDraft(next);
+    form.clearErrors();
+    setSavedProducer(undefined);
+    channelForm.edit('draft', next);
     if (create && recoverDraft)
       writeNewChannelDraft(
         ownerSubject,
@@ -145,65 +159,90 @@ export function ChannelEditor({
       );
   }
   function editCredentials(next: Fields) {
-    if (!canWrite() || pending || busy) return;
-    setEdited(true);
+    if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
-    setCredentials(next);
+    form.clearErrors();
+    channelForm.edit('credentials', next);
     if (create && recoverDraft) writeNewChannelDraft(ownerSubject, draft, true);
   }
   function editRouting(next: Fields | ((current: Fields) => Fields)) {
-    if (!canWrite() || pending || busy) return;
+    if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
-    setRouting(next);
+    form.clearErrors();
+    channelForm.edit(
+      'routing',
+      typeof next === 'function' ? next(form.getValues('routing')) : next,
+    );
   }
   const checkingCustomSupport = create && customExecutionWaiting(discovery, draft);
   const additional = section.kind === 'consumer' && section.id !== 'default';
   const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
   const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
-  const invalidProfile = editingProfile && hasInvalidProfile(profile, create);
+  const providerError = create && providerSlugMessage(provider.slug);
+  const invalidProfile = !!providerError || (editingProfile && hasInvalidProfile(profile, create));
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     (section.kind === 'channel' &&
       (Object.values(limitErrors).some(Boolean) || hasInvalidRouting(routing))) ||
     (section.kind === 'consumer' &&
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
-  async function send(request: Pending) {
-    if (!canWrite() || busy) return;
+  async function send(request: PendingChannelSave) {
+    if (!canEdit() || activeRequest.current) return;
+    navigation.protect();
+    activeRequest.current = true;
     setBusy(true);
     setError(undefined);
+    form.clearErrors();
     setNotice(undefined);
+    setSavedProducer(undefined);
     try {
-      const value = await serviceRequest<ChannelListItem>('event-gateway', request.path, {
-        method: request.method,
-        body: request.body,
-        headers: { 'Idempotency-Key': request.key },
-      });
-      if (baseline && hasChannelAddress(value) && !channelResponseMatches(baseline, value))
+      const value = await save.run(
+        { path: request.path, method: request.method, body: request.body },
+        request.key,
+      );
+      if (!canWrite()) return;
+      if (baseline && (!hasChannelAddress(value) || !channelResponseMatches(baseline, value)))
         throw new Error(
           'The saved channel identity or version could not be confirmed. Keep the original request and refresh.',
         );
       setPending(undefined);
-      setEdited(false);
       if (create && recoverDraft) clearNewChannelDraft(ownerSubject, request.record);
       if (hasChannelAddress(value)) {
         setBaseline(value);
+        if (request.section.kind === 'producer')
+          setSavedProducer({ index: request.section.index, version: value.version });
         if (request.kind === 'channel') {
-          setDraft((current) =>
-            confirmedDraft(
-              current,
-              channelDraft(value),
-              request.section,
-              object(JSON.parse(request.body)),
-            ),
-          );
-          setCredentials((current) =>
-            Object.fromEntries(
-              Object.entries(current).filter(([key]) => !request.credentialKeys.includes(key)),
-            ),
+          channelForm.confirm(
+            (current) => ({
+              ...current,
+              draft: confirmedDraft(
+                current.draft,
+                channelDraft(value),
+                request.section,
+                object(JSON.parse(request.body)),
+              ),
+              credentials: Object.fromEntries(
+                Object.entries(current.credentials).filter(
+                  ([key]) => !request.credentialKeys.includes(key),
+                ),
+              ),
+            }),
+            create,
           );
         } else {
-          const confirmed = object(value.definition.routing);
-          setRouting((current) => routingProjection(current, confirmed, request.section));
+          channelForm.confirm(
+            (current) => ({
+              ...current,
+              routing: routingProjection(
+                current.routing,
+                object(value.definition.routing),
+                request.section,
+              ),
+            }),
+            false,
+          );
         }
       }
       setNotice(
@@ -213,6 +252,7 @@ export function ChannelEditor({
       );
       onDone(hasChannelAddress(value) ? value : undefined);
     } catch (e) {
+      if (!canWrite()) return;
       if (e instanceof ServiceError && [401, 403].includes(e.status)) denied(e.status);
       if (
         e instanceof ServiceError &&
@@ -226,139 +266,93 @@ export function ChannelEditor({
         // draft editable; an uncertain write or version conflict keeps its key.
         setPending(undefined);
         if (create && recoverDraft) releaseNewChannelDraft(ownerSubject, request.record);
-      } else setPending({ ...request, uncertain: true });
-      setError(
+      } else
+        setPending({
+          ...request,
+          uncertain: true,
+          versionConflict: e instanceof ServiceError && e.status === 409 && e.code === 'conflict',
+        });
+      const message =
         e instanceof Error
           ? e.message
-          : 'The result is unknown. Retry the same request to confirm it.',
-      );
+          : 'The result is unknown. Retry the same request to confirm it.';
+      channelForm.reportIssues([message]);
+      setError(message);
     } finally {
+      activeRequest.current = false;
       setBusy(false);
     }
   }
-  function submit(kind: 'channel' | 'routing') {
-    if (!canWrite() || busy) return;
+  function submit(kind: 'channel' | 'routing', values: ChannelFormValues) {
+    if (!canEdit() || activeRequest.current) return;
     if (pending) {
       void send(pending);
       return;
     }
     if (kind === 'routing' && invalidRouting) return;
-    try {
-      const record = baseline?.record_id ?? crypto.randomUUID();
-      let projected = baseline ? selectedDraft(channelDraft(baseline), draft, section) : draft;
-      if (kind === 'channel' && (create || section.kind === 'channel')) {
-        const name = text(projected.name).trim();
-        if (!name) throw new Error(`/name: ${channelNameRequired}`);
-        projected = { ...projected, name };
-      }
-      if (create && kind === 'channel' && !validChannelModel(model.model))
-        throw new Error('/profile/model/model: Enter a model (up to 512 bytes).');
-      const selectedCredentials = baseline
-        ? nodeCredentials(credentials, section, projected)
-        : channelCredentials(credentials, projected, true);
-      if (kind === 'channel') {
-        if (editingProfile) validateProfile(projected, create);
-        validateConnectorFields(projected);
-        validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);
-        validateRelayAuthoring(
-          discovery,
-          projected,
-          baseline ? channelDraft(baseline) : undefined,
-          selectedCredentials,
-        );
-        validateAuthoringRules(discovery, projected, baseline ? channelDraft(baseline) : undefined);
-      }
-      const body: Fields =
-        kind === 'routing'
-          ? {
-              expected_version: baseline?.version,
-              routing: routingRequest(
-                routingProjection(
-                  baseline?.definition.routing
-                    ? object(baseline.definition.routing)
-                    : initialRouting(),
-                  routing,
-                  section,
-                ),
-              ),
-            }
-          : {
-              ...channelRequest(projected, selectedCredentials, baseline, record),
-              ...(!baseline ? customExecutionRequest(discovery, projected) : {}),
-            };
-      const request: Pending = {
-        key: crypto.randomUUID(),
-        body: JSON.stringify(body),
-        record,
-        path: baseline
-          ? `/v1/channels/${segment(baseline.channel_id)}${kind === 'routing' ? '/routing' : ''}`
-          : '/v1/channels',
-        method: baseline ? 'PUT' : 'POST',
-        section,
-        kind,
-        credentialKeys: Object.keys(object(body.credentials)).flatMap((key) =>
-          key === 'hmac_secrets' ? ['hmac_secrets', 'replace_hmac'] : [key],
-        ),
-      };
-      if (create && recoverDraft)
-        writeNewChannelDraft(ownerSubject, draft, Object.keys(credentials).length > 0, record);
-      setPending(request);
-      void send(request);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Review the channel fields.');
+    const prepared = prepareChannelSave({ kind, values, baseline, section, discovery });
+    if (!prepared.valid) {
+      channelForm.reportIssues(prepared.messages);
+      setError(prepared.messages[0]);
+      return;
     }
+    const { request } = prepared;
+    if (create && recoverDraft)
+      writeNewChannelDraft(
+        ownerSubject,
+        values.draft,
+        Object.keys(values.credentials).length > 0,
+        request.record,
+      );
+    setPending(request);
+    void send(request);
   }
   async function recover() {
-    if (!pending) return;
+    if (!active || !pending || activeRequest.current) return;
+    activeRequest.current = true;
     setBusy(true);
     try {
-      const current = await serviceRequest<Channel>(
-        'event-gateway',
-        `/v1/channel-records/${segment(pending.record)}`,
-      );
+      const current = await recoveryCheck.run(pending.record);
+      if (!isMounted()) return;
       setError(
         baseline && current.version > baseline.version
           ? 'The channel has changed. Keep this draft and retry the original request to confirm its result.'
           : 'The original record was found. Retry the same request to confirm completion.',
       );
     } catch (e) {
+      if (!isMounted()) return;
       if (e instanceof ServiceError && [401, 403].includes(e.status)) denied(e.status);
       setError(
         e instanceof Error ? e.message : 'Recovery is unavailable. Keep this request for retry.',
       );
     } finally {
+      activeRequest.current = false;
       setBusy(false);
     }
   }
-  return (
+  const fields = (
     <div className="channel-node-editor" ref={editor}>
       {create && initialDraft?.privateFields ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Draft restored. Re-enter any private credentials, environment overrides or MCP server
           settings before creating.
-        </p>
+        </AsyncStatus>
       ) : null}
       {!additional ? (
-        <form
+        <Form
           className="service-form"
-          onInvalidCapture={(event) => {
-            const first = event.currentTarget.querySelector<HTMLElement>(
-              'input:invalid, textarea:invalid',
-            );
-            revealInvalidField(first ?? (event.target as HTMLElement));
-            first?.focus();
-          }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit('channel');
+          onInvalidCapture={focusInvalidField}
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit('channel', form.getValues());
           }}
         >
           <fieldset
             className="channel-form-section"
             disabled={!writable || pending !== undefined || busy}
           >
-            <ValidationMessageScope value={!pending && !busy ? error : undefined}>
-              <HmacCredentialsScope value={credentials} create={create}>
+            <ValidationMessageScope value={!pending && !busy ? channelForm.errors : {}}>
+              <HmacCredentialsScope {...hmacValidation}>
                 <NodeFields
                   active={active}
                   draft={draft}
@@ -376,15 +370,17 @@ export function ChannelEditor({
             </ValidationMessageScope>
           </fieldset>
           {defaultModel.status === 'loading' ? (
-            <p role="status">Loading deployment default…</p>
+            <AsyncStatus as="p" live="polite">
+              Loading deployment default…
+            </AsyncStatus>
           ) : null}
           {defaultModel.status === 'missing' || defaultModel.status === 'unavailable' ? (
             <div>
-              <p role="status">
+              <AsyncStatus as="p" live="polite">
                 {defaultModel.status === 'missing'
                   ? 'No deployment default model is configured. Enter a model.'
                   : 'The deployment default model is unavailable. Enter a model or retry.'}
-              </p>
+              </AsyncStatus>
               <Button type="button" onClick={defaultModel.retry}>
                 Retry default model
               </Button>
@@ -409,21 +405,22 @@ export function ChannelEditor({
                       : 'Save channel'}
             </Button>
           ) : null}
-        </form>
+        </Form>
       ) : null}
       {!create && (section.kind === 'channel' || section.kind === 'consumer') ? (
-        <form
+        <Form
           className="service-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit('routing');
+          onInvalidCapture={focusInvalidField}
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit('routing', form.getValues());
           }}
         >
           <fieldset
             className="channel-form-section"
             disabled={!writable || pending !== undefined || busy}
           >
-            <ValidationMessageScope value={!pending && !busy ? error : undefined}>
+            <ValidationMessageScope value={!pending && !busy ? channelForm.errors : {}}>
               {section.kind === 'channel' ? (
                 <RoutingFields value={routing} onChange={editRouting} limitErrors={limitErrors} />
               ) : activeConsumer ? (
@@ -461,36 +458,32 @@ export function ChannelEditor({
               {section.kind === 'channel' ? 'Save routing' : 'Save consumer policy'}
             </Button>
           ) : null}
-        </form>
+        </Form>
       ) : null}
       {error ? <ValidationError error={error} canEdit={!pending && !busy} root={editor} /> : null}
-      {notice ? (
-        <p role="status">{notice}</p>
-      ) : baseline?.native_discord_activation ? (
-        <p role="status">{baseline.native_discord_activation.detail}</p>
-      ) : null}
-      {pending ? (
-        <div className="service-actions">
-          <Button variant="primary" disabled={!writable || busy} onClick={() => void send(pending)}>
-            {busy ? 'Submitting…' : 'Retry same request'}
-          </Button>
-          <Button disabled={busy} onClick={() => void recover()}>
-            Check original channel
-          </Button>
-        </div>
-      ) : null}
+      <ChannelSaveFeedback
+        notice={notice}
+        activation={baseline?.native_discord_activation?.detail}
+        pending={pending !== undefined}
+        busy={busy}
+        writable={writable}
+        producerPending={pending?.section.kind === 'producer' ? pending : undefined}
+        producerVersion={
+          section.kind === 'producer' && savedProducer?.index === section.index
+            ? savedProducer.version
+            : undefined
+        }
+        onRetry={() => {
+          if (pending) void send(pending);
+        }}
+        onCheck={() => void recover()}
+      />
     </div>
   );
+  return (
+    <>
+      {renderEditor ? renderEditor(fields) : fields}
+      {navigation.prompt}
+    </>
+  );
 }
-function routingProjection(base: Fields, draft: Fields, section: EditorSection): Fields {
-  if (section.kind === 'channel')
-    return { ...draft, default_consumer: base.default_consumer, consumers: base.consumers };
-  if (section.kind !== 'consumer') return base;
-  if (section.id === 'default') return { ...base, default_consumer: draft.default_consumer };
-  const next = records(draft.consumers).find((v) => v.id === section.id);
-  return {
-    ...base,
-    consumers: records(base.consumers).map((v) => (v.id === section.id && next ? next : v)),
-  };
-}
-export { DeleteChannel } from './DeleteChannel';

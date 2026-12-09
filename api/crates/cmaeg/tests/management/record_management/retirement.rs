@@ -143,7 +143,8 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
     let base = format!("http://{address}");
     let log = files.dir.join("legacy-retirement.log");
     let database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
     let mut record = definition();
     record.secrets.provider_credential =
         Some(cmaeg_core::channel::Secret::new("fixture-provider-key"));
@@ -155,7 +156,7 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
         "blob":Binary { subtype:BinarySubtype::Generic, bytes:blob(&record) },
     }).await.unwrap();
     let mut command = files.command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
-    database.configure(&mut command);
+    database.configure_gateway(&mut command);
     command.env("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true");
     let mut child = spawn_ready(command, &address, &log).await;
     fixture.cma.close().await;

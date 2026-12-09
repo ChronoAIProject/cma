@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
 pub trait Authority: Send + Sync {
-    /// Must bypass process caches and authenticate the current sealed definition.
+    /// Must read current storage; decoding reuse requires identical authenticated bytes.
     fn current<'a>(
         &'a self,
         identity: &'a EventIdentity,
@@ -149,7 +149,17 @@ pub(super) fn validate_current(
     let consumer = current
         .definition
         .consumer(Some(&target.launch.consumer))
-        .ok_or(ExecutionError::AuthorityChanged)?;
+        .ok_or_else(|| {
+            crate::telemetry::provider_failure::unconfigured_consumer(
+                target
+                    .launch
+                    .event
+                    .consumer
+                    .as_ref()
+                    .map(|consumer| consumer.as_str()),
+            );
+            ExecutionError::AuthorityChanged
+        })?;
     if current.id != plan.identity.channel_id
         || current.pointer.record_id != plan.identity.record_id
         || current.definition.record_id != plan.identity.record_id

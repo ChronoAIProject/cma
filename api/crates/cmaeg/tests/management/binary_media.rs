@@ -219,6 +219,7 @@ async fn listed_tools(address: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
@@ -227,6 +228,10 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
     let address = free_address();
     let mut command = files.command(&address, &cma, &nyxid, &provider);
     command.env("CMAEG_MEDIA_ENABLED", "true");
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
+            .await;
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &files.dir.join("trace.log")).await;
     // Graduated message-effect and history gates add their tools by default.
     assert_eq!(
@@ -260,6 +265,7 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
 /// process (a `kubectl exec`, a debugger) cannot read its secrets.
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn the_running_gateway_is_not_dumpable() {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no preconditions.
@@ -273,7 +279,11 @@ async fn the_running_gateway_is_not_dumpable() {
     let files = MountedSecrets::new();
     let address = free_address();
     let log_path = files.dir.join("gateway.log");
-    let command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let database =
+        database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
+            .await;
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &log_path).await;
     let pid = child.id().expect("the gateway is running");
     // The kernel leaves the world-readable `/proc/<pid>` directory with the

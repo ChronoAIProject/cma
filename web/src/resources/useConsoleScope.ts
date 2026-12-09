@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { routePath, type AppRoute } from '../routing/routes';
 import type { ResourceViewsClient } from './client';
 import { scopeValue } from './scope';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useEffectiveResourceAccess } from '../data/resourceAccess';
 
 /** Reloads derive resource scope from current authority, never from browser storage. */
 export function useConsoleScope(
@@ -40,32 +40,17 @@ export function useConsoleScope(
       explicit: false,
     });
   }
-  const read = useMemo(() => {
-    const scopedClient = context.client;
-    return scopedClient === undefined ||
-      targetKind === undefined ||
-      targetId === undefined ||
-      selection.explicit
-      ? undefined
-      : async (signal: AbortSignal) => {
-          const access = await scopedClient.resourceAccess.effective(targetKind, targetId, {
-            signal,
-          });
-          if (!access.capabilities.includes('view_details'))
-            throw new Error('Current resource access is unavailable.');
-          const value =
-            access.owner?.kind === 'organization'
-              ? scopeValue(access.owner.organization_id)
-              : access.owner?.kind === 'person'
-                ? access.owner.is_current_person
-                  ? ''
-                  : 'shared'
-                : undefined;
-          return { value, revalidateAt: access.revalidate_at };
-        };
-  }, [context, targetKind, targetId, selection.explicit]);
-  const current = useAuthorizedRead(read);
-  const resolved = current.state.status === 'ready' ? current.state.value : undefined;
+  const current = useEffectiveResourceAccess(client, targetKind, targetId, !selection.explicit);
+  const access = current.state.status === 'ready' ? current.state.value : undefined;
+  const owner = access?.capabilities.includes('view_details') ? access.owner : undefined;
+  const resolved =
+    owner?.kind === 'organization'
+      ? scopeValue(owner.organization_id)
+      : owner?.kind === 'person'
+        ? owner.is_current_person
+          ? ''
+          : 'shared'
+        : undefined;
   if (
     resolved !== undefined &&
     selection.context === context &&

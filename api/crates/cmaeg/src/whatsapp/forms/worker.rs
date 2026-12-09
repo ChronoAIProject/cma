@@ -1,8 +1,9 @@
 //! Independent local asset and callback recovery preserves every durable fence.
-use crate::{http::readiness::Readiness, ingress::IngressState};
+use crate::{http::readiness::Readiness, ingress::IngressState, turns::routed::RoutedToolReplies};
 use futures_util::FutureExt;
 use std::{
     panic::AssertUnwindSafe,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{sync::watch, task::JoinHandle};
@@ -14,6 +15,7 @@ impl Worker {
     pub(crate) fn start(
         state: IngressState,
         provisioner: super::provision::Provisioner,
+        routed_replies: Option<Arc<RoutedToolReplies>>,
         readiness: Readiness,
     ) -> Self {
         let (stop, stopped) = watch::channel(false);
@@ -21,7 +23,7 @@ impl Worker {
         let task = tokio::spawn(async move {
             let result = AssertUnwindSafe(async {
                 tokio::join!(
-                    recover(state, stopped.clone()),
+                    recover(state, routed_replies, stopped.clone()),
                     provision(provisioner, stopped)
                 );
             })
@@ -64,10 +66,46 @@ impl Drop for Worker {
         }
     }
 }
-async fn recover(state: IngressState, mut stopped: watch::Receiver<bool>) {
+pub(crate) async fn recover_page(
+    state: &IngressState,
+    routed_replies: Option<&Arc<RoutedToolReplies>>,
+    after: Option<&str>,
+    stopped: Option<&watch::Receiver<bool>>,
+) -> Result<Option<String>, crate::interactions::Error> {
     let Some(cards) = &state.interactions else {
-        return;
+        return Ok(None);
     };
+    let page = cards.whatsapp_flow_recovery_page(after).await?;
+    for (id, channel) in page.cards {
+        if stopped.is_some_and(|s| *s.borrow()) {
+            return Ok(None);
+        }
+        let Ok(_permit) = state.inflight.clone().try_acquire_owned() else {
+            break;
+        };
+        // Failed admission or reply settlement remains marked in the encrypted card.
+        let _ = tokio::time::timeout(Duration::from_millis(2400), async {
+            let bound = cards.recover_whatsapp_flow_binding(&id).await;
+            if let Some(replies) = routed_replies {
+                let _ = replies.reconcile_whatsapp_form_card(&id).await;
+            }
+            bound?;
+            let _ = state.resume_whatsapp_flow(&id, &channel).await;
+            Ok::<(), crate::interactions::Error>(())
+        })
+        .await;
+    }
+    Ok(page.next)
+}
+
+async fn recover(
+    state: IngressState,
+    routed_replies: Option<Arc<RoutedToolReplies>>,
+    mut stopped: watch::Receiver<bool>,
+) {
+    if state.interactions.is_none() {
+        return;
+    }
     let mut after = None;
     loop {
         if *stopped.borrow() {
@@ -75,27 +113,17 @@ async fn recover(state: IngressState, mut stopped: watch::Receiver<bool>) {
         }
         let page = tokio::time::timeout(
             Duration::from_secs(10),
-            cards.whatsapp_flow_recovery_page(after.as_deref()),
+            recover_page(
+                &state,
+                routed_replies.as_ref(),
+                after.as_deref(),
+                Some(&stopped),
+            ),
         )
         .await;
         let delay = match page {
-            Ok(Ok(page)) => {
-                for (id, channel) in page.cards {
-                    if *stopped.borrow() {
-                        return;
-                    }
-                    let Ok(_permit) = state.inflight.clone().try_acquire_owned() else {
-                        break;
-                    };
-                    // Failed admission remains in the encrypted card for the next scan.
-                    let _ = tokio::time::timeout(Duration::from_millis(2400), async {
-                        cards.recover_whatsapp_flow_binding(&id).await?;
-                        let _ = state.resume_whatsapp_flow(&id, &channel).await;
-                        Ok::<(), crate::interactions::Error>(())
-                    })
-                    .await;
-                }
-                after = page.next;
+            Ok(Ok(next)) => {
+                after = next;
                 if after.is_some() {
                     Duration::from_millis(100)
                 } else {

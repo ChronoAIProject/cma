@@ -18,6 +18,9 @@ pub async fn load(
 ) -> Result<LoadedChannel, ManagementError> {
     let (loaded, retirement) = inspect(state, creator, channel_id).await?;
     require_not_retired(retirement, loaded.record.version)?;
+    state
+        .sender_stop
+        .observe_publication(&loaded.definition, loaded.record.version);
     Ok(loaded)
 }
 
@@ -73,6 +76,11 @@ pub async fn load_by_record(
         return Err(ManagementError::NotFound);
     }
     let valid = definition.validate().is_ok();
+    if valid && retirement_expected_version.is_none() {
+        state
+            .sender_stop
+            .observe_publication(&definition, record.version);
+    }
     Ok(RecordedChannel {
         definition,
         version: record.version,
@@ -88,6 +96,9 @@ pub(super) async fn load_unowned(
 ) -> Result<LoadedChannel, ManagementError> {
     let (loaded, retirement) = inspect_unowned(state, channel_id).await?;
     require_not_retired(retirement, loaded.record.version)?;
+    state
+        .sender_stop
+        .observe_publication(&loaded.definition, loaded.record.version);
     Ok(loaded)
 }
 

@@ -7,41 +7,19 @@
   color: var(--dsw-alias-label-primary);
 }
 .operator-header {
-  padding: 16px 24px;
+  padding: 24px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
-}
-.operator-tabs {
-  display: flex;
-  flex-shrink: 0;
-  overflow-x: auto;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
-}
-.operator-tabs button {
-  flex-shrink: 0;
-  min-height: 40px;
-  padding: 8px 16px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  cursor: pointer;
-}
-.operator-tabs button[aria-selected='true'] {
-  border-bottom-color: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-brand-text);
-  font-weight: 600;
-}
-.operator-tabs button:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: -4px;
 }
 .operator-scroll {
   min-height: 0;
   overflow: auto;
   padding: 24px;
   scrollbar-gutter: stable;
+}
+.operator-header > *,
+.operator-scroll > * {
+  max-width: 1184px;
+  margin-inline: auto;
 }
 .operator-scroll h2 {
   margin: 0 0 16px;
@@ -63,6 +41,10 @@
   min-width: 0;
   gap: 8px;
 }
+.operator-activity-actor {
+  flex-basis: 16rem;
+  grid-template-columns: minmax(0, 1fr);
+}
 .operator-field > span,
 .operator-field > label {
   font: var(--dsw-font-xxs-12);
@@ -79,10 +61,6 @@
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font: inherit;
-}
-.operator-field select:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 2px;
 }
 .operator-field .input {
   width: 100%;
@@ -207,9 +185,8 @@
   color: var(--dsw-alias-label-caption);
   font: var(--dsw-font-xxs-12);
 }
-.operator-settings {
-  max-width: 920px;
-  margin: 0 auto;
+.operator-scroll > .operator-settings {
+  max-width: var(--read-column);
 }
 .operator-settings form > section {
   padding: 24px 0;
@@ -227,8 +204,8 @@
 .operator-settings-overview {
   min-width: 0;
   padding: var(--space-4);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 14px;
 }
 .operator-setting-card header {
   display: flex;
@@ -333,16 +310,10 @@
   .operator-scroll {
     padding: 16px;
   }
-  .operator-tabs {
-    padding: 0 16px;
-  }
   .operator-filters,
   .operator-settings-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-  }
-  .operator-tabs button {
-    min-height: 44px;
   }
   .operator-actions .button {
     min-height: 44px;

@@ -99,6 +99,35 @@ for (const theme of ['light', 'dark']) {
         });
         await field.fill('');
       }
+      for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 195, height: 422 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await field.focus();
+        await expect(page.getByRole('button', { name: 'More Agent actions' })).toBeInViewport({
+          ratio: 1,
+        });
+        let previousRow = 0;
+        for (const name of [
+          'Attach files',
+          /^Agent settings:/,
+          /^Steering mode:/,
+          'Stop response',
+        ]) {
+          await page.keyboard.press('Tab');
+          const control = page.getByRole('button', { name });
+          await expect(control).toBeFocused();
+          await expect(control).toBeInViewport({ ratio: 1 });
+          const row = await control.evaluate((element) => {
+            const bounds = element.getBoundingClientRect();
+            const scroller = element.closest('.agent-surface__input');
+            return bounds.top + bounds.height / 2 + (scroller?.scrollTop ?? 0);
+          });
+          expect(row).toBeGreaterThanOrEqual(previousRow);
+          previousRow = row;
+        }
+      }
       await page.setViewportSize({ width: 390, height: 844 });
       await field.fill('Continue with this after the active response');
       await expect(queue).toBeEnabled();
@@ -123,7 +152,39 @@ for (const theme of ['light', 'dark']) {
         kind: 'execute',
         status: 'running',
       });
-      await page.getByRole('button', { name: 'View activity', exact: true }).click();
+      fixture.append({
+        type: 'tool_updated',
+        call_id: 'ongoing',
+        title: null,
+        status: 'running',
+        output: { text: 'Recorded command output', truncated: false },
+      });
+      await expect(page.getByLabel('Latest recorded output')).toHaveText('Recorded command output');
+      const activity = page.getByRole('button', { name: 'View activity', exact: true });
+      await page.setViewportSize({ width: 195, height: 422 });
+      const transcript = page.locator('.agent-surface__conversation');
+      await expect
+        .poll(() => transcript.evaluate((element) => element.clientHeight))
+        .toBeGreaterThanOrEqual(64);
+      // Let the transcript's resize observer settle before tabbing through history.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await page.getByRole('button', { name: 'More Agent actions' }).focus();
+      for (const control of [
+        activity,
+        transcript.getByRole('button', { name: /Continue original work/ }),
+        transcript.getByRole('button', { name: 'View in Operations' }),
+      ]) {
+        await page.keyboard.press('Tab');
+        await expect(control).toBeFocused();
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await activity.click();
       await expect(page.locator('.thinking__activity')).toContainText('Continue original work');
       await field.fill('Keep this next draft');
       await page.getByRole('button', { name: 'Remove queued message 1', exact: true }).click();
@@ -138,6 +199,70 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);
       expect(fixture.errors).toEqual([]);
+
+      fixture.append({ type: 'tool_updated', call_id: 'ongoing', title: null, status: 'failed' });
+      fixture.append({ type: 'message', role: 'assistant', content: 'The command failed.' });
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      await page.setViewportSize({ width: 195, height: 422 });
+      const failedSummary = transcript.getByRole('button', {
+        name: 'Ran 1 command Duration unavailable · 1 failed',
+        exact: true,
+      });
+      await failedSummary.focus();
+      await expect(failedSummary).toBeFocused();
+      await failedSummary.scrollIntoViewIfNeeded();
+      await expect(failedSummary).toBeInViewport({ ratio: 1 });
+
+      const actions = transcript.getByRole('group', { name: 'Message actions', exact: true });
+      const copy = actions.getByRole('button', { name: 'Copy content', exact: true });
+      const helpful = actions.getByRole('button', { name: 'Helpful', exact: true });
+      const improve = actions.getByRole('button', { name: 'Needs improvement', exact: true });
+      await expect(improve).toBeEnabled();
+      await copy.scrollIntoViewIfNeeded();
+      await copy.focus();
+      await page.keyboard.press('Tab');
+      await expect(helpful).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(improve).toBeFocused();
+      await expect
+        .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
+        .toBe(0);
+      await expect(improve).toBeInViewport({ ratio: 1 });
+      for (const control of [improve, helpful, copy, failedSummary]) {
+        await control.focus();
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toHaveCSS('outline-width', '2px');
+        await expect(control).toHaveCSS('outline-offset', '-4px');
+        await expect(control).toHaveCSS('box-shadow', 'none');
+        expect(
+          await control.evaluate((node) => {
+            const button = node.getBoundingClientRect();
+            const port = node.closest('.agent-surface__conversation')!.getBoundingClientRect();
+            const inset = 4;
+            return (
+              button.left + inset >= port.left &&
+              button.right - inset <= port.right &&
+              button.top + inset >= port.top &&
+              button.bottom - inset <= port.bottom
+            );
+          }),
+        ).toBe(true);
+      }
+      expect(
+        await failedSummary.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          const inset = -parseFloat(getComputedStyle(button).outlineOffset);
+          const range = document.createRange();
+          const labels = button.querySelectorAll(':scope > span:not([aria-hidden])');
+          return Array.from(labels, (label) => {
+            range.selectNodeContents(label);
+            return Array.from(range.getClientRects()).every(
+              (line) => line.left >= bounds.left + inset && line.right <= bounds.right - inset,
+            );
+          });
+        }),
+      ).toEqual([true, true, true]);
+      await page.screenshot({ path: info.outputPath('failed-summary-focus.png') });
     } finally {
       await fixture.close(page);
     }
@@ -177,13 +302,13 @@ for (const theme of ['light', 'dark']) {
         const initial = await field.boundingBox();
         const control = await send.boundingBox();
         const seat = await page.locator('.agent-composer__form').boundingBox();
-        expect(initial?.height).toBe(40);
-        expect(control?.height).toBe(width > 480 ? 32 : 44);
+        expect(initial?.height).toBe(48);
+        expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);
           return [style.paddingTop, style.paddingBottom];
         });
-        expect(padding[0]).toBe(padding[1]);
+        expect(padding).toEqual(['12px', '6px']);
         const text = Array.from(
           { length: 25 },
           (_, index) => `Line ${index + 1}: keep my draft.`,
@@ -191,7 +316,7 @@ for (const theme of ['light', 'dark']) {
         await field.fill(text);
         const expanded = await field.boundingBox();
         expect(expanded!.height).toBeGreaterThan(initial!.height);
-        expect(expanded!.height).toBeLessThanOrEqual(336);
+        expect(expanded!.height).toBeLessThanOrEqual(240);
         expect(expanded!.y).toBeLessThan(initial!.y);
         expect(expanded!.y + expanded!.height).toBe(initial!.y + initial!.height);
         expect(await send.boundingBox()).toEqual(control);

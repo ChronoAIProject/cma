@@ -47,6 +47,7 @@ test('LOCAL cloud controls validate the pair and save exact accounting units', a
 }, testInfo) => {
   const local = await fixture(page, baseURL!, true);
   await page.goto('/operations?tab=settings');
+  await page.getByRole('button', { name: 'Edit Cloud metering', exact: true }).click();
   await page.getByRole('button', { name: 'Configure cloud metering' }).click();
   const rate = page.getByLabel(rateLabel);
   const age = page.getByLabel(ageLabel);
@@ -58,7 +59,7 @@ test('LOCAL cloud controls validate the pair and save exact accounting units', a
   expect(local.writes).toHaveLength(0);
   await age.fill('60');
   await rate.fill('9007199254740991.1');
-  await save.click();
+  await expect(save).toBeDisabled();
   await expect(rate).toHaveAttribute('aria-invalid', 'true');
   await expect(rate).toHaveValue('9007199254740991.1');
   expect(local.writes).toHaveLength(0);
@@ -89,10 +90,12 @@ for (const available of [false, undefined]) {
   }) => {
     const local = await fixture(page, baseURL!, available, true);
     await page.goto('/operations?tab=settings');
+    await page.getByRole('button', { name: 'View fields for Cloud metering', exact: true }).click();
     await expect(page.getByLabel(rateLabel)).toHaveValue('12');
     await expect(page.getByLabel(rateLabel)).toBeDisabled();
     await expect(page.getByLabel(ageLabel)).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Remove cloud metering' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Edit Agent log retention', exact: true }).click();
     await page.getByLabel('Agent log retention (days)').fill('45');
     await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
     expect(local.writes).toHaveLength(0);

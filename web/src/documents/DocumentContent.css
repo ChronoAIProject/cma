@@ -176,7 +176,7 @@
   max-width: 100%;
   height: auto;
 }
-.document-rich-text :is(h1, h2, h3) {
+.document-rich-text :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: 80px;
 }
 .document-rich-text :is(td, th) > p:last-child {
@@ -200,7 +200,7 @@
 }
 
 @container (max-width: 760px) {
-  .document-rich-text :is(h1, h2, h3) {
+  .document-rich-text :is(h1, h2, h3, h4, h5, h6) {
     scroll-margin-top: 128px;
   }
 }

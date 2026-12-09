@@ -132,24 +132,6 @@ pub(super) fn parse_event_for_turn(
     parse_turn_value(value, frame.event.as_deref(), trace, accepted_response)
 }
 
-pub(super) fn terminal_snapshot(
-    response: Value,
-) -> Result<Option<ResponsesEvent>, ResponsesEventError> {
-    let kind = match response["status"].as_str() {
-        Some("completed") => "response.completed",
-        Some("failed") => "response.failed",
-        Some("incomplete") => "response.incomplete",
-        _ => return Ok(None),
-    };
-    parse_turn_value(
-        serde_json::json!({"response": response}),
-        Some(kind),
-        None,
-        None,
-    )
-    .map(|(event, _)| Some(event))
-}
-
 fn parse_turn_value(
     value: Value,
     event_type: Option<&str>,

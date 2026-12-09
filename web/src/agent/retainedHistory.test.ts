@@ -176,7 +176,7 @@ it('preserves the server retry floor and never automatically retries the retaine
     .mockResolvedValue(AGENT_TRANSCRIPT);
   const client = agentClient({ readAgentTranscript: read });
   const hook = renderHook(() => useRetainedHistory(client, presentation));
-  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(hook.result.current.status).toBe('error');
   act(() => hook.result.current.retry());
   expect(read).toHaveBeenCalledTimes(1);
@@ -186,7 +186,7 @@ it('preserves the server retry floor and never automatically retries the retaine
     hook.result.current.retry();
     hook.result.current.retry();
   });
-  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(1));
   expect(read).toHaveBeenCalledTimes(2);
   expect(hook.result.current.status).toBe('ready');
 });
@@ -196,11 +196,32 @@ it('times out a stalled read and preserves a separate explicit history retry', a
   const read = vi.fn().mockImplementation(() => new Promise(() => {}));
   const client = agentClient({ readAgentTranscript: read });
   const hook = renderHook(() => useRetainedHistory(client, presentation));
-  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  await act(() => vi.advanceTimersByTimeAsync(120_001));
   expect(hook.result.current).toMatchObject({
     status: 'error',
     message: 'The retained conversation read timed out.',
   });
   await act(() => vi.advanceTimersByTimeAsync(120_000));
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('reports a permanent denial and never reuses a retained conversation on retry', async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(403, 'Retained history denied'))
+    .mockResolvedValueOnce({ ...AGENT_TRANSCRIPT, turns: [] });
+  const client = agentClient({ readAgentTranscript: read });
+  const { result } = renderHook(() => useRetainedHistory(client, presentation));
+  expect(result.current.status).toBe('loading');
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  expect(result.current).not.toHaveProperty('conversation');
+  expect(read).toHaveBeenCalledOnce();
+  act(() => result.current.retry());
+  await waitFor(() =>
+    expect(result.current).toMatchObject({
+      status: 'ready',
+      conversation: { messages: [] },
+    }),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
 });

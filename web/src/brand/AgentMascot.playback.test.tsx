@@ -1,8 +1,10 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { AgentMascot } from './AgentMascot';
 import type { AgentVisualAction } from './agentVisual';
 import { agentMascotAssets } from './agentMascotAssets';
+import type { MascotPlayback } from './useMascotFrame';
 
 afterEach(() => {
   cleanup();
@@ -11,7 +13,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+function fixture(
+  maxDurationMs?: number,
+  artwork?: 'ready' | 'idea' | 'working' | 'love',
+  clock?: MascotPlayback['clock'],
+) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', () => media);
@@ -28,14 +34,22 @@ function fixture() {
   );
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const scope = {};
-  const element = (action: AgentVisualAction, playback = { scope, enabled: true }) => (
-    <AgentMascot visual={{ action, label: action }} size={16} playback={playback} />
+  const element = (
+    action: AgentVisualAction,
+    playback = { scope, enabled: true, maxDurationMs, clock },
+  ) => (
+    <AgentMascot
+      visual={{ action, label: action }}
+      size={16}
+      playback={playback}
+      artwork={artwork && landingMascotAssets[artwork]}
+    />
   );
   const view = render(element('working'));
   return {
     scope,
     show: (action: AgentVisualAction, current = scope, enabled = true) =>
-      view.rerender(element(action, { scope: current, enabled })),
+      view.rerender(element(action, { scope: current, enabled, maxDurationMs, clock })),
     intersect: (...values: boolean[]) =>
       act(() => visibility(values.map((isIntersecting) => ({ isIntersecting })))),
     motion: (matches: boolean) =>
@@ -190,3 +204,81 @@ it.each(['same scope', 'scope round trip'])('ignores repeat completion in %s', (
   advance(0);
   expect(player.sprite()).toBeNull();
 });
+
+it('bounds decorative playback across viewport pauses and settles on a static poster', () => {
+  const player = fixture(4000);
+  player.intersect(true);
+  advance(3000);
+  expect(player.sprite()).not.toBeNull();
+  player.intersect(false);
+  advance(5000);
+  expect(player.sprite()).toBeNull();
+  player.intersect(true);
+  advance(999);
+  expect(player.sprite()).not.toBeNull();
+  advance(1);
+  expect(player.sprite()).toBeNull();
+  player.intersect(false);
+  player.intersect(true);
+  advance(5000);
+  expect(player.sprite()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the landing phase through an offscreen interval without scheduling frames', () => {
+  const player = fixture(undefined, 'ready', 'continuous');
+  player.show('ready');
+  player.intersect(true);
+  advance(200);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
+  player.intersect(false);
+  expect(player.sprite()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  advance(1490);
+  player.intersect(true);
+  expect(player.sprite()?.style.transform).toBe('translateX(-48px)');
+});
+
+it('holds the landing Ready frame and continues looping after four seconds', () => {
+  const player = fixture(undefined, 'ready');
+  player.show('ready');
+  player.intersect(true);
+  advance(1299);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
+  for (const [step, frame] of [
+    [1, 1],
+    [156, 2],
+    [156, 3],
+    [156, 4],
+    [624, 5],
+    [208, 0],
+  ] as const) {
+    advance(step);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * frame}px)`);
+  }
+  advance(1400);
+  expect(player.sprite()?.style.transform).toBe('translateX(-16px)');
+  player.show('ready', player.scope, false);
+  expect(player.sprite()).toBeNull();
+  player.show('ready');
+  advance(0);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
+});
+
+it.each([
+  ['idea', 2],
+  ['love', 3],
+] as const)(
+  'starts decorative %s on the approved phase without needing an observed turn',
+  (action, firstFrame) => {
+    const player = fixture(4000, action);
+    player.show(action, {});
+    player.intersect(true);
+    advance(0);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * firstFrame}px)`);
+    advance(180);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * (firstFrame + 1)}px)`);
+    player.motion(true);
+    expect(player.sprite()).toBeNull();
+  },
+);

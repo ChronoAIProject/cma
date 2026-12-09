@@ -22,8 +22,7 @@ use super::{
 };
 use crate::channels::management::ManagementError;
 
-/// Channels on one page of the console's list.
-pub const PAGE_ROWS: usize = 50;
+pub use cmaeg_console::console::views::PAGE_ROWS;
 /// Activity entries one read returns.
 pub const ACTIVITY_ROWS: usize = 50;
 /// How long a page waits for its owner's re-listing and its summaries

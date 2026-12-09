@@ -20,20 +20,33 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
         if matches!(call.name.as_str(), "publish_document" | "update_document") {
-            return super::documents::invoke(state, capability, id, &call.name, call.arguments)
-                .await;
+            // Setup RPCs share this future, so avoid embedding tool execution state.
+            return Box::pin(super::documents::invoke(
+                state,
+                capability,
+                id,
+                &call.name,
+                call.arguments,
+            ))
+            .await;
         }
         if call.name == "describe_deliverable" {
-            return super::deliverables::invoke(state, capability, id, call.arguments).await;
+            return Box::pin(super::deliverables::invoke(
+                state,
+                capability,
+                id,
+                call.arguments,
+            ))
+            .await;
         }
         if call.name == super::computer_recovery::NAME {
-            return super::computer_recovery::invoke(
+            return Box::pin(super::computer_recovery::invoke(
                 state,
                 capability,
                 &requester,
                 id,
                 call.arguments,
-            )
+            ))
             .await;
         }
         if call.name != TOOL {

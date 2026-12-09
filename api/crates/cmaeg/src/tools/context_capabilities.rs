@@ -3,17 +3,18 @@ use super::{Capabilities, ToolsState};
 use crate::{auth::AgentCaller, channels::resolver::ResolvedChannel};
 use cmaeg_core::channel::Platform;
 use cmaeg_core::seal::EventRefPayload;
+use cmaeg_tools::context::{self as pure, RelayPlatform, Transport};
 
 impl Capabilities {
-    pub fn custom() -> Self {
+    pub(super) fn from_baseline(base: pure::Baseline) -> Self {
         Self {
-            edit: false,
-            typing: false,
+            edit: base.edit,
+            typing: base.typing,
             forms: None,
-            buttons: "json".into(),
-            cards: "json".into(),
-            attachments: "reference".into(),
-            max_text_chars: 32768,
+            buttons: base.buttons.into(),
+            cards: base.cards.into(),
+            attachments: base.attachments.into(),
+            max_text_chars: base.max_text_chars,
             inbound_media: None,
             native_media: None,
             native_media_edits: None,
@@ -29,86 +30,31 @@ impl Capabilities {
             reply_with_received_sticker: None,
             conversation_history: None,
         }
+    }
+    pub fn custom() -> Self {
+        Self::from_baseline(pure::baseline(Transport::Custom, false))
     }
     pub fn native_telegram() -> Self {
-        Self {
-            typing: true,
-            ..Self::telegram()
-        }
+        Self::from_baseline(pure::baseline(Transport::NativeTelegram, false))
     }
     pub fn telegram() -> Self {
-        Self {
-            edit: true,
-            typing: false,
-            forms: None,
-            buttons: "inline_keyboard".into(),
-            cards: "text".into(),
-            attachments: "link_text".into(),
-            max_text_chars: 4000,
-            inbound_media: None,
-            native_media: None,
-            native_media_edits: None,
-            whatsapp_templates: None,
-            whatsapp_template_components: None,
-            message_effects: None,
-            thread_history: None,
-            topic_lifecycle: None,
-            topic_creation: None,
-            thread_lifecycle: None,
-            native_thread_start: None,
-            structured_replies: None,
-            reply_with_received_sticker: None,
-            conversation_history: None,
-        }
+        Self::from_baseline(pure::baseline(Transport::Telegram, false))
     }
-    /// Text-only delivery through NyxID's generic relay reply: no native
-    /// controls or message updates, so choices degrade to numbered text.
     pub fn plain_text() -> Self {
-        Self {
-            edit: false,
-            typing: false,
-            forms: None,
-            buttons: "numbered_text".into(),
-            cards: "text".into(),
-            attachments: "link_text".into(),
-            max_text_chars: 4000,
-            inbound_media: None,
-            native_media: None,
-            native_media_edits: None,
-            whatsapp_templates: None,
-            whatsapp_template_components: None,
-            message_effects: None,
-            thread_history: None,
-            topic_lifecycle: None,
-            topic_creation: None,
-            thread_lifecycle: None,
-            native_thread_start: None,
-            structured_replies: None,
-            reply_with_received_sticker: None,
-            conversation_history: None,
-        }
+        Self::from_baseline(pure::baseline(Transport::PlainText, false))
     }
-    /// Legacy capabilities before ordinary relay text-edit issuance is enabled.
     pub fn relay(platform: Platform) -> Self {
-        match platform {
-            Platform::Telegram => Self::telegram(),
-            _ => Self::plain_text(),
-        }
+        Self::relay_with_text_edits(platform, false)
     }
-    /// The reader rollout enables bounded ordinary text edits, not native controls.
     pub fn relay_with_text_edits(platform: Platform, enabled: bool) -> Self {
-        let mut capabilities = Self::relay(platform);
-        if enabled {
-            match platform {
-                Platform::Lark | Platform::Feishu => capabilities.edit = true,
-                Platform::Discord => {
-                    capabilities.edit = true;
-                    capabilities.max_text_chars = 2000;
-                }
-                _ => {}
-            }
-        }
-        capabilities
+        let platform = match platform {
+            Platform::Telegram => RelayPlatform::Telegram,
+            Platform::Discord => RelayPlatform::Discord,
+            Platform::Lark => RelayPlatform::Lark,
+            Platform::Feishu => RelayPlatform::Feishu,
+            Platform::Slack | Platform::Whatsapp => RelayPlatform::Other,
+        };
+        Self::from_baseline(pure::baseline(Transport::Relay(platform), enabled))
     }
 }
 
@@ -132,3 +78,7 @@ impl ToolsState {
         capabilities.conversation_history = self.history_capabilities(caller, event, channel).await;
     }
 }
+
+#[cfg(test)]
+#[path = "context_policy_tests.rs"]
+mod policy_tests;

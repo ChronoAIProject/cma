@@ -3,7 +3,7 @@
   flex-direction: column;
   box-sizing: border-box;
   height: 100%;
-  padding: 10px 12px;
+  padding: 12px 10px 10px;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-sidebar-fill);
   --cma-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
@@ -15,27 +15,25 @@
 .sidebar__head {
   display: flex;
   gap: 4px;
+  justify-content: space-between;
   align-items: center;
   min-height: 44px;
+  padding-inline: 6px 2px;
   flex: none;
 }
 .sidebar__brand {
   display: flex;
-  flex: none;
+  min-width: 0;
   align-items: center;
   justify-content: center;
-  width: 44px;
   height: 44px;
   border-radius: 8px;
-  color: inherit;
   text-decoration: none;
 }
-.sidebar__brand:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-.sidebar__mark {
-  flex: none;
-  display: block;
+.sidebar__brand img {
+  image-rendering: pixelated;
+  max-width: 100%;
+  height: auto;
 }
 .sidebar__toggle,
 .sidebar__new,
@@ -61,27 +59,35 @@
   border-radius: 8px;
   color: var(--dsw-alias-label-secondary);
 }
-/*
- * Plain rows, never filled at rest: the list of Agents below is what the
- * sidebar is for, so the actions above it must not out-shout it (§10).
- */
 .sidebar__new,
 .sidebar__search,
 .sidebar__link {
   box-sizing: border-box;
-  min-height: 32px;
+  gap: 10px;
   width: 100%;
-  padding: 0 8px;
-  border-radius: 8px;
-  color: var(--dsw-alias-label-primary);
+  padding: 0 10px;
+  border-radius: 9px;
   text-align: left;
-  font-size: 0.875rem;
   line-height: 1.25rem;
 }
 .sidebar__new span,
 .sidebar__search span {
   flex: 1;
   min-width: 0;
+}
+.sidebar__new {
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-inline-start-width: 3px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.sidebar__new,
+.sidebar__search {
+  min-height: 34px;
+  font-size: 0.84375rem;
+}
+.sidebar__new--active {
+  border-color: var(--dsw-alias-border-l2);
+  border-inline-start-color: var(--dsw-alias-button-primary-fill);
 }
 .sidebar__new[aria-disabled='true'] {
   opacity: 0.4;
@@ -94,23 +100,22 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
-.sidebar__reason[hidden] {
-  display: none;
-}
 .sidebar__kbd {
   flex: none;
   color: var(--dsw-alias-label-tertiary);
   font-family: var(--ds-font-family-code);
   font-size: 0.6875rem;
   line-height: 1.125rem;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 .sidebar__link {
+  min-height: 32px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.8125rem;
   text-decoration: none;
 }
-/*
- * Signing in is the only thing a signed-out sidebar offers, so unlike the
- * signed-in action rows it keeps the shared primary fill.
- */
 .sidebar__sign-in {
   box-sizing: border-box;
   justify-content: center;
@@ -127,46 +132,46 @@
 .sidebar__sign-in:hover {
   background: var(--dsw-alias-button-primary-hover);
 }
+.sidebar__link[aria-current='page']:hover,
 .sidebar__link[aria-current='page'] {
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-specific-sidebar-nav-item-active);
-  font-weight: 500;
+  background: var(--dsw-alias-bg-layer-3);
+  font-weight: 600;
 }
 .sidebar__link svg,
 .sidebar__new svg,
 .sidebar__search svg {
   flex: none;
 }
-.sidebar__actions {
+.sidebar__actions,
+.sidebar__services {
   display: grid;
-  gap: 2px;
   flex: none;
-  margin-bottom: 12px;
 }
+.sidebar__actions {
+  gap: 2px;
+  margin-block: 10px 14px;
+}
+.sidebar__services {
+  gap: 1px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.sidebar__brand:hover,
 .sidebar__toggle:hover,
-.sidebar__new:hover:not([aria-disabled='true']),
+.sidebar__new:hover:not([aria-disabled='true'], .sidebar__new--active),
 .sidebar__search:hover,
 .sidebar__link:hover {
+  color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.sidebar__toggle:focus-visible,
-.sidebar__new:focus-visible,
-.sidebar__search:focus-visible,
-.sidebar__link:focus-visible,
-.sidebar__sign-in:focus-visible,
-.sidebar__brand:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.sidebar__navigation {
+.sidebar__navigation:not([hidden]) {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-.sidebar__navigation[hidden] {
-  display: none;
 }
 .manager-navigation {
   display: flex;
@@ -178,6 +183,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding: 4px;
+  scroll-padding: 4px;
 }
 /* The available navigation height also depends on the sidebar controls. */
 .sidebar__navigation:has(> .manager-navigation[data-navigation-view='sandbox']) {
@@ -194,15 +201,37 @@
 .manager-navigation[data-navigation-view='sandbox'] > [data-navigation-footer] {
   max-height: none;
 }
+@media (max-width: 15rem) and (max-height: 30rem) {
+  .sidebar__navigation {
+    overflow-y: auto;
+    scroll-padding-block: 4px;
+  }
+  .manager-navigation,
+  .manager-navigation__list {
+    flex: none;
+  }
+}
 .sidebar__account {
   min-width: 0;
   flex: none;
-  margin-top: auto;
-  padding-top: 8px;
+  margin-top: 8px;
+  padding: 10px 4px 0 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .sidebar--collapsed .sidebar__head {
   flex-direction: column;
   gap: 8px;
+  padding-inline: 0;
+}
+.sidebar--collapsed .sidebar__brand {
+  width: 44px;
+}
+.sidebar--collapsed .sidebar__account {
+  flex-direction: column;
+  padding-inline: 0;
 }
 .sidebar--collapsed .sidebar__new span,
 .sidebar--collapsed .sidebar__search span,
@@ -235,7 +264,8 @@
 }
 .navigation-filters__bar {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px;
   align-items: center;
   min-width: 0;
   /* Keep the shared focus ring inside the sidebar's clipping edge. */
@@ -244,16 +274,20 @@
 }
 .navigation-filters__views {
   display: flex;
-  flex: 1;
-  gap: 4px;
+  flex: 1 1 max-content;
+  flex-wrap: wrap;
+  gap: 2px;
   min-width: 0;
 }
 .navigation-filters__views > button {
+  color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
 .navigation-filters__views > .button[aria-pressed='true'] {
-  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-3);
   box-shadow: inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border);
+  font-weight: 600;
 }
 .navigation-filters__views > .button[aria-pressed='true']:hover {
   background: var(--dsw-alias-button-ghost-active-hover);
@@ -319,11 +353,6 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.navigation-filters__toggle:focus-visible,
-.navigation-filters__clear:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
 .navigation-filters__panel {
   display: grid;
   gap: 8px;
@@ -356,6 +385,9 @@
 }
 /* Touch targets, after every rule they override. */
 @media (max-width: 30rem) {
+  .sidebar__toggle {
+    width: 44px;
+  }
   .sidebar__new,
   .sidebar__search,
   .sidebar__link,
@@ -376,46 +408,45 @@
   }
 }
 
-.sidebar__new--active {
-  background: var(--dsw-specific-sidebar-new-current);
-}
-.sidebar__new--active > svg,
+.sidebar__new > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);
 }
-.sidebar__kbd {
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 4px;
-  padding: 0 4px;
-}
-
-.sidebar__link[aria-current='page']:hover {
-  background: var(--dsw-specific-sidebar-nav-item-active);
-}
-
-.sidebar__account {
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.sidebar__account > :first-child {
+.sidebar__account > :not(.sidebar__theme) {
   flex: 1;
   min-width: 0;
 }
-.sidebar__settings {
+.sidebar__account .sidebar__theme {
   flex: none;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
 }
-@media (pointer: coarse) {
-  .sidebar__settings .sidebar__toggle {
+.sidebar__account .sidebar__theme:hover {
+  color: var(--dsw-alias-label-primary);
+}
+@media (max-width: 30rem), (pointer: coarse) {
+  .sidebar__account .sidebar__theme {
     width: 44px;
     height: 44px;
   }
 }
 
-.sidebar--collapsed .sidebar__account {
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  flex-direction: column;
+@media (max-height: 30rem) {
+  .sidebar {
+    overflow-y: auto;
+  }
+  .sidebar:not(.sidebar--collapsed) .sidebar__services {
+    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+    padding-block: 4px;
+  }
+  .sidebar__services .sidebar__link {
+    justify-content: center;
+    min-height: 44px;
+    padding-inline: 0;
+  }
+  .sidebar__services .sidebar__link span {
+    display: none;
+  }
 }
 
 .runtime-attention {

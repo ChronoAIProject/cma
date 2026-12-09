@@ -2,7 +2,7 @@
 use super::{
     gate::{expired, within_deadline},
     intents::{ConfirmedMessagePart, DeliveryOutcome, IntentReceipt},
-    render::{LiteralText, RenderedPart, Renderer},
+    render::{DiscordText, RenderedPart, Renderer},
     send::{unsupported, SendContext, SendEffects, Sender},
 };
 use crate::{
@@ -78,7 +78,7 @@ impl Sender {
         {
             return (unsupported(), effects);
         }
-        let (mut parts, rendering) = LiteralText.render(message, &Capabilities::native_discord());
+        let (mut parts, rendering) = DiscordText.render(message, &Capabilities::native_discord());
         let mut receipt = IntentReceipt {
             message_parts: vec![],
             message_ref: None,
@@ -153,9 +153,7 @@ impl Sender {
                 return (receipt, effects);
             }
         };
-        let split_refs = self.relay.native_split_text_refs
-            && parts.len() > 1
-            && super::discord_edit::editable_content(message);
+        let split_refs = parts.len() > 1 && super::discord_edit::editable_content(message);
         let mut confirmed = 0;
         let mut first = None;
         for (index, part) in parts.iter().enumerate() {
@@ -177,6 +175,9 @@ impl Sender {
                 receipt.delivery = expired();
                 break;
             }
+            let nonce = ctx
+                .wire
+                .map(|wire| super::wire_keys::discord_nonce(wire.operation, index as u32));
             let send = async {
                 if seed.is_some() {
                     match self
@@ -190,6 +191,7 @@ impl Sender {
                             &part.text,
                             &files,
                             None,
+                            nonce.as_deref(),
                         )
                         .await
                     {
@@ -214,6 +216,7 @@ impl Sender {
                             (index == 0).then_some(message_id.as_str()),
                             &part.text,
                             if index == 0 { &files } else { &[] },
+                            nonce.as_deref(),
                         )
                         .await
                 }

@@ -1,8 +1,67 @@
 mod compat;
+use cmaeg::activity::history::HistoryQuery;
 use serde_json::{json, Value};
 
 fn snapshot() -> Value {
     serde_json::from_str(include_str!("../openapi/v1.json")).unwrap()
+}
+
+#[test]
+fn activity_history_limit_matches_runtime_bounds_and_default() {
+    let generated: Value = serde_json::from_str(&cmaeg::openapi::snapshot()).unwrap();
+    for document in [generated, snapshot()] {
+        let operation = &document["paths"]["/channels/{channel_id}/activity/history"]["get"];
+        assert_eq!(operation["operationId"], "getChannelActivityHistory");
+        let limit = operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == "limit" && parameter["in"] == "query")
+            .expect("activity history must expose the limit query parameter");
+        assert_eq!(limit["required"], false);
+        assert_eq!(limit["schema"]["minimum"], HistoryQuery::MIN_LIMIT);
+        assert_eq!(limit["schema"]["maximum"], HistoryQuery::MAX_LIMIT);
+        assert_eq!(limit["schema"]["default"], HistoryQuery::DEFAULT_LIMIT);
+    }
+}
+
+#[test]
+fn accepted_answer_operations_publish_their_problem_contract() {
+    let document: Value = serde_json::from_str(&cmaeg::openapi::snapshot()).unwrap();
+    let lookup = &document["paths"]["/accepted-answer-receipts/lookup"]["post"];
+    assert_eq!(lookup["operationId"], "readAcceptedAnswerReceipt");
+    assert_eq!(lookup["security"], json!([{"agentBearer":[]}]));
+    assert_eq!(
+        lookup["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/AnswerReceipt"
+    );
+    for (status, detail) in [
+        ("400", "answer_receipt_invalid"),
+        ("403", "answer_receipt_revoked"),
+        ("404", "answer_receipt_absent"),
+        ("409", "answer_receipt_conflict"),
+        ("410", "answer_receipt_expired"),
+        ("503", "answer_receipt_unavailable"),
+    ] {
+        let response = &lookup["responses"][status];
+        assert_eq!(
+            response["content"]["application/problem+json"]["schema"]["$ref"],
+            "#/components/schemas/Problem"
+        );
+        assert!(response["description"].as_str().unwrap().contains(detail));
+    }
+    let delayed = &document["paths"]["/reply-targets/{reply_target_ref}/accepted-answer"]["post"];
+    assert_eq!(delayed["operationId"], "replyAcceptedAnswerToTarget");
+    assert_eq!(delayed["security"], lookup["security"]);
+    let conflict = &delayed["responses"]["409"];
+    assert_eq!(
+        conflict["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/Problem"
+    );
+    assert!(conflict["headers"]["Retry-After"].is_object());
+    for detail in ["routed_reply_in_progress", "reply_idempotency_conflict"] {
+        assert!(conflict["description"].as_str().unwrap().contains(detail));
+    }
 }
 
 #[test]

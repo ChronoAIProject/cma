@@ -4,7 +4,7 @@ export const GATEWAY_DIAGRAM_SIZES: Readonly<Record<string, readonly [number, nu
   'architecture-1': [1693, 425],
   'protocol-0': [1437, 558],
   'protocol-1': [1346, 944],
-  'protocol-2': [1349, 1088],
+  'protocol-2': [1343, 1146],
   'protocol-3': [586, 1336],
   'protocol-4': [1051, 909],
   'protocol-5': [1269, 933],

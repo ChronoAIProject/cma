@@ -8,9 +8,8 @@ use super::{
 };
 use crate::discord::facts::{bool_fact, mentions, reply_author};
 use crate::ingress::admission::Refusal;
-use cmaeg_core::activity::{
-    ActorKind, Attachment, AttachmentKind, ConversationKind, MAX_ATTACHMENTS,
-};
+use cmaeg_core::activity::{ActorKind, Attachment, ConversationKind, MAX_ATTACHMENTS};
+use cmaeg_discord::discord::relay::{interaction_text, kind};
 use serde_json::Value;
 
 const INVALID: VerificationError = VerificationError("discord_event_invalid");
@@ -114,7 +113,7 @@ pub(super) fn observe(
     if text != payload.content.text || text.as_ref().is_some_and(|v| v.len() > 32 * 1024) {
         return Ok(Observation::Refused(Refusal::ContentUnsupported));
     }
-    let files = files(message, interaction)?;
+    let files = cmaeg_discord::discord::relay::files(message, interaction).map_err(|_| INVALID)?;
     if !media_enabled && (!files.is_empty() || payload.received_attachments() > 0) {
         return Ok(Observation::Refused(Refusal::AttachmentUnsupported));
     }
@@ -189,67 +188,4 @@ pub(super) fn observe(
         attachments,
         album_id: None,
     }))
-}
-
-fn kind(file: &Value) -> (AttachmentKind, &'static str) {
-    let mime = file["content_type"].as_str().unwrap_or("");
-    if mime.starts_with("image/") {
-        (AttachmentKind::Image, "image")
-    } else if mime.starts_with("audio/") {
-        (AttachmentKind::Audio, "audio")
-    } else if mime.starts_with("video/") {
-        (AttachmentKind::Video, "video")
-    } else {
-        (AttachmentKind::File, "file")
-    }
-}
-
-fn files(message: &Value, interaction: bool) -> Result<Vec<&Value>, VerificationError> {
-    let entries: Vec<&Value> = if let Some(value) = message.get("attachments") {
-        value.as_array().ok_or(INVALID)?.iter().collect()
-    } else if interaction {
-        match message.pointer("/data/resolved/attachments") {
-            Some(Value::Object(files)) => files.values().collect(),
-            None => Vec::new(),
-            _ => return Err(INVALID),
-        }
-    } else {
-        Vec::new()
-    };
-    Ok(entries
-        .into_iter()
-        .filter(|file| file["url"].is_string())
-        .collect())
-}
-
-/// NyxID's slash-command flattening; components stay ordinary content until
-/// the gateway has issued and verified its own interaction capability.
-fn interaction_text(message: &Value) -> Option<String> {
-    let data = message.get("data")?;
-    if let Some(name) = data["name"].as_str() {
-        let options = data["options"]
-            .as_array()
-            .map(|options| {
-                options
-                    .iter()
-                    .filter_map(|option| {
-                        let name = option["name"].as_str()?;
-                        let value = option.get("value")?;
-                        let value = value
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| value.to_string());
-                        Some(format!("{name}={value}"))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .unwrap_or_default();
-        return Some(if options.is_empty() {
-            format!("/{name}")
-        } else {
-            format!("/{name} {options}")
-        });
-    }
-    data["custom_id"].as_str().map(str::to_owned)
 }

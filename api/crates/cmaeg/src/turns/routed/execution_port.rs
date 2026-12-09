@@ -89,16 +89,23 @@ pub trait ExecutionPort: Send + Sync {
         binding: &'a ProviderBinding,
         credential: &'a Secret,
     ) -> BoxFuture<'a, StartResult>;
+    /// Invoke the observer when submission begins, after any transport preflight.
     fn start_observed<'a>(
         &'a self,
         body: &'a FrozenTurn,
         binding: &'a ProviderBinding,
         credential: &'a Secret,
         _timing: Option<crate::telemetry::timing::IngressTiming>,
+        on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
     ) -> BoxFuture<'a, StartResult> {
-        self.start(body, binding, credential)
+        Box::pin(async move {
+            if let Some(on_submit) = on_submit {
+                on_submit();
+            }
+            self.start(body, binding, credential).await
+        })
     }
-    /// Persist independent continuation scheduling after immutable body freeze.
+    /// Select without effects; Work is polled only after immutable body publication.
     /// Failure must prevent the original provider POST; a wake-up never grants
     /// permission to replay that original request.
     fn prepare_continuations<'a>(
@@ -106,23 +113,15 @@ pub trait ExecutionPort: Send + Sync {
         _plan: &'a AdmittedPlan,
         _target: &'a StoredTarget,
         _body: &'a FrozenTurn,
-    ) -> BoxFuture<'a, Result<(), ExecutionError>> {
-        Box::pin(async { Ok(()) })
+    ) -> ContinuationPreparation<'a> {
+        ContinuationPreparation::NoWork
     }
 }
 
-pub enum PrepareOutcome<T = FrozenTurn> {
-    Ready(Box<T>),
-    /// A terminal refusal proved by the provider during preparation (never a
-    /// transient transport/5xx or provisioning-in-progress error).
-    Refused {
-        code: String,
-    },
-}
-impl<T> PrepareOutcome<T> {
-    pub fn ready(value: T) -> Self {
-        Self::Ready(Box::new(value))
-    }
+/// Whether this exact frozen body requires separately durable work before submission.
+pub enum ContinuationPreparation<'a> {
+    NoWork,
+    Work(BoxFuture<'a, Result<(), ExecutionError>>),
 }
 
 pub enum StartResult {
@@ -133,6 +132,7 @@ pub enum StartResult {
     NotAccepted,
     NotAcceptedWithCode {
         code: String,
+        retry_after: Option<std::time::Duration>,
     },
     /// A terminal rejection proved by the provider, never a network/5xx guess.
     Rejected {

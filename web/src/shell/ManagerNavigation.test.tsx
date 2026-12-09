@@ -1,6 +1,5 @@
-import { NavigationSettingsContext } from './sidebarContext';
-import { createRef, type ReactElement } from 'react';
-import { act, fireEvent, render as renderView, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ManagerNavigation, type EnvironmentNavigationHandle } from './ManagerNavigation';
@@ -288,11 +287,9 @@ it('keeps task rows and their action menus operable by keyboard', async () => {
   row.focus();
   await user.keyboard('{Enter}');
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
-  // The hidden-at-rest menu key is still the next Tab stop after its row.
-  await user.tab();
   const options = screen.getByRole('button', { name: 'Options for Agent one' });
-  expect(options).toHaveFocus();
-  await user.keyboard('{Enter}');
+  expect(options).toHaveAttribute('tabindex', '-1');
+  await user.keyboard('{Shift>}{F10}{/Shift}');
   await user.click(await screen.findByRole('menuitem', { name: 'Stop' }));
   expect(onAction).toHaveBeenCalledWith({ kind: 'stop_agent', agentId: 'agt_1' });
 });
@@ -377,14 +374,6 @@ it('opens the sole Environments destination from Home and restores the focused t
   expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Manage environments' })).not.toBeInTheDocument();
 });
-
-function render(view: ReactElement) {
-  const wrap = (content: ReactElement) => (
-    <NavigationSettingsContext value={document.body}>{content}</NavigationSettingsContext>
-  );
-  const result = renderView(wrap(view));
-  return { ...result, rerender: (content: ReactElement) => result.rerender(wrap(content)) };
-}
 
 it('keeps the Sandbox colour beside the poster and uses a documented task fallback only when absent', () => {
   const items = navigationFixture().map((item) => ({

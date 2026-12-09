@@ -25,11 +25,12 @@ DOWNLOAD_SECONDS = 600
 QUEUE_EVENT = "merge_group"
 POST_MERGE_WORKFLOW = ".github/workflows/ci.yml"
 PR_IMAGE_WORKFLOWS = {
-    "api": ".github/workflows/ci-pr-am.yml",
-    "runtime": ".github/workflows/ci-pr-am.yml",
-    "runtime-omarchy": ".github/workflows/ci-pr-am.yml",
-    "cmaeg": ".github/workflows/ci-pr-eg.yml",
-    "web": ".github/workflows/ci-pr-web.yml",
+    "api": (".github/workflows/ci-pr-am.yml",),
+    "runtime": (".github/workflows/ci-pr-am.yml",),
+    "runtime-omarchy": (".github/workflows/ci-pr-am.yml",),
+    # Finished split-workflow runs can still have eligible Gateway artifacts.
+    "cmaeg": (".github/workflows/ci-pr-am.yml", ".github/workflows/ci-pr-eg.yml"),
+    "web": (".github/workflows/ci-pr-web.yml",),
 }
 
 
@@ -101,7 +102,7 @@ def successful_runs(api, event, head, deadline, *, component=None):
     endpoint = "actions/workflows/ci.yml/runs" if component is None else "actions/runs"
     paths = {POST_MERGE_WORKFLOW}
     if component is not None:
-        paths.add(PR_IMAGE_WORKFLOWS[component])
+        paths.update(PR_IMAGE_WORKFLOWS[component])
     data = api.request(f"{endpoint}?event={event}&head_sha={head}&status=success&per_page=100",
                        deadline=deadline)
     require(isinstance(data, dict) and isinstance(data.get("workflow_runs"), list), "CI run inventory is malformed")

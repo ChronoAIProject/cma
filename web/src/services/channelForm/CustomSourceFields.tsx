@@ -1,9 +1,24 @@
 import { Button } from '../../ui/Button';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
-import { object, optional, strings, type Fields } from './model';
+import { object, optional, strings, text, type Fields } from './model';
 import { useValidationPath } from './ValidationPath';
-import { useHmacCredentials } from './HmacCredentialsScope';
-import { hmacReferenceMessage } from './hmacCredentials';
+import { useHmacReferenceError } from './HmacCredentialsScope';
+
+const attachmentOriginError = 'Enter an HTTPS origin without a path, such as https://example.org.';
+
+function validateAttachmentOrigin(value: string): string | undefined {
+  try {
+    const { protocol, origin, hostname } = new URL(value);
+    // The Gateway matches the stored string against the serialized attachment origin.
+    if (protocol !== 'https:' || origin !== value || hostname.length > 253) {
+      return attachmentOriginError;
+    }
+    const validHost = hostname.startsWith('[') || /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(hostname);
+    return validHost ? undefined : attachmentOriginError;
+  } catch {
+    return attachmentOriginError;
+  }
+}
 
 export function CustomSourceFields({
   value,
@@ -16,9 +31,10 @@ export function CustomSourceFields({
 }) {
   const auth = object(value.auth),
     attachments = object(value.attachments);
+  const attachmentPointer = text(attachments.pointer);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const schemaPath = useValidationPath('schema');
-  const credentials = useHmacCredentials();
+  const hmacError = useHmacReferenceError('auth/key_id');
   return (
     <>
       <Section
@@ -41,11 +57,7 @@ export function CustomSourceFields({
             path="auth/key_id"
             label="HMAC key ID"
             hint="Use the exact key ID from your HMAC credentials."
-            validationMessage={
-              credentials
-                ? hmacReferenceMessage(auth.key_id, credentials.value, credentials.create)
-                : undefined
-            }
+            validationMessage={hmacError}
             value={auth.key_id}
             onChange={(key_id) => set('auth', { ...auth, key_id })}
             required
@@ -81,17 +93,27 @@ export function CustomSourceFields({
         {value.attachments != null ? (
           <>
             <TextField
+              path="attachments/pointer"
               label="Attachment list path"
-              value={attachments.pointer}
+              value={attachmentPointer}
               onChange={(pointer) => set('attachments', { ...attachments, pointer })}
               required
               hint="Path inside event data, for example /attachments."
+              validationMessage={
+                !attachmentPointer
+                  ? 'Enter an attachment list path.'
+                  : !attachmentPointer.startsWith('/')
+                    ? 'Start the attachment list path with /.'
+                    : undefined
+              }
             />
             <StringList
+              path="attachments/origins"
               label="Allowed HTTPS origins"
               value={strings(attachments.origins)}
               onChange={(origins) => set('attachments', { ...attachments, origins })}
               max={16}
+              itemValidationMessage={validateAttachmentOrigin}
             />
           </>
         ) : null}

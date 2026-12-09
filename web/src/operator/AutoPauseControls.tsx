@@ -1,3 +1,4 @@
+import { useOperatorReadActions } from '../data/operator';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { AutoPausePreview, PauseIdleNow } from '@cma/client';
 import { Button } from '../ui/Button';
@@ -35,6 +36,7 @@ export function AutoPauseControls({
   readonly client: OperatorClient;
   readonly disabled: boolean;
 }) {
+  const reads = useOperatorReadActions(client);
   const [preview, setPreview] = useState<AutoPausePreview>();
   const [paused, setPaused] = useState<PauseIdleNow>();
   const [failure, setFailure] = useState<OperatorFailure>();
@@ -73,7 +75,7 @@ export function AutoPauseControls({
         setConfirm(undefined);
         setLiveStatus(pauseAnnouncement(result));
       } else {
-        const result = await client.admin.previewAutoPause({ limit: 25, cursor });
+        const result = await reads.idlePreview(cursor);
         setPreview(result);
         setLiveStatus(previewAnnouncement(result));
       }

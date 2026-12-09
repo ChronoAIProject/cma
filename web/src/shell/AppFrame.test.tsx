@@ -239,7 +239,7 @@ describe('the page frame', () => {
 
     visibility.mockReturnValue('visible');
     act(() => {
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
 
     expect(tracks()).toBe(`${SIDEBAR_DEFAULT}px ${1440 - SIDEBAR_DEFAULT}px 0px`);

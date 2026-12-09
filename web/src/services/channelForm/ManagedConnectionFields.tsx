@@ -1,15 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import {
-  ConnectionPageSchema,
-  type ConnectionView,
-} from '../../api-client/cmaeg/types/connections';
+import { ConnectionPageSchema, type cmaeg } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { ServiceError, serviceRequest, type Denied } from '../client';
 import { AdmissionFields } from './AdmissionFields';
 import { Choice, Section, Toggle } from './Fields';
 import { defaultSource, optional, type Fields } from './model';
 
-type ConnectionList = { items: readonly ConnectionView[] } & (
+type ConnectionList = { items: readonly cmaeg.ConnectionView[] } & (
   | { status: 'idle' | 'denied' }
   | { status: 'loaded'; next?: string }
   | { status: 'failed'; after?: string }

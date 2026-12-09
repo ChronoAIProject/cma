@@ -289,9 +289,9 @@ async fn mcp_discovery_and_effects_follow_the_same_scoped_contract() {
     assert_eq!(platform.calls.lock().unwrap().len(), 2);
     app.state.telegram_effects_issuance_enabled = false;
     app.restart().await;
-    let listed = receipt(rpc(&app, "tools/list", json!({})).send().await.unwrap()).await;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 4);
-    // Disabling issuance preserves readers for already issued references.
+    let after = receipt(rpc(&app, "tools/list", json!({})).send().await.unwrap()).await;
+    assert_eq!(after["result"]["tools"], listed["result"]["tools"]);
+    // Received reactions keep the tools discoverable. Existing sent-message references still work.
     assert_eq!(
         receipt(
             effect(&app, &reference, "delete", "retained", json!({}))

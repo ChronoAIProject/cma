@@ -64,6 +64,7 @@ pub(super) fn record(
         ProviderVerificationError::Unavailable(_) => "unavailable",
         ProviderVerificationError::Transient(_) => "transient",
         ProviderVerificationError::RateLimited(_) => "rate_limited",
+        ProviderVerificationError::Incomplete { .. } => "incomplete",
     });
     let reason = verification.map_or_else(|| phase.reason(), VerificationFailure::reason);
     let status = verification.and_then(VerificationFailure::status);

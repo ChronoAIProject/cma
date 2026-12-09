@@ -25,7 +25,7 @@ mod activity;
 pub(super) mod binding_holds;
 pub(crate) use activity::{
     __path_activity, __path_activity_actors, activity, activity_actors, ActivityActorView,
-    ActivityPageView, ActivityView,
+    ActivityCoverageView, ActivityPageView, ActivityView,
 };
 
 pub(super) mod admission;
@@ -34,6 +34,7 @@ pub(super) mod ceilings;
 mod pending_homes;
 pub(super) mod profiles;
 pub(super) mod runtime_migration;
+pub mod runtime_switches;
 pub(super) mod runtime_update;
 pub(super) mod sandboxes;
 pub(super) mod settings;

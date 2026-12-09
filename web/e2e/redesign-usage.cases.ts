@@ -44,11 +44,11 @@ export function registerUsageRedesignCases() {
         );
         await expect(cards.first()).toHaveCSS(
           'background-color',
-          theme === 'dark' ? 'rgb(20, 20, 22)' : 'rgb(255, 255, 255)',
+          theme === 'dark' ? 'rgb(23, 32, 25)' : 'rgb(255, 255, 255)',
         );
         await expect(cards.first()).toHaveCSS(
           'color',
-          theme === 'dark' ? 'rgb(244, 244, 245)' : 'rgb(17, 17, 19)',
+          theme === 'dark' ? 'rgb(240, 244, 235)' : 'rgb(23, 35, 24)',
         );
         await scroll.evaluate((node) => node.scrollTo(0, 0));
         await page.screenshot({
@@ -222,7 +222,7 @@ function registerUsageSandboxScopeCases() {
         await scope.click();
         await filters.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
         await page
-          .getByRole('menuitemradio', { name: `${name} (${sandbox.sandbox_id})`, exact: true })
+          .getByRole('option', { name: `${name} (${sandbox.sandbox_id})`, exact: true })
           .click();
         const selected = filters.getByRole('button', { name: `Sandbox: ${name}`, exact: true });
         await expect(selected.getByText(name, { exact: true })).toHaveAttribute('title', name);

@@ -311,20 +311,26 @@ it('shows confirmed Agent and worktree progress when reopened before the first r
 
 it.each(['failure', 'sandboxFailure'] as const)(
   'shows a recorded %s without a browser creation receipt',
-  async (field) => {
+  async (failureProp) => {
     sessionStorage.removeItem(journal);
     const h = fixture();
     const failure = {
       class: 'terminal',
       detail: 'The Agent process could not start.',
     };
-    const { container } = render(<h.Host {...{ [field]: failure }} />);
+    const { container } = render(<h.Host {...{ [failureProp]: failure }} />);
     expect(await screen.findByRole('heading', { name: 'Setup needs attention' })).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent(failure.detail);
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Review its environment before trying again.',
     );
     expect(screen.getByText('Task hasn’t started')).toBeVisible();
+    const field = screen.getByRole('textbox', { name: 'Follow-up message' });
+    expect(field).toHaveAttribute('placeholder', 'Keep or copy your draft');
+    expect(field).toHaveAccessibleDescription(
+      'Setup stopped. Sending is unavailable. Keep this draft here or copy it to use after resolving the setup issue.',
+    );
+    expect(screen.getByRole('button', { name: /^Send$/ })).toBeDisabled();
     expect(screen.queryByText('Preparing cloud computer')).toBeNull();
     expect(container.querySelectorAll('.agent-mascot__poster')).toHaveLength(1);
     expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
@@ -338,7 +344,8 @@ it('uses one bound preparation view and transfers only the follow-up into the mo
   expect(
     await screen.findByRole('heading', { name: 'Getting its cloud computer ready' }),
   ).toBeVisible();
-  expect(screen.getAllByRole('heading', { name: 'New agent' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Untitled task' })).toHaveLength(1);
+  expect(document.title).toBe('Untitled task · CMA');
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(original);
   expect(screen.getByRole('list', { name: 'Agent setup steps' })).toBeVisible();
   expect(screen.getAllByRole('region', { name: 'Agent provisioning progress' })).toHaveLength(1);

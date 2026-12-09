@@ -1,7 +1,6 @@
-use crate::support::{now, Fixture};
+use crate::support::{admission as http, now, Fixture};
 use cmaeg::{
     channels::resolver::{ChannelResolver, ResolvedChannel},
-    http,
     ingress::{receipts::PlatformReceiptObserver, IngressState},
 };
 use cmaeg_core::{

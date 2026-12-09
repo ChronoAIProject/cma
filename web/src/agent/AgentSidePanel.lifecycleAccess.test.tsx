@@ -36,7 +36,11 @@ it('renews shared history independently of paused runtime capabilities and withd
   fireEvent.focus(window);
   await act(async () => {});
   expect(screen.queryByText('retained-output', { exact: true })).toBeNull();
-  expect(screen.getByText('Operation output access is not permitted.')).toBeVisible();
+  expect(
+    screen.getByText('Operation output access is not permitted.', {
+      selector: '.agent-computer *',
+    }),
+  ).toBeVisible();
   expect(effective).toHaveBeenCalledTimes(2);
   expect(f.files.environment).not.toHaveBeenCalled();
   permitted = true;

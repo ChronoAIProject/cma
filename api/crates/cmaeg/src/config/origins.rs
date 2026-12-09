@@ -44,7 +44,13 @@ pub(super) fn validate_public_api_url(value: &str) -> Result<String, ConfigError
 }
 
 pub(super) fn required_origin(name: &'static str) -> Result<String, ConfigError> {
-    let value = env::var(name).map_err(|_| ConfigError::InvalidManagement {
+    let value = crate::effective_config::protected(match name {
+        super::CMAEG_PUBLIC_URL => &crate::effective_config::registry::CMAEG_PUBLIC_URL,
+        super::CMAEG_CMA_BASE_URL => &crate::effective_config::registry::CMAEG_CMA_BASE_URL,
+        super::CMAEG_NYXID_BASE_URL => &crate::effective_config::registry::CMAEG_NYXID_BASE_URL,
+        _ => unreachable!("registered management origin"),
+    })
+    .map_err(|_| ConfigError::InvalidManagement {
         detail: format!("{name} must be set"),
     })?;
     validate_origin(name, &value)

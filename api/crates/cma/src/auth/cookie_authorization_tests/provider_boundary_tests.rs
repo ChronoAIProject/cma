@@ -202,9 +202,21 @@ async fn started_bodies_that_stall_or_disconnect_cannot_use_warm_evidence() {
                 });
                 drop(reply);
                 let before = fixture.control.requests.load(Ordering::SeqCst);
-                let (status, body) = call(&app, &login, "/auth/session").await;
-                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-                assert_eq!(body["code"], "store_failed");
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::COOKIE,
+                    format!("cma_session={login}").parse().unwrap(),
+                );
+                super::protected_outage_tests::assert_transient(
+                    super::protected_outage_tests::request(
+                        &app,
+                        &headers,
+                        axum::http::Method::GET,
+                        "/auth/session",
+                    )
+                    .await,
+                    3,
+                );
                 assert!(fixture.control.requests.load(Ordering::SeqCst) - before <= 2);
                 assert_record_erased(&fixture).await;
             }
@@ -338,7 +350,7 @@ async fn oversized_stream_is_rejected_before_deserialization_or_waiting_for_its_
 }
 
 #[tokio::test]
-async fn reqwest_body_timeout_is_invalid_evidence_not_retryable_transport() {
+async fn reqwest_body_timeout_is_incomplete_without_inline_retry() {
     let fixture = Fixture::new().await;
     let endpoint = fixture
         .auth
@@ -363,7 +375,7 @@ async fn reqwest_body_timeout_is_invalid_evidence_not_retryable_transport() {
     .await;
     assert!(matches!(
         result,
-        Err(ProviderVerificationError::Unavailable(_))
+        Err(ProviderVerificationError::Incomplete { .. })
     ));
 }
 

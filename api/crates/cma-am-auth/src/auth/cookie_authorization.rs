@@ -227,7 +227,8 @@ async fn verify(
         Err(failure) => match failure.error {
             ProviderVerificationError::Rejected(_) => return Ok(None),
             error @ (ProviderVerificationError::RateLimited(_)
-            | ProviderVerificationError::Transient(_)) => {
+            | ProviderVerificationError::Transient(_)
+            | ProviderVerificationError::Incomplete { .. }) => {
                 error.record_unavailable();
                 return Err(super::identity_retry::unavailable().into());
             }

@@ -1,6 +1,7 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import { Button } from '../ui/Button';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentController } from './controller';
 import './AgentStatusPanel.css';
 
@@ -51,7 +52,7 @@ export function PendingRequestPanel({
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">
-        <CharacterAvatar pose="thinking" size={48} />
+        <AgentMascot visual={{ action: 'idea', label: 'Pending request' }} size={48} decorative />
       </span>
       <div className="agent-pending-panel__body">
         <div role="alert">
@@ -96,10 +97,13 @@ export function PendingRequestPanel({
             </Button>
           ) : null}
         </div>
-        {copy === 'copied' ? <p role="status">Message copied.</p> : null}
+        {copy === 'copied' ? <AsyncStatus kind="complete" message="Message copied." /> : null}
         {copy === 'failed' ? (
-          <div role="status">
-            <p>Copy was unavailable. Select and copy your message below.</p>
+          <div>
+            <AsyncStatus
+              kind="refresh"
+              message="Copy was unavailable. Select and copy your message below."
+            />
             <textarea aria-label="Message to copy" readOnly value={message} />
           </div>
         ) : null}

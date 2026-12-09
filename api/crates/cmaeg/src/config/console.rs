@@ -7,8 +7,9 @@
 //! older image from starting. A missing client id or secret is not an error:
 //! the console then fails soft with a 503 page while ingress keeps serving.
 use super::{media::bounded, ConfigError};
+use crate::effective_config::{origins::Origins, registry};
 use cmaeg_core::channel::Secret;
-use std::{env, time::Duration};
+use std::{env::VarError, time::Duration};
 
 pub const CMAEG_CONSOLE_SHARED_SESSIONS: &str = "CMAEG_CONSOLE_SHARED_SESSIONS";
 pub const CMAEG_CONSOLE_ENABLED: &str = "CMAEG_CONSOLE_ENABLED";
@@ -161,7 +162,110 @@ impl Default for ConsoleConfig {
 
 impl ConsoleConfig {
     pub(super) fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(read_env)
+        let origins = Origins::default();
+        let config = Self::from_lookup(|key| {
+            let input = match key {
+                CMAEG_CONSOLE_ENABLED => origins.read(&registry::CMAEG_CONSOLE_ENABLED),
+                CMAEG_CONSOLE_SHARED_SESSIONS => {
+                    origins.read(&registry::CMAEG_CONSOLE_SHARED_SESSIONS)
+                }
+                CMAEG_CONSOLE_NYXID_PUBLIC_URL => {
+                    origins.read(&registry::CMAEG_CONSOLE_NYXID_PUBLIC_URL)
+                }
+                CMAEG_CONSOLE_CLIENT_ID => origins.read(&registry::CMAEG_CONSOLE_CLIENT_ID),
+                CMAEG_CONSOLE_CLIENT_SECRET => origins.read(&registry::CMAEG_CONSOLE_CLIENT_SECRET),
+                CMAEG_CONSOLE_LOGIN_RATE_PER_MINUTE => {
+                    origins.read(&registry::CMAEG_CONSOLE_LOGIN_RATE_PER_MINUTE)
+                }
+                CMAEG_CONSOLE_SESSION_TTL_MS => {
+                    origins.read(&registry::CMAEG_CONSOLE_SESSION_TTL_MS)
+                }
+                CMAEG_CONSOLE_SESSION_IDLE_MS => {
+                    origins.read(&registry::CMAEG_CONSOLE_SESSION_IDLE_MS)
+                }
+                CMAEG_CONSOLE_SESSIONS_MAX => origins.read(&registry::CMAEG_CONSOLE_SESSIONS_MAX),
+                CMAEG_CONSOLE_SESSIONS_PER_SUBJECT => {
+                    origins.read(&registry::CMAEG_CONSOLE_SESSIONS_PER_SUBJECT)
+                }
+                CMAEG_CONSOLE_INDEX_MAX_RECORDS => {
+                    origins.read(&registry::CMAEG_CONSOLE_INDEX_MAX_RECORDS)
+                }
+                CMAEG_CONSOLE_INDEX_RESYNC_MS => {
+                    origins.read(&registry::CMAEG_CONSOLE_INDEX_RESYNC_MS)
+                }
+                CMAEG_CONSOLE_SUMMARY_CACHE_MAX => {
+                    origins.read(&registry::CMAEG_CONSOLE_SUMMARY_CACHE_MAX)
+                }
+                CMAEG_CONSOLE_CHANNEL_IDS_MAX => {
+                    origins.read(&registry::CMAEG_CONSOLE_CHANNEL_IDS_MAX)
+                }
+                CMAEG_CONSOLE_ACTIVITY_PER_CHANNEL => {
+                    origins.read(&registry::CMAEG_CONSOLE_ACTIVITY_PER_CHANNEL)
+                }
+                CMAEG_CONSOLE_ACTIVITY_MAX_BYTES => {
+                    origins.read(&registry::CMAEG_CONSOLE_ACTIVITY_MAX_BYTES)
+                }
+                CMAEG_CONSOLE_PRODUCERS_PER_CHANNEL => {
+                    origins.read(&registry::CMAEG_CONSOLE_PRODUCERS_PER_CHANNEL)
+                }
+                _ => unreachable!("unregistered Console input"),
+            };
+            read_input(key, input)
+        })?;
+        origins.resolve(&registry::CMAEG_CONSOLE_ENABLED, config.enabled);
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_SHARED_SESSIONS,
+            config.shared_sessions,
+        );
+        origins.masked(&registry::CMAEG_CONSOLE_NYXID_PUBLIC_URL);
+        origins.masked(&registry::CMAEG_CONSOLE_CLIENT_ID);
+        origins.masked(&registry::CMAEG_CONSOLE_CLIENT_SECRET);
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_LOGIN_RATE_PER_MINUTE,
+            u64::from(config.login_rate_per_minute),
+        );
+        origins.resolve(&registry::CMAEG_CONSOLE_SESSION_TTL_MS, config.session_ttl);
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_SESSION_IDLE_MS,
+            config.session_idle,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_SESSIONS_MAX,
+            config.sessions_max as u64,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_SESSIONS_PER_SUBJECT,
+            config.sessions_per_subject as u64,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_INDEX_MAX_RECORDS,
+            config.memory.index_max_records as u64,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_INDEX_RESYNC_MS,
+            config.memory.index_resync,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_SUMMARY_CACHE_MAX,
+            config.memory.summary_cache_max,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_CHANNEL_IDS_MAX,
+            config.memory.channel_ids_max,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_ACTIVITY_PER_CHANNEL,
+            config.memory.activity_per_channel as u64,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_ACTIVITY_MAX_BYTES,
+            config.memory.activity_max_bytes as u64,
+        );
+        origins.resolve(
+            &registry::CMAEG_CONSOLE_PRODUCERS_PER_CHANNEL,
+            config.memory.producers_per_channel as u64,
+        );
+        Ok(config)
     }
 
     /// Every key through `lookup`, so tests need not mutate the process
@@ -237,11 +341,14 @@ impl ConsoleConfig {
     }
 }
 
-fn read_env(key: &'static str) -> Result<Option<String>, ConfigError> {
-    match env::var(key) {
+fn read_input(
+    key: &'static str,
+    input: Result<String, VarError>,
+) -> Result<Option<String>, ConfigError> {
+    match input {
         Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(invalid(format!("{key} must be valid UTF-8"))),
+        Err(VarError::NotPresent) => Ok(None),
+        Err(VarError::NotUnicode(_)) => Err(invalid(format!("{key} must be valid UTF-8"))),
     }
 }
 

@@ -38,7 +38,7 @@ pub struct Config {
     pub corrupt_acceptance: bool,
     pub acceptance_fault: Option<&'static str>,
     pub conversation_status: u16,
-    pub conversation_body: Option<String>,
+    pub conversation_problem: Option<String>,
     pub conversation_delay: Duration,
     pub on_conversation: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_post: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -69,7 +69,7 @@ impl Default for Config {
             corrupt_acceptance: false,
             acceptance_fault: None,
             conversation_status: 201,
-            conversation_body: None,
+            conversation_problem: None,
             conversation_delay: Duration::ZERO,
             on_conversation: None,
             on_post: None,
@@ -186,7 +186,7 @@ async fn handle(State(memory): State<Arc<Mutex<Memory>>>, request: Request) -> R
             .status(status)
             .header("content-type", "application/json")
             .body(Body::from(
-                config.conversation_body.unwrap_or_else(|| "{}".into()),
+                config.conversation_problem.unwrap_or_else(|| "{}".into()),
             ))
             .unwrap();
     }

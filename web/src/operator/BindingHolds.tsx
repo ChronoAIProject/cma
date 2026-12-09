@@ -1,109 +1,76 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
-import { Button } from '../ui/Button';
-import { focusLostToDocument } from '../ui/focus';
+import { useBindingObservations } from '../data/operator';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
 import './BindingHolds.css';
 
-type ReadState = {
-  readonly client: OperatorClient;
-  readonly busy: boolean;
-  readonly explicit?: boolean;
-  readonly data?: BindingHoldOverview;
-  readonly error?: string;
-  readonly denied?: boolean;
-  readonly retryAt?: number;
-};
-
 export function BindingHolds({ client }: { readonly client: OperatorClient }) {
-  const [state, setState] = useState<ReadState>({ client, busy: true });
+  const query = useBindingObservations(client);
   const [waiting, setWaiting] = useState(false);
-  const active = useRef<AbortController | undefined>(undefined);
-  const retryAt = useRef(0);
-  const denied = useRef(false);
-  const refreshButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  const refresh = useCallback(
-    (explicit = false) => {
-      if (active.current || denied.current || Date.now() < retryAt.current) return;
-      const request = new AbortController();
-      active.current = request;
-      setState({ client, busy: true, explicit });
-      void client.admin.bindingHolds({ signal: request.signal, timeoutMs: 10_000 }).then(
-        (data) => {
-          if (request.signal.aborted || active.current !== request) return;
-          active.current = undefined;
-          retryAt.current = 0;
-          setState({ client, busy: false, explicit, data });
-        },
-        (error: unknown) => {
-          if (request.signal.aborted || active.current !== request) return;
-          active.current = undefined;
-          denied.current = error instanceof ApiError && [401, 403].includes(error.status);
-          retryAt.current =
-            Date.now() + (error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
-          setState({
-            client,
-            busy: false,
-            explicit,
-            denied: denied.current,
-            retryAt: retryAt.current,
-            error: denied.current
-              ? 'Current permission could not be confirmed. Check your account access to continue.'
-              : 'Runtime binding observations are unavailable. Refresh to check again.',
-          });
-        },
-      );
-    },
-    [client],
-  );
-
-  useEffect(() => {
-    retryAt.current = 0;
-    denied.current = false;
-    restoreFocus.current = false;
-    refresh(false);
-    return () => {
-      active.current?.abort();
-      active.current = undefined;
-    };
-  }, [refresh]);
-
+  const [explicit, setExplicit] = useState(false);
+  const statusId = useId();
+  const failureId = useId();
+  const showVisibleBusy = query.isPending || query.isFetching;
+  const failure = showVisibleBusy ? null : query.error;
+  const denied = failure instanceof ApiError && [401, 403].includes(failure.status);
+  const retryAt =
+    failure instanceof ApiError ? query.errorUpdatedAt + (failure.retryAfterMs ?? 0) : 0;
+  const data = !showVisibleBusy && failure === null ? query.data : undefined;
+  const error =
+    failure === null
+      ? undefined
+      : denied
+        ? 'Current permission could not be confirmed. Check your account access to continue.'
+        : 'Runtime binding observations are unavailable. Refresh to check again.';
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
-      const remaining = (state.retryAt ?? 0) - Date.now();
+      const remaining = retryAt - Date.now();
       setWaiting(remaining > 0);
       if (remaining > 0) timer = setTimeout(update, Math.min(remaining, 60_000));
     };
     update();
     return () => clearTimeout(timer);
-  }, [state.retryAt]);
+  }, [retryAt]);
+  async function refresh(): Promise<ActionOutcome> {
+    if (showVisibleBusy || denied || Date.now() < retryAt)
+      return { kind: 'rejected', message: 'Binding observations cannot be refreshed right now.' };
+    setExplicit(true);
+    const result = await query.refetch({ cancelRefetch: false });
+    if (result.isSuccess) return { kind: 'succeeded', message: 'Binding observations updated.' };
+    const deniedInResponse =
+      result.error instanceof ApiError && [401, 403].includes(result.error.status);
+    return {
+      kind: 'rejected',
+      message: deniedInResponse
+        ? 'Current permission could not be confirmed. Check your account access to continue.'
+        : 'Runtime binding observations are unavailable. Refresh to check again.',
+    };
+  }
 
-  const current = state.client === client ? state : undefined;
-  const data = current?.data;
-  const refreshDisabled = !current || current.busy || current.denied || waiting;
-  useLayoutEffect(() => {
-    if (!restoreFocus.current) return;
-    if (current?.denied) {
-      restoreFocus.current = false;
-      return;
-    }
-    if (refreshDisabled) return;
-    restoreFocus.current = false;
-    if (focusLostToDocument()) {
-      refreshButtonRef.current?.focus({ preventScroll: true });
-    }
-  }, [current?.denied, refreshDisabled]);
-
-  const showVisibleBusy = !current || current.busy;
+  const refreshAction = useAsyncAction({
+    execute: refresh,
+    availability:
+      denied || waiting
+        ? { allowed: false, reasonId: failureId }
+        : showVisibleBusy && !explicit
+          ? { allowed: false, reasonId: statusId }
+          : { allowed: true },
+    pendingLabel: 'Refreshing binding observations…',
+    unknownMessage: 'The binding observations refresh did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected binding observations refresh failure.'),
+  });
   const statusAnnouncement = showVisibleBusy
-    ? current?.explicit
+    ? explicit
       ? 'Refreshing binding observations…'
       : 'Reading binding observations…'
-    : !current.explicit
+    : !explicit
       ? ''
-      : current.error
+      : error
         ? 'Binding observations refresh failed.'
         : data
           ? `Binding observations updated: ${data.observed_sandboxes} held (${data.reports.length} of ${data.registered_reporters} reporters, read at ${formatObservationTime(data.observed_at)}).${data.unavailable_reporters > 0 || data.truncated ? ' Some reporters unavailable.' : ''}`
@@ -113,18 +80,7 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
       <header className="binding-holds__header">
         <h2>Deferred runtime bindings</h2>
         <div className="operator-actions">
-          <Button
-            ref={refreshButtonRef}
-            onClick={() => {
-              if (document.activeElement === refreshButtonRef.current) {
-                restoreFocus.current = true;
-              }
-              refresh(true);
-            }}
-            disabled={refreshDisabled}
-          >
-            Refresh binding observations
-          </Button>
+          <ActionButton action={refreshAction}>Refresh binding observations</ActionButton>
         </div>
       </header>
       <p className="operator-notice">
@@ -132,17 +88,18 @@ export function BindingHolds({ client }: { readonly client: OperatorClient }) {
         reporters may omit starting or unreachable processes. Reading this panel does not retry a
         binding.
       </p>
-      <p
+      <AsyncStatus
+        as="p"
+        id={statusId}
         className={showVisibleBusy ? undefined : 'sr-only'}
-        role="status"
-        aria-live="polite"
+        live="polite"
         aria-atomic="true"
       >
         {statusAnnouncement}
-      </p>
-      {current?.error && (
-        <div className="operator-failure" role="alert">
-          <p>{current.error}</p>
+      </AsyncStatus>
+      {error && (
+        <div id={failureId} className="operator-failure" role="alert">
+          <p>{error}</p>
           {waiting && <p>Wait for the server’s retry delay before refreshing.</p>}
         </div>
       )}

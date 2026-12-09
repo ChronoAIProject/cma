@@ -32,6 +32,43 @@ pub struct Candidate {
     pub lease_live: bool,
     pub guard_live: bool,
     pub eligible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryHint>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RecoveryHint {
+    pub availability: String,
+    pub outcome: String,
+    pub action: String,
+    pub reason: String,
+}
+
+impl RecoveryHint {
+    pub(super) fn from_state(state: &str, authority_live: bool) -> Option<Self> {
+        let (outcome, action, reason) = match state {
+            "dispatch_unknown" => ("unknown", "inspect_only", "provider_receipt_unconfirmed"),
+            "accepted_delivery_unknown" => {
+                ("manual_required", "await_operator", "receipt_unconfirmed")
+            }
+            "accepted_delivery_partial" => ("partial", "await_operator", "partial_receipt"),
+            "accepted_guard_unknown" | "effect_unknown" | "effect_abandoned_sending" => {
+                ("manual_required", "await_operator", "effect_unconfirmed")
+            }
+            _ => return None,
+        };
+        let action = if authority_live {
+            "inspect_only"
+        } else {
+            action
+        };
+        Some(Self {
+            availability: "current".into(),
+            outcome: outcome.into(),
+            action: action.into(),
+            reason: reason.into(),
+        })
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,4 +186,23 @@ pub struct LaneView {
     pub oldest_age_seconds: i64,
     pub lease_until_ms: Option<i64>,
     pub retained_until: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecoveryHint;
+
+    #[test]
+    fn operator_projection_never_infers_a_success_or_grants_recovery_authority() {
+        let missing = RecoveryHint::from_state("accepted_delivery_unknown", false).unwrap();
+        assert_eq!(missing.outcome, "manual_required");
+        assert_eq!(missing.action, "await_operator");
+        let partial = RecoveryHint::from_state("accepted_delivery_partial", true).unwrap();
+        assert_eq!(partial.outcome, "partial");
+        assert_eq!(partial.action, "inspect_only");
+        let start = RecoveryHint::from_state("dispatch_unknown", false).unwrap();
+        assert_eq!(start.outcome, "unknown");
+        assert_eq!(start.action, "inspect_only");
+        assert!(RecoveryHint::from_state("accepted", false).is_none());
+    }
 }

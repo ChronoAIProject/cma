@@ -208,6 +208,19 @@ pub(super) fn authentication(
     Ok(auth)
 }
 
+pub(super) fn runtime_switch_reader(
+    auth: Arc<crate::auth::AuthState>,
+    subject: Option<&layer2_core::SubjectId>,
+    audience: Option<&String>,
+) -> Arc<crate::auth::AuthState> {
+    match (subject, audience) {
+        (Some(subject), Some(audience)) => {
+            auth.with_runtime_switch_reader(subject.clone(), audience.clone())
+        }
+        _ => auth,
+    }
+}
+
 pub(super) fn account_authentication(
     config: &crate::config::BackendFreeConfig,
     stores: &crate::store::mongo::MongoAccountStores,
@@ -225,6 +238,7 @@ pub(super) fn account_authentication(
         silent_sign_in: config.silent_sign_in,
         browser_session_join: config.browser_session_join,
         identity_proxy: config.nyxid_proxy,
+        create_refusal_evidence: false,
         proxy_require_request_proof: config.nyxid_proxy_require_request_proof,
         proxy_issuer: &config.nyxid_proxy_issuer,
         proxy_jwks: &config.nyxid_proxy_jwks_url,
@@ -245,13 +259,33 @@ struct Authentication<'a> {
     silent_sign_in: bool,
     browser_session_join: bool,
     identity_proxy: bool,
+    create_refusal_evidence: bool,
     proxy_require_request_proof: bool,
     proxy_issuer: &'a Option<String>,
     proxy_jwks: &'a Option<String>,
     proxy_audience: &'a Option<String>,
 }
 
-impl Authentication<'_> {
+impl<'a> Authentication<'a> {
+    fn for_agent_manager(config: &'a Config) -> Self {
+        Self {
+            mode: &config.auth_mode,
+            nyxid_public_url: &config.nyxid_public_url,
+            origins: &config.cors_origins,
+            service_id: &config.nyxid_service_id,
+            oauth_resource: &config.nyxid_oauth_api_resource,
+            resource_request: config.features.nyxid_resource_request,
+            silent_sign_in: config.features.silent_sign_in,
+            browser_session_join: config.browser_session_join_enabled,
+            create_refusal_evidence: config.features.create_refusal_evidence,
+            identity_proxy: config.features.nyxid_proxy,
+            proxy_require_request_proof: config.features.nyxid_proxy_require_request_proof,
+            proxy_issuer: &config.nyxid_proxy_issuer,
+            proxy_jwks: &config.nyxid_proxy_jwks_url,
+            proxy_audience: &config.nyxid_proxy_audience,
+        }
+    }
+
     fn build(
         self,
         store: Arc<crate::store::MongoAuthStore>,
@@ -259,17 +293,28 @@ impl Authentication<'_> {
         activity: &Arc<layer2_core::ActivityService>,
         settings: Arc<layer2_core::PlatformSettingsService>,
     ) -> Result<Arc<crate::auth::AuthState>, String> {
-        use crate::auth::{AuthState, SignInRecords};
-        let auth = AuthState::with_store_and_nyxid_public_url(
-            self.mode.clone(),
-            Some(SignInRecords {
+        self.build_state(
+            store,
+            Some(crate::auth::SignInRecords {
                 users: Arc::clone(users),
                 activity: Arc::clone(activity),
             }),
+        )
+        .map(|auth| auth.with_platform_settings(settings))
+    }
+
+    fn build_state(
+        self,
+        store: Arc<dyn crate::auth::persistence::AuthStore>,
+        records: Option<crate::auth::SignInRecords>,
+    ) -> Result<Arc<crate::auth::AuthState>, String> {
+        let auth = crate::auth::AuthState::with_store_and_nyxid_public_url(
+            self.mode.clone(),
+            records,
             store,
             self.nyxid_public_url.clone(),
         )
-        .with_platform_settings(settings)
+        .with_create_refusal_evidence(self.create_refusal_evidence)
         .with_browser_origins(self.origins)
         .with_agent_key_service(self.service_id.clone())
         .with_oauth_api_resource(self.oauth_resource.clone())
@@ -307,3 +352,7 @@ pub(super) fn agent_skills(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "credentials_tests.rs"]
+mod tests;

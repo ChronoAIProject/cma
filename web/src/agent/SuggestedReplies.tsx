@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { SuggestedReplySet } from './suggestions';
 import type { AgentController } from './controller';
@@ -76,9 +77,9 @@ export function SuggestedReplies({
         {suggestions.source.kind === 'template' ? 'Scenario templates' : 'Suggested follow-ups'}
       </span>
       {status && (
-        <span role="status" aria-live="polite">
+        <AsyncStatus as="span" live="polite">
           {status}
-        </span>
+        </AsyncStatus>
       )}
       {suggestions.items.map((item, index) => (
         <div className="suggested-replies__item" key={item.id}>

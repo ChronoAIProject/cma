@@ -128,7 +128,7 @@ impl AuthState {
                 note_unaccepted("header", reason);
                 return Ok(None);
             }
-            Err(jwt::VerifyError::Unavailable(_)) => {
+            Err(jwt::VerifyError::Unavailable(_) | jwt::VerifyError::Retryable { .. }) => {
                 note_unaccepted("header", "unreadable");
                 return Ok(None);
             }
@@ -141,6 +141,10 @@ impl AuthState {
             Err(jwt::VerifyError::Rejected(reason)) => {
                 note_unaccepted("assertion", reason);
                 return Ok(None);
+            }
+            Err(jwt::VerifyError::Retryable { retry_after, .. }) => {
+                super::identity_throttle::RetryAfter::from(retry_after).record();
+                return Err(super::identity_retry::unavailable());
             }
             Err(jwt::VerifyError::Unavailable(_)) => {
                 return Err(StoreError::Unavailable(

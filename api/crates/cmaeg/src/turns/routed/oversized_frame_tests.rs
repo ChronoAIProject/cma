@@ -157,6 +157,7 @@ impl Fixture {
             runner,
             engine,
             WorkItem {
+                admitted: None,
                 identity: self.plan.identity.clone(),
                 target_id: self.plan.targets[0].id.clone(),
             },

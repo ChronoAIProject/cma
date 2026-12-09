@@ -192,14 +192,16 @@ for (const width of [1440, 390]) {
     for (const event of ['focus', 'visibilitychange']) {
       const count = policyReads.length;
       await page.evaluate((name) => {
-        (name === 'focus' ? window : document).dispatchEvent(new Event(name));
+        (name === 'focus' ? window : document).dispatchEvent(new Event(name, { bubbles: true }));
       }, event);
       await expect.poll(() => policyReads.length).toBeGreaterThan(count);
       await expect(fallback).toHaveCount(0);
       await expect(manual).toHaveCount(0);
-      await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
+      await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
       expect(await composer.boundingBox()).toEqual(before);
       await policyReads.at(-1)!(event === 'focus');
+      if (event === 'focus')
+        await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
     }
     await expect(fallback).toBeVisible();
     await expect(manual).toBeVisible();

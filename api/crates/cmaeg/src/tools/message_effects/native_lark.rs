@@ -113,7 +113,7 @@ impl ToolsState {
         {
             return Ok(unsupported());
         }
-        let (parts, rendering) = crate::delivery::render::RelayText
+        let (parts, rendering) = crate::delivery::render::LarkText
             .render(message, &crate::tools::Capabilities::native_lark());
         if parts.len() != 1 || parts[0].text.is_empty() || parts[0].text.len() > 28 * 1024 {
             return Ok(unsupported());

@@ -61,6 +61,8 @@ impl RoutedIngress {
             );
         }
         // A full hint queue leaves the manifest authoritative for recovery.
+        self.plans
+            .remember_ingress_timing(&committed, request.timing.as_ref());
         self.schedule.notify(&committed);
         Ok(Some(LaunchOutcome::Admitted {
             admission_id: committed.admission_id,

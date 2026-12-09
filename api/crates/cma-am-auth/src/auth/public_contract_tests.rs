@@ -21,6 +21,8 @@ use super::persistence::{
 };
 use super::{AuthMode, AuthState};
 
+mod create_refusal;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Corpus {
@@ -78,6 +80,7 @@ impl Drop for Scenario {
 }
 
 async fn scenario(name: &str) -> Scenario {
+    let (name, evidence) = create_refusal::setting(name);
     // A `_legal` suffix publishes terms over an otherwise identical scenario.
     let (name, legal) = name
         .strip_suffix("_legal")
@@ -284,10 +287,7 @@ async fn scenario(name: &str) -> Scenario {
         });
     }
     Scenario {
-        router: super::flow::router(auth.clone()).layer(axum::middleware::from_fn_with_state(
-            auth,
-            super::attach_subject,
-        )),
+        router: create_refusal::router(auth, evidence),
         upstream,
         config_requests,
     }

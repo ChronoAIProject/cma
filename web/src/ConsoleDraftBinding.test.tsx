@@ -73,6 +73,7 @@ async function setup(paused = false) {
   );
   const journal = agentTransportJournal(sessionStorage, owner, agent);
   const view = render(show());
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(h.streaming).toBe(true);
   fireEvent.change(field(), { target: { value: text } });
@@ -90,6 +91,7 @@ it.each(['read', 'write'] as const)(
   'keeps a real Console draft and uploaded file when binding cannot %s; only explicit retry sends',
   async (failure) => {
     const f = await setup();
+    const consoleView = within(f.view.container);
     const saved = readAgentDraft(owner, agent);
     const get = Storage.prototype.getItem;
     const set = Storage.prototype.setItem;
@@ -117,8 +119,8 @@ it.each(['read', 'write'] as const)(
     expect(f.journal.read()).toBeNull();
     expect(field()).toHaveValue(text);
     expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('notes.txt');
-    expect(screen.getByText('Not sent', { exact: true })).toBeInTheDocument();
-    expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
+    expect(consoleView.getByText('Not sent', { exact: true })).toBeInTheDocument();
+    expect(consoleView.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
     expect(
       screen.getByText(/message was not sent because its draft could not be saved/),
     ).toBeInTheDocument();
@@ -138,7 +140,7 @@ it.each(['read', 'write'] as const)(
     expect(field()).toHaveValue('');
     expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(draftKey)).toBeNull();
-    expect(screen.queryByText('Not sent', { exact: true })).not.toBeInTheDocument();
+    expect(consoleView.queryByText('Not sent', { exact: true })).not.toBeInTheDocument();
     const row = screen
       .getAllByRole('article', { name: owner })
       .find((item) => within(item).queryByText(text));
@@ -210,7 +212,7 @@ it.each([text, 'My next message'])(
     send();
     await flush();
     expect(f.h.post).not.toHaveBeenCalled();
-    expect(screen.getByText('Sending…')).toBeInTheDocument();
+    expect(within(f.view.container).getByText('Sending…')).toBeInTheDocument();
     fireEvent.change(field(), { target: { value: newText } });
     const newer = readAgentDraft(owner, agent);
     await act(async () => ready.resolve(report));
@@ -241,7 +243,7 @@ it('does not classify a post-dispatch journal failure as not sent and recovers i
   const pending = f.journal.read()!;
   expect(pending.state).toBe('pending');
   expect(f.h.post).toHaveBeenCalledOnce();
-  expect(screen.queryByText('Not sent', { exact: true })).not.toBeInTheDocument();
+  expect(within(f.view.container).queryByText('Not sent', { exact: true })).not.toBeInTheDocument();
   expect(field()).toHaveValue(text);
   expect(readAgentDraft(owner, agent).commandKey).toBe(pending.key);
   fault.mockRestore();

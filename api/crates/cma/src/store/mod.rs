@@ -152,6 +152,7 @@ pub(crate) mod ledger_census;
 pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
 pub(crate) mod ledger_retirement;
+mod legacy_answer;
 mod legacy_history;
 mod legacy_schema;
 mod lifecycle_execution;

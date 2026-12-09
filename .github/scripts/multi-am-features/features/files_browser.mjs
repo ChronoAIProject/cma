@@ -5,6 +5,7 @@ import {withRestoration} from '../failure.mjs';
 
 const timeout = 15000;
 const oversizeBytes = 32 * 1024 * 1024 + 1;
+const nameTaken = 'A file or folder already has that name. Choose a different name.';
 
 export async function browserFileRoundtrip({page, api, outsider, ingress, agentId, seedOversizeFile, recordFailure}) {
   check(id(agentId), 'browser_files_agent_required');
@@ -44,10 +45,11 @@ export async function browserFileRoundtrip({page, api, outsider, ingress, agentI
     ]);
     const body = await response.json();
     const submitted = response.request().postDataJSON();
-    check(submitted.directory === folder && submitted.content_base64 === '', 'browser_files_create_intent_changed');
-    if (expected === 'conflict') {
-      check(response.status() === 409 && body.code === 'file_conflict', 'browser_files_existing_target_not_refused');
-      await dialog.getByRole('alert').getByText('The file changed; refresh before saving.', {exact: true}).waitFor({timeout});
+    check(submitted.directory === folder && submitted.content_base64 === '' && submitted.expected_sha256 == null,
+      'browser_files_create_intent_changed');
+    if (expected === 'name-taken') {
+      check(response.status() === 409 && body?.code === 'file_name_taken', 'browser_files_existing_target_not_refused');
+      await dialog.getByRole('alert').getByText(nameTaken, {exact: true}).waitFor({timeout});
       await button('Cancel').click({timeout});
     } else {
       check(response.ok() && body.path === target && body.size_bytes === 0 && body.sha256 === hash(''),
@@ -136,15 +138,12 @@ export async function browserFileRoundtrip({page, api, outsider, ingress, agentI
     const replacement = 'Retain these bytes on name conflict.\n';
     await api.request(peer, 'POST', path, {direct: true, body: {path: file, expected_sha256: original.sha256,
       content_base64: Buffer.from(replacement).toString('base64')}});
-    await create(false, filename, file, 'conflict');
+    await create(false, filename, file, 'name-taken');
     await button('Refresh files').click({timeout});
     await button(filename).click({timeout});
     const preview = dialog.getByRole('textbox', {name: 'Contents of ' + filename, exact: true});
     await preview.waitFor({timeout});
     check(await preview.inputValue() === replacement, 'browser_files_refresh_did_not_load_peer_content');
-    const retained = (await read(peer)).body;
-    check(retained.path === file && retained.sha256 === hash(replacement), 'browser_files_conflict_replaced_peer_content');
-
     const save = async (text, previous, status) => {
       await preview.fill(text, {timeout});
       const [response] = await Promise.all([
@@ -164,8 +163,9 @@ export async function browserFileRoundtrip({page, api, outsider, ingress, agentI
           && body.content_base64 === Buffer.from(text).toString('base64'), 'browser_files_saved_bytes_changed');
       }
     };
+    await confirmBytes(replacement);
     const savedText = 'Saved from the browser.\n';
-    const saved = await save(savedText, retained.sha256, 200);
+    const saved = await save(savedText, hash(replacement), 200);
     check(saved.path === file && saved.sha256 === hash(savedText), 'browser_files_save_receipt_changed');
     await dialog.getByText('File saved.', {exact: true}).waitFor({timeout});
     await confirmBytes(savedText);
@@ -408,8 +408,8 @@ async function checkFileUpload({page, dialog, api, ingress, path, directory}) {
       && submitted.expected_sha256 == null && submitted.directory !== true, 'browser_files_upload_intent_changed');
     const body = await response.json();
     if (status === 409) {
-      check(response.status() === 409 && body?.code === 'file_conflict', 'browser_files_upload_conflict_not_refused');
-      await dialog.getByRole('alert').getByText('The file changed; refresh before saving.', {exact: true}).waitFor({timeout});
+      check(response.status() === 409 && body?.code === 'file_name_taken', 'browser_files_upload_conflict_not_refused');
+      await dialog.getByRole('alert').getByText(nameTaken, {exact: true}).waitFor({timeout});
     } else {
       check(response.status() === 200 && body?.path === file
         && body.sha256 === hash(text) && body.size_bytes === Buffer.byteLength(text),

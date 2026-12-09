@@ -75,6 +75,7 @@ pub fn delivery(
         DeliveryStep::Heartbeat => "heartbeat",
         DeliveryStep::Answer => "answer",
         DeliveryStep::ToolReply => "tool_reply",
+        DeliveryStep::SideMessage => "side_message",
         DeliveryStep::Failure => "failure",
         DeliveryStep::DefaultReply => "default_reply",
     };
@@ -91,6 +92,8 @@ pub fn delivery(
         observed_at: at.clone(),
         confirmed_at: confirmed.then_some(at),
         answer_response_id: None,
+        effect_id: None,
+        confirmed_part_ids: Vec::new(),
         platform_message_id,
         recipients,
     });

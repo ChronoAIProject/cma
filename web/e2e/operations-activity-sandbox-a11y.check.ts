@@ -1,7 +1,7 @@
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
+import { LocalUsageFilterOptions, openUsageOwnerChoices } from './usage-filter-options.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
 import {
@@ -26,13 +26,14 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await metrics.session(page, [...ADMIN_CAPABILITIES, 'read_user_directory']);
 
   let gate: { actor: string; wait: Promise<void> } | undefined;
+  const unmatchedActor = `actor-${'LongFixtureName'.repeat(15)}`;
   await page.route('**/api/v1/admin/activity/actors**', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/v1/admin/activity?**', async (route) => {
     const url = new URL(route.request().url());
     const actor = url.searchParams.get('actor') ?? '';
     const cursor = url.searchParams.get('cursor');
     if (gate && gate.actor === actor) await gate.wait;
-    if (actor === '__qa_no_actor_20261130__') {
+    if (actor === unmatchedActor) {
       return route.fulfill({ json: { items: [], next: null } });
     }
     if (cursor === 'page-2') {
@@ -44,6 +45,10 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await page.goto('/operations?tab=activity');
 
   const activity = page.getByRole('region', { name: 'Operator activity' });
+  for (const label of ['Entry channel', 'Request result']) {
+    await expect(activity.locator('form').getByText(label, { exact: true })).toBeVisible();
+    await expect(activity.getByRole('button', { name: label, exact: true })).toBeVisible();
+  }
   const liveStatus = activity.locator(
     'p.sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
   );
@@ -66,21 +71,34 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   const apply = activity.getByRole('button', { name: 'Apply filters' });
   const runUnmatchedExactActor = async () => {
     const search = activity.getByRole('searchbox', { name: 'Find actor by name or ID' });
-    await search.fill('__qa_no_actor_20261130__');
-    await activity.getByRole('button', { name: 'Activity actor' }).click();
-    await page
-      .getByRole('menuitemradio', { name: 'Use exact actor ID __qa_no_actor_20261130__' })
-      .click();
+    await search.fill(unmatchedActor);
+    const picker = activity.getByRole('button', { name: 'Activity actor' });
+    await picker.click();
+    await page.getByRole('option', { name: `Use exact actor ID ${unmatchedActor}` }).click();
+    await expect(picker).toHaveAttribute(
+      'title',
+      `Activity actor: Use exact actor ID ${unmatchedActor}`,
+    );
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    await expect(picker.locator('svg')).toBeInViewport({ ratio: 1 });
 
     let release!: () => void;
     gate = {
-      actor: '__qa_no_actor_20261130__',
+      actor: unmatchedActor,
       wait: new Promise<void>((resolve) => {
         release = resolve;
       }),
     };
+    const filteredRead = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === '/api/v1/admin/activity' &&
+        url.searchParams.get('actor') === unmatchedActor
+      );
+    });
     await apply.focus();
     await apply.press('Enter');
+    await filteredRead;
     await expect(apply).toBeFocused();
     // Stale count clears while the filtered query is in flight.
     await expect(liveStatus).toHaveText('');
@@ -121,8 +139,13 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await runUnmatchedExactActor();
 
   // Recover via All actors and verify stale zero-match copy clears before announcing restored records.
-  await activity.getByRole('button', { name: 'Activity actor' }).click();
-  await page.getByRole('menuitemradio', { name: 'All actors', exact: true }).click();
+  const actorPicker = activity.getByRole('button', { name: 'Activity actor' });
+  // Settle the scroll from the pagination assertions before opening the popup.
+  await actorPicker.evaluate((button) =>
+    button.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  );
+  await actorPicker.click();
+  await page.getByRole('option', { name: 'All actors', exact: true }).click();
   let releaseRecovery!: () => void;
   gate = {
     actor: '',
@@ -161,6 +184,84 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   // Repeat the unmatched actor query to confirm repeatable re-announcement on the same live region.
   await runUnmatchedExactActor();
 
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL Operations Activity explains retention and keeps focus during a permission refusal', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page, [...ADMIN_CAPABILITIES]);
+  let refuse: (() => void) | undefined;
+  let blockRefresh = false;
+  await page.route('**/api/v1/admin/activity?**', async (route) => {
+    if (blockRefresh) {
+      await new Promise<void>((resolve) => {
+        refuse = resolve;
+      });
+      return route.fulfill({
+        status: 403,
+        contentType: 'application/problem+json',
+        json: { status: 403, title: 'Forbidden', code: 'forbidden', detail: 'Permission denied' },
+      });
+    }
+    const query = new URL(route.request().url()).searchParams;
+    const boundarySelected = query.has('recorded_from');
+    return route.fulfill({
+      json: {
+        items: [{ ...activityPageOne[0], recorded_at: '2026-01-03T00:00:00Z' }],
+        next: null,
+        coverage: {
+          status: 'unknown',
+          scope: 'request_audit',
+          retention_days: 30,
+          policy_retained_from: '2026-01-01T00:00:00Z',
+          effective_retention_verified: false,
+          gaps: boundarySelected ? ['legacy_unknown', 'retention_boundary'] : ['legacy_unknown'],
+        },
+      },
+    });
+  });
+  await page.goto('/operations?tab=activity');
+  const activity = page.getByRole('region', { name: 'Operator activity' });
+  const note = activity.getByRole('complementary', { name: 'Activity coverage and retention' });
+  await expect(note.getByText('Request audit coverage is unverified.')).toBeVisible();
+  await expect(note.getByText(/some records may have expired/i)).toHaveCount(0);
+
+  await activity.getByLabel('Recorded from (SGT)').fill('2025-12-01T12:00');
+  const apply = activity.getByRole('button', { name: 'Apply filters' });
+  await apply.press('Enter');
+  await expect(apply).toBeFocused();
+  await expect(note.getByText(/configured retention is 30 days/i)).toBeVisible();
+  await expect(note.getByText('Effective storage retention is unverified.')).toBeVisible();
+  await expect(note.getByText(/some records may have expired/i)).toBeVisible();
+  await note.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('retention-boundary.png') });
+
+  blockRefresh = true;
+  const refresh = activity.getByRole('button', { name: 'Refresh records' });
+  await refresh.press('Enter');
+  const pending = activity.getByRole('button', { name: 'Refreshing records…' });
+  await expect(pending).toBeFocused();
+  await expect(pending).toHaveAttribute('aria-disabled', 'true');
+  await expect.poll(() => refuse !== undefined).toBe(true);
+  const detail = activity.locator('summary').filter({ hasText: 'Event time (SGT)' });
+  await detail.focus();
+  await expect(detail).toBeFocused();
+  refuse?.();
+  await expect(
+    activity.getByText('This account does not have permission for this operation.'),
+  ).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
+  await expect(refresh).toBeFocused();
+  await page.screenshot({ path: info.outputPath('retention-permission-refusal.png') });
   expect(boundary.errors).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.writes).toEqual([]);
@@ -337,7 +438,7 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   // Sorting preserves unique row-control names.
   if (page.viewportSize()!.width === 390) {
     await page.getByRole('button', { name: 'Sort usage inventory' }).click();
-    await page.getByRole('menuitemradio', { name: 'Sandbox name', exact: true }).click();
+    await page.getByRole('option', { name: 'Sandbox name', exact: true }).click();
   } else {
     await page.getByRole('button', { name: 'Sort by Sandbox ascending' }).click();
   }
@@ -354,8 +455,8 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   await verifyUniqueRowControls(pageOneIdentities);
 
   // Filtering by Owner preserves unique row-control names for colliding matches, and clearing restores all rows.
-  await page.getByRole('button', { name: 'Owner: Everyone' }).click();
-  await page
+  const ownerChoices = await openUsageOwnerChoices(page);
+  await ownerChoices
     .getByRole('menuitemradio', { name: /Alex Chen/ })
     .first()
     .click();

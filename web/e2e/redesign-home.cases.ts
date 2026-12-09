@@ -1,4 +1,3 @@
-import { selectHomeTemplate } from './home-simplification.fixture';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { redesignHomeFixture, type HomeState } from './redesign-home.fixture';
 
@@ -57,11 +56,11 @@ export function registerRedesignHomeCases() {
           ).toHaveCount(3);
         if (state !== 'empty') {
           for (const card of await page.locator('.task-crew__card').all()) {
-            const top = await card.locator('.task-crew__top').boundingBox();
+            const poster = await card.locator('.agent-mascot').boundingBox();
             const title = await card.locator('strong').boundingBox();
-            expect(top).not.toBeNull();
+            expect(poster).not.toBeNull();
             expect(title).not.toBeNull();
-            expect(title!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+            expect(title!.x).toBeGreaterThanOrEqual(poster!.x + poster!.width);
           }
         }
         if (state === 'crew' || state === 'empty')
@@ -79,7 +78,7 @@ export function registerRedesignHomeCases() {
             .boundingBox();
           expect(manage!.y + manage!.height).toBeLessThan(900);
           const templates = await page
-            .getByRole('button', { name: 'Templates', exact: true })
+            .getByRole('button', { name: 'Research a topic', exact: true })
             .boundingBox();
           expect(templates!.y).toBeLessThan(900);
           await expect(
@@ -105,14 +104,30 @@ export function registerRedesignHomeCases() {
         }
         await capture(page, info, theme, name);
         if (state === 'access-error') {
-          fixture.organizationsRecover();
-          await page
-            .getByRole('dialog', { name: 'Access' })
-            .getByRole('button', { name: 'Try again' })
-            .click();
+          const access = page.getByRole('dialog', { name: 'Access' });
+          const retry = access.getByRole('button', { name: 'Try again' });
+          let finishRecovery!: () => void;
+          fixture.organizationsRecover(
+            new Promise<void>((resolve) => {
+              finishRecovery = resolve;
+            }),
+          );
+          try {
+            await retry.click();
+            await expect(retry).toBeDisabled();
+            await expect(retry).toBeFocused();
+          } finally {
+            finishRecovery();
+          }
           await expect(page.getByText('Organization choices are available')).toBeVisible();
           await page.keyboard.press('Escape');
-          await expect(page.getByRole('button', { name: 'Review access' })).toBeFocused();
+          await expect(access).toBeHidden();
+          const review = page.getByRole('button', { name: 'Review access' });
+          await expect(review).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(access).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(review).toBeFocused();
           await expect(input).toHaveValue('Draft kept while organizations are unavailable');
         }
         if (state === 'capacity-error') {
@@ -186,8 +201,8 @@ export function registerRedesignHomeCases() {
           'placeholder',
           'Describe the job. It gets its own cloud computer to do it.',
         );
-        await page.getByRole('link', { name: 'Help starting a task' }).focus();
-        await page.keyboard.press('Tab');
+        await page.getByRole('button', { name: /^Cloud computer/ }).focus();
+        await page.keyboard.press('Shift+Tab');
         await expect(input).toBeFocused();
         const focus = await page.locator('.task-home__composer').evaluate((node) => {
           const style = getComputedStyle(node);
@@ -321,7 +336,10 @@ export function registerRedesignTemplateCases() {
         const fixture = await redesignHomeFixture(page, baseURL!, 'crew', supported);
         await page.goto('/agent-manager');
         await page.getByLabel('Your task', { exact: true }).fill('Independent free-text draft');
-        await selectHomeTemplate(page, 'Write a document');
+        await page
+          .getByRole('group', { name: 'Task templates', exact: true })
+          .getByRole('button', { name: 'Write a document', exact: true })
+          .click();
         await expect(page.getByLabel('Document type', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
         if (supported) await capture(page, info, theme, '13-template-empty');

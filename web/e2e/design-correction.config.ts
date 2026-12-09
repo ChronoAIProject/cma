@@ -2,7 +2,12 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['design-correction.check.ts', 'task-home-states.check.ts', 'theme-palette.check.ts'],
+  testMatch: [
+    'design-correction.check.ts',
+    'task-home-states.check.ts',
+    'theme-palette.check.ts',
+    'sign-in-landing-focus.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,
@@ -15,6 +20,7 @@ export default defineConfig({
     reuseExistingServer: false,
   },
   use: {
+    headless: true,
     baseURL: 'http://127.0.0.1:4644',
     serviceWorkers: 'block',
     trace: 'off',

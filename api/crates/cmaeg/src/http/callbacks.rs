@@ -75,6 +75,15 @@ pub async fn callback(
     Path(channel_id): Path<String>,
     request: Request,
 ) -> Response {
+    callback_with::<super::admission::Durable>(State(state), Path(channel_id), request).await
+}
+
+#[doc(hidden)]
+pub async fn callback_with<A: super::admission::Admission>(
+    State(state): State<IngressState>,
+    Path(channel_id): Path<String>,
+    request: Request,
+) -> Response {
     let timing = request
         .extensions()
         .get::<IngressTiming>()
@@ -93,8 +102,8 @@ pub async fn callback(
     };
     // The request is consumed by admission so its body is released before
     // the acceptance wait; the launcher decides how long the permit is held.
-    match admit_callback(&state, &channel_id, request, &timing, &permit).await {
-        Ok(admitted) => super::chat_dispatch::dispatch(state, admitted, timing, permit).await,
+    match admit_callback::<A>(&state, &channel_id, request, &timing, &permit).await {
+        Ok(admitted) => super::chat_dispatch::dispatch::<A>(state, admitted, timing, permit).await,
         Err(response) => response,
     }
 }
@@ -104,13 +113,13 @@ pub async fn callback(
 /// Headers, the verified envelope and parsed copies are dropped when this
 /// returns. Selected durable ingress retains bounded authenticated wire bytes
 /// through commit; legacy ingress releases its body before acceptance waits.
-async fn admit_callback(
+async fn admit_callback<A: super::admission::Admission>(
     state: &IngressState,
     channel_id: &str,
     request: Request,
     timing: &IngressTiming,
     permit: &OwnedSemaphorePermit,
-) -> Result<AdmittedChat, Response> {
+) -> Result<AdmittedChat<A::Captured>, Response> {
     let (parts, body) = request.into_parts();
     let media = verify::single(&parts.headers, "content-type", false);
     if !media.ok().flatten().is_some_and(|media| {
@@ -227,18 +236,6 @@ async fn admit_callback(
     let refuse = |reason| {
         media_refusals::refuse(state, &record, channel_id, media_event_id.as_ref(), reason)
     };
-    let refuse_media = async |reason| {
-        if let Some(receipt) = &receipt {
-            if receipt.persist(state, &record, reason).await.is_err() {
-                return problem(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    ProblemCode::ProviderUnavailable,
-                    "source refusal persistence unavailable",
-                );
-            }
-        }
-        refuse(reason)
-    };
     let reject = |error| authenticated_invalid(state, &record, SOURCE, error);
     let observation = if state.relay_telegram_member_joins_enabled {
         crate::ingress::relay::telegram_member_joins::observe(source, &verified.payload)
@@ -249,40 +246,16 @@ async fn admit_callback(
     let mut facts = match observation {
         Ok(Observation::Message(facts)) => facts,
         Ok(Observation::Refused(reason)) => {
-            let response = refuse_media(reason).await;
-            if response.status() == StatusCode::ACCEPTED
-                && receipt.is_some()
-                && !state.media_enabled
-                && reason == Refusal::AttachmentUnsupported
-                && verified.callback_deadline > time::OffsetDateTime::now_utc().unix_timestamp()
-                && media_refusals::eligible_disabled_photo(
-                    source,
-                    channel.definition.partition.key,
-                    &verified,
-                )
-            {
-                if let Some(event) = &media_event_id {
-                    let address = cmaeg_core::seal::ReplyAddress::NyxidRelay {
-                        platform,
-                        message_id: verified.payload.message_id.clone(),
-                        route_id: verified.payload.conversation.id.clone(),
-                        reply_token: verified.reply_token.clone(),
-                        reply_token_expires_at: verified.reply_expires_at,
-                        thread_reply: false,
-                    };
-                    super::telegram_refusal_notice::send(
-                        state,
-                        permit,
-                        &channel,
-                        event,
-                        &verified.payload.timestamp,
-                        &address,
-                        "Attachments are unavailable. Please send your message as text.",
-                    )
-                    .await;
-                }
-            }
-            return Err(response);
+            return Err(media_refusals::finish(
+                state,
+                &channel,
+                source,
+                &verified,
+                receipt.as_ref(),
+                permit,
+                reason,
+            )
+            .await);
         }
         Err(error) => return Err(reject(error)),
     };
@@ -390,6 +363,20 @@ async fn admit_callback(
     if verified.reply_expires_at <= now || verified.callback_deadline <= now {
         return Err(reject(VerificationError("token_time")));
     }
+    if platform == cmaeg_core::channel::Platform::Telegram
+        && media_refusals::captioned_photo_without_attachment(&verified.payload, &facts)
+    {
+        return Err(media_refusals::finish(
+            state,
+            &channel,
+            source,
+            &verified,
+            receipt.as_ref(),
+            permit,
+            Refusal::AttachmentUnsupported,
+        )
+        .await);
+    }
     let callback = facts.callback.clone();
     let route = verified.payload.conversation.id.clone();
     let request = match launch_request(
@@ -403,7 +390,14 @@ async fn admit_callback(
     ) {
         Ok(Built::Launch(request)) => *request,
         // A 202 refusal, because NyxID never retries a rejected callback.
-        Ok(Built::Refused(reason)) => return Err(refuse_media(reason).await),
+        Ok(Built::Refused(reason)) => {
+            if let Some(receipt) = &receipt {
+                if receipt.persist(state, &record, reason).await.is_err() {
+                    return Err(media_refusals::persistence_unavailable());
+                }
+            }
+            return Err(refuse(reason));
+        }
         Err(reason) => {
             state.activity.refused(&record, SOURCE, None, reason);
             return Err(problem(
@@ -415,7 +409,7 @@ async fn admit_callback(
     };
     verify_span.record("event_id", request.activity.event_id.as_str());
     drop(verify_time);
-    let routed_source = state.capture_routed(&request, &body, true);
+    let routed_source = A::capture(state, &request, &body, true);
     Ok(AdmittedChat {
         routed_source,
         request,

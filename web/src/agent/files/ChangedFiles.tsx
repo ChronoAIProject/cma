@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import { useAgentFileReadProgress, useAgentFileReads } from '../../data/agentFiles/reads';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 import type { FileChange } from '../fileChanges';
 import { FileChangeStats } from './FileChangeStats';
@@ -22,28 +23,31 @@ export function ChangedFiles({
   readonly onSelect: (file: AgentFileEntry) => void;
   readonly onError: (cause: unknown) => void;
 }) {
-  const request = useRef<AbortController | undefined>(undefined);
-  const [opening, setOpening] = useState<string>();
-  useEffect(() => () => request.current?.abort(), [client, agentId, active]);
+  const request = useRef<object | undefined>(undefined);
+  const reads = useAgentFileReads(client, agentId, undefined);
+  const { loading } = useAgentFileReadProgress(reads);
+  useLayoutEffect(
+    () => () => {
+      request.current = undefined;
+      reads.cancel('standalone-directory');
+    },
+    [active, reads],
+  );
   const open = async (path: string) => {
-    if (!active || busy || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setOpening(path);
+    if (!active || !reads.ready || busy || request.current) return;
+    const attempt = {};
+    request.current = attempt;
     try {
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-      const entries = await client.list(agentId, parent, { signal: controller.signal });
-      if (controller.signal.aborted) return;
+      const entries = await reads.list(parent);
+      if (request.current !== attempt) return;
       const file = entries.find((entry) => entry.path === path && entry.kind === 'file');
       if (!file) throw new Error('The changed file is no longer available.');
       onSelect(file);
     } catch (error) {
-      if (!controller.signal.aborted) onError(error);
+      if (request.current === attempt) onError(error);
     } finally {
-      if (request.current === controller) {
-        request.current = undefined;
-        setOpening(undefined);
-      }
+      if (request.current === attempt) request.current = undefined;
     }
   };
   if (!changes?.size) return null;
@@ -56,7 +60,7 @@ export function ChangedFiles({
             <button
               type="button"
               className="changed-files__file"
-              disabled={!active || busy || opening !== undefined}
+              disabled={!active || busy || loading.size > 0}
               onClick={() => void open(change.path)}
               aria-label={`Open changed file ${change.path}`}
             >

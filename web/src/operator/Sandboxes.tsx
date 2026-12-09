@@ -1,11 +1,12 @@
+import { useOperatorReadActions } from '../data/operator';
 import { useRef, useState } from 'react';
 import type { UsageMetricRow } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { MetricsDashboard } from '../usage/metrics/MetricsDashboard';
-import { useMeasuredUsage } from '../usage/metrics/useMeasuredUsage';
-import { useUsageSelection } from '../usage/metrics/selection';
+import { useMeasuredUsage } from '../data/usage';
+import { useUsageSelection } from '../state/usageSelection';
 import { type UsageReportOwner } from '../usage/metrics/reportOwner';
 import { sandboxRowBaseName, sandboxRowIdentity } from '../usage/metrics/sandboxRowIdentity';
 import { SandboxDetail } from './SandboxDetail';
@@ -21,6 +22,7 @@ export function Sandboxes({
   readonly canControl: boolean;
   readonly principal?: UsageReportOwner;
 }) {
+  const reads = useOperatorReadActions(client);
   const measured = useMeasuredUsage(client.readMeasuredUsage);
   const [selection, onSelection] = useUsageSelection(true);
   const [revision, setRevision] = useState(0);
@@ -38,7 +40,7 @@ export function Sandboxes({
     setFailure(undefined);
     try {
       if (uncertain) {
-        const current = await client.admin.readSandbox(target.sandbox_id);
+        const current = await reads.sandbox(target.sandbox_id);
         setTarget({ ...target, status: current.sandbox.status });
         setUncertain(false);
         setRevision((value) => value + 1);

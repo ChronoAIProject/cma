@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useReviewConfirmation } from '../../data/agentDetails/reviewConfirmation';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import type { AgentFilesClient } from '../../api/agentFiles';
 import type { AgentEnvironment } from '@cma/client';
 import { Button } from '../../ui/Button';
@@ -42,51 +44,33 @@ export function ComputerRecoveryActions({
   readonly onReturn?: () => void;
 }) {
   const [choosing, setChoosing] = useState(false);
-  const [preparing, setPreparing] = useState(false);
   const [checked, setChecked] = useState(false);
   const [notice, setNotice] = useState<'draft' | 'unconfirmed'>();
-  const request = useRef<AbortController | undefined>(undefined);
   const allowed = allowsManualReview(plan) && !!onPrepare && !!onReturn && !!files?.environment;
-  useLayoutEffect(() => {
-    return () => {
-      request.current?.abort();
-      request.current = undefined;
-    };
-  }, [allowed, plan.binding, files]);
+  const { preparing, cancel, run } = useReviewConfirmation(
+    plan.agent_id,
+    plan.binding,
+    files,
+    allowed,
+  );
 
-  async function prepare() {
-    if (!allowed || !onPrepare || !files?.environment || request.current) return;
-    const confirmation = new AbortController();
-    request.current = confirmation;
-    setPreparing(true);
+  function prepare() {
+    if (!allowed || !onPrepare || preparing) return;
     setNotice(undefined);
-    try {
-      const response = await files.environment(
-        plan.agent_id,
-        { signal: confirmation.signal },
-        true,
-      );
-      const current = response.recovery;
-      const permitted = () =>
-        !confirmation.signal.aborted &&
-        request.current === confirmation &&
-        response.agent_id === plan.agent_id &&
-        current?.binding === plan.binding &&
-        allowsManualReview(current);
-      if (!permitted()) {
-        if (!confirmation.signal.aborted) setNotice('unconfirmed');
-        return;
-      }
-      if (onPrepare(TEMPLATE, permitted)) onReturn?.();
-      else setNotice('draft');
-    } catch {
-      if (!confirmation.signal.aborted) setNotice('unconfirmed');
-    } finally {
-      if (request.current === confirmation) {
-        request.current = undefined;
-        setPreparing(false);
-      }
-    }
+    void run(
+      (response, signal) => {
+        const current = response.recovery;
+        const permitted = () =>
+          !signal.aborted &&
+          response.agent_id === plan.agent_id &&
+          current?.binding === plan.binding &&
+          allowsManualReview(current);
+        if (!permitted()) setNotice('unconfirmed');
+        else if (onPrepare(TEMPLATE, permitted)) onReturn?.();
+        else setNotice('draft');
+      },
+      () => setNotice('unconfirmed'),
+    );
   }
 
   const canRecheck =
@@ -95,13 +79,16 @@ export function ComputerRecoveryActions({
   if (browserMounted && controlAvailable) return null;
   return (
     <section className="computer-recovery-panel" aria-label="Browser recovery">
-      <p role="status">
-        {!browserMounted
-          ? checked && !refreshing
-            ? 'The latest check could not confirm an available CMA Screen.'
-            : 'CMA Screen availability has not been confirmed.'
-          : 'Browser control is currently unavailable.'}
-      </p>
+      <AsyncStatus
+        kind="empty"
+        message={
+          !browserMounted
+            ? checked && !refreshing
+              ? 'The latest check could not confirm an available CMA Screen.'
+              : 'CMA Screen availability has not been confirmed.'
+            : 'Browser control is currently unavailable.'
+        }
+      />
       <div className="computer-recovery-panel__actions">
         {canRecheck && (
           <Button
@@ -141,9 +128,7 @@ export function ComputerRecoveryActions({
             <Button
               size="sm"
               onClick={() => {
-                request.current?.abort();
-                request.current = undefined;
-                setPreparing(false);
+                cancel();
                 setNotice(undefined);
                 setChoosing(false);
               }}
@@ -152,14 +137,17 @@ export function ComputerRecoveryActions({
             </Button>
           </div>
           {notice === 'draft' && (
-            <div role="status">
-              <p>
-                The draft could not be prepared. Copy this template into the original conversation.
-              </p>
+            <div>
+              <AsyncStatus
+                kind="refresh"
+                message="The draft could not be prepared. Copy this template into the original conversation."
+              />
               <pre>{TEMPLATE}</pre>
             </div>
           )}
-          {notice === 'unconfirmed' && <p role="status">Sending access could not be confirmed.</p>}
+          {notice === 'unconfirmed' && (
+            <AsyncStatus kind="refresh" message="Sending access could not be confirmed." />
+          )}
         </>
       )}
     </section>

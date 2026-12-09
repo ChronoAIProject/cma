@@ -1,9 +1,10 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Cma, type UsageMetricReport } from '@cma/client';
 import { defaultSelection, metricQuery } from './model';
 import { asOf, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
 
 afterEach(() => {
   vi.useRealTimers();

@@ -49,6 +49,10 @@ async fn inspection_reads_existing_reservations_without_creating_or_activating_a
     assert_eq!(view["generation"], 1);
     assert!(view["agent_status"].is_null());
     assert_eq!(
+        view["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_disabled"})
+    );
+    assert_eq!(
         store.binding("binding-inspection").await.unwrap(),
         Some(binding)
     );

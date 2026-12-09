@@ -99,7 +99,7 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
           await details.getByText('Technical details', { exact: true }).click();
           await expect(details.getByText('HTTP status: 524', { exact: true })).toBeVisible();
           await expect(
-            details.getByText('Category: upstream_timeout', { exact: true }),
+            details.getByText('Category: Upstream request timed out', { exact: true }),
           ).toBeVisible();
         } else {
           await expect(details).toHaveCount(0);

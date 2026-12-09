@@ -402,17 +402,26 @@ describe('silent sign-in', () => {
     }
   });
 
-  it('preserves setup drafts and Sandbox tabs through the validated return target', async () => {
-    for (const [path, search] of [
-      ['/bots/new', '?setup=%7B%22name%22%3A%22Draft%22%7D'],
-      ['/sandboxes/sbx_1', '?tab=access'],
-    ]) {
-      sessionStorage.clear();
-      const { replace } = stubLocation(path!, search!);
-      expect((await anonymous()).signInSilently?.()).toBe(true);
-      const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
-      expect(target.searchParams.get('return_to')).toBe(path! + search!);
-    }
+  it('keeps the silent Bot setup suggestion in its tab and returns to a clean path', async () => {
+    const draft = { v: 1, name: 'Fixture assistant', instructions: 'Review the fixtures.' };
+    const { replace } = stubLocation(
+      '/bots/new',
+      '?setup=' + encodeURIComponent(JSON.stringify(draft)),
+    );
+    expect((await anonymous()).signInSilently?.()).toBe(true);
+    const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
+    expect(target.searchParams.get('return_to')).toBe('/bots/new');
+    expect(JSON.parse(sessionStorage.getItem('cma:bot-father-draft:v2')!)).toMatchObject({
+      owner: null,
+      draft: JSON.stringify(draft),
+    });
+  });
+
+  it('preserves Sandbox tabs through the validated return target', async () => {
+    const { replace } = stubLocation('/sandboxes/sbx_1', '?tab=access');
+    expect((await anonymous()).signInSilently?.()).toBe(true);
+    const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
+    expect(target.searchParams.get('return_to')).toBe('/sandboxes/sbx_1?tab=access');
   });
 
   it('does not reuse a stale hint after rejection, an outage or malformed identity', async () => {

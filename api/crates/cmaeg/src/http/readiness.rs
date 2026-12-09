@@ -198,6 +198,9 @@ impl ReleaseBuild {
     }
 }
 
+pub(crate) const BUILD_SHA: Option<&str> = option_env!("CHRONO_BUILD_SHA");
+const BUILD_VERSION: Option<&str> = option_env!("CHRONO_BUILD");
+
 pub async fn readyz(State(readiness): State<Readiness>) -> Response {
     let report = readiness.report();
     let status = if report.ready {
@@ -208,10 +211,7 @@ pub async fn readyz(State(readiness): State<Readiness>) -> Response {
     };
     let body = ReadinessResponse {
         readiness: &report,
-        build: ReleaseBuild::from_stamp(
-            option_env!("CHRONO_BUILD_SHA"),
-            option_env!("CHRONO_BUILD"),
-        ),
+        build: ReleaseBuild::from_stamp(BUILD_SHA, BUILD_VERSION),
     };
     let mut response = (status, Json(body)).into_response();
     // Readiness has a typed diagnostic body even when local startup is incomplete.

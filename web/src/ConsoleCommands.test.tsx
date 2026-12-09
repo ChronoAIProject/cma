@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { User } from './auth/types';
@@ -33,7 +33,7 @@ it('opens the command menu from the keyboard and goes to the chosen Agent', asyn
   const actor = userEvent.setup();
   await actor.type(field, 'Agent one');
   await actor.keyboard('{Enter}');
-  expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
+  await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' }));
   expect(screen.queryByRole('combobox', { name: 'Search commands' })).toBeNull();
 });
 

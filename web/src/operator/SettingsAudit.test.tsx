@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { PlatformSettings } from './PlatformSettings';
@@ -111,12 +112,14 @@ it('uses saved attribution for each edited setting and preserves earlier attribu
   expect(within(retention).getByText(/Last changed by Test administrator/)).toBeVisible();
   expect(retention.querySelector('time')).toHaveAttribute('datetime', retentionChange.at);
   expect(within(idle).getByText('Last change not recorded')).toBeVisible();
-  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(1, {
-    expected_revision: stored.revision,
-    settings: retentionSettings,
-  });
-  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(2, {
-    expected_revision: 5,
-    settings: visitorSettings,
-  });
+  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(
+    1,
+    { expected_revision: stored.revision, settings: retentionSettings },
+    { signal: expect.any(AbortSignal) },
+  );
+  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(
+    2,
+    { expected_revision: 5, settings: visitorSettings },
+    { signal: expect.any(AbortSignal) },
+  );
 });

@@ -1,10 +1,17 @@
 use super::types::*;
 use cmaeg_core::{profile::canonical_json, seal::MAX_BLOB_BYTES};
+use ring::digest::{digest, Context, SHA256};
 use serde::{de::DeserializeOwned, Serialize};
-use sha2::{Digest, Sha256};
 
 pub(super) fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = digest(&SHA256, bytes);
+    let mut encoded = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    encoded
 }
 pub(super) fn is_hash(value: &str) -> bool {
     value.len() == 64
@@ -17,11 +24,11 @@ pub(super) fn canonical(value: &impl Serialize) -> Result<Vec<u8>, AdmissionErro
     Ok(canonical_json(value).into_bytes())
 }
 pub(super) fn identifier(domain: &str, value: &impl Serialize) -> String {
-    let mut sha = Sha256::new();
+    let mut sha = Context::new(&SHA256);
     sha.update(domain.as_bytes());
-    sha.update([0]);
-    sha.update(canonical(value).expect("routing identifiers serialize"));
-    let mut bytes: [u8; 16] = sha.finalize()[..16].try_into().unwrap();
+    sha.update(&[0]);
+    sha.update(&canonical(value).expect("routing identifiers serialize"));
+    let mut bytes: [u8; 16] = sha.finish().as_ref()[..16].try_into().unwrap();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     uuid::Uuid::from_bytes(bytes).to_string()
@@ -38,13 +45,19 @@ pub(super) fn request_hash(
     object.remove("routing");
     object.remove("occurred_at");
     let source = match serde_json::from_slice::<serde_json::Value>(raw) {
-        Ok(value) => canonical(&value)?,
+        Ok(value) => canonical_json(value).into_bytes(),
         Err(_) => raw.to_vec(),
     };
-    Ok(hash(&canonical(&(activity, hash(&source)))?))
+    let request =
+        serde_json::Value::Array(vec![activity, serde_json::Value::String(hash(&source))]);
+    Ok(hash(canonical_json(request).as_bytes()))
 }
 
-pub(super) fn encode(value: &impl Serialize) -> Result<Vec<u8>, AdmissionError> {
+pub(super) fn encode(value: &Manifest) -> Result<Vec<u8>, AdmissionError> {
+    encode_bounded(value)
+}
+
+fn encode_bounded(value: &impl Serialize) -> Result<Vec<u8>, AdmissionError> {
     let bytes = canonical(value)?;
     if bytes.len() > MAX_BLOB_BYTES {
         return Err(AdmissionError::TooLarge);
@@ -60,7 +73,7 @@ pub(super) fn chunk_bytes(
     index: usize,
     bytes: &[u8],
 ) -> Result<Vec<u8>, AdmissionError> {
-    encode(&Chunk {
+    encode_bounded(&Chunk {
         kind: CHUNK_KIND.into(),
         root: manifest.id.clone(),
         request_hash: manifest.request_hash.clone(),
@@ -103,5 +116,45 @@ pub(super) mod base64_bytes {
         STANDARD
             .decode(String::deserialize(deserializer)?)
             .map_err(D::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn hashes_and_identifiers_preserve_retained_record_bytes() {
+        assert_eq!(
+            hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        for len in [0, 1, 55, 56, 63, 64, 65, CHUNK_BYTES, MAX_PAYLOAD_BYTES] {
+            let input: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+            assert_eq!(
+                hash(&input),
+                format!("{:x}", Sha256::digest(&input)),
+                "{len}"
+            );
+        }
+        let value = serde_json::json!({"z":[{"b":2,"a":"界"},null,true],"a":1});
+        for domain in ["", "routed-plan-v1", "routed-target-v1", "routing\0suffix"] {
+            let mut reference = Sha256::new();
+            reference.update(domain.as_bytes());
+            reference.update([0]);
+            reference.update(canonical(&value).unwrap());
+            let mut bytes: [u8; 16] = reference.finalize()[..16].try_into().unwrap();
+            bytes[6] = (bytes[6] & 0x0f) | 0x40;
+            bytes[8] = (bytes[8] & 0x3f) | 0x80;
+            assert_eq!(
+                identifier(domain, &value),
+                uuid::Uuid::from_bytes(bytes).to_string()
+            );
+        }
+        assert_ne!(
+            identifier("routed-plan-v1", &value),
+            identifier("routed-target-v1", &value)
+        );
     }
 }

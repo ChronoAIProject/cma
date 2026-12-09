@@ -60,6 +60,11 @@ impl Stream for H1Body {
 }
 impl Drop for H1Body {
     fn drop(&mut self) {
+        if self.body.as_ref().is_some_and(Body::is_end_stream) {
+            self.body = None;
+            self.recycle();
+            return;
+        }
         if !self.complete.is_complete() {
             return;
         }

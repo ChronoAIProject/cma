@@ -25,10 +25,6 @@
   min-width: 0;
 }
 
-.approval__character {
-  margin-top: -4px;
-}
-
 .approval__request {
   display: flex;
   flex: 1;

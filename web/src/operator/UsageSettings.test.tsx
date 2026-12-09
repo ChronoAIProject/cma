@@ -1,5 +1,6 @@
 import { openSettingsEditors } from './settingsTestSupport';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -31,10 +32,13 @@ it('defaults Show measured usage off for old settings and only notifies after a 
     expect(toggle).toBeDisabled();
     expect(changed).not.toHaveBeenCalled();
     const next = { ...settings, usage_reporting: { measured_visible: true } };
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: next,
-    });
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: next,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     await act(async () => save({ settings: next, revision: 5 }));
     expect(changed).toHaveBeenCalledTimes(1);
     expect(toggle).toBeChecked();
@@ -57,10 +61,13 @@ it('allows an administrator to turn measured visibility off', async () => {
   await actor.click(toggle);
   await actor.click(screen.getByRole('button', { name: 'Save settings' }));
   await screen.findByText('Settings saved at revision 5.');
-  expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-    expected_revision: 4,
-    settings: { ...settings, usage_reporting: { measured_visible: false } },
-  });
+  expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+    {
+      expected_revision: 4,
+      settings: { ...settings, usage_reporting: { measured_visible: false } },
+    },
+    { signal: expect.any(AbortSignal) },
+  );
 });
 it('retains a conflicted visibility draft and requires review before another write', async () => {
   const client = operatorClient();
@@ -91,14 +98,17 @@ it('retains a conflicted visibility draft and requires review before another wri
     expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
     await actor.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 9.');
-    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-      expected_revision: 8,
-      settings: {
-        ...settings,
-        retention: { agent_log_days: 45 },
-        usage_reporting: { measured_visible: true },
+    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+      {
+        expected_revision: 8,
+        settings: {
+          ...settings,
+          retention: { agent_log_days: 45 },
+          usage_reporting: { measured_visible: true },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
     expect(changed).toHaveBeenCalledTimes(1);
   } finally {
     window.removeEventListener('cma:usage-settings', changed);

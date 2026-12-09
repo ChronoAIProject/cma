@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { requestNavigation } from '../routing/navigationGuard';
 
 function subscribe(listener: () => void) {
   window.addEventListener('popstate', listener);
@@ -16,12 +17,16 @@ export function useOperationsTab() {
     const query = new URLSearchParams(window.location.search);
     if (value === 'sandboxes') query.delete('tab');
     else query.set('tab', value);
-    window.history.replaceState(
-      window.history.state,
-      '',
-      window.location.pathname + (query.size ? `?${query}` : '') + window.location.hash,
-    );
-    window.dispatchEvent(new Event('cma:operations-tab'));
+    const hash =
+      value !== 'settings' && window.location.hash.startsWith('#setting-')
+        ? ''
+        : window.location.hash;
+    const url = window.location.pathname + (query.size ? `?${query}` : '') + hash;
+    const state = window.history.state;
+    requestNavigation({ url, state }, () => {
+      window.history.replaceState(state, '', url);
+      window.dispatchEvent(new Event('cma:operations-tab'));
+    });
   }, []);
   useEffect(() => {
     if (raw === 'usage') setSelected('sandboxes');

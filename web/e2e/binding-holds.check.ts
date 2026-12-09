@@ -3,6 +3,7 @@ import { heldBindings } from '../src/operator/bindingHolds.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
+import { operationsAccessibilityTest } from './operations-a11y-matrix';
 
 const endpoint = '**/api/v1/admin/runtime-binding-holds';
 const capabilities = ['use_own_sandboxes', 'read_all_sandboxes', 'read_activity_log'];
@@ -40,6 +41,64 @@ async function setup(
 function emptySample() {
   return { ...heldBindings(), observed_sandboxes: 0, reports: [], unavailable_reporters: 3 };
 }
+
+operationsAccessibilityTest(
+  'LOCAL binding refresh admits one activation and preserves the next Tab stop',
+  async ({ page, baseURL }) => {
+    const boundary = await setup(page, baseURL!, true);
+    let reads = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(endpoint, async (route) => {
+      const read = ++reads;
+      expect(route.request().method()).toBe('GET');
+      if (read === 2) {
+        await held;
+        return route.fulfill({ status: 503, json: { title: 'Unavailable' } });
+      }
+      return route.fulfill({ json: read === 1 ? heldBindings() : emptySample() });
+    });
+    await page.goto('/operations?tab=sandboxes');
+    const panel = page.getByRole('region', { name: 'Deferred runtime bindings' });
+    await expect(panel.getByText('1 Sandbox with deferred bindings')).toBeVisible();
+    const refresh = panel.getByRole('button', { name: 'Refresh binding observations' });
+    const next = page.getByRole('button', { name: 'Usage time range' });
+
+    await refresh.focus();
+    await refresh.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await expect(refresh).toBeFocused();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await expect.poll(() => reads).toBe(2);
+    await page.keyboard.press('Tab');
+    await expect(next).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(refresh).toBeFocused();
+    release();
+
+    await expect(panel.getByRole('alert')).toContainText(
+      'Runtime binding observations are unavailable.',
+    );
+    await expect(refresh).toBeFocused();
+    await expect(refresh).toBeEnabled();
+    await page.keyboard.press('Enter');
+    await expect(panel.getByText('0 Sandboxes with deferred bindings')).toBeVisible();
+    await expect(refresh).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(next).toBeFocused();
+    expect(reads).toBe(3);
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  },
+  ['reduce', 'no-preference'],
+);
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL held bindings stay readable and read-only in ${theme}`, async ({

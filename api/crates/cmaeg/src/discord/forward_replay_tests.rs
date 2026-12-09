@@ -92,6 +92,7 @@ async fn inbox_pins_forward_issuance_across_restart_and_preserves_legacy_rich_v1
 #[tokio::test]
 async fn old_forward_only_refusal_cannot_gain_work_when_writer_activates() {
     let mut f = Setup::new(true).await;
+    Arc::get_mut(&mut f.journal).unwrap().api.forwards = false;
     f.message(|raw| {
         forwarded(raw);
         raw["content"] = "".into();

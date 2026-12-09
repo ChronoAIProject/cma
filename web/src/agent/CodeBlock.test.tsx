@@ -1,9 +1,13 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MessageContent } from './MessageContent';
 
+const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
+vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
+
 afterEach(() => {
+  announcement.mockClear();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -23,6 +27,28 @@ describe('CodeBlock', () => {
     expect(writeText).toHaveBeenCalledWith('npm run build');
     expect(await screen.findByText('Code copied')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy code' })).toHaveAttribute('title', 'Copied');
+  });
+
+  it('keeps fenced diffs as one selectable code node and copies the source', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    clipboard(writeText);
+    const diff = [
+      '--- a/example',
+      '+++ b/example',
+      '@@ -3,2 +7,2 @@',
+      '-old',
+      '+new',
+      ' same',
+      '@@ -10,0 +18 @@',
+      '+added',
+    ].join('\n');
+    const { container } = render(<MessageContent content={['```diff', diff, '```'].join('\n')} />);
+    const code = container.querySelector('pre > code.language-diff');
+    expect(code?.textContent).toBe(diff + '\n');
+    expect(code?.childElementCount).toBe(0);
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(diff);
   });
 
   it('returns to Copy after a moment', async () => {
@@ -56,12 +82,14 @@ describe('CodeBlock', () => {
 
     const button = screen.getByRole('button', { name: 'Copy code' });
     await user.click(button);
-    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
-      screen.getByRole('status'),
-    );
+    const failure = 'Copy failed. Select and copy the code above.';
+    const message = await screen.findByText(failure);
+    expect(message).toBeVisible();
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(failure, 'assertive'));
     expect(button).toBeEnabled();
     await user.click(button);
-    expect(await screen.findByText('Code copied')).toBe(screen.getByRole('status'));
+    expect(await screen.findByText('Code copied')).toBeVisible();
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith('Code copied', 'polite'));
     expect(writeText.mock.calls).toEqual([[code], [code]]);
   });
 
@@ -70,9 +98,10 @@ describe('CodeBlock', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     render(<MessageContent content={'```\nls\n```'} />);
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
-    expect(await screen.findByText('Copy failed. Select and copy the code above.')).toBe(
-      screen.getByRole('status'),
-    );
+    const failure = 'Copy failed. Select and copy the code above.';
+    const message = await screen.findByText(failure);
+    expect(message).toBeVisible();
+    await waitFor(() => expect(announcement).toHaveBeenCalledWith(failure, 'assertive'));
   });
 
   it('holds Copy while the reply is still streaming', () => {

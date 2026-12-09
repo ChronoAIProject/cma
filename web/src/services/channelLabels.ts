@@ -12,10 +12,7 @@ export function duplicateChannelLabels(channels: readonly ChannelListItem[]) {
   for (const [name, group] of idsByName) {
     const ids = [...group];
     if (ids.length < 2) continue;
-    let length = 8;
-    while (new Set(ids.map((id) => id.slice(0, length))).size < ids.length) length += 1;
-    // Keep the reference visible when a long name is truncated in the sidebar.
-    for (const id of ids) labels.set(id, `${id.slice(0, length)} · ${name}`);
+    for (const [index, id] of ids.entries()) labels.set(id, `${name} · Channel ${index + 1}`);
   }
   return labels;
 }

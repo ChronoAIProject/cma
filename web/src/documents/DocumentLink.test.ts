@@ -222,3 +222,48 @@ it('preserves explicit hrefs when their labels are different bare URLs', () => {
   expect(links(editor)).toEqual([{ from: 1, to: 1 + url.length, text: url, href: explicit }]);
   expect(links(create(editor.getMarkdown()))).toEqual(links(editor));
 });
+
+it.each([
+  'https://example.test/manual)v2/page',
+  'https://example.test/manual(v2/page',
+  'https://example.test/manual(v2)/page?q=(draft)#end',
+  'https://example.test/manual%29v2/page',
+  'https://example.test/manual-v2/page',
+])('round-trips the pasted rich-text link to %s', (href) => {
+  const editor = create();
+  editor.view.pasteHTML(
+    `<p><a href="${href}" title="Manual"><strong>Read the manual</strong></a></p>`,
+    new Event('paste') as ClipboardEvent,
+  );
+  const expected = [expect.objectContaining({ text: 'Read the manual', href })];
+  expect(links(editor)).toEqual(expected);
+  const markdown = editor.getMarkdown();
+  const reopened = create(markdown);
+  expect(links(reopened)).toEqual(expected);
+  expect(reopened.getHTML()).toBe(editor.getHTML());
+  expect(reopened.getMarkdown()).toBe(markdown);
+});
+
+it.each(['Release "May" notes', 'Revision "June" guide', 'Release notes', 'Path \\ "notes"'])(
+  'preserves the pasted link title %s in the editor and Preview',
+  (title) => {
+    const editor = create();
+    const link = document.createElement('a');
+    link.href = 'https://example.test/manual(v2)/page';
+    link.title = title;
+    link.innerHTML = '<strong>Read the manual</strong>';
+    editor.view.pasteHTML('<p>' + link.outerHTML + '</p>', new Event('paste') as ClipboardEvent);
+
+    const markdown = editor.getMarkdown();
+    const reopened = create(markdown);
+    const preview = create(markdown);
+    preview.setEditable(false);
+    for (const instance of [editor, reopened, preview]) {
+      const anchor = instance.view.dom.querySelector('a');
+      expect(anchor?.getAttribute('href')).toBe(link.href);
+      expect(anchor?.title).toBe(title);
+      expect(anchor?.querySelector('strong')?.textContent).toBe('Read the manual');
+    }
+    expect(reopened.getMarkdown()).toBe(markdown);
+  },
+);

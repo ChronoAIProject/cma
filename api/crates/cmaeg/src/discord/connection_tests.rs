@@ -55,6 +55,7 @@ async fn reconnect_during_renewal_still_releases_the_lease_and_returns() {
         f.api.clone(),
         Arc::new(crate::turns::observer::NoopObserver),
         statuses.begin(&f.record, None),
+        None,
     )
     .await
     .unwrap();

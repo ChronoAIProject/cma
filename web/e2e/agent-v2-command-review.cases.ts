@@ -56,8 +56,12 @@ for (const outcome of ['parked', 'healthy', 'denied', 'wrong response', 'wrong t
       expect(await page.evaluate(() => Reflect.get(window, '__initialSessionEntries'))).toBe(0);
       await expect(page.getByText(input, { exact: true })).toHaveCount(1);
       const review = page.getByText('Needs review', { exact: true });
-      if (outcome === 'parked') await expect(review).toBeVisible();
-      else await expect(review).toHaveCount(0);
+      if (outcome === 'parked') {
+        const status = page.getByRole('region', { name: 'Message status', exact: true });
+        await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
+      } else {
+        await expect(review).toHaveCount(0);
+      }
       expect(reads).toEqual(['GET']);
       expect(fixture.reads.filter((path) => path.startsWith('/api/v2/responses/'))).toEqual([]);
       expect(fixture.writes).toEqual([]);
@@ -203,8 +207,12 @@ for (const permitted of [true, false]) {
       fixture.append({ type: 'message', role: 'user', content: 'Sent from another tab' });
       await (await refreshed).finished();
       await expect(page.getByText('Sent from another tab', { exact: true })).toBeVisible();
-      if (permitted) await expect(label).toBeVisible();
-      else await expect(label).toHaveCount(0);
+      if (permitted) {
+        const status = page.getByRole('region', { name: 'Message status', exact: true });
+        await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
+      } else {
+        await expect(label).toHaveCount(0);
+      }
       expect(requests).toBe(2);
       expect(
         fixture.reads.filter((path) => /^\/api\/v2\/(commands|responses)\//.test(path)),

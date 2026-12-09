@@ -144,8 +144,7 @@ impl App {
             native_discord_media_card_replacements_enabled: false,
             native_discord_media_card_sets_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
+
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -156,24 +155,16 @@ impl App {
             whatsapp_templates_enabled: false,
             whatsapp_interactions_enabled: false,
             native_whatsapp_interactions_enabled: false,
-            native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
-            native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
-            native_whatsapp_outbound_media_enabled: false,
+            native_lark_thread_start_ready: false,
             whatsapp_reactions: None,
-            native_whatsapp_templates_enabled: false,
-            native_whatsapp_groups_enabled: false,
             relay_text_edits_enabled: false,
             native_discord_edits_enabled: true,
             discord_effects_issuance_enabled: true,
@@ -239,14 +230,12 @@ impl App {
             transport = transport
                 .with_telegram((*media.telegram).clone())
                 .with_telegram_effects(true)
-                .with_telegram_media_effects(true)
                 .with_interactions(Arc::new(crate::interactions::InteractionStore::new(
                     RecordClient::new(&self.backend.base_url, "cma-service").unwrap(),
                     self.state.keys.clone(),
                     self.state.providers.clone(),
                 )))
                 .with_native_media_edits(
-                    media.telegram_issuance,
                     media.discord_issuance,
                     Arc::new(crate::native_media::store::Store::new(
                         self.state.resolver.record_client(),

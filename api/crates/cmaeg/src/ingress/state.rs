@@ -19,6 +19,8 @@ pub struct IngressState {
     pub jwks: Arc<JwksCache>,
     pub launcher: Arc<dyn TurnLauncher>,
     pub routed: Option<Arc<super::routed::RoutedIngress>>,
+    #[cfg(test)]
+    pub(crate) test_routed_admission: bool,
     pub config: IngressConfig,
     pub interactions: Option<Arc<crate::interactions::InteractionStore>>,
     pub inflight: Arc<Semaphore>,
@@ -30,8 +32,6 @@ pub struct IngressState {
     pub media_enabled: bool,
     /// Reader-first native WhatsApp locator issuance; retained reads remain available.
     pub native_whatsapp_media_enabled: bool,
-    pub native_whatsapp_groups_enabled: bool,
-    pub native_whatsapp_message_events_enabled: bool,
     pub telegram_effects_issuance_enabled: bool,
     pub native_telegram_member_joins_enabled: bool,
     pub relay_telegram_member_joins_enabled: bool,
@@ -40,10 +40,6 @@ pub struct IngressState {
     pub activity: Arc<dyn ActivityObserver>,
 }
 impl IngressState {
-    pub fn with_whatsapp_message_events(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_message_events_enabled = enabled;
-        self
-    }
     pub fn with_native_lark_stickers(mut self, enabled: bool) -> Self {
         self.native_lark_stickers_enabled = enabled;
         self
@@ -54,10 +50,6 @@ impl IngressState {
     }
     pub fn with_native_lark_intake(mut self, enabled: bool) -> Self {
         self.native_lark_intake_enabled = enabled;
-        self
-    }
-    pub fn with_whatsapp_groups(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_groups_enabled = enabled;
         self
     }
     pub fn with_whatsapp_media(mut self, enabled: bool) -> Self {
@@ -153,6 +145,8 @@ impl IngressState {
             native_lark_media_enabled: false,
             native_lark_stickers_enabled: false,
             routed: None,
+            #[cfg(test)]
+            test_routed_admission: false,
             profile_revisions_enabled: false,
             interactions: None,
             telegram: None,
@@ -161,8 +155,6 @@ impl IngressState {
             receipt_observer: None,
             media_enabled: false,
             native_whatsapp_media_enabled: false,
-            native_whatsapp_groups_enabled: false,
-            native_whatsapp_message_events_enabled: false,
             telegram_effects_issuance_enabled: false,
             native_telegram_member_joins_enabled: false,
             relay_telegram_member_joins_enabled: false,

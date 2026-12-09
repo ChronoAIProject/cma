@@ -22,6 +22,7 @@ export function RunTargetMenu({
 }) {
   const [open, setOpen] = useState(false);
   const showRecordedDesktop = frozen && recordedDesktop;
+  const label = machineIncluded ? 'Cloud computer · Shared desktop' : 'Cloud computer';
   return (
     <Menu
       open={open}
@@ -36,12 +37,14 @@ export function RunTargetMenu({
       anchor={
         <Button
           placement="task-home__tool"
+          aria-label={label}
+          title={label}
           icon={<IconCloudOutline16 />}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          Cloud computer{machineIncluded ? ' · Shared desktop' : ''}
+          <span>{label}</span>
           <IconChevronDownOutline14 />
         </Button>
       }

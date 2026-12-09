@@ -1,5 +1,7 @@
 #[path = "media_delivery_authority_tests.rs"]
 mod authority_tests;
+#[path = "media_timeout_tests.rs"]
+mod timeout_tests;
 use super::{
     adapter_test_server::HttpServer, delivery_tests::accepted, media_delivery::MediaDelivery,
     media_obligations::*, media_response_store::NativeOutcome, media_worker::MediaResponseDelivery,

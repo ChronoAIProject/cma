@@ -95,11 +95,16 @@ it('matches the same Sandbox services with or without surrounding search whitesp
   for (const name of ['GitHub', 'Chrono Storage']) {
     for (const query of [name, ` ${name}`, `${name} `]) {
       fireEvent.change(search, { target: { value: query } });
-      expect(services.getAllByRole('checkbox')).toEqual([services.getByRole('checkbox', { name })]);
+      expect(services.getByRole('checkbox', { name })).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent('1 service matches your search');
+      expect(services.getByRole('checkbox', { name: 'GitHub' })).toBeChecked();
     }
   }
   fireEvent.change(search, { target: { value: 'no matching service' } });
-  expect(services.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByText('No services match your search.')).toBeVisible();
+  expect(services.queryByRole('checkbox', { name: 'Chrono Storage' })).not.toBeInTheDocument();
+  expect(services.getByRole('checkbox', { name: 'GitHub' })).toBeChecked();
+  expect(services.getByRole('checkbox', { name: 'ornn-api Required' })).toBeChecked();
 });
 
 it('continues a retained scope update through the Agent that holds it', async () => {

@@ -6,7 +6,7 @@ use cmaeg_core::{
 use serde_json::json;
 
 #[test]
-fn native_threads_require_writes_flag_but_retained_contracts_and_removal_keep_working() {
+fn native_thread_contracts_can_be_authored_updated_and_removed() {
     let mut value = serde_json::to_value(legacy()).unwrap();
     value["secrets"]["agent_key_hash"] =
         crate::channels::definition::hash_secret("thread-policy-fixture").into();
@@ -15,21 +15,8 @@ fn native_threads_require_writes_flag_but_retained_contracts_and_removal_keep_wo
     value["reply"]["thread_contract"] = json!({"version":1,"follow_chat_ids":["oc_follow"]});
     let opted: ChannelDefinition = serde_json::from_value(value).unwrap();
     opted.validate().unwrap();
-    let refused = Err(ValidationError::new(
-        "/reply/thread_contract",
-        "thread_contract_writes_disabled",
-    ));
-    assert_eq!(check(None, &opted, WriteFlags::default()), refused);
-    assert_eq!(check(Some(&base), &opted, WriteFlags::default()), refused);
-    check(
-        None,
-        &opted,
-        WriteFlags {
-            thread_contract: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    check(None, &opted, WriteFlags::default()).unwrap();
+    check(Some(&base), &opted, WriteFlags::default()).unwrap();
     let mut renamed = opted.clone();
     renamed.name = "renamed".into();
     check(Some(&opted), &renamed, WriteFlags::default()).unwrap();
@@ -42,9 +29,12 @@ fn native_threads_require_writes_flag_but_retained_contracts_and_removal_keep_wo
         .unwrap()
         .follow_chat_ids
         .push("oc_new".into());
+    changed.validate().unwrap();
+    check(Some(&opted), &changed, WriteFlags::default()).unwrap();
+    changed.reply.thread_contract.as_mut().unwrap().version = 2;
     assert_eq!(
-        check(Some(&opted), &changed, WriteFlags::default()),
-        refused
+        changed.validate().unwrap_err().pointer,
+        "/reply/thread_contract"
     );
     assert!(!Extensions::of(&opted).legacy_compatible());
 }
@@ -142,10 +132,7 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
     next.secrets.telegram_bot_token = Some(cmaeg_core::channel::Secret::new("77:fixture"));
     next.secrets.telegram_webhook_secret =
         Some(cmaeg_core::channel::Secret::new("fixture-webhook"));
-    let flags = WriteFlags {
-        telegram_message_events: true,
-        ..Default::default()
-    };
+    let flags = WriteFlags::default();
     assert_eq!(
         check(None, &next, flags).unwrap_err(),
         ValidationError::new(
@@ -157,7 +144,7 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
         None,
         &next,
         WriteFlags {
-            telegram_topic_lifecycle: true,
+            telegram_topics_ready: true,
             ..flags
         },
     )
@@ -188,11 +175,20 @@ fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
     *topic_lifecycle = true;
     *message_events = true;
     let flags = WriteFlags {
-        telegram_topic_lifecycle: true,
+        telegram_topics_ready: true,
         ..Default::default()
     };
     assert_eq!(
         check(Some(&prior), &next, flags).unwrap_err().pointer,
         "/sources/0/message_events"
     );
+    check(
+        Some(&prior),
+        &next,
+        WriteFlags {
+            telegram_durable_admission: true,
+            ..flags
+        },
+    )
+    .unwrap();
 }

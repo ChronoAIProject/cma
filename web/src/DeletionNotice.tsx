@@ -27,7 +27,7 @@ export function DeletionNotice({
   const count = requests.length;
   if (count === 0) return null;
   return (
-    <section className="deletion-summary" aria-label="Deletion request">
+    <section className="deletion-summary deletion-summary--aggregate" aria-label="Deletion request">
       <p role="status">
         {unconfirmed === 0
           ? `Deleting ${count} ${resource}${count === 1 ? '' : 's'}`
@@ -72,9 +72,11 @@ export function DeletionProgress({
             <li key={request.key}>
               <p>
                 {deletionTarget(action)} delete request{' '}
-                {request.accepted
-                  ? 'accepted. Cleanup continues in the background.'
-                  : 'is not confirmed.'}
+                {!request.accepted
+                  ? 'is not confirmed.'
+                  : action.kind === 'delete_sandbox'
+                    ? 'accepted. Open the receipt to check the current cleanup status.'
+                    : 'accepted. Cleanup continues in the background.'}
               </p>
               <code>{id}</code>
               <Button size="sm" onClick={() => onViewStatus(request)}>

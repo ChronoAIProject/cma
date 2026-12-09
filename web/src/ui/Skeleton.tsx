@@ -1,3 +1,4 @@
+import { AsyncStatus } from './AsyncStatus';
 import './Skeleton.css';
 
 /**
@@ -34,14 +35,14 @@ export function SkeletonRows({
   readonly label: string;
 }) {
   return (
-    <div className="skeleton-rows" role="status" aria-label={label}>
+    <AsyncStatus className="skeleton-rows" live="polite" aria-label={label}>
       {Array.from({ length: rows }, (_, index) => (
         <div className="skeleton-rows__row" key={index}>
           <Skeleton width={`${String(72 - ((index * 13) % 30))}%`} height={12} />
           <Skeleton width={`${String(40 - ((index * 7) % 15))}%`} height={10} />
         </div>
       ))}
-    </div>
+    </AsyncStatus>
   );
 }
 
@@ -51,7 +52,7 @@ export function SkeletonRows({
  */
 export function ShellLoading({ label }: { readonly label: string }) {
   return (
-    <div className="shell-loading" role="status" aria-label={label}>
+    <AsyncStatus className="shell-loading" live="polite" aria-label={label}>
       <div className="shell-loading__rail" aria-hidden="true">
         <Skeleton height={32} radius={8} />
         <Skeleton height={36} radius={8} />
@@ -65,6 +66,6 @@ export function ShellLoading({ label }: { readonly label: string }) {
         <Skeleton width="80%" />
         <Skeleton width="66%" />
       </div>
-    </div>
+    </AsyncStatus>
   );
 }

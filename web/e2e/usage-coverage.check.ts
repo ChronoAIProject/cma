@@ -208,7 +208,7 @@ for (const admin of [false, true]) {
           'Confirmed missing duration (sum across Sandboxes): 1h',
         );
         await chart.getByRole('button', { name: 'Allocation chart grouping' }).click();
-        await page.getByRole('menuitemradio', { name: 'By owner', exact: true }).click();
+        await page.getByRole('option', { name: 'By owner', exact: true }).click();
         const note = chart.getByRole('note', { name: 'Selected owners coverage' });
         await expect(note).toContainText('Coverage unverified');
         await expect(note).not.toContainText('No missing interval has been established');
@@ -227,7 +227,7 @@ for (const admin of [false, true]) {
         await expect(table.getByText('Coverage unverified', { exact: true })).toHaveCount(1);
         await expect(table.getByText('Coverage verified', { exact: true })).toHaveCount(5);
         await chart.getByRole('button', { name: 'Owners shown' }).click();
-        await page.getByRole('menuitemradio', { name: 'Top 5', exact: true }).click();
+        await page.getByRole('option', { name: 'Top 5', exact: true }).click();
         await expect(note).toContainText('Coverage verified');
         await expect(note).not.toContainText('Coverage unverified');
         await expect(note).toContainText('Projection details are unavailable for this scope');

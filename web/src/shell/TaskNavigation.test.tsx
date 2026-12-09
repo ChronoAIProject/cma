@@ -1,6 +1,4 @@
-import { NavigationSettingsContext } from './sidebarContext';
-import type { ReactElement } from 'react';
-import { render as renderView, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
@@ -143,7 +141,7 @@ it('announces zero, one and multiple filtered Tasks while returning focus to the
   ]) {
     await chooseOption(user, 'Agent status filter', option!);
     expect(announcement).toHaveTextContent(message!);
-    expect(picker).toHaveFocus();
+    await waitFor(() => expect(picker).toHaveFocus());
   }
   expect(screen.getByText('No agents match these filters.')).toBeVisible();
   screen.getByRole('button', { name: 'Show all' }).focus();
@@ -318,11 +316,3 @@ it('preserves a failed turn under a paused parent while holding successful tasks
     within(screen.getByRole('treeitem', { name: /^Failed task/ })).getByText('Failed'),
   ).toBeVisible();
 });
-
-function render(view: ReactElement) {
-  const wrap = (content: ReactElement) => (
-    <NavigationSettingsContext value={document.body}>{content}</NavigationSettingsContext>
-  );
-  const result = renderView(wrap(view));
-  return { ...result, rerender: (content: ReactElement) => result.rerender(wrap(content)) };
-}

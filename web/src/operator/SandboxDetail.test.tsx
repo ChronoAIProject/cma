@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdminSandboxDetail, SandboxStatus } from '@cma/client';
@@ -203,10 +204,15 @@ describe('SandboxDetail lifecycle status presentation', () => {
     const user = userEvent.setup();
     render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
 
+    expect(screen.getByRole('status', { name: 'Loading details' })).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
     expect((await screen.findByText('Updating runtime')).closest('.badge')).toHaveAttribute(
       'data-tone',
       'active',
     );
+    expect(screen.queryByRole('status', { name: 'Loading details' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Refresh details' }));
     expect((await screen.findByText('Live')).closest('.badge')).toHaveAttribute(
       'data-tone',
@@ -219,3 +225,34 @@ describe('SandboxDetail lifecycle status presentation', () => {
     );
   });
 });
+
+it.each([
+  ['retryable_transient', 'Retryable failure'],
+  ['terminal_validation', 'Permanent failure'],
+  ['terminal_security', 'Security failure'],
+  ['resource_quota', 'Resource limit'],
+  ['service_not_granted', 'Service access required'],
+  ['unrecognized_class', 'Unknown failure category'],
+])(
+  'uses the same readable failure category in the summary and timeline for %s',
+  async (category, label) => {
+    const client = operatorClient();
+    client.admin.readSandbox.mockResolvedValue({
+      ...detail,
+      sandbox: { ...detail.sandbox, failure: { class: category, detail: 'Summary diagnostic' } },
+    });
+    client.admin.sandboxEvents.mockResolvedValue([
+      {
+        sandbox_id: detail.sandbox.id,
+        seq: 1,
+        appended_at: now,
+        kind: { type: 'failed', failure: { class: category, detail: 'Timeline diagnostic' } },
+      },
+    ]);
+    render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
+    expect(await screen.findByText('Summary diagnostic')).toBeVisible();
+    expect(screen.getByText('Timeline diagnostic')).toBeVisible();
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(screen.queryByText(category)).not.toBeInTheDocument();
+  },
+);

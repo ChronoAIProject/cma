@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DeletionRequest } from './deletion';
 import { useDeletionNotice } from './useDeletionNotice';
+import { clearSignedOutTab, retainVerifiedTabOwner } from './auth/tabRecovery';
 
 const first: DeletionRequest = {
   key: 'first',
@@ -137,4 +138,22 @@ it('starts a new browser session without the previous dismissal', () => {
   sessionStorage.clear();
   const fresh = renderHook(() => useDeletionNotice('new-session-owner', [first], environment));
   expect(fresh.result.current.central).toBe(true);
+});
+
+it('retires temporary dismissal recovery at the end of a verified session', () => {
+  retainVerifiedTabOwner('fixture-notice-owner');
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('Storage unavailable');
+  });
+  const view = renderHook(() => useDeletionNotice('fixture-notice-owner', [first], environment));
+  act(() => view.result.current.dismiss());
+  expect(view.result.current.central).toBe(false);
+  view.unmount();
+  blocked.mockRestore();
+  clearSignedOutTab();
+  retainVerifiedTabOwner('fixture-notice-owner');
+  const next = renderHook(() => useDeletionNotice('fixture-notice-owner', [first], environment));
+  expect(next.result.current.central).toBe(true);
+  next.unmount();
+  clearSignedOutTab();
 });

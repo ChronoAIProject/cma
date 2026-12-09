@@ -1,3 +1,4 @@
+import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
@@ -74,7 +75,10 @@ for (const theme of ['light', 'dark']) {
       expect(await page.evaluate((id) => document.getElementById(id!) !== null, body)).toBe(true);
       await expect(page.locator('.thinking__reasoning')).toHaveText('Inspecting dependencies');
       await expect(page.locator('.thinking__activity')).toHaveCount(2);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(0);
+      const tools = page.getByRole('article', { name: /^Tool call: / });
+      const command = page.getByRole('article', { name: 'Tool call: Run tests', exact: true });
+      await expect(tools).toHaveCount(1);
+      await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       await expect(message(page)).toHaveValue('');
       await expect(page.locator('.message--user').filter({ hasText: 'Sending…' })).toContainText(
         'Inspect the repository.',
@@ -96,6 +100,16 @@ for (const theme of ['light', 'dark']) {
         theme === 'dark',
       );
       const activityPanel = page.locator('.thinking');
+      const scrollToActivity = async () => {
+        // The reply growth animation can put the panel in view at its old position.
+        await activityPanel.evaluate(async (element) => {
+          const container = element.closest('.active-thinking')!;
+          await Promise.allSettled(
+            container.getAnimations().map((animation) => animation.finished),
+          );
+        });
+        await activityPanel.scrollIntoViewIfNeeded();
+      };
       const fits = () =>
         page.evaluate(() => {
           const dock = document.querySelector('.thinking')!.getBoundingClientRect();
@@ -117,7 +131,7 @@ for (const theme of ['light', 'dark']) {
         });
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
-        await activityPanel.scrollIntoViewIfNeeded();
+        await scrollToActivity();
         await expect.poll(fits).toBe(true);
         await page.locator('.agent-surface__conversation').evaluate((element) => {
           element.scrollTop = 0;
@@ -134,7 +148,7 @@ for (const theme of ['light', 'dark']) {
             }),
           )
           .toBe(true);
-        await activityPanel.scrollIntoViewIfNeeded();
+        await scrollToActivity();
         await expect.poll(fits).toBe(true);
         await page.screenshot({
           path: info.outputPath(`agent-v2-${theme}-${width}.png`),
@@ -147,10 +161,12 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'tool_updated', call_id: 'fast', status: 'completed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package']);
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       fixture.append({ type: 'tool_updated', call_id: 'slow', status: 'failed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
       fixture.append({ type: 'message', role: 'assistant', content: text });
       await page.reload();
       await expect(toggle).toBeVisible();
@@ -160,7 +176,7 @@ for (const theme of ['light', 'dark']) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await expect(toggle).toHaveCount(0);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(2);
+      await expect(tools).toHaveCount(2);
       expect(fixture.writes).toHaveLength(1);
       clean(fixture);
     } finally {
@@ -251,6 +267,12 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
+    expect(fixture.controlReceiptReads).toEqual(
+      [fixture.writes[0], fixture.writes[0]].map((write) => ({
+        ...write,
+        path: `${write!.path}/lookup`,
+      })),
+    );
     clean(fixture);
   } finally {
     await fixture.close(page);

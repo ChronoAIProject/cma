@@ -5,6 +5,8 @@ import { agentDraftKey, saveAgentDraft } from '../agent/draftStorage';
 import { AuthContextProvider, useAuth } from './context';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import type { AuthProvider, AuthState } from './types';
+import { readUsageReturn, saveUsageReturn } from '../state/usageReturn';
+import { navigationFiltersKey } from '../state/navigationStorageKeys';
 
 const signedIn: AuthState = {
   status: 'authenticated',
@@ -111,6 +113,10 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
   await act(async () => {});
   const draft = screen.getByRole('textbox', { name: 'Draft' });
   fireEvent.change(draft, { target: { value: 'My unsent message' } });
+  saveUsageReturn(signedIn.user.id, 'range=30d');
+  const filters = navigationFiltersKey(signedIn.user.id, '');
+  const preferences = '{"agent":"working","sandbox":"all"}';
+  sessionStorage.setItem(filters, preferences);
   current.mockResolvedValue(outage);
   await act(async () => {
     fireEvent(window, new Event('focus'));
@@ -122,6 +128,8 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
   });
   expect(current).toHaveBeenCalledTimes(3);
   expect(draft).toHaveValue('My unsent message');
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
+  expect(sessionStorage.getItem(filters)).toBe(preferences);
   current.mockResolvedValue(signedIn);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(6000);
@@ -132,6 +140,32 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
     await vi.advanceTimersByTimeAsync(60000);
   });
   expect(current).toHaveBeenCalledTimes(4);
+});
+
+it('keeps the editor mounted for same-account renewal and shows sign-in on revocation', async () => {
+  const { current } = setup();
+  await act(async () => {});
+  const draft = screen.getByRole('textbox', { name: 'Draft' });
+  fireEvent.change(draft, { target: { value: 'Unsent work' } });
+
+  let finishRenewal!: (state: AuthState) => void;
+  current.mockReturnValueOnce(new Promise((resolve) => (finishRenewal = resolve)));
+  await act(async () => fireEvent(window, new Event('focus')));
+  expect(current).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
+  fireEvent.change(draft, { target: { value: 'Keep editing during renewal' } });
+  await act(async () => {
+    finishRenewal({ ...signedIn, user: { ...signedIn.user, handle: 'Renewed' } });
+  });
+  expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
+  expect(draft).toHaveValue('Keep editing during renewal');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+  current.mockResolvedValueOnce({ status: 'anonymous' });
+  await act(async () => fireEvent(window, new Event('focus')));
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it('retries initial identity failure and stops retries after explicit rejection', async () => {
@@ -182,32 +216,33 @@ it('coalesces focus, online and manual retry while a check is pending', async ()
   expect(screen.getByRole('textbox')).toBeInTheDocument();
 });
 
-it('ignores a pending result after sign-out and cancels timers on unmount', async () => {
-  const { current, unmount } = setup();
-  await act(async () => {});
-  let finish: (state: AuthState) => void = () => {};
-  current.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await act(async () => {
-    fireEvent(window, new Event('focus'));
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  });
-  await act(async () => {
-    finish(signedIn);
-  });
-  expect(screen.getByText('anonymous')).toBeInTheDocument();
-  unmount();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(60000);
-  });
-  expect(current).toHaveBeenCalledTimes(2);
-});
+it.each([
+  { name: 'authenticated response', state: signedIn },
+  {
+    name: 'service error',
+    state: { status: 'error', message: 'CMA could not verify your sign-in (HTTP 503).' },
+  },
+] satisfies { name: string; state: AuthState }[])(
+  'ignores a late $name after sign-out and cancels timers on unmount',
+  async ({ state }) => {
+    const { current, unmount } = setup();
+    await act(async () => {});
+    let finish: (state: AuthState) => void = () => {};
+    current.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await act(async () => fireEvent(window, new Event('focus')));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+    await act(async () => {
+      finish(state);
+    });
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(current).toHaveBeenCalledTimes(2);
+  },
+);
 
 it.each([
   new TypeError('Failed to fetch'),
@@ -225,12 +260,19 @@ it.each([
   });
   const saved = sessionStorage.getItem(key);
   expect(saved).not.toBeNull();
+  saveUsageReturn(signedIn.user.id, 'range=30d');
+  const filters = navigationFiltersKey(signedIn.user.id, '');
+  const preferences = '{"agent":"working","sandbox":"all"}';
+  sessionStorage.setItem(filters, preferences);
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
 
   expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
   expect(screen.getByText(/Your session may still be active/)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(sessionStorage.getItem(key)).toBe(saved);
+  expect(readUsageReturn(signedIn.user.id)).toBe('range=30d');
+  expect(sessionStorage.getItem(filters)).toBe(preferences);
   await act(async () => {
     fireEvent(window, new Event('online'));
     fireEvent(window, new Event('focus'));
@@ -250,4 +292,6 @@ it.each([
   expect(current).toHaveBeenCalledTimes(1);
   expect(screen.getByText('anonymous')).toBeVisible();
   expect(sessionStorage.getItem(key)).toBeNull();
+  expect(sessionStorage.getItem(filters)).toBeNull();
+  expect(readUsageReturn(signedIn.user.id)).toBe('');
 });

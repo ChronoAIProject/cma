@@ -3,17 +3,34 @@ import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
+import { useIdentityUncertain } from '../auth/context';
+import { parseRoute, type AppRouter } from '../routing/routes';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
   client: CmaWebClient,
   agentId: string | undefined,
   viewerId: string,
-  authEpoch = 0,
+  authEpoch: number,
+  navigate: AppRouter['navigate'],
+  visible: boolean,
 ) {
   const ownerViews = useOwnerViews();
   const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
   const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, authority);
+  const denied =
+    agentAccess.state.status === 'error' &&
+    (agentAccess.state.httpStatus === 403 || agentAccess.state.httpStatus === 404);
+  const identityUncertain = useIdentityUncertain();
+  const mayRedirect = visible && !identityUncertain;
+  useEffect(() => {
+    if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
+      return;
+    // The retained Agent view can receive a refusal while another service is active.
+    const current = parseRoute(window.location.pathname);
+    if (current.kind === 'agent' && current.agentId === agentId)
+      navigate({ kind: 'agent_manager' }, { replace: true });
+  }, [agentId, denied, mayRedirect, navigate]);
   const downloadScope = useMemo(
     () => ({ authority, agentId, viewerId }),
     [authority, agentId, viewerId],

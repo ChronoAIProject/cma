@@ -8,6 +8,7 @@ export function OwnerPolicyFields({
   labelPrefix = '',
   disabled,
   errors,
+  showDayTimezoneHelp,
   onChange,
 }: {
   readonly value: OwnerBudget;
@@ -15,7 +16,8 @@ export function OwnerPolicyFields({
   readonly labelPrefix?: string;
   readonly disabled: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (policy: OwnerBudget) => void;
+  readonly showDayTimezoneHelp?: boolean;
+  readonly onChange: (policy: OwnerBudget, field: string) => void;
 }) {
   return (
     <div className="operator-settings-grid">
@@ -29,7 +31,7 @@ export function OwnerPolicyFields({
             disabled={disabled}
             error={errors[`${path}.${key}`]}
             numeric
-            onChange={(text) => onChange({ ...value, [key]: exactAmount(text) })}
+            onChange={(text) => onChange({ ...value, [key]: exactAmount(text) }, `${path}.${key}`)}
           />
         );
       })}
@@ -38,7 +40,12 @@ export function OwnerPolicyFields({
         value={value.day_timezone}
         disabled={disabled}
         error={errors[`${path}.day_timezone`]}
-        onChange={(day_timezone) => onChange({ ...value, day_timezone })}
+        help={
+          showDayTimezoneHelp
+            ? 'Daily windows use this timezone. The next midnight is excluded.'
+            : undefined
+        }
+        onChange={(day_timezone) => onChange({ ...value, day_timezone }, `${path}.day_timezone`)}
       />
     </div>
   );

@@ -65,24 +65,40 @@ impl MediaDelivery {
             .await?;
         // The final negotiated frame restores the original terminal
         // payload. Revalidate AFTER the durable intent, even on failure.
-        let authority = current_target(self.authority.as_ref(), plan, target)
-            .await
-            .and_then(|current| {
-                if target.launch.event.expires_at <= (self.store.0.clock)() {
-                    Err(ExecutionError::Expired)
-                } else if !current
-                    .definition
-                    .reply
-                    .sinks
-                    .contains(&cmaeg_core::channel::Sink::Sync {})
-                    || !plan.current_preparation_source(&current.definition, &self.store.0.keys)
-                {
-                    Err(ExecutionError::AuthorityChanged)
-                } else {
-                    Ok(())
-                }
-            });
+        let authority = async {
+            self.store
+                .0
+                .require_turn_running(plan, target)
+                .await
+                .map_err(|error| {
+                    if error == ExecutionError::Expired {
+                        ExecutionError::Abandoned
+                    } else {
+                        error
+                    }
+                })?;
+            current_target(self.authority.as_ref(), plan, target).await
+        }
+        .await
+        .and_then(|current| {
+            if target.launch.event.expires_at <= (self.store.0.clock)() {
+                Err(ExecutionError::Expired)
+            } else if !current
+                .definition
+                .reply
+                .sinks
+                .contains(&cmaeg_core::channel::Sink::Sync {})
+                || !plan.current_preparation_source(&current.definition, &self.store.0.keys)
+            {
+                Err(ExecutionError::AuthorityChanged)
+            } else {
+                Ok(())
+            }
+        });
         let refusal = authority.err().map(|error| match error {
+            ExecutionError::Abandoned => {
+                Problem::new(ProblemCode::ProviderUnavailable, 503, "turn_timeout")
+            }
             ExecutionError::Expired => Problem::new(
                 ProblemCode::EventRefExpired,
                 410,

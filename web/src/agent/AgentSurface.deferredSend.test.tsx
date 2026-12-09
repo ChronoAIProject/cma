@@ -99,7 +99,7 @@ async function setup(prior: 'accepted' | 'empty' | 'sent' = 'accepted') {
   send();
   await flush();
   expect(check).toHaveBeenCalledTimes(checksBefore + 1);
-  expect(screen.getByText('Sending…')).toBeInTheDocument();
+  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(h.post).toHaveBeenCalledTimes(prior === 'sent' ? 1 : 0);
   const previous = journal.read();
   const refresh = async () => {
@@ -124,7 +124,9 @@ it.each(['accepted', 'empty', 'sent'] as const)(
     expect(f.field).toHaveValue(text);
     expect(rows()).toHaveLength(1);
     expect(within(rows()[0]!).getByText('Not sent')).toBeInTheDocument();
-    expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Recover pending request' }),
     ).not.toBeInTheDocument();
@@ -166,7 +168,9 @@ it.each(['denied', 'restored'] as const)(
     expect(f.journal.read()).toEqual(f.previous);
     expect(f.field).toHaveValue(text);
     expect(within(rows()[0]!).getByText('Not sent')).toBeInTheDocument();
-    expect(screen.queryByText('Awaiting confirmation')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Awaiting confirmation', { selector: '.message__delivery' }),
+    ).not.toBeInTheDocument();
   },
 );
 
@@ -181,12 +185,12 @@ it.each(['readOnly', 'owner', 'unmount'] as const)(
       );
     await flush();
     expect(rows()).toHaveLength(0);
-    const currentView = document.body.textContent;
+    const currentView = f.view.container.textContent;
     await act(async () => f.ready.resolve(json(report)));
     await flush();
     expect(f.h.post).not.toHaveBeenCalled();
     expect(f.journal.read()).toEqual(f.previous);
-    expect(document.body.textContent).toBe(currentView);
+    expect(f.view.container.textContent).toBe(currentView);
     expect(rows()).toHaveLength(0);
   },
 );
@@ -207,7 +211,9 @@ it('keeps an actually dispatched uncertain request pending after input eligibili
   expect(f.journal.read()).toEqual(pending);
   expect(f.field).toHaveValue(text);
   expect(within(rows()[0]!).getByText('Awaiting confirmation')).toBeInTheDocument();
-  expect(screen.queryByText('Not sent')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Not sent', { selector: '.message__delivery' }),
+  ).not.toBeInTheDocument();
   expect(f.h.post).toHaveBeenCalledOnce();
   expect(f.h.inputReceipt).toHaveBeenCalled();
   for (const [lookup] of f.h.inputReceipt.mock.calls) {

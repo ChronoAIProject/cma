@@ -5,10 +5,7 @@ use cmaeg::delivery::{
     sync::SyncRegistry,
     webhook_client::{public_ip, WebhookClient},
 };
-use cmaeg_core::{
-    channel::Secret,
-    seal::{EventRef, ReplyAddress},
-};
+use cmaeg_core::channel::Secret;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::{
@@ -24,11 +21,12 @@ async fn streams_deltas_committed_messages_tool_messages_and_terminal_then_close
         json!({"type":"response.output_text.done","item_id":"m","text":"hello"}),
         json!({"type":"response.completed","response":{"id":"response"}}),
     ];
+    let terminal = Arc::new(tokio::sync::Semaphore::new(0));
     let mut app = App::new(
         |_| {},
         FakeProviderConfig {
             frames: Some(frames),
-            terminal_delay: Duration::from_millis(500),
+            terminal_gate: Some(terminal.clone()),
             ..Default::default()
         },
         Default::default(),
@@ -48,6 +46,7 @@ async fn streams_deltas_committed_messages_tool_messages_and_terminal_then_close
         .to_str()
         .unwrap()
         .starts_with("text/event-stream"));
+    app.provider.wait_for_posts(1).await;
     let body: Value = serde_json::from_str(
         &app.provider
             .requests()
@@ -57,6 +56,16 @@ async fn streams_deltas_committed_messages_tool_messages_and_terminal_then_close
             .body,
     )
     .unwrap();
+    let mut stream = response.bytes_stream();
+    let mut text = String::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !text.contains("event: cmaeg.message") {
+            let chunk = stream.next().await.unwrap().unwrap();
+            text.push_str(std::str::from_utf8(&chunk).unwrap());
+        }
+    })
+    .await
+    .expect("committed automatic message delivered before tool reply");
     let reference = body["event_context"]["event_ref"].as_str().unwrap();
     let tool = app.fixture.client.post(format!("{}/v1/events/{reference}/replies", app.base)).bearer_auth(&app.key)
         .json(&json!({"blocks":[{"type":"buttons","id":"choice","options":[{"id":"one","label":"One"}]}]})).send().await.unwrap();
@@ -65,10 +74,14 @@ async fn streams_deltas_committed_messages_tool_messages_and_terminal_then_close
         tool.json::<Value>().await.unwrap()["rendering"]["blocks"][0]["outcome"]["type"],
         "exact"
     );
-    let text = tokio::time::timeout(Duration::from_secs(3), response.text())
-        .await
-        .unwrap()
-        .unwrap();
+    terminal.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(chunk) = stream.next().await {
+            text.push_str(std::str::from_utf8(&chunk.unwrap()).unwrap());
+        }
+    })
+    .await
+    .unwrap();
     assert!(text.contains("event: cmaeg.text.delta"));
     assert_eq!(text.matches("event: cmaeg.message").count(), 2);
     assert!(text.contains("event: cmaeg.completed"));
@@ -89,15 +102,28 @@ async fn streams_deltas_committed_messages_tool_messages_and_terminal_then_close
 #[tokio::test]
 async fn result_webhooks_sign_exact_bytes_retry_with_stable_identity_and_survive_missing_local_waiter(
 ) {
-    let mut app = App::new(|_| {}, Default::default(), Default::default(), 1).await;
-    assert_eq!(
-        app.request(&app.url, app.event("event-1").to_string())
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        202
-    );
+    let terminal = Arc::new(tokio::sync::Semaphore::new(0));
+    let mut app = App::new(
+        |_| {},
+        FakeProviderConfig {
+            terminal_gate: Some(terminal.clone()),
+            ..Default::default()
+        },
+        Default::default(),
+        1,
+    )
+    .await;
+    let stream = app
+        .request(
+            &format!("{}?mode=stream", app.url),
+            app.event("event-1").to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    drop(stream);
+    app.provider.wait_for_reads(2).await;
     let body: Value = serde_json::from_str(
         &app.provider
             .requests()
@@ -107,27 +133,11 @@ async fn result_webhooks_sign_exact_bytes_retry_with_stable_identity_and_survive
             .body,
     )
     .unwrap();
-    let reference: EventRef = body["event_context"]["event_ref"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let mut event = reference
-        .open(&app.fixture.state.master_keys, super::relay_support::now())
-        .unwrap()
-        .payload;
-    event.reply = ReplyAddress::Sync {
-        waiter: uuid::Uuid::new_v4().to_string(),
-    };
-    let reference = EventRef::seal(&event, &app.fixture.state.master_keys).unwrap();
+    let reference = body["event_context"]["event_ref"].as_str().unwrap();
     let response = app
         .fixture
         .client
-        .post(format!(
-            "{}/v1/events/{}/replies",
-            app.base,
-            reference.as_str()
-        ))
+        .post(format!("{}/v1/events/{}/replies", app.base, reference))
         .bearer_auth(&app.key)
         .json(&json!({"text":"late tool"}))
         .send()
@@ -138,6 +148,7 @@ async fn result_webhooks_sign_exact_bytes_retry_with_stable_identity_and_survive
         response.json::<Value>().await.unwrap()["delivery"]["outcome"],
         "confirmed"
     );
+    terminal.add_permits(1);
     app.drain().await;
     let requests = app.receiver.received.lock().unwrap();
     assert_eq!(requests.len(), 3);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { navigationFixture, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { shellCommands, type ShellCommandOptions } from './commands';
 import { CommandMenu, filterCommands } from './CommandMenu';
@@ -23,16 +24,26 @@ describe('shellCommands', () => {
     async (query) => {
       const onNavigate = vi.fn();
       const user = userEvent.setup();
-      render(
-        <CommandMenu open onClose={vi.fn()} commands={shellCommands(options({ onNavigate }))} />,
-      );
+      function Fixture() {
+        const [open, setOpen] = useState(true);
+        return (
+          <CommandMenu
+            open={open}
+            onClose={() => setOpen(false)}
+            commands={shellCommands(options({ onNavigate }))}
+          />
+        );
+      }
+      render(<Fixture />);
       expect(screen.getByRole('option', { name: 'Artifacts' })).toBeVisible();
       await user.type(screen.getByRole('combobox', { name: 'Search commands' }), query);
       expect(screen.getAllByRole('option')).toEqual([
         screen.getByRole('option', { name: 'Artifacts' }),
       ]);
       await user.keyboard('{Enter}');
-      expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'artifacts' });
+      await waitFor(() =>
+        expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'artifacts' }),
+      );
     },
   );
 

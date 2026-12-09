@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import type { AutoPausePreview, PauseIdleNow } from '@cma/client';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
@@ -25,7 +26,11 @@ it('previews bounded pages and keeps prior counts when a read fails', async () =
   await user.click(screen.getByRole('button', { name: 'Preview next batch' }));
   await screen.findByText(/operation could not be confirmed/);
   expect(screen.getByText('2 eligible Sandboxes in this preview batch.')).toBeInTheDocument();
-  expect(client.admin.previewAutoPause).toHaveBeenLastCalledWith({ limit: 25, cursor: 'sbx_next' });
+  expect(client.admin.previewAutoPause).toHaveBeenLastCalledWith({
+    limit: 25,
+    cursor: 'sbx_next',
+    signal: expect.any(AbortSignal),
+  });
   expect(client.admin.pauseIdleNow).not.toHaveBeenCalled();
 });
 

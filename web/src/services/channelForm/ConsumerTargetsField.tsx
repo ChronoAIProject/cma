@@ -79,9 +79,9 @@ export function ConsumerTargetsField({
               label={`${label} ${targetIndex + 1}`}
               value={item}
               options={options}
+              wrapOptionLabels
               validationMessage={validation.itemErrors[targetIndex]}
-              invalid={showSectionError}
-              describedBy={showSectionError ? errorId : undefined}
+              groupErrorId={showSectionError ? errorId : undefined}
               onChange={(next) =>
                 onChange(targets.map((current, i) => (i === targetIndex ? next : current)))
               }

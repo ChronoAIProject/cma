@@ -1,0 +1,141 @@
+[
+  {
+    "path": "agent/files/FileWorkspace.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The file workspace effect owns cancellation of its view lifetime and preview."
+  },
+  {
+    "path": "api/detailReads.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "exception",
+    "reason": "The API adapter scopes one flight to its active detail subscribers."
+  },
+  {
+    "path": "api/readRetry.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "exception",
+    "reason": "The retry adapter scopes the current attempt and forwards parent cancellation."
+  },
+  {
+    "path": "api/rest/businessReadProblem.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "exception",
+    "reason": "The response decoder bounds the lifetime of reading an error body."
+  },
+  {
+    "path": "api/rest/computer.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "exception",
+    "reason": "The computer API adapter owns cancellation for the per-Agent control queue and its deadline."
+  },
+  {
+    "path": "api/rest/previewDeadline.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "exception",
+    "reason": "The REST adapter bounds its preview request and forwards parent cancellation."
+  },
+  {
+    "path": "auth/SandboxCredentialSetup.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The setup view cancels its credential check when its dialog closes."
+  },
+  {
+    "path": "auth/context.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The auth provider revokes the session read lifetime before revalidation and issues a fresh signal after verification.",
+    "tests": ["auth/context.test.tsx"]
+  },
+  {
+    "path": "connections/ConnectionWizardSequence.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The wizard scopes the active authorization recovery to its popup and attempt."
+  },
+  {
+    "path": "data/agentDetails/refresh.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The Agent detail adapter cancels sibling projection reads when reopening fails.",
+    "tests": ["agent/focusReadCancellation.test.tsx"]
+  },
+  {
+    "path": "data/authorizedObservation.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The shared observation adapter combines the authority signal with its read deadline.",
+    "tests": ["data/authorizedQuery.lifecycle.test.tsx"]
+  },
+  {
+    "path": "data/command.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The shared command adapter creates an independently cancelable lifetime for each admitted operation.",
+    "tests": ["data/command.test.tsx"]
+  },
+  {
+    "path": "data/documents/requests.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The document request adapter combines document authority with a cancelable active request.",
+    "tests": ["data/documents/requests.test.tsx"]
+  },
+  {
+    "path": "public/ConnectAssistant.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The connection assistant cancels polling when the handoff changes."
+  },
+  {
+    "path": "public/PublicJourney.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The public journey cancels a prior submission observation before starting a new one."
+  },
+  {
+    "path": "public/ReviewCard.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The review card cancels its request lifetime on exit or target replacement."
+  },
+  {
+    "path": "public/useRecordedProgress.ts",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The progress hook owns polling and cancellation for its current request."
+  },
+  {
+    "path": "shell/treeCreation.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "caller",
+    "reason": "The creation tree owns the polling lifetime for tracked entries."
+  },
+  {
+    "path": "ui/ShareRecipientSearch.tsx",
+    "metric": "abortController",
+    "anchor": "createRequestCancellation ( )",
+    "owner": "infrastructure",
+    "reason": "The shared recipient search cancels the outstanding lookup when its input changes or the view exits.",
+    "tests": ["ui/ShareRecipientSearch.test.tsx"]
+  }
+]

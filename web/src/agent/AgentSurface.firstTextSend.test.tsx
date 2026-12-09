@@ -128,62 +128,73 @@ it('retains the local draft and releases one send only after the newer action ch
   expect(connectionClient.check).toHaveBeenCalledTimes(2);
 });
 
-it.each(['cancel', 'draft', 'attached draft', 'running', 'view', 'login', 'revocation'] as const)(
-  'withdraws a pending first text Send after %s',
-  async (change) => {
-    const completePassive = holdCheck(),
-      completeAction = holdCheck();
-    const view = compose();
-    fireEvent.click(sendButton());
-    const signal = vi.mocked(connectionClient.check).mock.calls[1]?.[2];
-    expect(signal?.aborted).toBe(false);
-    if (change === 'cancel') fireEvent.click(cancelButton());
-    if (change === 'draft') fireEvent.change(view.field, { target: { value: 'My revised text' } });
-    if (change === 'attached draft')
-      view.rerender(
-        view.draw({
-          draft: {
-            content: draft,
-            setContent: vi.fn(),
-            setAttachments: vi.fn(),
-            attachments: [
-              {
-                key: 'photo',
-                status: 'reselect',
-                description: { name: 'photo.png', size: 16, mediaType: 'image/png' },
-              },
-            ],
-          },
-        }),
-      );
-    if (change === 'view')
-      view.rerender(view.draw({ firstSendContext: { authEpoch: 1, visible: false } }));
-    if (change === 'login')
-      view.rerender(view.draw({ firstSendContext: { authEpoch: 2, visible: true } }));
-    if (change === 'revocation')
-      view.rerender(view.draw({ accessUncertain: true, accessAuthorized: false }));
-    if (change === 'running')
-      view.rerender(
-        view.draw({
-          controller: {
-            ...view.ready,
-            state: {
-              ...view.state,
-              conversation: { ...view.state.conversation, activeRunId: 'active-turn' },
+it.each([
+  'cancel',
+  'draft',
+  'attached draft',
+  'running',
+  'view',
+  'login',
+  'revocation',
+  'hidden tab',
+] as const)('withdraws a pending first text Send after %s', async (change) => {
+  const completePassive = holdCheck(),
+    completeAction = holdCheck();
+  const view = compose();
+  fireEvent.click(sendButton());
+  const signal = vi.mocked(connectionClient.check).mock.calls[1]?.[2];
+  expect(signal?.aborted).toBe(false);
+  if (change === 'cancel') fireEvent.click(cancelButton());
+  if (change === 'draft') fireEvent.change(view.field, { target: { value: 'My revised text' } });
+  if (change === 'attached draft')
+    view.rerender(
+      view.draw({
+        draft: {
+          content: draft,
+          setContent: vi.fn(),
+          setAttachments: vi.fn(),
+          attachments: [
+            {
+              key: 'photo',
+              status: 'reselect',
+              description: { name: 'photo.png', size: 16, mediaType: 'image/png' },
             },
+          ],
+        },
+      }),
+    );
+  if (change === 'view')
+    view.rerender(view.draw({ firstSendContext: { authEpoch: 1, visible: false } }));
+  if (change === 'login')
+    view.rerender(view.draw({ firstSendContext: { authEpoch: 2, visible: true } }));
+  if (change === 'revocation')
+    view.rerender(view.draw({ accessUncertain: true, accessAuthorized: false }));
+  if (change === 'hidden tab') {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    hidden.mockRestore();
+  }
+  if (change === 'running')
+    view.rerender(
+      view.draw({
+        controller: {
+          ...view.ready,
+          state: {
+            ...view.state,
+            conversation: { ...view.state.conversation, activeRunId: 'active-turn' },
           },
-        }),
-      );
-    expect(signal?.aborted).toBe(true);
-    await act(async () => {
-      completeAction(connected);
-      completePassive(connected);
-    });
-    expect(view.send).not.toHaveBeenCalled();
-    expect(view.field).toHaveValue(change === 'draft' ? 'My revised text' : draft);
-    expect(screen.queryByRole('button', { name: 'Cancel send' })).not.toBeInTheDocument();
-  },
-);
+        },
+      }),
+    );
+  expect(signal?.aborted).toBe(true);
+  await act(async () => {
+    completeAction(connected);
+    completePassive(connected);
+  });
+  expect(view.send).not.toHaveBeenCalled();
+  expect(view.field).toHaveValue(change === 'draft' ? 'My revised text' : draft);
+  expect(screen.queryByRole('button', { name: 'Cancel send' })).not.toBeInTheDocument();
+});
 
 it('lets the owner cancel required account setup without sending or losing the draft', async () => {
   const completePassive = holdCheck();

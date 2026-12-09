@@ -59,45 +59,14 @@ fn encrypted_auth_binds_bytes_timestamp_token_app_and_tenant_before_interpretati
     assert!(check(br#"{"challenge":"untrusted"}"#, &signature, NOW).is_err());
 }
 #[test]
-fn receive_keys_are_message_scoped_reactions_are_deltas_and_edits_are_not_inferred() {
-    let Source::NativeLark(source) = source() else {
-        panic!()
-    };
-    let raw = text("om_original", "hello", NOW);
-    let first = message::extract(&source, &raw, NOW).unwrap().unwrap();
-    let mut retry = raw.clone();
-    retry["header"]["event_id"] = "another_delivery".into();
-    retry["event"]["message"]["update_time"] = (NOW * 1000 + 10).to_string().into();
-    assert_eq!(
-        message::extract(&source, &retry, NOW).unwrap().unwrap(),
-        first
-    );
-    for added in [true, false] {
-        let raw = reaction("reaction_delivery", "om_original", added, NOW);
-        assert!(
-            matches!(message::extract(&source,&raw,NOW).unwrap(),Some(message::Message::Reaction{added:a,..}) if a==added)
-        );
-    }
-    let mut app = reaction("reaction_app", "om_original", true, NOW);
-    app["event"]["operator_type"] = "app".into();
-    assert!(message::extract(&source, &app, NOW).unwrap().is_none());
-    let mut missing = reaction("reaction_anonymous", "om_original", true, NOW);
-    missing["event"]["user_id"] = json!({"user_id":"not-an-open-id"});
-    assert!(message::extract(&source, &missing, NOW).is_err());
-    let mut unknown = raw;
-    unknown["header"]["event_type"] = "im.message.updated_v1".into();
-    assert!(message::extract(&source, &unknown, NOW).unwrap().is_none());
-}
-#[test]
-fn sealed_source_authoring_gate_and_credential_revision_revoke_exact_authority() {
+fn sealed_source_preserves_credentials_and_rotation_changes_authority() {
     let mut value = crate::channels::routing_fixture::routed();
     value["sources"] = json!([source()]);
     let c = credentials();
     value["secrets"]["native_lark"] = json!({"app_secret":c.app_secret.as_str(),"encrypt_key":c.encrypt_key.as_str(),"verification_token":c.verification_token.as_str()});
     let definition = crate::channels::routing_fixture::definition(value);
     definition.validate().unwrap();
-    assert!(crate::channels::write_gate::check(None, &definition, Default::default()).is_err());
-    crate::channels::write_gate::check(Some(&definition), &definition, Default::default()).unwrap();
+    crate::channels::write_gate::check(None, &definition, Default::default()).unwrap();
     let Source::NativeLark(source) = source() else {
         panic!()
     };

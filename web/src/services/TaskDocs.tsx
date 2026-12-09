@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type { HelpTopic } from '../routing/docsRoutes';
 import type { AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
-import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { DocsLink } from './DocsLink';
 import { TASK_GUIDES } from './taskHelpContent';
+import { useDocsFocus } from './useDocsFocus';
 import './TaskDocs.css';
 
 export function TaskDocs({
@@ -16,11 +16,8 @@ export function TaskDocs({
 }) {
   const guide = view ? TASK_GUIDES[view] : undefined;
   const title = guide?.title ?? 'Docs';
-  useDocumentTitle(title);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, [view]);
+  useDocsFocus(heading, view);
   return (
     <section className="task-docs">
       <PageHeader

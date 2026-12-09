@@ -4,7 +4,7 @@ use super::{
     intents::{DeliveryOutcome, IntentReceipt},
     pacing::Pacing,
     relay_client::{unknown, Credential, RelayClient},
-    render::{LiteralText, RelayText, Renderer},
+    render::{DiscordText, LiteralText, RelayText, Renderer},
 };
 use crate::{
     channels::resolver::ResolvedChannel, tools::Capabilities, turns::observer::ActivityObserver,
@@ -28,11 +28,14 @@ pub(super) struct SendContext<'a> {
     pub first_send_done: bool,
     /// Called at every send path's first side effect; the legacy lane passes `Ungated`.
     pub gate: &'a dyn SendGate,
+    pub wire: Option<super::wire_keys::WireContext<'a>>,
 }
 /// State changes a finished send asks its scheduler to apply.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(super) struct SendEffects {
     pub first_send_done: bool,
+    /// Exact IDs retained for authenticated platform callbacks.
+    pub confirmed_part_ids: Vec<String>,
 }
 pub(super) struct Sender {
     pub custom: super::custom::CustomDelivery,
@@ -94,12 +97,7 @@ impl Sender {
         let discord_voice = self.relay.native_discord_voice
             && matches!(event.reply, ReplyAddress::Discord { .. })
             && crate::discord::voice::eligible(message);
-        if (!discord_voice
-            && !crate::media::presentations::allowed(
-                self.relay.native_media_presentations,
-                &event.reply,
-                message,
-            ))
+        if (!discord_voice && !crate::media::presentations::allowed(&event.reply, message))
             || message.native_media_update.is_some()
             || message.clear_native_attachments
             || (message.reply_with_received_sticker
@@ -180,7 +178,7 @@ impl Sender {
         let ReplyAddress::NyxidRelay { platform, .. } = &event.reply else {
             let result = self
                 .custom
-                .reply(ctx.gate, ctx.channel, event, message)
+                .reply_with_wire(ctx.gate, ctx.channel, event, message, ctx.wire)
                 .await;
             return (result, SendEffects::default());
         };
@@ -216,7 +214,10 @@ impl Sender {
         if !interactive {
             capabilities.buttons = "numbered_text".into();
         }
-        let (parts, rendering) = if super::render::literal_platform(*platform) {
+        let (parts, rendering) = if *platform == cmaeg_core::channel::Platform::Discord {
+            capabilities.max_text_chars = Capabilities::native_discord().max_text_chars;
+            DiscordText.render(message, &capabilities)
+        } else if super::render::literal_platform(*platform) {
             LiteralText.render(message, &capabilities)
         } else {
             RelayText.render(message, &capabilities)
@@ -237,13 +238,25 @@ impl Sender {
         } = &event.reply
         else {
             result.delivery = DeliveryOutcome::Unsupported;
-            return (result, SendEffects { first_send_done });
+            return (
+                result,
+                SendEffects {
+                    first_send_done,
+                    ..Default::default()
+                },
+            );
         };
         let _ticket = match ctx.gate.enter_route(route_id).await {
             Ok(ticket) => ticket,
             Err(refusal) => {
                 result.delivery = refusal.outcome();
-                return (result, SendEffects { first_send_done });
+                return (
+                    result,
+                    SendEffects {
+                        first_send_done,
+                        ..Default::default()
+                    },
+                );
             }
         };
         let mut address = event.reply.clone();
@@ -422,7 +435,13 @@ impl Sender {
                 result.delivery = unknown("partial_delivery");
             }
         }
-        (result, SendEffects { first_send_done })
+        (
+            result,
+            SendEffects {
+                first_send_done,
+                ..Default::default()
+            },
+        )
     }
     pub(super) fn claim_token(&self, token: &str, expires: i64) -> bool {
         let digest = Sha256::digest(token.as_bytes()).into();

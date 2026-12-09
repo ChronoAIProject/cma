@@ -84,7 +84,7 @@ describe('minimal review', () => {
           onClose={vi.fn()}
         />,
       );
-      await act(async () => undefined);
+      await act(async () => vi.dynamicImportSettled());
       fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
       await act(async () => undefined);
       expect(connectionClient.start).toHaveBeenCalledOnce();
@@ -161,7 +161,7 @@ describe('minimal review', () => {
         onClose={vi.fn()}
       />,
     );
-    await act(async () => undefined);
+    await act(async () => vi.dynamicImportSettled());
     fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
     await act(async () => undefined);
     await act(async () => {

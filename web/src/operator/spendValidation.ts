@@ -5,8 +5,43 @@ import {
   type OwnerBudget,
   type SpendBudget,
 } from './spendBudget';
+import { validDayTimezone } from './spendTimezone';
+import { ownerDayTimezoneKey } from '@cma/client';
 
 export type SpendErrors = Record<string, string>;
+type SpendEdit = string | { list: 'owners' | 'request_models'; removedIndex: number };
+export type ChangeSpendBudget = (budget: SpendBudget, edit?: SpendEdit) => void;
+
+export function updateSpendErrors(
+  visible: SpendErrors,
+  before: SpendBudget | undefined,
+  after: SpendBudget,
+  edit?: SpendEdit,
+  ownerDayTimezones?: readonly string[],
+): SpendErrors {
+  const errors = validateSpendBudget(after, ownerDayTimezones);
+  const editedField = typeof edit === 'string' ? edit : undefined;
+  const previous =
+    before && editedField ? validateSpendBudget(before, ownerDayTimezones) : undefined;
+  return Object.fromEntries(
+    Object.entries(errors).filter(([path, message]) => {
+      if (typeof edit === 'object') {
+        const [list, index, ...field] = path.split('.');
+        if (list === edit.list && index !== undefined && Number(index) >= edit.removedIndex) {
+          return Object.hasOwn(visible, [list, Number(index) + 1, ...field].join('.'));
+        }
+      }
+      // Keep untouched blank fields quiet until submission. An edit can also
+      // invalidate a related field, such as the end of the platform period.
+      return (
+        Object.hasOwn(visible, path) ||
+        path === editedField ||
+        (previous !== undefined && previous[path] !== message)
+      );
+    }),
+  );
+}
+
 const safe = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value);
 
@@ -18,18 +53,13 @@ function periodInstant(value: string): number | undefined {
   const canonical = new Date(milliseconds).toISOString().replace('.000Z', 'Z');
   return canonical === value ? milliseconds : undefined;
 }
-function timezone(value: string) {
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value)) return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
-export function validateSpendBudget(budget: SpendBudget): SpendErrors {
+export function validateSpendBudget(
+  budget: SpendBudget,
+  ownerDayTimezones?: readonly string[],
+): SpendErrors {
   const errors: SpendErrors = {};
+  const catalogue = ownerDayTimezones && new Set(ownerDayTimezones.map(ownerDayTimezoneKey));
   function integer(path: string, value: unknown, min = 1, max = Number.MAX_SAFE_INTEGER) {
     if (!safe(value) || value < min || value > max)
       errors[path] = `Enter a whole number from ${min} to ${max}, without decimals or exponents.`;
@@ -106,10 +136,7 @@ export function validateSpendBudget(budget: SpendBudget): SpendErrors {
       policy.max_unobserved_units >= policy.turn_limit
     )
       errors[`${path}.max_unobserved_units`] = 'Unobserved allowance must be below the turn cap.';
-    if (
-      new TextEncoder().encode(policy.day_timezone).length > 128 ||
-      !timezone(policy.day_timezone)
-    )
+    if (!validDayTimezone(policy.day_timezone, catalogue))
       errors[`${path}.day_timezone`] = 'Enter a valid IANA timezone name.';
   }
   if (budget.default_policy) ownerPolicy(budget.default_policy, 'default_policy');

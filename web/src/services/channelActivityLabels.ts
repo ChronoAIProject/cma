@@ -1,4 +1,17 @@
 import type { ChannelActivityEvent } from './useChannelActivity';
+import { partitionRefusal } from './partitionRecovery';
+
+export function activityRefusal(code?: string | null) {
+  if (!code) return undefined;
+  switch (code) {
+    case 'event_expired_before_start':
+      return 'The event expired before the Agent started.';
+    case 'verified_sender_context_unavailable':
+      return 'The sender could not be verified for this request.';
+    default:
+      return partitionRefusal(code) ?? 'Refusal reason unknown.';
+  }
+}
 
 export function activityLabel(event: ChannelActivityEvent): string {
   if (event.kind === 'event') {

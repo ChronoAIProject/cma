@@ -275,6 +275,7 @@ async fn media_worker_restart_after_original_completion_delivers_late_transcript
         worker: format!("media-restart-{unavailable}"),
     };
     let work = WorkItem {
+        admitted: None,
         identity: setup.plan.identity.clone(),
         target_id: setup.target().id.clone(),
     };

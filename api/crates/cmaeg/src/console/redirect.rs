@@ -6,12 +6,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-pub(crate) const HOME: &str = "/console";
-pub(crate) const LOGIN: &str = "/console/login";
+pub(crate) use cmaeg_console::console::pages::navigation::{HOME, LOGIN, LOGOUT, OWNER};
+
 pub(crate) const CALLBACK: &str = "/console/callback";
 pub(crate) const SIGNED_OUT: &str = "/console/signed-out";
-pub(crate) const LOGOUT: &str = "/console/logout";
-pub(crate) const OWNER: &str = "/console/owner";
 const MAX_RETURN_TO: usize = 512;
 
 /// A same-origin console path to come back to after sign-in, or `/console`.
@@ -33,12 +31,6 @@ pub(crate) fn return_to(raw: Option<&str>) -> String {
     } else {
         HOME.to_owned()
     }
-}
-
-/// The explicit sign-in link for a page at `return_to`.
-pub(crate) fn sign_in_href(return_to: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect();
-    format!("{LOGIN}?return_to={encoded}")
 }
 
 /// `303 See Other` to a same-origin console path. Anything else is replaced
@@ -66,6 +58,7 @@ pub(crate) fn signed_out(expired: bool) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cmaeg_console::console::pages::navigation::sign_in_href;
 
     #[test]
     fn return_to_keeps_console_paths_and_replaces_everything_else() {

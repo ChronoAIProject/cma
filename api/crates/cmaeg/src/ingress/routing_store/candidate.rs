@@ -6,9 +6,47 @@ use cmaeg_core::{
 };
 use std::collections::BTreeSet;
 
+/// Admission clock plus the original receipt time, before payload serialization.
+#[derive(Clone, Copy)]
+pub struct AdmissionTime {
+    pub(super) now: i64,
+    received_at_ms: Option<i64>,
+}
+impl From<i64> for AdmissionTime {
+    fn from(now: i64) -> Self {
+        Self {
+            now,
+            received_at_ms: None,
+        }
+    }
+}
+impl From<(i64, i64)> for AdmissionTime {
+    fn from((now, received_at_ms): (i64, i64)) -> Self {
+        Self {
+            now,
+            received_at_ms: Some(received_at_ms),
+        }
+    }
+}
+impl AdmissionTime {
+    pub(super) fn received_at_ms(self, request: &LaunchRequest) -> i64 {
+        self.received_at_ms.unwrap_or_else(|| {
+            self.now.saturating_mul(1000).saturating_sub(
+                request
+                    .received_at
+                    .elapsed()
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX),
+            )
+        })
+    }
+}
+
 /// An uncommitted, bounded upload. Reuse it unchanged after an uncertain write.
 /// It carries sensitive source bytes and deliberately has no Debug formatter.
 pub struct Candidate {
+    prepared: AdmittedPlan,
     pub(super) manifest: Manifest,
     pub(super) bytes: Vec<u8>,
     pub(super) event_expires_at: i64,
@@ -20,7 +58,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
     ) -> Result<Self, AdmissionError> {
         Self::prepare_projected(request, plan, source_body, keys, now, None)
     }
@@ -29,7 +67,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
         quote_projection: Option<u8>,
     ) -> Result<Self, AdmissionError> {
         Self::prepare_inner(
@@ -50,7 +88,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
         quote_projection: Option<u8>,
         replacements: &BTreeSet<String>,
     ) -> Result<Self, AdmissionError> {
@@ -72,7 +110,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
     ) -> Result<Self, AdmissionError> {
         Self::prepare_native_interaction_with_generation(
             request,
@@ -88,10 +126,11 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
         generation_aware: bool,
     ) -> Result<Self, AdmissionError> {
-        if crate::ingress::native_interaction::plan(request, keys, now).as_ref() != Ok(plan) {
+        let time = now.into();
+        if crate::ingress::native_interaction::plan(request, keys, time.now).as_ref() != Ok(plan) {
             return Err(AdmissionError::Invalid);
         }
         Self::prepare_inner(
@@ -99,7 +138,7 @@ impl Candidate {
             plan,
             source_body,
             keys,
-            now,
+            time,
             Some(
                 if crate::interactions::whatsapp_flow::shape(&request.activity) {
                     NATIVE_WHATSAPP_FLOW_INTERACTION_KIND
@@ -128,7 +167,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
     ) -> Result<Self, AdmissionError> {
         Self::prepare_message_event_with_generation(request, plan, source_body, keys, now, false)
     }
@@ -137,7 +176,7 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
         generation_aware: bool,
     ) -> Result<Self, AdmissionError> {
         if !crate::ingress::message_event::shape(&request.activity) {
@@ -161,12 +200,14 @@ impl Candidate {
         plan: &RoutedPlan,
         source_body: &[u8],
         keys: &MasterKeyRing,
-        now: i64,
+        now: impl Into<AdmissionTime>,
         native_kind: Option<&str>,
         quote_projection: Option<u8>,
         generation_aware: bool,
         replacements: &BTreeSet<String>,
     ) -> Result<Self, AdmissionError> {
+        let time = now.into();
+        let now = time.now;
         let native = native_kind.is_some();
         if source_body.len() > MAX_SOURCE_BYTES {
             return Err(AdmissionError::TooLarge);
@@ -234,6 +275,7 @@ impl Candidate {
             identity,
             request_hash: codec::request_hash(&incoming, source_body)?,
             admitted_at: now,
+            received_at_ms: Some(time.received_at_ms(request)),
             retained_until: now
                 .checked_add(RETENTION_SECONDS)
                 .ok_or(AdmissionError::Invalid)?,
@@ -293,8 +335,8 @@ impl Candidate {
         let manifest = Manifest {
             kind: ROOT_KIND.into(),
             id: payload.admission_id.clone(),
-            identity: payload.identity,
-            request_hash: payload.request_hash,
+            identity: payload.identity.clone(),
+            request_hash: payload.request_hash.clone(),
             payload_hash: codec::hash(&bytes),
             payload_len: bytes.len(),
             chunk_hashes: bytes.chunks(CHUNK_BYTES).map(codec::hash).collect(),
@@ -304,11 +346,23 @@ impl Candidate {
         manifest.validate(now)?;
         codec::encode(&manifest)?;
         Ok(Self {
+            prepared: payload,
             manifest,
             bytes,
             event_expires_at,
             profile_admission: None,
         })
+    }
+    #[cfg(test)]
+    pub(crate) fn with_received_at_ms(
+        mut self,
+        received_at_ms: i64,
+    ) -> Result<Self, AdmissionError> {
+        self.prepared.received_at_ms = Some(received_at_ms);
+        Self::from_payload(self.prepared, self.event_expires_at)
+    }
+    pub(super) fn prepared_plan(&self) -> &AdmittedPlan {
+        &self.prepared
     }
     pub fn identity(&self) -> &EventIdentity {
         &self.manifest.identity

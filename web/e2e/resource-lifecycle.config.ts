@@ -23,8 +23,10 @@ export default defineConfig({
   testMatch: [
     'resource-lifecycle-creation.check.ts',
     'resource-lifecycle-progress.check.ts',
+    'files-batch-status.check.ts',
     'resource-lifecycle-shell.check.ts',
     'resource-lifecycle-overview.check.ts',
+    'resource-cpu-label.check.ts',
     'resource-lifecycle-history.check.ts',
     'resource-lifecycle-deletion.check.ts',
     'agent-stop-deletion.check.ts',
@@ -33,6 +35,7 @@ export default defineConfig({
     'parked-task-deletion.check.ts',
     'home-navigation-simplification.check.ts',
     'retired-agent.check.ts',
+    'dialog-focus.check.ts',
   ],
   workers: 1,
   retries: 0,

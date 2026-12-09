@@ -1,32 +1,3 @@
-.agent-workspace {
-  container: agent-workspace / inline-size;
-  display: flex;
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.agent-workspace__panes {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  min-width: 0;
-  min-height: 0;
-}
-
-.agent-workspace__panes[data-desktop] {
-  grid-template-columns: minmax(360px, 2fr) minmax(0, 3fr);
-}
-
-@container agent-workspace (max-width: 56rem) {
-  .agent-workspace__panes[data-desktop] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) min(42dvh, 420px);
-  }
-}
-
 .agent-surface {
   container: agent-conversation / inline-size;
   flex: 1;
@@ -60,6 +31,7 @@
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  scroll-padding-block: 4px;
 }
 
 .agent-quick-messages {
@@ -90,9 +62,6 @@
 }
 
 .agent-quick-message__description {
-  position: fixed;
-  top: 0;
-  left: 0;
   z-index: 1100;
   width: min(320px, calc(100vw - 24px));
   max-height: min(160px, calc(100dvh - 24px));
@@ -147,67 +116,26 @@
 }
 
 .message--user {
-  grid-template-columns: minmax(0, 1fr) 32px;
+  display: block;
 }
 
 .message__body {
   min-width: 0;
 }
 
-.message__avatar {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  overflow: hidden;
-  color: var(--dsw-alias-avatar-label);
-  background: var(--dsw-alias-avatar-bg);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.message__avatar:not([data-agent]) img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  outline: 1px solid var(--dsw-alias-image-outline);
-  outline-offset: -1px;
-}
-
-/* A continuation keeps the column so its text aligns, but draws nothing in it. */
-.message__avatar[data-continued] {
-  visibility: hidden;
-}
-
-.message__avatar[data-agent] {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.message--user > .message__avatar {
-  grid-column: 2;
-  grid-row: 1;
-}
-
 .message--user > .message__body {
-  grid-column: 1;
-  grid-row: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  gap: 6px;
 }
 
 .message--user .message__body > p {
-  max-width: min(525px, 100%);
-  padding: 10px 16px;
-  margin-left: auto;
+  max-width: min(560px, 88%);
+  padding: 11px 16px;
+  margin: 0;
   background: var(--dsw-specific-bubble);
-  border-radius: 22px;
+  border-radius: 18px 18px 6px 18px;
 }
 
 .message--assistant {
@@ -239,7 +167,7 @@
 }
 
 .message--user p {
-  line-height: 24px;
+  line-height: 1.65;
 }
 
 @keyframes agent-caret {
@@ -258,24 +186,8 @@
   padding: 12px 20px 0;
 }
 
-.agent-surface__desktop-action {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
 .agent-surface__alerts:empty {
   display: none;
-}
-
-.agent-action-error {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 12px 14px;
-  color: var(--dsw-alias-workspace-secondary);
-  background: var(--dsw-alias-interactive-bg-hover-danger);
-  border-left: 2px solid var(--dsw-alias-state-warn-primary);
 }
 
 .message-stream__recovery {
@@ -316,12 +228,6 @@
   vertical-align: -3px;
 }
 
-.agent-action-error {
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
 .agent-event {
   width: 100%;
   margin: 10px 0;
@@ -357,36 +263,6 @@
   line-height: 19px;
 }
 
-.message-stream__usage {
-  margin-top: 28px;
-  color: var(--dsw-alias-label-tertiary);
-  font-family: var(--ds-font-family-code);
-  font-size: 11px;
-  text-align: center;
-}
-
-@media (max-width: 30rem) {
-  .message-stream {
-    padding: 20px 14px 32px;
-  }
-
-  .message {
-    max-width: 96%;
-  }
-}
-.agent-channel-pending__message {
-  padding: 12px 14px;
-  color: var(--dsw-alias-workspace-secondary);
-  background: var(--dsw-alias-bg-layer-1);
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.agent-channel-pending__text {
-  margin: 6px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .message--queued .message__body {
   border: 1px dashed var(--dsw-alias-border-l2);
   border-radius: 12px;
@@ -399,17 +275,22 @@
 }
 
 /* Use the space left by the sidebar, not only the browser viewport. */
-@container agent-conversation (max-width: 48rem) {
-  .agent-surface__conversation > section,
-  .message-stream {
-    padding-inline: 24px;
-  }
-}
-
 @container agent-conversation (max-width: 30rem) {
   .agent-surface__conversation > section,
   .message-stream {
-    padding-inline: 14px;
+    padding: 18px 16px 32px;
+  }
+
+  .message--user .message__body > p {
+    max-width: 92%;
+  }
+}
+
+@container agent-conversation (max-width: 16rem) {
+  .agent-surface__conversation :is(button, [tabindex='0']):focus-visible {
+    outline: 2px solid var(--dsw-alias-state-business-primary);
+    outline-offset: calc(-1 * var(--space-1));
+    box-shadow: none;
   }
 }
 
@@ -432,9 +313,6 @@
 }
 .message__timestamp {
   font-variant-numeric: tabular-nums;
-}
-.message-footer__actions {
-  flex-wrap: nowrap;
 }
 /* Icons are always visible. Supplemental time reveals without moving controls. */
 .message__timestamp {

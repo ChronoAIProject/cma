@@ -1,6 +1,7 @@
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { usePublisherPages, usePublisherRead } from '../data/publisherReads';
 import type { TriggerDocument } from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -19,83 +20,105 @@ import type { TriggerPublisherClient } from './client';
 import { EmbedPanel } from './EmbedPanel';
 import { AVAILABILITY } from './model';
 import { TriggerWizard } from './TriggerWizard';
+import { newTriggerIntent } from './wizardForm';
+import { requestNavigation } from '../routing/navigationGuard';
+import { clearTriggerCreateBinding } from '../state/triggerCreateRecovery';
+import { loadTriggerCreate } from './useTriggerCreateRecovery';
 import './Publisher.css';
 import '../profiles/Profiles.css';
 
-export function TriggerPublisherPage({
-  client,
-  triggerId,
-  view = 'wizard',
-  onNavigate,
-}: {
+interface PublisherPageProps {
   readonly client: TriggerPublisherClient;
+  readonly owner: string;
   readonly triggerId?: string;
   readonly view?: 'wizard' | 'embed';
   readonly onNavigate: (route: AppRoute) => void;
+}
+
+export function TriggerPublisherPage(props: PublisherPageProps) {
+  const [previousId, setPreviousId] = useState(props.triggerId);
+  const [arrival, setArrival] = useState<{ id: string; step: number }>();
+  if (previousId !== props.triggerId) {
+    setPreviousId(props.triggerId);
+    if (arrival?.id !== props.triggerId) setArrival(undefined);
+  }
+  return (
+    <PublisherEditor
+      key={JSON.stringify([props.owner, props.triggerId])}
+      {...props}
+      arrivalStep={arrival?.id === props.triggerId ? (arrival?.step ?? 0) : 0}
+      onFirstSave={(id, step) => setArrival({ id, step })}
+    />
+  );
+}
+
+function PublisherEditor({
+  client,
+  owner,
+  triggerId,
+  view = 'wizard',
+  onNavigate,
+  arrivalStep,
+  onFirstSave,
+}: PublisherPageProps & {
+  readonly arrivalStep: number;
+  readonly onFirstSave: (id: string, step: number) => void;
 }) {
-  const [items, setItems] = useState<readonly TriggerDocument[]>([]);
-  const [next, setNext] = useState<string>();
-  const [listLoading, setListLoading] = useState(true);
-  const [listFailure, setListFailure] = useState(false);
   const [readResult, setReadResult] = useState<{
     readonly key: string;
-    readonly document?: TriggerDocument;
-    readonly failure?: boolean;
+    readonly document: TriggerDocument;
+  }>();
+  const [edits, setEdits] = useState<{
+    readonly key: string;
+    readonly items: readonly TriggerDocument[];
   }>();
   const [reload, setReload] = useState(0);
   const [listReload, setListReload] = useState(0);
   const [newVersion, setNewVersion] = useState(0);
-  const [initialStep, setInitialStep] = useState(0);
+  const [binding, setBinding] = useState(() =>
+    triggerId === undefined ? loadTriggerCreate(owner)?.binding : undefined,
+  );
+  const [bindingFailure, setBindingFailure] = useState(false);
+  const discard = useRef<(() => void) | undefined>(undefined);
+  const [initialStep, setInitialStep] = useState(binding?.step ?? arrivalStep);
   const [locked, setLocked] = useState(false);
-  const pagination = useRef<AbortController | undefined>(undefined);
-  const requestKey = `${triggerId ?? 'new'}:${String(reload)}`;
-  const document = readResult?.key === requestKey ? readResult.document : undefined;
-  const loading = triggerId !== undefined && readResult?.key !== requestKey;
-  const failure = readResult?.key === requestKey && readResult.failure === true;
-  useEffect(() => {
-    const request = new AbortController();
-    void client.triggers
-      .list({ signal: request.signal })
-      .then((page) => {
-        if (!request.signal.aborted) {
-          setItems(page.items);
-          setNext(page.next);
-          setListLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) {
-          setListFailure(true);
-          setListLoading(false);
-        }
-      });
-    return () => {
-      request.abort();
-      pagination.current?.abort();
-    };
-  }, [client, listReload]);
-  useEffect(() => {
-    const request = new AbortController();
-    if (triggerId === undefined) {
-      return () => request.abort();
-    }
-    void client.triggers
-      .read(triggerId, { signal: request.signal })
-      .then((value) => {
-        if (!request.signal.aborted) {
-          setReadResult({ key: requestKey, document: value });
-        }
-      })
-      .catch(() => {
-        if (!request.signal.aborted) {
-          setReadResult({ key: requestKey, failure: true });
-        }
-      });
-    return () => request.abort();
-  }, [client, triggerId, requestKey]);
+  const documentId = triggerId ?? binding?.id;
+  const detail = usePublisherRead(
+    client,
+    ['detail', owner, documentId ?? null, reload],
+    documentId === undefined ? undefined : (signal) => client.triggers.read(documentId, { signal }),
+  );
+  const list = usePublisherPages(
+    client,
+    ['list', owner, listReload],
+    (cursor, signal) => client.triggers.list({ cursor, signal }),
+    (item) => item.id,
+  );
+  const requestKey = JSON.stringify([detail.authorityKey, owner, documentId, reload]);
+  const listKey = JSON.stringify([detail.authorityKey, owner, listReload]);
+  const localItems = detail.active && edits?.key === listKey ? edits.items : [];
+  const items = [
+    ...localItems,
+    ...list.items.filter((item) => !localItems.some((edit) => edit.id === item.id)),
+  ];
+  const document =
+    detail.active && readResult?.key === requestKey ? readResult.document : detail.data;
+  // A new draft has no detail read. Rechecking the session must not remount
+  // the wizard and move focus back to its first step.
+  const loading =
+    documentId !== undefined && (!detail.active || (document === undefined && !detail.failed));
+  const listLoading = list.loading;
+  const listFailure = list.failed;
+  const failure = document === undefined && detail.failed;
   const updateDocument = (value: TriggerDocument) => {
     setReadResult({ key: requestKey, document: value });
-    setItems((current) => [value, ...current.filter((item) => item.id !== value.id)]);
+    setEdits((previous) => ({
+      key: listKey,
+      items: [
+        value,
+        ...(previous?.key === listKey ? previous.items.filter((item) => item.id !== value.id) : []),
+      ],
+    }));
   };
   const navigate = (id: string) => {
     if (locked) return;
@@ -112,28 +135,19 @@ export function TriggerPublisherPage({
           },
     );
   };
-  const more = async () => {
-    if (next === undefined || listLoading) return;
-    const cursor = next;
-    const request = new AbortController();
-    pagination.current = request;
-    setListLoading(true);
+  const releaseBinding = () => {
     try {
-      const page = await client.triggers.list({ cursor, signal: request.signal });
-      if (request.signal.aborted) return;
-      if (page.next === cursor) throw new Error('Pagination did not advance.');
-      setItems((current) => [
-        ...current,
-        ...page.items.filter((item) => !current.some((old) => old.id === item.id)),
-      ]);
-      setNext(page.next);
+      clearTriggerCreateBinding(owner);
+      setBinding(undefined);
+      setBindingFailure(false);
+      return true;
     } catch {
-      if (!request.signal.aborted) setListFailure(true);
-    } finally {
-      if (!request.signal.aborted) setListLoading(false);
+      console.warn('Could not clear the saved Trigger association from tab storage.');
+      setBindingFailure(true);
+      return false;
     }
   };
-  const selectedId = document?.id ?? triggerId ?? '';
+  const selectedId = document?.id ?? documentId ?? '';
   const selected = items.find((item) => item.id === selectedId) ?? document;
   const currentTitle =
     selected?.draft.presentation.title ?? (selectedId === '' ? 'New Trigger' : 'Trigger');
@@ -160,9 +174,15 @@ export function TriggerPublisherPage({
               icon={<IconPlusOutline16 />}
               disabled={locked}
               onClick={() => {
-                setReadResult(undefined);
-                setNewVersion((value) => value + 1);
-                navigate('');
+                if (triggerId !== undefined) navigate('');
+                else
+                  requestNavigation({ url: window.location.href, state: newTriggerIntent }, () => {
+                    discard.current?.();
+                    if (!releaseBinding()) return;
+                    setReadResult(undefined);
+                    setNewVersion((value) => value + 1);
+                    setInitialStep(0);
+                  });
               }}
             >
               New Trigger
@@ -170,6 +190,11 @@ export function TriggerPublisherPage({
           }
         />
       </div>
+      {bindingFailure && (
+        <Alert tone="error">
+          Tab storage could not be cleared. Try starting a new Trigger again.
+        </Alert>
+      )}
       <div className="trigger-publisher__body">
         <nav className="trigger-rail" aria-label="Your Triggers">
           <label className="trigger-rail__mobile">
@@ -230,11 +255,7 @@ export function TriggerPublisherPage({
                   <Button
                     icon={<IconRefreshOutline16 />}
                     disabled={listLoading}
-                    onClick={() => {
-                      setListLoading(true);
-                      setListFailure(false);
-                      setListReload((value) => value + 1);
-                    }}
+                    onClick={() => setListReload((value) => value + 1)}
                   >
                     Try again
                   </Button>
@@ -244,8 +265,8 @@ export function TriggerPublisherPage({
               </Alert>
             ) : null}
           </Presence>
-          {next === undefined ? null : (
-            <Button disabled={listLoading} onClick={() => void more()}>
+          {!list.hasMore ? null : (
+            <Button disabled={listLoading} onClick={() => void list.more()}>
               Load more
             </Button>
           )}
@@ -289,17 +310,25 @@ export function TriggerPublisherPage({
               <TriggerWizard
                 key={triggerId ?? `new:${String(newVersion)}`}
                 client={client}
+                owner={owner}
+                commandKey={triggerId === undefined ? 'new' : `trigger:${triggerId}`}
                 document={document}
+                binding={binding}
                 initialStep={initialStep}
                 onChange={updateDocument}
                 onLock={setLocked}
+                registerDiscard={(callback) => {
+                  discard.current = callback;
+                }}
                 onSaved={(value, savedStep) => {
                   if (triggerId === undefined) {
-                    setInitialStep(savedStep);
+                    releaseBinding();
+                    onFirstSave(value.id, savedStep);
                     onNavigate({ kind: 'trigger', triggerId: value.id });
                   }
                 }}
                 onPublished={(value) => {
+                  if (triggerId === undefined) releaseBinding();
                   updateDocument(value);
                   onNavigate({ kind: 'trigger_embed', triggerId: value.id });
                 }}

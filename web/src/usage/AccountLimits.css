@@ -1,0 +1,39 @@
+.account-limits {
+  min-width: 0;
+}
+
+.account-limits__bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-limits__toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.account-limits__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  font: var(--dsw-font-xs-13);
+}
+
+.account-limits__facts dt {
+  font-weight: 600;
+}
+
+.account-limits__facts dd {
+  margin: 4px 0 0;
+}

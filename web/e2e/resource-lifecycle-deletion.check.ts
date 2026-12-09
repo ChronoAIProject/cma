@@ -334,7 +334,10 @@ for (const width of [1440, 390]) {
       const progress = page.getByRole('dialog', { name: `Deleting ${kind}`, exact: true });
       await expect(progress).toBeVisible();
       await expect(progress).toContainText('Delete request accepted');
-      await expect(page.locator('.modal').filter({ has: progress })).toHaveCSS('opacity', '1');
+      await expect(page.locator('.react-aria-ModalOverlay').filter({ has: progress })).toHaveCSS(
+        'opacity',
+        '1',
+      );
       for (const dark of [false, true]) {
         await page.evaluate(
           (value) => document.body.toggleAttribute('data-ds-dark-theme', value),
@@ -382,6 +385,79 @@ for (const width of [1440, 390]) {
       await expect(target).toHaveCount(0);
       await expect(sibling).toBeVisible();
       expect(deletes).toHaveLength(1);
+      noEffects(boundary);
+    });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL a stopped Sandbox cleanup stays checkable from the deletion queue at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      const boundary = new LocalStartup();
+      boundary.sandbox = {
+        ...boundary.sandbox,
+        status: 'retiring',
+        lifecycle: {
+          pause: { allowed: false },
+          revive: { allowed: false },
+          result: {
+            state: 'failed',
+            code: 'retirement_retry_exhausted',
+            continuing: false,
+            actions: ['observe'],
+          },
+        },
+      };
+      const request = {
+        action: { kind: 'delete_sandbox', sandboxId: boundary.sandbox.id },
+        key: 'sandbox-cleanup-request',
+        accepted: true,
+      };
+      await page.addInitScript(
+        ({ request, theme }) => {
+          localStorage.setItem('cma:appearance', theme);
+          localStorage.setItem('cma:deletion:local-owner', JSON.stringify(request));
+        },
+        { request, theme },
+      );
+      await boundary.route(page, baseURL!);
+      await page.goto('/agent-manager');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const launcher = page.getByRole('button', { name: 'View deletion status', exact: true });
+      await launcher.focus();
+      for (const attempt of [1, 2, 3]) {
+        await launcher.press('Enter');
+        const queue = page.getByRole('dialog', { name: 'Deletion progress' });
+        const row = queue.getByRole('listitem').filter({ hasText: boundary.sandbox.id });
+        await expect(row, `queue visit ${attempt}`).toContainText(
+          'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
+        );
+        await insideViewport(queue);
+        await row.getByRole('button', { name: 'View Sandbox deletion status (1)' }).press('Enter');
+        const receipt = page.getByRole('dialog', { name: 'Sandbox deletion stopped' });
+        await expect(receipt.getByRole('status')).toContainText(
+          'Automatic cleanup stopped after repeated failures. Contact support with this request reference.',
+        );
+        await expect(receipt.getByText(request.key, { exact: true })).toBeVisible();
+        if (attempt === 3) {
+          boundary.sandbox = { ...boundary.sandbox, status: 'retired', lifecycle: undefined };
+          await receipt.getByRole('button', { name: 'Refresh status' }).press('Enter');
+          const complete = page.getByRole('dialog', { name: 'Sandbox deleted' });
+          await expect(complete.getByRole('status')).toHaveText('Sandbox deletion is confirmed.');
+          await expect(complete.locator(':focus')).toHaveCount(1);
+          await complete.getByRole('button', { name: 'Done' }).press('Enter');
+          await expect(launcher).toHaveCount(0);
+          await expect(page.locator('#agent-manager-main')).toBeFocused();
+          break;
+        }
+        await receipt.getByText('Close', { exact: true }).press('Enter');
+        await expect(launcher).toBeFocused();
+      }
       noEffects(boundary);
     });
   }

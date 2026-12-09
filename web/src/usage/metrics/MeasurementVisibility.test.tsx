@@ -1,10 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { MetricsDashboard } from './MetricsDashboard';
 import { defaultSelection } from './model';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useMeasuredUsage, usageSettingsChanged, type ReadMeasuredUsage } from './useMeasuredUsage';
+import { useMeasuredUsage, usageSettingsChanged, type ReadMeasuredUsage } from '../../data/usage';
 
 vi.mock('./MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 it.each([false, true])(

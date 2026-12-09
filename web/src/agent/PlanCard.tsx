@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import {
   IconCheckOutline14,
   IconChevronDownOutline14,
@@ -61,7 +62,7 @@ export function PlanCard({
         <span className="plan-card__eyebrow" aria-hidden="true">
           Plan
         </span>
-        <div className="plan-card__status" role="status" aria-live="polite" aria-atomic="true">
+        <AsyncStatus className="plan-card__status" live="polite" aria-atomic="true">
           {active ? null : (
             <span className="plan-card__summary">
               {acceptance
@@ -89,7 +90,7 @@ export function PlanCard({
               Current step {currentIndex + 1}: {plan.entries[currentIndex]!.title}
             </span>
           )}
-        </div>
+        </AsyncStatus>
       </div>
       {known && open ? (
         <div

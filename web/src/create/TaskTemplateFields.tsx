@@ -15,12 +15,18 @@ export type TaskTemplateAvailability = 'checking' | 'supported' | 'unsupported' 
 
 export function useTaskTemplateAvailability(
   client: CmaWebClient,
-  version: 1 | 2 = 1,
+  version: TaskTemplate['version'] = 1,
+  enabled = true,
 ): TaskTemplateAvailability {
-  const read = version === 2 ? client.readTaskTemplateV2Support : client.readTaskTemplateSupport;
+  const readers = {
+    1: client.readTaskTemplateSupport,
+    2: client.readTaskTemplateV2Support,
+    3: client.readWebsiteTemplateV3Support,
+  };
+  const read = enabled ? readers[version] : undefined;
   const [result, setResult] = useState<{
     client: CmaWebClient;
-    version: 1 | 2;
+    version: TaskTemplate['version'];
     availability: TaskTemplateAvailability;
   }>();
   useEffect(() => {

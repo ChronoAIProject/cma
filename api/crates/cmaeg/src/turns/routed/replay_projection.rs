@@ -48,10 +48,17 @@ impl ReplayProjection {
         }
     }
     pub fn validate(&self, lease: &Lease) -> Result<(), ExecutionError> {
-        let Phase::Accepted {
+        self.validate_state(&lease.state)
+    }
+    pub(super) fn validate_state(&self, state: &super::TargetState) -> Result<(), ExecutionError> {
+        let (Phase::Accepted {
             response_id,
             durable_cursor,
-        } = &lease.state.phase
+        }
+        | Phase::Completed {
+            response_id,
+            durable_cursor,
+        }) = &state.phase
         else {
             return Err(ExecutionError::Invalid);
         };
@@ -65,7 +72,7 @@ impl ReplayProjection {
             return Err(ExecutionError::Corrupt);
         }
         if let Some(last) = &self.last {
-            if let Some(checkpoint) = &lease.state.delivery {
+            if let Some(checkpoint) = &state.delivery {
                 if checkpoint.cursor == last.sequence
                     && (checkpoint.response_id != self.response_id
                         || checkpoint.frame_hash != last.frame_hash
@@ -76,7 +83,7 @@ impl ReplayProjection {
                 }
             }
             if Some(last.sequence) == *durable_cursor
-                && !lease.state.delivery.as_ref().is_some_and(|checkpoint| {
+                && !state.delivery.as_ref().is_some_and(|checkpoint| {
                     checkpoint.cursor == last.sequence && checkpoint.status.settled()
                 })
             {
@@ -177,10 +184,10 @@ impl ReplayProjection {
         if let ResponsesEvent::Created { thread_reply, .. } = &frame.event {
             self.thread_reply = *thread_reply;
         }
-        let outcome = self
-            .projection
-            .event(frame.event.clone())
-            .map_err(|_| ExecutionError::Invalid)?;
+        let outcome = self.projection.event(frame.event.clone()).map_err(|_| {
+            crate::telemetry::routed_turn::stage_failure("output_too_large");
+            ExecutionError::Invalid
+        })?;
         let custom = super::custom_delivery::is_custom_origin(body);
         let custom_effect = outcome.as_ref().and_then(|outcome| {
             crate::delivery::local_stream::CustomStreamEffect::project(

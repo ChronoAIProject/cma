@@ -125,7 +125,7 @@ it('anonymous console mounts only the passive session read', async () => {
   history.replaceState(null, '', '/');
   const test = fixture();
   test.mount();
-  expect(await screen.findByRole('button', { name: 'Sign in' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Get Started' })).toBeEnabled();
   expect(new Set(test.calls)).toEqual(new Set(['GET /auth/session']));
 });
 

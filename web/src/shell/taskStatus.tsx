@@ -15,10 +15,8 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
-  stopping: statusLabel('stopping'),
-  restarting: statusLabel('restarting'),
-  deleting: statusLabel('deleting'),
-  paused: 'Paused',
+  pausing: statusLabel('pausing'),
+  paused: statusLabel('paused'),
   interrupted: 'Response interrupted',
   stopped: 'Stopped',
   failed: 'Failed',
@@ -68,9 +66,12 @@ export function observedTaskStatus(
 }
 
 export function taskStatus(
-  agent: Pick<AgentSummary, 'status' | 'taskStatus' | 'taskAcceptance'>,
+  agent: Pick<AgentSummary, 'taskStatus' | 'taskAcceptance'> & {
+    readonly status: AgentSummary['status'] | 'unknown';
+  },
   sandbox?: SandboxSummary,
 ): TaskStatus {
+  if (agent.status === 'unknown') return 'unknown';
   if (agent.status === 'ready') {
     if (agent.taskStatus === 'failed') return 'failed';
     // The inventory uses the same wire value for a turn interruption and an
@@ -83,11 +84,10 @@ export function taskStatus(
       agent.taskStatus === 'completed' ? taskAcceptanceStatus(agent.taskAcceptance) : undefined;
     return verdict ?? agent.taskStatus ?? 'unknown';
   }
-  if (status === 'pausing') return 'paused';
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
-    isLifecycleActionStatus(status) ||
+    status === 'pausing' ||
     status === 'paused' ||
     status === 'stopped' ||
     status === 'failed'

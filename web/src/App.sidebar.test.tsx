@@ -46,7 +46,7 @@ it.each([
     const home = show();
     await screen.findByRole('heading', { name: 'Welcome to CMA' });
     expect(window.location.pathname).toBe('/agent-manager');
-    chooseService(service as 'Agent Manager' | 'Event Gateway');
+    if (service === 'Event Gateway') chooseService(service);
     await screen.findByRole('heading', { name: heading });
     expect(window.location.pathname).toBe(path);
     expect(screen.getByRole('button', { name: 'Hide navigation' })).toBeVisible();

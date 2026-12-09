@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type SetStateAction } from 'react';
+import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useCallback, useId, useRef, useState, type SetStateAction } from 'react';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16, IconPaperclipOutline16 } from '../ui/icons';
 import { usePresenceExiting } from '../ui/Presence';
@@ -36,11 +38,11 @@ export function QueuedMessageEditor({
   const [text, setText] = useState(original?.text ?? input);
   const [existing, setExisting] = useState(original?.files ?? []);
   const [files, setFiles] = useState<readonly DraftAttachment[]>([]);
-  const [saving, setSaving] = useState(false);
+  const mutation = useQueuedMessageMutation(onSave);
+  const saving = mutation.isPending;
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
   const submitting = useRef(false);
-  const field = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const label = useId();
   const exiting = usePresenceExiting();
@@ -61,9 +63,6 @@ export function QueuedMessageEditor({
     uploadAttachment,
     !locked,
   );
-  useEffect(() => {
-    field.current?.focus();
-  }, []);
 
   const add = (incoming: readonly File[]) => {
     if (locked || unavailable) return;
@@ -96,10 +95,9 @@ export function QueuedMessageEditor({
     const content = draftMessage();
     if (!content) return;
     submitting.current = true;
-    setSaving(true);
     setError(undefined);
     try {
-      await onSave(content);
+      await mutation.mutateAsync(content);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -108,7 +106,6 @@ export function QueuedMessageEditor({
       );
     } finally {
       submitting.current = false;
-      setSaving(false);
     }
   }
   return (
@@ -145,7 +142,7 @@ export function QueuedMessageEditor({
         {unavailable ? 'Retained draft' : 'Queued message'}
       </label>
       <textarea
-        ref={field}
+        autoFocus
         id={label}
         value={text}
         rows={3}
@@ -206,12 +203,11 @@ export function QueuedMessageEditor({
         locked={locked || unavailable}
       />
       {unavailable ? (
-        <p className="queued-messages__error" role="status">
-          This message is no longer queued and cannot be edited. Your draft and attachments are kept
-          here. Copy the draft before dismissing it.
-          {attachments.blocked ? ' Unfinished uploads are not included when copying.' : ''}
-          {copied ? ' Draft copied.' : ''}
-        </p>
+        <AsyncStatus
+          className="queued-messages__error"
+          kind="refresh"
+          message={`This message is no longer queued and cannot be edited. Your draft and attachments are kept here. Copy the draft before dismissing it.${attachments.blocked ? ' Unfinished uploads are not included when copying.' : ''}${copied ? ' Draft copied.' : ''}`}
+        />
       ) : null}
       {error ? (
         <p className="queued-messages__error" role="alert">

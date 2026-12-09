@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,7 +14,7 @@ import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
-  new URL("../workflows/ci-web.yml", import.meta.url),
+  new URL("../workflows/ci-web-journeys.yml", import.meta.url),
   "utf8",
 );
 const config = readFileSync(
@@ -22,6 +23,8 @@ const config = readFileSync(
 );
 const invocation =
   "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts";
+const axeCheck = "gateway-axe.check.ts";
+const announcementsCheck = "gateway-announcements.check.ts";
 
 function verify(workflow, suite) {
   const job = jobRunning(workflow, "Local channel setup validation");
@@ -29,13 +32,10 @@ function verify(workflow, suite) {
     .split('name: "Local channel setup validation"')[1]
     ?.split("\n      -")[0];
   assert.ok(
-    step?.includes(invocation),
+    step?.split("\n").includes(`        run: "${invocation}"`),
     "Web must execute the channel setup browser contracts",
   );
-  assert.doesNotMatch(
-    step,
-    /--grep|--project|--shard|--retries|--list|--pass-with-no-tests|continue-on-error|\bif:|CMA_E2E_BROWSER_PATH|\|\|/,
-  );
+  assert.doesNotMatch(step, /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/);
   assert.match(step, /timeout-minutes: 5/);
   for (const prerequisite of [
     "Install pinned local browser",
@@ -49,7 +49,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \['channel-setup\.check\.ts', 'channel-setup-validation\.check\.ts'\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',\s*'gateway-axe\.check\.ts',\s*'gateway-announcements\.check\.ts',\s*'channel-refresh-focus\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -60,23 +60,92 @@ function verify(workflow, suite) {
     /screenshot: 'only-on-failure'/,
   ])
     assert.match(suite, contract);
+  assert.doesNotMatch(suite, /\b(?:grep|grepInvert|testIgnore):/);
 }
 
 test("CI runs the complete channel setup suite with owned preview and failure evidence", () =>
   verify(workflow, config));
+test("the Gateway announcement contracts are present and selected", () => {
+  assert.ok(
+    existsSync(new URL(`../../web/e2e/${announcementsCheck}`, import.meta.url)),
+  );
+  assert.throws(() =>
+    verify(workflow, config.replace(`'${announcementsCheck}',`, "")),
+  );
+});
+test("the Event Gateway axe regression is present and selected", () => {
+  assert.ok(existsSync(new URL(`../../web/e2e/${axeCheck}`, import.meta.url)));
+  for (const replacement of ["", "'unrelated.check.ts',"]) {
+    assert.throws(() =>
+      verify(workflow, config.replace(`'${axeCheck}',`, replacement)),
+    );
+  }
+  for (const filter of [
+    "grep: /setup/",
+    "grepInvert: /axe/",
+    "testIgnore: /axe/",
+  ]) {
+    assert.throws(() =>
+      verify(workflow, config.replace("testDir:", `${filter}, testDir:`)),
+    );
+  }
+});
 test("omitted execution, filtered tests, retries and reused previews fail the contract", () => {
   assert.throws(() => verify(workflow.replace(invocation, ""), config));
   assert.throws(() =>
     verify(workflow.replace(invocation, `${invocation} --grep touch`), config),
   );
   for (const [from, to] of [
+    ["'channel-refresh-focus.check.ts',", ""],
     ["retries: 0", "retries: 1"],
+    ["'channel-profile-revision.check.ts'", "'unrelated.check.ts'"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
     assert.throws(() => verify(workflow, config.replace(from, to)));
 });
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+function verifyExecutorReceiptRegistration(validation, cases) {
+  assert.match(validation, /^registerChannelExecutorReceiptCases\(\);$/m);
+  assert.match(validation, /from ['"]\.\/channel-executor-receipt\.cases['"]/);
+  assert.match(cases, /for \(const width of \[390, 1600\]\)/);
+  assert.match(cases, /for \(const theme of \['light', 'dark'\] as const\)/);
+  assert.doesNotMatch(cases, /test\.(?:skip|fixme|only)\b/);
+}
+
+test("channel setup registers the full NyxBot executor receipt matrix", () => {
+  verify(workflow, config);
+  const validation = read("../../web/e2e/channel-setup-validation.check.ts");
+  const cases = read("../../web/e2e/channel-executor-receipt.cases.ts");
+  verifyExecutorReceiptRegistration(validation, cases);
+  assert.throws(() =>
+    verifyExecutorReceiptRegistration(
+      validation.replace("registerChannelExecutorReceiptCases();", ""),
+      cases,
+    ),
+  );
+});
+
+const validation = read("../../web/e2e/channel-setup-validation.check.ts");
+
+function verifyPartitionRecovery(source) {
+  assert.match(
+    source,
+    /^import \{ registerChannelPartitionRecoveryCases \} from '\.\/channel-partition-recovery\.cases';$/m,
+  );
+  assert.match(source, /^registerChannelPartitionRecoveryCases\(\);$/m);
+}
+
+test("Channel setup validation registers the partition recovery cases", () => {
+  verify(workflow, config);
+  verifyPartitionRecovery(validation);
+  assert.throws(() =>
+    verifyPartitionRecovery(
+      validation.replace("registerChannelPartitionRecoveryCases();", ""),
+    ),
+  );
+});
+
 const hmac = read("../../web/e2e/hmac-channel.config.ts");
 const authoring = read("../../web/e2e/wh-eg-authoring.config.ts");
 const guard = "../.github/scripts/channel-setup-ci.test.mjs";

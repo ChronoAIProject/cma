@@ -217,9 +217,9 @@ test('LOCAL opens the verified answer image with the shared viewer and restores 
   await expect(dialog).toBeVisible();
   control.revoked = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(preview.getByText('Access unavailable', { exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
-  await expect(source).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByRole('img', { name: 'pixel.png', exact: true })).toHaveCount(0);
   expect(boundary.errors).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
 });

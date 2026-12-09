@@ -130,6 +130,87 @@ it('summarises service access read-only beside skills without duplicating compos
   expect(readAgentSettings).not.toHaveBeenCalled();
 });
 
+it('opens a read-only GitHub inventory from Service access on demand', async () => {
+  const target = {
+    type: 'agent_service_access',
+    id: AGENT_DETAIL.id,
+    services: ['chrono-llm-public', 'ornn-api', 'api-github'],
+  };
+  const checked_at = '2026-01-01T00:00:00Z';
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        owner: 'owner',
+        github: { manage_url: 'https://identity.example/keys', connections: [] },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        owner: 'owner',
+        ux_v1: {
+          target,
+          checked_at,
+          inventory: {
+            status: 'complete',
+            connections: [
+              {
+                id: 'grant',
+                label: 'Work GitHub',
+                checked_at,
+                state: 'active',
+                source: 'unknown',
+                reported_scopes: ['repo'],
+                observed_scopes: null,
+              },
+            ],
+          },
+          binding: {
+            state: 'applied',
+            applied_connection_id: 'grant',
+            scope_revision: 2,
+            credential_generation: 4,
+          },
+          actions: {
+            can_preview: false,
+            can_approve_exact_connection: true,
+            can_replace_retained_task_connection: false,
+          },
+        },
+      }),
+    );
+  vi.stubGlobal('fetch', fetch);
+  try {
+    render(
+      <CmaClientProvider client={agentClient()}>
+        <NamedReferences>
+          <AgentDetails detail={{ ...AGENT_DETAIL, reach: ['api-github'] }} viewerId="owner" open />
+        </NamedReferences>
+      </CmaClientProvider>,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'View GitHub connections' }));
+    const card = within(await screen.findByRole('region', { name: 'GitHub connections' }));
+    expect(await card.findByText('No GitHub connections were found for this task.')).toBeVisible();
+    expect(card.getByText('The current GitHub connection could not be confirmed.')).toBeVisible();
+    expect(card.queryByRole('radio')).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/auth/connections/repository-access',
+      expect.objectContaining({
+        body: JSON.stringify({ target }),
+      }),
+    );
+    await userEvent.click(card.getByRole('button', { name: 'Refresh GitHub connections' }));
+    expect(await card.findByText('Current applied connection · Work GitHub (grant)')).toBeVisible();
+    expect(card.getByText('Observed scopes: Unavailable')).toBeVisible();
+    expect(card.queryByRole('radio')).not.toBeInTheDocument();
+    expect(card.queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('reaching the Sandbox page', () => {
   afterEach(() => {
     window.history.replaceState(null, '', '/');

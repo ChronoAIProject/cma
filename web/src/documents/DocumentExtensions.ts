@@ -1,13 +1,19 @@
-import { Mark, Node, createInlineMarkdownSpec } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
+import { Mark, Node, createInlineMarkdownSpec, generateHTML, type Extensions } from '@tiptap/core';
 import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
+import { OrderedList } from '@tiptap/extension-list';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import Image from '@tiptap/extension-image';
+import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
-import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
+import { DetailsContent, DetailsSummary } from '@tiptap/extension-details';
+import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
+import { documentTable } from './DocumentTable';
 import { DocumentCodeBlock } from './DocumentCodeBlock';
 import { DocumentLink } from './DocumentLink';
+import { DocumentTaskItem } from './DocumentTaskItem';
+import { DocumentDetails } from './DocumentDetails';
+import { decodeHtmlEntities, encodeHtmlEntities } from '@tiptap/core';
 
 export function safeDocumentImage(value: string): string | undefined {
   if (
@@ -59,6 +65,7 @@ export const DocumentFont = Mark.create({
   renderMarkdown: (node, helpers) =>
     `[font family="${font(node.attrs?.family)}"]${helpers.renderChildren(node)}[/font]`,
 });
+const dateLabel = (node: ProseMirrorNode) => String(node.attrs.value);
 export const DocumentDate = Node.create({
   name: 'date',
   group: 'inline',
@@ -68,11 +75,8 @@ export const DocumentDate = Node.create({
     value: { default: '', parseHTML: (element) => element.getAttribute('datetime') },
   }),
   parseHTML: () => [{ tag: 'time[datetime]' }],
-  renderHTML: ({ node }) => [
-    'time',
-    { datetime: String(node.attrs.value) },
-    String(node.attrs.value),
-  ],
+  extendNodeSchema: (extension) => (extension.name === 'date' ? { leafText: dateLabel } : {}),
+  renderHTML: ({ node }) => ['time', { datetime: dateLabel(node) }, dateLabel(node)],
   ...createInlineMarkdownSpec({
     nodeName: 'date',
     selfClosing: true,
@@ -96,28 +100,78 @@ const SafeImage = Image.extend({
       referrerpolicy: 'no-referrer',
     },
   ],
+  renderMarkdown(node, helpers, context) {
+    // Entities keep brackets and literal backslashes out of the image label grammar.
+    const alt = encodeHtmlEntities(String(node.attrs?.alt ?? '')).replace(
+      /[[\]\\\r\n]/g,
+      (character) => '&#' + character.charCodeAt(0) + ';',
+    );
+    return this.parent?.({ ...node, attrs: { ...node.attrs, alt } }, helpers, context) ?? '';
+  },
   parseMarkdown: (token, helpers) =>
     safeDocumentImage(String(token.href ?? ''))
-      ? helpers.createNode('image', { src: token.href, title: token.title, alt: token.text })
+      ? helpers.createNode('image', {
+          src: token.href,
+          title: token.title,
+          alt: decodeHtmlEntities(String(token.text ?? '')),
+        })
       : helpers.createTextNode(String(token.text ?? 'Image')),
 });
-export function documentExtensions() {
-  return [
-    StarterKit.configure({
+export function documentExtensions(): Extensions {
+  const extensions: Extensions = [
+    DocumentStarterKit.configure({
       codeBlock: false,
+      heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,
+      orderedList: false,
+      paragraph: false,
+    }),
+    OrderedList.extend({
+      renderMarkdown(node, helpers, context) {
+        if (node.attrs?.start !== 0) return this.parent!(node, helpers, context);
+        // The Markdown codec normalizes zero to one. The HTML reader preserves start.
+        const html = generateHTML({ type: 'doc', content: [node] }, extensions);
+        return html.replaceAll('\n', '&#10;');
+      },
+    }),
+    Paragraph.extend({
+      renderMarkdown(node, helpers, context) {
+        // Markdown emphasis delimiters can be ambiguous next to punctuation within a word.
+        if (
+          node.content?.some(
+            ({ text, marks }) =>
+              text &&
+              /^\s*[\p{P}\p{S}]|[\p{P}\p{S}]\s*$/u.test(text) &&
+              marks?.some(({ type }) => type === 'bold' || type === 'italic'),
+          )
+        ) {
+          return generateHTML({ type: 'doc', content: [node] }, extensions)
+            .replace(/^<p>/, '<p style="white-space: pre-wrap">')
+            .replaceAll('\n', '&#10;');
+        }
+        // Protect literal paragraph text from Markdown's block syntax.
+        return (this.parent?.(node, helpers, context) ?? '')
+          .replace(/^ (?= {3})/gm, '&#32;')
+          .replace(
+            /^( {0,3})(#(?=#{0,5}(?:[ \t]|$))|-(?=[ \t]|-+[ \t]*$|$)|=(?==*[ \t]*$))/gm,
+            '$1\\$2',
+          );
+      },
     }),
     DocumentCodeBlock,
     DocumentLink,
+    DocumentClipboard,
     Markdown,
-    TableKit.configure({ table: { resizable: true } }),
+    TableKit.configure({ table: false }),
+    documentTable(() => extensions),
     SafeImage.configure({ allowBase64: true }),
     TaskList,
-    TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
-    Details.configure({ persist: true }),
+    DocumentTaskItem,
+    DocumentDetails.configure({ persist: true }),
     DetailsSummary,
     DetailsContent,
     DocumentFont,
     DocumentDate,
   ];
+  return extensions;
 }

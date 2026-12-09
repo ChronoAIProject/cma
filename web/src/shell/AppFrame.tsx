@@ -1,3 +1,5 @@
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { focusTarget } from '../ui/focus';
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -18,13 +20,10 @@ import {
 import { IconPanelLeftOutline16 } from '../ui/icons';
 import './AppFrame.css';
 import { usePlateFocus } from '../ui/plate';
+import { HomeMasthead } from './HomeMasthead';
 
 /**
  * The page — the shared style contracts
- *
- * Three columns filling the viewport, and nothing above or below them. There
- * is no app bar and no footer: every band that used to hold chrome is column
- * width that the surface now has.
  *
  * Widths are **preferences, not settings**. They are not remembered across a
  * reload, deliberately: a width is a response to the window somebody has open
@@ -46,7 +45,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
-  readonly mainContentId?: string;
+  readonly mainContent?: { readonly id: string; readonly path?: string };
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -73,12 +72,13 @@ interface AppFrameProps {
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
   readonly phoneTitle?: string;
+  readonly homeMasthead?: boolean;
 }
 
 export function AppFrame({
   sidebar,
   center,
-  mainContentId,
+  mainContent,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -92,6 +92,7 @@ export function AppFrame({
   sidebarLocked = false,
   onSidebarCollapsedChange,
   phoneTitle = 'CMA',
+  homeMasthead = false,
 }: AppFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
@@ -109,7 +110,7 @@ export function AppFrame({
   const [settledViewport, setSettledViewport] = useState(0);
   const settled = viewport > 0 && settledViewport === viewport;
   const [taskSidebarChoice, setTaskSidebarChoice] = useState<boolean>();
-  const [sidebarWidth, setSidebarWidth] = useState(taskLayout ? SIDEBAR_MIN : SIDEBAR_DEFAULT);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [detailsWidth, setDetailsWidth] = useState(DETAILS_MIN);
   const [workspaceWidth, setWorkspaceWidth] = useState<number>();
   const [dragging, setDragging] = useState(false);
@@ -191,12 +192,12 @@ export function AppFrame({
     // avoids a stale desktop-width frame clipped inside a narrowed viewport.
     window.addEventListener('resize', measureNow);
     window.addEventListener('focus', measureOnForeground);
-    document.addEventListener('visibilitychange', measureOnForeground);
+    const unsubscribe = subscribeToPageFocus(measureOnForeground);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', measureNow);
       window.removeEventListener('focus', measureOnForeground);
-      document.removeEventListener('visibilitychange', measureOnForeground);
+      unsubscribe();
       cancelScheduledMeasure();
     };
   }, []);
@@ -264,18 +265,19 @@ export function AppFrame({
     setExpandedAnyway(false);
   }, [effectiveSidebarCollapsed, narrow, onSidebarCollapsedChange, sidebarLocked]);
 
+  const dismissSidebarForNavigation = () => {
+    if (narrow && !taskLayout) setExpandedAnyway(false);
+    if (taskLayout && phone) {
+      setTaskSidebarChoice(true);
+      onSidebarCollapsedChange?.(true);
+    }
+  };
   const sidebarOwnsToggle = typeof sidebar === 'function';
   const renderedSidebar = sidebarOwnsToggle
     ? sidebar({
         collapsed: effectiveSidebarCollapsed,
         onToggle: toggleSidebar,
-        onNavigate: () => {
-          if (narrow && !taskLayout) setExpandedAnyway(false);
-          if (taskLayout && phone) {
-            setTaskSidebarChoice(true);
-            onSidebarCollapsedChange?.(true);
-          }
-        },
+        onNavigate: dismissSidebarForNavigation,
       })
     : sidebar;
 
@@ -319,20 +321,31 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
+  // Give each destination a fresh link so native accessibility clients release the old URL.
   const skipLink =
-    mainContentId && !detailsModal ? (
+    mainContent && !detailsModal ? (
       <a
+        key={mainContent.path}
         className="frame__skip-link sr-only"
-        href={`#${mainContentId}`}
+        href={`${mainContent.path ?? ''}#${mainContent.id}`}
         onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
           const main = frameRef.current?.querySelector<HTMLElement>(
-            `#${CSS.escape(mainContentId)}`,
+            `#${CSS.escape(mainContent.id)}`,
           );
           if (!main) return;
           event.preventDefault();
           // Commit the drawer close and its focus restoration before entering main.
           if (sidebarOverlay) flushSync(toggleSidebar);
-          main.focus();
+          focusTarget(main);
         }}
       >
         Skip to main content
@@ -381,7 +394,7 @@ export function AppFrame({
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
-          <div className="frame__topbar">
+          <header className="frame__topbar">
             {sidebarLocked ? null : (
               <button
                 ref={sidebarOpener}
@@ -394,8 +407,8 @@ export function AppFrame({
                 <IconPanelLeftOutline16 />
               </button>
             )}
-            <span className="frame__title">{phoneTitle}</span>
-          </div>
+            {homeMasthead ? <HomeMasthead /> : <span className="frame__title">{phoneTitle}</span>}
+          </header>
         ) : null}
         {center}
       </div>
@@ -470,7 +483,13 @@ export function AppFrame({
     </div>
   );
   return (
-    <SidebarContext value={{ collapsed: effectiveSidebarCollapsed, toggle: toggleSidebar }}>
+    <SidebarContext
+      value={{
+        collapsed: effectiveSidebarCollapsed,
+        toggle: toggleSidebar,
+        onNavigate: dismissSidebarForNavigation,
+      }}
+    >
       {content}
     </SidebarContext>
   );

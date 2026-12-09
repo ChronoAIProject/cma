@@ -78,6 +78,68 @@ async fn request(app: Router, path: &str) -> StatusCode {
 }
 
 #[tokio::test]
+async fn runtime_policy_is_captured_before_audited_work_and_preserves_refusals() {
+    use crate::agent_manager::relay::DeferQueuedCancellationActivity;
+    use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell};
+    use layer1_public::{responses::v2::QueuedCancellationNeedsOwner, AuthenticatedSubject};
+
+    let cell = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let epoch = uuid::Uuid::new_v4();
+    let store = Arc::new(Store::default());
+    let recorder = ActivityRecorder::new(ActivityService::new(store.clone()))
+        .with_runtime_policy(cell.clone());
+    let app = Router::new()
+        .route(
+            "/api/v1/sandboxes/{id}",
+            get({
+                let cell = cell.clone();
+                move || {
+                    let cell = cell.clone();
+                    async move {
+                        if cell.for_operation(Instant::now()).version().is_none() {
+                            crate::runtime_policy::install_test_policy(
+                                &cell,
+                                epoch,
+                                1,
+                                [(RuntimeSwitchKey::ActivityReadSampling, true)],
+                            );
+                        }
+                        (
+                            axum::Extension(QueuedCancellationNeedsOwner),
+                            StatusCode::FORBIDDEN,
+                        )
+                    }
+                }
+            }),
+        )
+        .layer(middleware::from_fn_with_state(recorder, super::record));
+    let send = || {
+        app.clone().oneshot(
+            Request::builder()
+                .uri("/api/v1/sandboxes/fixture")
+                .extension(DeferQueuedCancellationActivity)
+                .extension(AuthenticatedSubject(layer2_core::SubjectId::new("fixture")))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for (request, expected) in [false, true, false].into_iter().enumerate() {
+        if request == 2 {
+            crate::runtime_policy::install_test_policy(&cell, epoch, 2, []);
+        }
+        let mut response = send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let pending = response
+            .extensions_mut()
+            .remove::<super::PendingActivity>()
+            .unwrap();
+        assert_eq!(pending.sampling, expected);
+        pending.record(StatusCode::FORBIDDEN).await;
+    }
+    assert_eq!(store.records.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn thousand_responses_stay_within_budget_during_thirty_second_storage_stall() {
     let store = Arc::new(Store {
         delay: Duration::from_secs(30),

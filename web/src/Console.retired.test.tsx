@@ -8,6 +8,7 @@ import { Console } from './Console';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
 import type { SelectedRetiredAgent } from './useDeletionNoticeReconciliation';
 import { OwnerViewsProvider } from './resources/retainedOwnerViews';
@@ -55,6 +56,8 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
     </CmaClientProvider>
   );
   const view = render(draw());
+  const recovery = await screen.findByRole('dialog', { name: 'Deleting Sandbox' });
+  await userEvent.setup().click(within(recovery).getByText('Close', { selector: 'button' }));
   const group = await screen.findByRole('group', { name: 'Retired' });
   expect(
     within(group).getByRole('link', { name: 'Retained original task, Retired' }),
@@ -173,7 +176,7 @@ it.each(['ready', 'error'] as const)(
         </OwnerViewsProvider>
       </CmaClientProvider>
     );
-    const view = render(draw());
+    const view = await renderAgentRoute(() => render(draw()));
     const message = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(message, { target: { value: 'Keep this unsent draft' } });
     expect(screen.getByText('The repository is ready.')).toBeVisible();
@@ -207,7 +210,9 @@ it.each(['ready', 'error'] as const)(
       expect.objectContaining({ cache: 'no-store', maxPages: 256 }),
     );
     expect(liveSignal?.aborted).toBe(true);
-    expect(screen.getByText('Loading retained conversation.')).toBeVisible();
+    expect(
+      within(screen.getByRole('main')).getByText('Loading retained conversation.'),
+    ).toBeVisible();
     const expectRetained = () => {
       expect(document.querySelector('.agent-side-panel')).toBeNull();
       expect(document.querySelector('.agent-computer')).toBeNull();
@@ -224,14 +229,16 @@ it.each(['ready', 'error'] as const)(
     });
     expectRetained();
     expect(
-      screen.getByText(
+      await within(screen.getByRole('main')).findByText(
         outcome === 'ready' ? 'The repository is ready.' : 'Conversation couldn’t be loaded',
       ),
     ).toBeVisible();
     const replays = replay.mock.calls.length;
     view.rerender(draw());
     expectRetained();
-    expect(screen.getByText('Checking access to the retained conversation.')).toBeVisible();
+    expect(
+      within(screen.getByRole('main')).getByText('Checking access to the retained conversation.'),
+    ).toBeVisible();
     expect(replay).toHaveBeenCalledTimes(replays);
     const accessReads = readAccessible.mock.calls.length;
     let releaseAccess!: () => void;

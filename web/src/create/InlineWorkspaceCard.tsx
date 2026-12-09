@@ -38,6 +38,7 @@ export function InlineWorkspaceCard({
   const [url, setUrl] = useState('');
   const [repositoryTouched, setRepositoryTouched] = useState(false);
   const [reference, setReference] = useState('');
+  const [submittedName, setSubmittedName] = useState<string>();
   const command = useCreationCommand(onCreated);
   const connections = useConnectionGate();
   const repositoryUrl = url.trim();
@@ -55,11 +56,16 @@ export function InlineWorkspaceCard({
           .at(-1)!
           .replace(/\.git$/, '')
       : undefined;
-  const nameReady = WORKSPACE_NAME.test(derivedName ?? workspaceName);
+  const effectiveName = derivedName ?? workspaceName;
+  const nameReady = WORKSPACE_NAME.test(effectiveName);
   const waitingForRepositoryName = clone && workspaceName === '' && !repositoryReady;
   const nameError =
     !waitingForRepositoryName && !nameReady && (nameTouched || derivedName !== undefined);
   const ready = nameReady && (!clone || repositoryReady);
+  const failure = command.failure;
+  const duplicateName = !failure?.uncertain && failure?.code === 'workspace_name_conflict';
+  const nameConflict = duplicateName && submittedName === effectiveName;
+  const submitUnavailable = command.pending || (!failure?.uncertain && !ready);
 
   const submit = () => {
     if (!ready) return;
@@ -71,20 +77,19 @@ export function InlineWorkspaceCard({
             url: repositoryUrl,
             ...(reference.trim() === '' ? {} : { reference: reference.trim() }),
           };
-    connections.run(
-      { type: 'sandbox', id: sandboxId },
-      () =>
-        void command.submit((options) =>
-          client.createInlineWorkspace(
-            sandboxId,
-            {
-              source,
-              ...(workspaceName === '' ? {} : { name: workspaceName }),
-            },
-            options,
-          ),
+    setSubmittedName(effectiveName);
+    connections.run({ type: 'sandbox', id: sandboxId }, () => {
+      void command.submit((options) =>
+        client.createInlineWorkspace(
+          sandboxId,
+          {
+            source,
+            ...(workspaceName === '' ? {} : { name: workspaceName }),
+          },
+          options,
         ),
-    );
+      );
+    });
   };
 
   if (connections.pending) return connections.dialog;
@@ -96,13 +101,18 @@ export function InlineWorkspaceCard({
       dismissible={!command.locked}
       footer={
         <>
-          <Button disabled={command.locked} onClick={onClose}>
+          <Button aria-disabled={command.locked} onClick={() => !command.locked && onClose()}>
             Cancel
           </Button>
           <Button
             variant="primary"
-            disabled={command.pending || (!command.failure?.uncertain && !ready)}
-            onClick={command.failure?.uncertain ? command.retry : submit}
+            data-initial-focus={submittedName === undefined ? undefined : 'true'}
+            aria-disabled={submitUnavailable}
+            onClick={() => {
+              if (submitUnavailable) return;
+              if (failure?.uncertain) command.retry();
+              else submit();
+            }}
           >
             {command.pending
               ? 'Creating'
@@ -140,8 +150,12 @@ export function InlineWorkspaceCard({
             disabled={command.locked}
             onChange={(event) => setName(event.target.value)}
             onBlur={() => setNameTouched(true)}
-            aria-invalid={nameError || undefined}
-            aria-describedby="inline-workspace-name-help"
+            aria-invalid={nameError || nameConflict || undefined}
+            aria-describedby={
+              nameConflict
+                ? 'inline-workspace-name-help inline-workspace-name-conflict'
+                : 'inline-workspace-name-help'
+            }
             placeholder="workspace"
           />
           <p
@@ -155,6 +169,11 @@ export function InlineWorkspaceCard({
             {WORKSPACE_NAME_HELP}
             {clone && !nameError ? ' Leave blank to use the repository name.' : ''}
           </p>
+          {nameConflict ? (
+            <p id="inline-workspace-name-conflict" className="field__error" role="alert">
+              {failure.message}
+            </p>
+          ) : null}
         </div>
         {sourceType === GIT_SOURCE ? (
           <>
@@ -191,9 +210,9 @@ export function InlineWorkspaceCard({
           </>
         ) : null}
         <Presence>
-          {command.failure === undefined ? null : (
+          {failure === undefined || duplicateName ? null : (
             <p className="create-error" role="alert">
-              {command.failure.message}
+              {failure.message}
             </p>
           )}
         </Presence>

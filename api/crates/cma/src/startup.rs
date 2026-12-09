@@ -4,7 +4,14 @@ mod admission;
 mod early;
 mod recovery;
 pub(crate) use admission::Admission;
+#[cfg(test)]
+pub(crate) use recovery::supervise_fixture;
 pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
+
+#[cfg(test)]
+tokio::task_local! {
+    static NO_NATIVE_WARM_POOL_FIXTURE: ();
+}
 use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
@@ -28,6 +35,15 @@ use crate::{
 
 // Match the Gateway's longest accepted connection before draining workers.
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(660);
+
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
+    // Leave headroom for deeply nested request and worker futures.
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .expect("Failed building the Runtime")
+}
 
 pub(crate) async fn serve() -> Result<(), String> {
     serve_inner(
@@ -162,6 +178,9 @@ fn serving_entry(startup_started: Instant) {
 fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
     composition.start_lifecycle_generation(shutdown);
     composition::activity::spawn(composition.activity_worker, shutdown);
+    if let Some(refresh) = composition.runtime_switch_refresh {
+        refresh.spawn(shutdown, &composition.workers);
+    }
     shutdown.push(
         "read_telemetry",
         read_telemetry::spawn(shutdown.subscribe()),

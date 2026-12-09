@@ -185,7 +185,6 @@ impl Recording {
                 outcome,
                 answer_response_id: None,
                 accepted_deadline: None,
-                recovery: None,
             })
             .await
             .unwrap();

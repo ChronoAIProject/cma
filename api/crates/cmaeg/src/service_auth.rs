@@ -6,8 +6,14 @@ use tokio::{sync::Mutex, time::Instant};
 
 #[derive(Debug, Clone)]
 pub(crate) enum ServiceAuth {
-    Static(Secret),
+    Static(Arc<StaticToken>),
     Account(Arc<Account>),
+}
+
+#[derive(Debug)]
+pub(crate) struct StaticToken {
+    value: Secret,
+    authorization: Option<reqwest::header::HeaderValue>,
 }
 
 #[derive(Debug)]
@@ -41,9 +47,37 @@ impl std::fmt::Display for ServiceAuthUnavailable {
 impl std::error::Error for ServiceAuthUnavailable {}
 
 impl ServiceAuth {
+    pub(crate) fn static_token(value: Secret) -> Self {
+        let authorization =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", value.as_str()))
+                .ok()
+                .map(|mut header| {
+                    header.set_sensitive(true);
+                    header
+                });
+        Self::Static(Arc::new(StaticToken {
+            value,
+            authorization,
+        }))
+    }
+
+    pub(crate) async fn authorize(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, ServiceAuthUnavailable> {
+        if let Self::Static(token) = self {
+            if let Some(header) = &token.authorization {
+                return Ok(request.header(reqwest::header::AUTHORIZATION, header.clone()));
+            }
+        }
+        Ok(request.bearer_auth(self.bearer().await?.as_str()))
+    }
+
     pub(crate) fn from_config(config: &crate::Config) -> Result<Self, ServiceAuthUnavailable> {
         match &config.cma_service_account {
-            None => Ok(Self::Static(config.management.cma_service_token.clone())),
+            None => Ok(Self::static_token(
+                config.management.cma_service_token.clone(),
+            )),
             Some(credentials) => {
                 Self::account(&config.management.nyxid_base_url, credentials.clone())
             }
@@ -76,7 +110,7 @@ impl ServiceAuth {
 
     pub(crate) async fn bearer(&self) -> Result<Secret, ServiceAuthUnavailable> {
         match self {
-            Self::Static(token) => Ok(token.clone()),
+            Self::Static(token) => Ok(token.value.clone()),
             Self::Account(account) => {
                 // Bound callers waiting behind a refresh as well as the exchange.
                 tokio::time::timeout(Duration::from_secs(6), account.bearer())

@@ -22,47 +22,58 @@ export interface OutboundMediaDraft {
 }
 export const maxOutboundMedia = 4;
 const bytes = (value: string) => new TextEncoder().encode(value).length;
+export const outboundTextLimit = 'Use no more than 32,768 UTF-8 bytes.';
+export const outboundTextError = (value: string) =>
+  bytes(value) > 32768 ? outboundTextLimit : undefined;
 const forbidden = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 const mime = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 
-export function validOutboundMediaUrl(value: string): boolean {
+function outboundMediaUrlError(value: string): string | undefined {
+  const formatError = 'Enter an HTTPS URL without a username, password, fragment or spaces.';
   try {
     const url = new URL(value);
-    return (
-      /^https:\/\//i.test(value) &&
-      url.protocol === 'https:' &&
-      !!url.hostname &&
-      !url.username &&
-      !url.password &&
-      !value.includes('#') &&
-      !/[\s\\]/u.test(value) &&
-      !forbidden.test(value) &&
-      bytes(value) <= 8192
-    );
+    if (
+      !/^https:\/\//i.test(value) ||
+      url.protocol !== 'https:' ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      value.includes('#') ||
+      /[\s\\]/u.test(value) ||
+      forbidden.test(value)
+    )
+      return formatError;
   } catch {
-    return false;
+    return formatError;
   }
+  return bytes(value) > 8192 ? 'URL must be 8,192 bytes or fewer.' : undefined;
 }
-export function outboundAttachmentError(item: OutboundNativeAttachment): string | undefined {
-  if (!outboundMediaKinds.includes(item.kind)) return 'Choose an image, file, audio or video.';
-  if (item.source?.type !== 'url' || !validOutboundMediaUrl(item.source.url))
-    return 'Enter an HTTPS URL without a username, password, fragment or spaces.';
-  for (const [label, value, limit] of [
-    ['Filename', item.filename, 255],
-    ['MIME type', item.mime_type, 255],
-    ['Caption', item.caption, 1024],
+export type OutboundAttachmentErrors = Partial<
+  Record<'kind' | 'url' | 'filename' | 'mime' | 'caption', string>
+>;
+
+export function outboundAttachmentErrors(item: OutboundNativeAttachment): OutboundAttachmentErrors {
+  const errors: OutboundAttachmentErrors = {};
+  if (!outboundMediaKinds.includes(item.kind))
+    errors.kind = 'Choose an image, file, audio or video.';
+  const urlError = outboundMediaUrlError(item.source?.type === 'url' ? item.source.url : '');
+  if (urlError) errors.url = urlError;
+  for (const [field, label, value, limit] of [
+    ['filename', 'Filename', item.filename, 255],
+    ['mime', 'MIME type', item.mime_type, 255],
+    ['caption', 'Caption', item.caption, 1024],
   ] as const) {
     if (
       value !== undefined &&
       (typeof value !== 'string' || !value || bytes(value) > limit || forbidden.test(value))
     )
-      return `${label} must contain 1–${limit} bytes without control characters.`;
+      errors[field] = `${label} must contain 1–${limit} bytes without control characters.`;
   }
   if (item.filename && (/[\\/]/.test(item.filename) || ['.', '..'].includes(item.filename)))
-    return 'Filename must be a name without a folder path.';
+    errors.filename ??= 'Filename must be a name without a folder path.';
   if (item.mime_type && !mime.test(item.mime_type))
-    return 'Enter a lowercase MIME type such as image/png, without parameters.';
-  return undefined;
+    errors.mime ??= 'Enter a lowercase MIME type such as image/png, without parameters.';
+  return errors;
 }
 export function nativeAttachments(
   items: readonly OutboundMediaDraft[],
@@ -112,7 +123,7 @@ export function validStoredOutboundMessage(
         !Array.isArray(source) &&
         Object.keys(source).every((key) => ['type', 'url'].includes(key)) &&
         typeof source.url === 'string' &&
-        !outboundAttachmentError(attachment)
+        Object.keys(outboundAttachmentErrors(attachment)).length === 0
       );
     })
   );

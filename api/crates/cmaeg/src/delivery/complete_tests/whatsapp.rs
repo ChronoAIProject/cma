@@ -26,6 +26,7 @@ async fn template_uses_only_verified_event_destination_and_existing_commit_path(
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, &event, &template()).await;
     assert!(matches!(
@@ -76,6 +77,7 @@ async fn cancelled_template_never_consumes_the_reply_token_or_dispatches() {
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, effects) = sender.reply(&ctx, &event, &template()).await;
     assert_eq!(
@@ -116,6 +118,7 @@ async fn disabled_wrong_sink_invalid_or_threaded_templates_never_claim_credentia
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, effects) = sender.reply(&ctx, &event, &message).await;
         assert_eq!(receipt.delivery, DeliveryOutcome::Unsupported, "{case}");
@@ -161,6 +164,7 @@ async fn unconfirmed_template_delivery_is_never_automatically_retried() {
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let (receipt, effects) = sender.reply(&ctx, &event, &template()).await;
         assert!(matches!(receipt.delivery, DeliveryOutcome::Unknown { .. }));
@@ -187,6 +191,7 @@ async fn rich_template_preserves_media_currency_and_datetime_in_the_bound_reply(
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     let (receipt, _) = sender.reply(&ctx, &event, &message).await;
     assert!(matches!(
@@ -287,6 +292,7 @@ async fn media_templates_allow_platform_processing_time_and_require_native_recei
                     channel: &channel,
                     first_send_done: false,
                     gate: &gate,
+                    wire: None,
                 };
                 let message = media_template(kind, reference.clone());
                 let (receipt, effects) = sender.reply(&ctx, &event, &message).await;
@@ -340,6 +346,7 @@ async fn template_deadlines_bound_one_attempt_without_expanding_text_only_budget
             channel: &channel,
             first_send_done: false,
             gate: &gate,
+            wire: None,
         };
         let started = tokio::time::Instant::now();
         let (receipt, effects) = sender.reply(&ctx, &event, &message).await;

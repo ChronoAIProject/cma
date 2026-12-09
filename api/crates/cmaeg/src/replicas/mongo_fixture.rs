@@ -51,6 +51,9 @@ impl Node {
     ) -> Result<super::partition::PartitionLease, super::Error> {
         self.partitions.claim_work(plan, target, work_id).await
     }
+    pub fn records(&self) -> RecordClient {
+        self.partitions.store.records.clone()
+    }
     pub fn journal(&self) -> crate::turns::routed::Journal {
         crate::turns::routed::Journal::new(
             self.partitions.store.records.clone(),
@@ -78,6 +81,15 @@ impl Fixture {
             .unwrap();
         mongo::migrate_media_continuations(&db).await.unwrap();
         db.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_media_continuations_runtime","db":&self.database}]}).await.unwrap();
+    }
+
+    pub async fn enable_whatsapp_flows(&self) {
+        let db = self.admin.database(&self.database);
+        db.run_command(mongo::whatsapp_flows_role(&self.database, false))
+            .await
+            .unwrap();
+        mongo::migrate_whatsapp_flows(&db).await.unwrap();
+        db.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_whatsapp_forms_runtime","db":&self.database}]}).await.unwrap();
     }
 
     pub async fn new() -> Self {

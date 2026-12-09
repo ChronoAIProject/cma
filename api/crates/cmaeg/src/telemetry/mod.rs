@@ -1,10 +1,15 @@
 //! Process metrics registration; the HTTP listener lives on a separate address.
 pub(crate) mod delivery;
+pub(crate) mod external_outcome;
 pub mod http;
 pub(crate) mod http_failure;
 pub mod names;
+#[cfg(test)]
+pub(crate) mod observability_test_support;
 pub mod operations;
+pub(crate) mod provider_failure;
 pub mod provider_start;
+pub(crate) mod routed_turn;
 pub mod timing;
 pub(crate) mod turn_trace;
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
@@ -62,6 +67,14 @@ pub fn install() -> Result<PrometheusHandle, String> {
             metrics::describe_counter!(
                 "cmaeg_delivery_outcomes_total",
                 "Logical delivery step results; local buffering is not external confirmation"
+            );
+            metrics::describe_counter!(
+                external_outcome::ATTEMPTS,
+                "External outcome recovery attempts by stage, action and observed result"
+            );
+            metrics::describe_gauge!(
+                external_outcome::LAST_SUCCESS,
+                "Timestamp of the last completed bounded replica uncertainty scan"
             );
             for stage in ["inbound", "worker"] {
                 for name in [

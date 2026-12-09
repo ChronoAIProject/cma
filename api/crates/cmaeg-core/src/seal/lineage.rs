@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{
     activity::{is_root_id, MAX_HOPS},
@@ -17,7 +16,8 @@ use crate::{
 
 /// A hand-off chain's sealed lineage. Lives only in event_refs; never trusted
 /// from providers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Lineage {
     /// The chain's [`RootId`].

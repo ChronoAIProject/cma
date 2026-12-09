@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 
-export function useProvisioningClock(active: boolean) {
-  const [now, setNow] = useState(Date.now);
+export function useProvisioningClock(active: boolean, sample = Date.now) {
+  const [now, setNow] = useState(sample);
   useEffect(() => {
     if (!active) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     const sync = () => {
       clearInterval(timer);
       if (document.hidden) return;
-      setNow(Date.now());
-      timer = setInterval(() => setNow(Date.now()), 1000);
+      setNow(sample());
+      timer = setInterval(() => setNow(sample()), 1000);
     };
     sync();
     document.addEventListener('visibilitychange', sync);
@@ -19,6 +19,6 @@ export function useProvisioningClock(active: boolean) {
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('focus', sync);
     };
-  }, [active]);
+  }, [active, sample]);
   return now;
 }

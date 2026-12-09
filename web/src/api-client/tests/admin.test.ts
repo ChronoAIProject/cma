@@ -49,6 +49,32 @@ const fixture = () => {
 };
 
 describe('public operator administration', () => {
+  it('carries an advertised timezone catalogue only on settings responses', async () => {
+    const t = fixture();
+    const snapshot = { revision: 1, settings };
+    const owner_day_timezones = ['UTC', 'Etc/Unknown', 'SystemAlias'];
+    t.answer(snapshot);
+    expect(await t.admin.readSettings()).not.toHaveProperty('owner_day_timezones');
+    t.answer({ ...snapshot, owner_day_timezones });
+    const read = await t.admin.readSettings();
+    expect(read.owner_day_timezones).toEqual(owner_day_timezones);
+    t.answer({ ...snapshot, revision: 2, owner_day_timezones });
+    await t.admin.replaceSettings({ expected_revision: 1, settings: read.settings });
+    expect(JSON.parse(String(t.calls.at(-1)!.init.body))).toEqual({
+      expected_revision: 1,
+      settings,
+    });
+  });
+
+  it.each([null, {}, [], ['UTC', 'Etc/Unknown', 1], ['UTC', 'utc', 'Etc/Unknown']])(
+    'refuses malformed owner timezone metadata %j',
+    async (owner_day_timezones) => {
+      const t = fixture();
+      t.answer({ revision: 1, settings, owner_day_timezones });
+      await expect(t.admin.readSettings()).rejects.toThrow(ProtocolError);
+    },
+  );
+
   it('round-trips measured visibility and preserves additive section fields', async () => {
     const t = fixture();
     for (const measured_visible of [false, true]) {

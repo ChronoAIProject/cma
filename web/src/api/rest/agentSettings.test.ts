@@ -50,6 +50,22 @@ const defaults = {
   permission_mode: 'autonomous',
 } as const;
 
+it('reads an older Agent whose profile leaves the model to the runtime', async () => {
+  const legacy = { ...defaults, model: '' };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(legacy))));
+  await expect(agentSettingsClient().readAgentSettings!('agent-one')).resolves.toEqual(legacy);
+});
+
+it.each([undefined, '   '])('rejects an invalid settings model (%j)', async (model) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...defaults, model }))),
+  );
+  await expect(agentSettingsClient().readAgentSettings!('agent-one')).rejects.toThrow(
+    'invalid Agent settings',
+  );
+});
+
 it('routes settings updates to Agent Manager with command identity and validates the response', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')

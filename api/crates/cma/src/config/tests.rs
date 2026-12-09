@@ -10,6 +10,10 @@ mod feature_bundle_extension;
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
 mod native;
+#[path = "nyxid_compatibility_tests.rs"]
+mod nyxid_compatibility_tests;
+#[path = "nyxid_tests.rs"]
+mod nyxid_tests;
 #[path = "runtime_canary_tests.rs"]
 mod runtime_canaries;
 pub(crate) use runtime_canaries::{desktop_canary_config, retained_runtime_config};
@@ -426,4 +430,20 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
     let error = configured(&[(key, "true")]).unwrap_err();
     assert!(error.contains(key));
     assert!(error.contains("qualified deletion provider"));
+}
+
+#[test]
+fn create_refusal_evidence_requires_explicit_activation() {
+    const KEY: &str = "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value.filter(|_| key == KEY).map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.create_refusal_evidence, expected);
+    }
+    for value in ["", "1", "TRUE", " true "] {
+        let flags = FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.into())));
+        assert!(flags.is_err(), "accepted invalid switch value {value:?}");
+    }
 }

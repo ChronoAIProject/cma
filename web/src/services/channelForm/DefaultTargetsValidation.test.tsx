@@ -114,10 +114,10 @@ describe('Default consumer IDs validation', () => {
 
     // Already-targeted and pending consumers are unavailable in the picker menu.
     await user.click(secondTarget);
-    const alreadyTargeted = screen.getByRole('menuitemradio', {
+    const alreadyTargeted = screen.getByRole('option', {
       name: /lead \(default\).*Already targeted/,
     });
-    const pendingOption = screen.getByRole('menuitemradio', {
+    const pendingOption = screen.getByRole('option', {
       name: new RegExp(`Nyx \\(${nyxPendingId}, pending\\).*Pending setup`),
     });
     expect(alreadyTargeted).toHaveAttribute('aria-disabled', 'true');
@@ -209,7 +209,7 @@ describe('Default consumer IDs validation', () => {
       expect(fetcher).not.toHaveBeenCalled();
 
       await user.click(offending);
-      const disabledOption = screen.getByRole('menuitemradio', {
+      const disabledOption = screen.getByRole('option', {
         name: new RegExp(unavailableReason),
       });
       expect(disabledOption).toHaveAttribute('aria-disabled', 'true');
@@ -218,7 +218,7 @@ describe('Default consumer IDs validation', () => {
         await user.keyboard('{Escape}');
         await user.click(screen.getByRole('button', { name: 'Remove Default consumer IDs 2' }));
       } else {
-        await user.click(screen.getByRole('menuitemradio', { name: `Reviewer (${reviewerId})` }));
+        await user.click(screen.getByRole('option', { name: `Reviewer (${reviewerId})` }));
       }
       expect(screen.queryByText(expectedMessage)).not.toBeInTheDocument();
       expect(save).toBeEnabled();

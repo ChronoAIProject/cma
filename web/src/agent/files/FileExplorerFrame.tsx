@@ -1,4 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type MouseEventHandler,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
@@ -23,7 +33,7 @@ export function FileExplorerFrame({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (panel && !embedded) heading.current?.focus({ preventScroll: true });
+    if (panel && !embedded) focusTarget(heading.current, { preventScroll: true });
   }, [panel, embedded]);
   const imageDialog = expanded ? (
     <Modal
@@ -87,12 +97,19 @@ export function FileExplorerFrame({
   );
 }
 
+export interface FileConfirmation {
+  readonly text: string;
+  readonly opener?: HTMLButtonElement;
+}
+
 export function FileExplorerAlerts({
   error,
   renameRefreshFailed,
   notice,
   downloading,
   confirm,
+  errorRef,
+  noticeRef,
   onDismissError,
   onDismissNotice,
   onCancel,
@@ -102,16 +119,24 @@ export function FileExplorerAlerts({
   readonly renameRefreshFailed: boolean;
   readonly notice?: string;
   readonly downloading: boolean;
-  readonly confirm?: string;
+  readonly confirm?: FileConfirmation;
+  readonly errorRef: Ref<HTMLDivElement>;
+  readonly noticeRef: Ref<HTMLDivElement>;
   readonly onDismissError: () => void;
   readonly onDismissNotice: () => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
+  const confirmationText = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (confirm?.opener) focusTarget(cancel.current);
+  }, [confirm]);
   return (
     <>
       {error ? (
         <Alert
+          ref={errorRef}
           tone="error"
           actions={
             <Button size="sm" onClick={onDismissError}>
@@ -124,6 +149,7 @@ export function FileExplorerAlerts({
       ) : null}
       {notice ? (
         <Alert
+          ref={noticeRef}
           tone="success"
           actions={
             <Button size="sm" onClick={onDismissNotice}>
@@ -137,22 +163,35 @@ export function FileExplorerAlerts({
       {renameRefreshFailed ? (
         <Alert tone="error">Directory refresh failed. Use Refresh files to try again.</Alert>
       ) : null}
-      {downloading ? <p role="status">Downloading file…</p> : null}
+      {downloading ? <AsyncStatus kind="loading" message="Downloading file…" /> : null}
       {confirm ? (
         <Alert
           tone="warning"
           actions={
             <>
-              <Button size="sm" onClick={onCancel}>
+              <Button
+                ref={cancel}
+                size="sm"
+                aria-describedby={confirmationText}
+                onClick={() => {
+                  onCancel();
+                  focusTarget(confirm.opener);
+                }}
+              >
                 Cancel
               </Button>
-              <Button size="sm" variant="danger" onClick={onConfirm}>
+              <Button
+                size="sm"
+                variant="danger"
+                aria-describedby={confirmationText}
+                onClick={onConfirm}
+              >
                 Confirm
               </Button>
             </>
           }
         >
-          {confirm}
+          <span id={confirmationText}>{confirm.text}</span>
         </Alert>
       ) : null}
     </>
@@ -198,7 +237,7 @@ export function FileLocation({
   readonly directory: string;
   readonly canDelete: boolean;
   readonly busy: boolean;
-  readonly onDelete: () => void;
+  readonly onDelete: MouseEventHandler<HTMLButtonElement>;
 }) {
   return (
     <footer className="agent-files__location">

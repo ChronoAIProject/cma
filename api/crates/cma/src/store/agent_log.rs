@@ -1,13 +1,5 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
-use crate::store::agent_log_telemetry::ScanCaller;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::ids::AgentId;
-use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
-use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
-use mongodb::bson::{doc, Document};
-use mongodb::options::ReadConcern;
-
 pub(super) use super::agent_log_codec::{log_document, log_id, read_entry};
 use super::agent_log_integrity::{
     prepare_append, trusted_summary, AppendCapacity, SemanticCheckpoint, TransactionLogError,
@@ -24,21 +16,25 @@ use super::sandbox_mongo::{
     wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
     TRANSACTION_ATTEMPTS,
 };
-
+use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::ids::AgentId;
+use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
+use mongodb::bson::{doc, Document};
+use mongodb::options::ReadConcern;
 mod receipt;
 use receipt::reconcile_append_after_unknown;
+mod indexes;
 pub(super) mod keyed;
 mod latest_turn;
 #[cfg(test)]
 mod receipt_tests;
-
-mod indexes;
+#[cfg(test)]
+pub(super) use super::agent_log_codec::verify_complete_log;
 #[cfg(test)]
 pub(super) use indexes::agent_log_indexes;
 pub(super) use indexes::ensure_indexes;
-
-#[cfg(test)]
-pub(super) use super::agent_log_codec::verify_complete_log;
 
 pub(in crate::store) async fn append_in_transaction(
     store: &MongoSandboxStore,
@@ -214,7 +210,7 @@ impl AgentLogStore for MongoSandboxStore {
     }
     async fn agent_latest_started_turn(
         &self,
-        agent: &layer2_core::sandbox::Agent,
+        agent: &Agent,
     ) -> Result<Option<u64>, SandboxStoreError> {
         latest_turn::read(self, agent).await
     }
@@ -342,6 +338,16 @@ impl AgentLogStore for MongoSandboxStore {
         read_window(self, agent_id, window).await
     }
 
+    async fn agent_log_answer_range(
+        &self,
+        agent: &Agent,
+        after: u64,
+        limit: u16,
+        byte_budget: usize,
+    ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
+        super::agent_log_reads::read_answer_range(self, agent, after, limit, byte_budget).await
+    }
+
     async fn agent_log_entry(
         &self,
         agent_id: &AgentId,
@@ -386,7 +392,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_prefix_with_tail(
         &self,
-        agent: &layer2_core::sandbox::Agent,
+        agent: &Agent,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         super::agent_log_reads::read_prefix_with_tail(self, agent)
             .await
@@ -395,7 +401,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_bound_log_prefix(
         &self,
-        agent: &layer2_core::sandbox::Agent,
+        agent: &Agent,
         binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         super::agent_log_reads::read_bound_prefix(self, agent, binding).await
@@ -418,14 +424,14 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_transcript(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         self.read_transcript_log(expected).await
     }
 
     async fn agent_log_transcript_page(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
         request: &layer2_core::sandbox::AgentTranscriptPageRequest,
     ) -> Result<Option<layer2_core::sandbox::AgentTranscriptPage>, SandboxStoreError> {
         transcript_page(self, expected, request, CaptureMode::Snapshot).await
@@ -433,7 +439,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_export_page(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
         request: &layer2_core::sandbox::AgentTranscriptPageRequest,
     ) -> Result<Option<layer2_core::sandbox::AgentTranscriptPage>, SandboxStoreError> {
         transcript_page(self, expected, request, CaptureMode::PrivacyExport).await
@@ -441,7 +447,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_final_answer(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
         sequence: u64,
     ) -> Result<Option<layer2_core::sandbox::store::AgentLogFinalAnswer>, SandboxStoreError> {
         let mut session = snapshot_session(self).await?;
@@ -450,7 +456,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_page_projection(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
         after: u64,
         limit: u16,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
@@ -459,7 +465,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_transcript_projection(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
     ) -> Result<Option<layer2_core::sandbox::AgentTranscript>, SandboxStoreError> {
         let mut session = snapshot_session(self).await?;
         super::agent_log_segment_reads::projected_transcript(self, expected, &mut session).await
@@ -467,14 +473,14 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_usage(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         self.read_usage_log(expected).await
     }
 
     async fn agent_log_usage_projection(
         &self,
-        expected: &layer2_core::sandbox::Agent,
+        expected: &Agent,
     ) -> Result<Option<layer2_core::sandbox::AgentUsageReading>, SandboxStoreError> {
         let mut session = snapshot_session(self).await?;
         super::agent_log_segment_reads::projected_usage(self, expected, &mut session).await
@@ -482,7 +488,7 @@ impl AgentLogStore for MongoSandboxStore {
 
     async fn agent_log_reply_preview(
         &self,
-        agent: &layer2_core::sandbox::Agent,
+        agent: &Agent,
     ) -> Result<layer2_core::sandbox::AgentReplyPreview, SandboxStoreError> {
         super::agent_log_segment_reads::reply_preview::read(self, agent).await
     }
