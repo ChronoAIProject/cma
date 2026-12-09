@@ -3,7 +3,8 @@ import { fixtureProfile } from './model.fixtures';
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { CredentialsFields } from '../studio/CredentialFields';
 import { type Fields } from './model';
 
@@ -51,7 +52,7 @@ function fixture(): Channel {
 
 function startCreate(fetcher = vi.fn()) {
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
   enter('Channel name', 'Synthetic events');
   chooseStudioSource('Custom webhook');
   enter('HMAC key ID', 'events');
@@ -87,7 +88,7 @@ it('keeps saved credentials unless replacement is explicitly selected (#3196)', 
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(fixture())));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={fixture()}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}
@@ -347,7 +348,7 @@ it('preserves saved result webhook references in edit mode unless replacing HMAC
   const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify(saved)));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={saved}
       section={{ kind: 'channel' }}
       onDone={vi.fn()}
@@ -422,7 +423,7 @@ it('associates a backend result webhook HMAC refusal with its destination field 
 });
 
 it('requires supplied HMAC credentials for a result webhook even without a custom HMAC producer (#4755)', () => {
-  render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
   enterStudioAgent();
   addWebhookDestination(2, 'https://example.test/result', 'webhook-only');
 
@@ -462,7 +463,7 @@ it('blocks replacing HMAC credentials from the producer tab when a saved result 
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={saved}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}

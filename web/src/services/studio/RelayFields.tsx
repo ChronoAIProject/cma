@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import type { cmaeg } from '@cma/client';
 import { readResourceConnections } from '../../data/services/channels/studio';
 import { Button } from '../../ui/Button';
-import { Choice, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, Section, StringList, TextField, Toggle } from './FieldControls';
 import { object, strings, text, without } from '../channelForm/model';
 import { modeUnavailable, RelayDiscoveryNotice, useRelayCapabilities } from '../RelayCapabilities';
 import { useStudioRead } from './StudioDiscovery';
@@ -204,7 +204,7 @@ export function RelayFields({ value, onChange }: EditorFields) {
   const trustedUnavailable = modeUnavailable(discovery, platform, 'trusted_normalized');
   return (
     <>
-      <Section title="NyxID connection">
+      <Section title="NyxID connection" focusTarget="relay-routes">
         <p className="channel-field-hint">
           Copy the issuer, signing key ID, and route IDs from a NyxID connection you own.
         </p>

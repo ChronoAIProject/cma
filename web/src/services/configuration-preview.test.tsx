@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { teamChannel } from '../../build/fixtures/eventGateway';
-import { ChannelEditor } from './ChannelEditor';
-import { NodeInspector } from './NodeInspector';
+import { ChannelStudio } from './studio/ChannelStudio';
+import { Inspector } from './studio/Inspector';
 import { fixtureProfile } from './channelForm/model.fixtures';
 import type { EditorSection } from './channelForm/model';
 import { initialRouting } from './studio/contracts/routing';
@@ -18,20 +18,15 @@ function renderEditor(section: EditorSection) {
     },
   };
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={section}
       denied={vi.fn()}
       onDone={vi.fn()}
       renderEditor={(fields, previewDraft) => (
-        <NodeInspector
-          channel={channel}
-          selection={section}
-          id="preview"
-          previewDraft={previewDraft}
-        >
+        <Inspector channel={channel} selection={section} id="preview" previewDraft={previewDraft}>
           {fields}
-        </NodeInspector>
+        </Inspector>
       )}
     />,
   );

@@ -3,7 +3,7 @@ import { Button } from '../../ui/Button';
 import { readStudioAgents } from '../../data/services/channels/studio';
 import { StudioOptions } from './StudioOptions';
 import { DiscoveryStatus, useStudioRead } from './StudioDiscovery';
-import { Choice, Section, TextField } from '../channelForm/Fields';
+import { Choice, Section, TextField } from './FieldControls';
 import { optional, object, records, text } from '../channelForm/model';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { agentIdError, providerSlugMessage } from './contracts/fields';

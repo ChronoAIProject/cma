@@ -14,7 +14,8 @@ import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { focusElement } from '../ui/focus/focusElement';
 import { can, type Denied, type ServiceSession } from './client';
 import { PageStatus } from './data';
-import { ChannelEditor, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
 import { GatewayWelcome } from './GatewayWelcome';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
@@ -351,7 +352,7 @@ function EventGatewayBody({
               />
             </>
           ) : (
-            <ChannelEditor
+            <ChannelStudio
               active={createActive}
               ownerSubject={session.subject}
               recoverDraft

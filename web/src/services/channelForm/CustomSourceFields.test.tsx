@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { CustomSourceFields } from '../studio/WebhookFields';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import { chooseStudioSource, enterChannelField } from './fields.test-support';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { available } from './NativeLarkSourceFields.fixtures';
@@ -16,7 +16,7 @@ function Draft() {
 it('keeps the required attachment error when an earlier producer is removed', () => {
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   chooseStudioSource('Telegram');

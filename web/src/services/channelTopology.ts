@@ -1,4 +1,4 @@
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 export type ChannelSelection =
   | { kind: 'channel' }

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { teamChannel } from '../../../build/fixtures/eventGateway';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { fixtureProfile } from './model.fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -30,7 +31,7 @@ it.each(['producer', 'channel'] as const)(
       .mockResolvedValue(Response.json({ ...channel, version: channel.version + 1 }));
     vi.stubGlobal('fetch', fetcher);
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={kind === 'producer' ? { kind, index: 0 } : { kind }}
         denied={vi.fn()}

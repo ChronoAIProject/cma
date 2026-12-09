@@ -7,7 +7,7 @@ import {
   gatewaySession,
   teamChannel,
 } from '../build/fixtures/eventGateway';
-import type { Channel } from '../src/services/ChannelEditor';
+import type { Channel } from '../src/services/channelTypes';
 import type { AdmissionPolicy } from '../src/api-client/cmaeg/types/channels';
 
 const selectedAdmission = { type: 'allowlist', sender_ids: ['10001'] };

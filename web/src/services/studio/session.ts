@@ -1,17 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
-import { setFormIssues } from '../../ui/forms/structuredResolver';
-import type { FormIssue } from '../../ui/forms/structuredValidation';
 import type { Channel } from '../channelTypes';
-import {
-  fieldError,
-  fieldPointer,
-  formWireFields,
-  issueMessage,
-  pointerSegments,
-  reconcileEntities,
-  valueAt,
-} from '../studio/fieldRegistry';
+import { fieldPointer, formWireFields, reconcileEntities, valueAt } from './fieldRegistry';
 import {
   channelDraft,
   newChannelDraft,
@@ -21,38 +11,19 @@ import {
   selectedDraft,
   type EditorSection,
   type Fields,
-} from './model';
-import { nodeCredentials } from '../studio/contracts/credentials';
-import { initialRouting } from '../studio/contracts/routing';
-import type { NewChannelDraft } from './newChannelDraft';
+} from '../channelForm/model';
+import { nodeCredentials } from './contracts/credentials';
+import { initialRouting } from './contracts/routing';
+import type { NewChannelDraft } from '../channelForm/newChannelDraft';
 
-import { canonical } from '../studio/contracts/sources';
-import type { ChannelFormValues, EntityPaths, StudioIssue } from '../studio/types';
-export type { ChannelFormValues } from '../studio/types';
-
-export function channelFormPath(pointer: string) {
-  const parts = (pointerSegments(pointer) ?? []).map((part) =>
-    /^(?:0|[1-9]\d*)$/.test(part) ? Number(part) : part,
-  );
-  return parts[0] === 'routing' || parts[0] === 'credentials' ? parts : ['draft', ...parts];
-}
-
-export function channelIssue(message: string): FormIssue {
-  const parsed = fieldError(message);
-  return {
-    path: parsed.path ? channelFormPath(parsed.path) : [],
-    code: 'channel',
-    message: parsed.message,
-  };
-}
-
-export function useChannelForm(
+import { canonical } from './contracts/sources';
+import type { ChannelFormValues, EntityPaths, StudioIssue } from './types';
+export function useStudioForm(
   channel: Channel | undefined,
   owner: string,
   restored?: NewChannelDraft,
 ) {
   const [issues, setIssues] = useState<readonly StudioIssue[]>([]);
-  const [issueSummary, setIssueSummary] = useState<string>();
   const paths = useRef<EntityPaths>(undefined);
   const revision = useRef(0);
   const [initialRestored] = useState(restored);
@@ -67,7 +38,7 @@ export function useChannelForm(
   const draft = useWatch({ control: form.control, name: 'draft' });
   const routing = useWatch({ control: form.control, name: 'routing' });
   const credentials = useWatch({ control: form.control, name: 'credentials' });
-  const { errors, isDirty, defaultValues } = form.formState;
+  const { isDirty, defaultValues } = form.formState;
   useEffect(() => {
     if (initialRestored) {
       const values = { ...form.getValues(), draft: initialRestored.fields };
@@ -102,7 +73,7 @@ export function useChannelForm(
     paths.current = after;
     revision.current++;
     form.setValue(field, value, { shouldDirty: true });
-    reportStudioIssues(retained);
+    setIssues(retained);
   }
   function confirm(project: (values: ChannelFormValues) => ChannelFormValues, wholeForm: boolean) {
     const previous = form.getValues();
@@ -147,17 +118,15 @@ export function useChannelForm(
         ),
       );
     }
-    reportStudioIssues([]);
+    setIssues([]);
   }
-  function reportIssues(messages: readonly string[]) {
-    form.clearErrors();
-    setFormIssues(form, messages.map(channelIssue));
-  }
-  function reportStudioIssues(next: readonly StudioIssue[]) {
-    setIssues(next);
-    const messages = next.map((issue) => issueMessage(issue, entities()));
-    setIssueSummary(messages[0]);
-    reportIssues(messages);
+  const errors = new Map<string, string>();
+  const resolved = issues.map(({ field, message }) => ({
+    path: field && fieldPointer(field, entities()),
+    message,
+  }));
+  for (const { path, message } of resolved) {
+    if (path && !errors.has(path)) errors.set(path, message);
   }
   return {
     form,
@@ -170,9 +139,8 @@ export function useChannelForm(
     edit,
     confirm,
     discardScope,
-    reportIssues,
-    reportStudioIssues,
-    issueSummary,
+    reportStudioIssues: setIssues,
+    issueSummary: resolved[0],
     entities,
     revision: () => revision.current,
   };

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
@@ -86,7 +87,7 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   const done = vi.fn();
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelEditor ownerSubject="owner" onDone={done} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>
   );
   const rendered = render(view({ status: 'loading' }));

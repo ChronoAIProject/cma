@@ -3,7 +3,7 @@ import { useCreationClient } from '../../api/context';
 import { useAuthenticatedSubject, useSessionReadSignal } from '../../auth/context';
 import type { CreationClient } from '../../create/client';
 import { object, validChannelModel } from './model';
-import type { useChannelForm } from './formState';
+import type { useStudioForm } from '../studio/session';
 
 export async function readDefaultModel(client: CreationClient, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -91,7 +91,7 @@ export function useDefaultModel(enabled: boolean, owner: string, adopt: (model: 
 export function useChannelDefaultModel(
   enabled: boolean,
   owner: string,
-  channelForm: ReturnType<typeof useChannelForm>,
+  channelForm: ReturnType<typeof useStudioForm>,
   canAdopt: () => boolean,
   onDirtyAdoption: (draft: ReturnType<typeof object>) => void,
 ) {

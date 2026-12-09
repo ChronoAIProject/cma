@@ -1,6 +1,6 @@
 import { sourceDefaults as defaultSource } from '../studio/contracts/sources';
 export { defaultSource };
-import type { Channel } from '../ChannelEditor';
+import type { Channel } from '../channelTypes';
 import { hmacIssues } from '../studio/contracts/credentials';
 import { throwFirst, type RuleIssue } from '../studio/contracts/issues';
 

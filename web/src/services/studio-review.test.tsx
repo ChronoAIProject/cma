@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelCapabilities, teamChannel } from '../../build/fixtures/eventGateway';
-import { ChannelEditor } from './ChannelEditor';
-import { NodeInspector } from './NodeInspector';
+import { ChannelStudio } from './studio/ChannelStudio';
+import { Inspector } from './studio/Inspector';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 import { newChannelDraft, type Fields } from './channelForm/model';
@@ -79,20 +79,20 @@ it('shows the scoped compiled draft and redacts private data from both JSON prev
   const selection = { kind: 'producer', index: 0 } as const;
   render(
     <RelayCapabilitiesContext value={previewGateway}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={selection}
         denied={vi.fn()}
         onDone={vi.fn()}
         renderEditor={(fields, previewDraft) => (
-          <NodeInspector
+          <Inspector
             channel={channel}
             selection={selection}
             id="preview"
             previewDraft={previewDraft}
           >
             {fields}
-          </NodeInspector>
+          </Inspector>
         )}
       />
     </RelayCapabilitiesContext>,
@@ -121,23 +121,24 @@ it.each([true, false])(
       const [available, setAvailable] = useState(initial);
       return (
         <RelayCapabilitiesContext value={gateway}>
-          <NodeInspector
+          <Inspector
             channel={relay}
             selection={{ kind: 'producer', index: 0 }}
             id="review-drawer"
             sendAvailable={available}
-            send={
+            renderSend={(onConfigureRoutes) => (
               <ChannelOutboundMessage
+                onConfigureRoutes={onConfigureRoutes}
                 owner="fixture-owner"
                 channel={relay}
                 selection={{ kind: 'producer', index: 0 }}
                 denied={vi.fn()}
                 onAvailability={setAvailable}
               />
-            }
+            )}
           >
             <p>Editor controls</p>
-          </NodeInspector>
+          </Inspector>
         </RelayCapabilitiesContext>
       );
     }
@@ -159,7 +160,7 @@ it('selects the source owning a wizard error before focusing its field', async (
   };
   render(
     <RelayCapabilitiesContext value={gateway}>
-      <ChannelEditor
+      <ChannelStudio
         initialDraft={{ fields: { ...fields, sources: [] }, open: true, privateFields: false }}
         onDone={vi.fn()}
         denied={vi.fn()}
@@ -267,7 +268,7 @@ it('gives a restored source error a usable field link', async () => {
   };
   render(
     <RelayCapabilitiesContext value={gateway}>
-      <ChannelEditor
+      <ChannelStudio
         initialDraft={{ fields, open: true, privateFields: false }}
         onDone={vi.fn()}
         denied={vi.fn()}
@@ -284,7 +285,7 @@ it('discards one producer draft without clearing the channel draft or sending a 
   const fetcher = vi.fn().mockResolvedValue(Response.json({ items: [] }));
   vi.stubGlobal('fetch', fetcher);
   const view = (selection: { kind: 'channel' } | { kind: 'producer'; index: number }) => (
-    <ChannelEditor channel={relay} section={selection} onDone={vi.fn()} denied={vi.fn()} />
+    <ChannelStudio channel={relay} section={selection} onDone={vi.fn()} denied={vi.fn()} />
   );
   const { rerender } = render(view({ kind: 'channel' }));
   fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Unsaved name' } });

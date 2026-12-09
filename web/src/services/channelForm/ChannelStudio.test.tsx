@@ -1,8 +1,11 @@
+import { savedChannelFixture as fixture } from './studio-channel.fixtures';
 import { fixtureProfile } from './model.fixtures';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { channelDraft, channelRequest, newChannelDraft, object } from './model';
 import { routingRequest } from '../studio/contracts/routing';
 const reply = (v: unknown) => new Response(JSON.stringify(v));
@@ -15,7 +18,7 @@ it.each([undefined, '', 'Connection_Retained.Exact-123'])(
     const done = vi.fn();
     const fetcher = vi.fn().mockResolvedValue(reply({ ...channel, version: 8 }));
     vi.stubGlobal('fetch', fetcher);
-    render(<ChannelEditor channel={channel} onDone={done} denied={vi.fn()} />);
+    render(<ChannelStudio channel={channel} onDone={done} denied={vi.fn()} />);
     const reference = screen.getByRole('textbox', { name: 'Connection reference' });
     expect(reference).toHaveAttribute('readonly');
     expect(reference).toHaveValue(connection || 'No shared connection');
@@ -39,76 +42,6 @@ it.each([undefined, '', 'Connection_Retained.Exact-123'])(
     expect(body.sources).toEqual(channelRequest(channelDraft(channel), {}, channel).sources);
   },
 );
-function fixture(): Channel {
-  return {
-    channel_id: 'channel_fixture',
-    record_id: 'record_fixture',
-    version: 7,
-    provider: { slug: 'cma', level: 'l3' },
-    definition: {
-      schema_version: 1,
-      name: 'Existing channel',
-      record_id: 'server_record',
-      owner: { kind: 'human', subject: 'owner' },
-      created_at: 'server_time',
-      version: 7,
-      creation: { ready: true },
-      profile_digest: 'digest',
-      secrets: { agent_key_hash: 'hash' },
-      profile: { ...fixtureProfile('owner'), future_profile: { retained: true } },
-      provider: {
-        slug: 'cma',
-        binding_id: 'binding_original',
-        level: 'l3',
-        target: { type: 'existing_agent', agent_id: 'agt_retained' },
-      },
-      sources: [
-        {
-          type: 'nyxid_relay',
-          platform: 'discord',
-          issuer: 'https://nyxid.example.test',
-          key_id: 'key',
-          jwks_url: 'https://nyxid.example.test/jwks',
-          route_ids: ['route_one'],
-          bot_id: '123',
-          trust_normalized: true,
-          admission: { type: 'all' },
-          future_source: { retained: true },
-        },
-        { type: 'telegram', bot_id: '456', admission: { type: 'all' } },
-      ],
-      partition: { version: 1, key: 'conversation_and_sender', future_partition: 'keep' },
-      reply: { auto_final: true, ack_after_ms: 1500, sinks: [{ type: 'source' }] },
-      future_channel: { keep: 'exact' },
-      routing: {
-        version: 1,
-        default_consumer: { name: 'default' },
-        consumers: [
-          {
-            id: 'reviewer',
-            name: 'reviewer',
-            label: 'Review',
-            profile: fixtureProfile('owner'),
-            profile_digest: 'digest',
-            provider: { slug: 'cma', binding_id: 'binding_reviewer' },
-            agent_key_hash: 'public_hash',
-            pending: false,
-            created_at: 'server_time',
-            future_policy: { keep: true },
-          },
-        ],
-        default_targets: ['default'],
-        rules: [],
-        max_targets: 4,
-        reply_label: 'auto',
-      },
-    },
-    endpoints: {
-      custom_event_url: 'https://example.test/events',
-      nyxid_callback_url: 'https://example.test/callback',
-    },
-  };
-}
 it('uses the registered CMA provider consistently for a new channel without changing retained providers', () => {
   const fresh = newChannelDraft('owner');
   expect(fresh).toMatchObject({
@@ -212,7 +145,7 @@ it('shows only the selected node, retains drafts across node selection, and save
   });
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
-    <ChannelEditor channel={source} section={section} onDone={done} denied={vi.fn()} />
+    <ChannelStudio channel={source} section={section} onDone={done} denied={vi.fn()} />
   );
   const { rerender } = render(view({ kind: 'channel' }));
   fireEvent.change(screen.getByLabelText('Channel name'), {
@@ -252,7 +185,7 @@ it('keeps an uncertain request body, key, endpoint and version exact after selec
       .mockResolvedValueOnce(reply({ ...source, version: 8 }));
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
-    <ChannelEditor channel={source} section={section} onDone={vi.fn()} denied={vi.fn()} />
+    <ChannelStudio channel={source} section={section} onDone={vi.fn()} denied={vi.fn()} />
   );
   const { rerender } = render(view({ kind: 'producer', index: 0 }));
   fireEvent.change(screen.getByLabelText('Bot ID'), { target: { value: '987' } });
@@ -278,7 +211,7 @@ it('edits only the selected consumer policy and omits every server-owned consume
     fetcher = vi.fn().mockResolvedValue(reply({ ...source, version: 8 }));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={source}
       section={{ kind: 'consumer', id: 'reviewer' }}
       onDone={vi.fn()}
@@ -315,7 +248,7 @@ it('edits only the selected consumer policy and omits every server-owned consume
 });
 it('does not offer changes to an existing immutable agent destination', () => {
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={fixture()}
       section={{ kind: 'consumer', id: 'default' }}
       onDone={vi.fn()}
@@ -333,7 +266,7 @@ it('saves a queue policy while preserving the existing Agent destination and pro
   const fetcher = vi.fn().mockResolvedValue(reply({ ...channel, version: 8 }));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'consumer', id: 'default' }}
       onDone={vi.fn()}
@@ -353,7 +286,7 @@ it('offers neither a configuration JSON editor nor a Custom event schema the v1 
   source.definition.sources = [{ type: 'custom', auth: { type: 'hmac', key_id: 'events' } }];
   vi.stubGlobal('fetch', vi.fn());
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={source}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}
@@ -379,7 +312,7 @@ it('appends a producer through its own node without altering existing sources', 
   source.definition.partition = { version: 1, key: 'fixed' };
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={source}
       section={{ kind: 'producer', index: 2 }}
       onDone={vi.fn()}
@@ -412,7 +345,7 @@ it('keeps unsaved consumer policy separate from a central routing save and then 
     });
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
-    <ChannelEditor channel={source} section={section} onDone={vi.fn()} denied={vi.fn()} />
+    <ChannelStudio channel={source} section={section} onDone={vi.fn()} denied={vi.fn()} />
   );
   const { rerender } = render(view({ kind: 'consumer', id: 'reviewer' }));
   fireEvent.change(screen.getByLabelText('Reply display name'), {
@@ -466,7 +399,7 @@ it.each([
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
     const view = (channel: Channel) => (
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={done}

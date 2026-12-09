@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
+import { SourceRowWithFacts } from './studio.test-support';
 import { defaultSource } from './model';
 
 const enabled: RelayDiscovery = {
@@ -36,7 +37,7 @@ function picker(discovery: RelayDiscovery) {
   const change = vi.fn();
   render(
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields
+      <SourceRowWithFacts
         value={{ sources: [defaultSource('custom')] }}
         onChange={change}
         credentials={{ value: {}, onChange: vi.fn() }}
@@ -94,7 +95,7 @@ it('retains the existing producer but blocks changed authority before sending wh
   };
   render(
     <RelayCapabilitiesContext value={{ status: 'legacy' }}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

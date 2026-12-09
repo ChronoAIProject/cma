@@ -1,8 +1,8 @@
 import { useRef } from 'react';
 import { recoverFocus } from '../../ui/plate';
 import { Button } from '../../ui/Button';
-import { Choice, NumberField, Section, StringList, TextField } from '../channelForm/Fields';
-import { ValueBuilder } from '../channelForm/ValueBuilder';
+import { Choice, NumberField, Section, StringList, TextField } from './FieldControls';
+import { ProfileEnvironment } from './ProfileEnvironment';
 import { object, strings } from '../channelForm/model';
 import {
   maxMcpServerUrlBytes,
@@ -195,7 +195,7 @@ export function ProfileFields({
         <Section title="Environment" path="/profile/environment">
           {environment.value != null ? (
             <>
-              <ValueBuilder {...environment} />
+              <ProfileEnvironment {...environment} />
               <Button onClick={() => environment.onChange(undefined)}>
                 Remove environment override
               </Button>

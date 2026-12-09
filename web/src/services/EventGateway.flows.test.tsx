@@ -3,7 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-import type { Channel, ChannelListItem } from './ChannelEditor';
+import type { Channel, ChannelListItem } from './channelTypes';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { resetAnnouncements } from '../ui/announcementTestSupport';
 import {

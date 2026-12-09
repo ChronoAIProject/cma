@@ -6,7 +6,7 @@ import { AddressedChannel } from './AddressedChannel';
 import { RelayCapabilitiesContext } from './RelayCapabilities';
 import { channelCapabilities } from '../../build/fixtures/eventGateway';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 // Render the real graph without React's deferred Suspense reveal in jsdom.
 vi.mock('./DeliveryFlow', async () => ({

@@ -12,9 +12,9 @@ import { Button } from '../../ui/Button';
 import { Form } from '../../ui/Form';
 import { recoverFocus } from '../../ui/plate';
 import { object, records, text, type Fields } from '../channelForm/model';
-import { ValidationMessageScope } from '../channelForm/ValidationPath';
+import { ValidationMessageScope } from './FieldIssues';
 import type { useDefaultModel } from '../channelForm/defaultModel';
-import type { useChannelForm } from '../channelForm/formState';
+import type { useStudioForm } from './session';
 import { AgentPanel, useStudioAgents } from './AgentPanel';
 import { ConnectFields } from './ConnectPanel';
 import type { Facts } from './ConnectionPanel';
@@ -23,7 +23,7 @@ import { prepareStudioSave, validateChannel } from './compile';
 import { fieldLabel, fieldPointer } from './fieldRegistry';
 import { revealInvalidField } from './StudioFields';
 import { ReviewPanel as SetupReview } from './ReviewPanel';
-import { errorField } from '../channelForm/ValidationError';
+import { errorField } from './IssueSummary';
 import type {
   ChannelFormValues,
   EntityPaths,
@@ -115,7 +115,7 @@ export function Wizard({
   onCredentials,
   feedback,
 }: {
-  channelForm: ReturnType<typeof useChannelForm>;
+  channelForm: ReturnType<typeof useStudioForm>;
   owner: string;
   active: boolean;
   facts: Facts;

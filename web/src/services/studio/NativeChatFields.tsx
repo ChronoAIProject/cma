@@ -1,4 +1,4 @@
-import { Choice, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, Section, StringList, TextField, Toggle } from './FieldControls';
 import { object, optional, strings, without } from '../channelForm/model';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import {

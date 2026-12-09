@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
-import { Choice, NumberField, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, NumberField, Section, StringList, TextField, Toggle } from './FieldControls';
 import {
   automaticRepliesRequired,
   hasCustomSource,

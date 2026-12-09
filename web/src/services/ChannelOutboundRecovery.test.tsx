@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
 import type { ChannelSelection } from './channelTopology';
 import {

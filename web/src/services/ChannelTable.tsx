@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Table, TableCell } from '../ui/Table';
-import type { ChannelListItem } from './ChannelEditor';
+import type { ChannelListItem } from './channelTypes';
 import { duplicateChannelLabels } from './channelLabels';
 
 const COLUMNS = [

@@ -1,15 +1,14 @@
 import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { OpenProducerConfiguration } from './ConfigurationSections';
-import { Button } from '../ui/Button';
-import { recoverFocus } from '../ui/plate';
-import { Tabs, Tab, TabList, TabPanel } from '../ui/Tabs';
-import './NodeInspector.css';
-import { SavedJson } from './studio/SavedJson';
-import type { DraftPreview } from './studio/configurationPreview';
-import { ChannelToolsets } from './ChannelToolsets';
-import type { Channel } from './ChannelEditor';
-import { ChannelEndpoints } from './ChannelEndpoints';
-import { AdmissionSummary, isMessageSource } from './studio/AdmissionFields';
+import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
+import { Tabs, Tab, TabList, TabPanel } from '../../ui/Tabs';
+import './Inspector.css';
+import { SavedJson } from './SavedJson';
+import type { DraftPreview } from './configurationPreview';
+import { ChannelToolsets } from '../ChannelToolsets';
+import type { Channel } from '../channelTypes';
+import { ChannelEndpoints } from '../ChannelEndpoints';
+import { AdmissionSummary, isMessageSource } from './AdmissionFields';
 import {
   channelNodes,
   consumerConfig,
@@ -22,7 +21,7 @@ import {
   text,
   words,
   type ChannelSelection,
-} from './channelTopology';
+} from '../channelTopology';
 
 type Fact = readonly [string, ReactNode];
 function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -135,7 +134,7 @@ function ConsumerFacts({ channel, id }: { readonly channel: Channel; readonly id
     />
   );
 }
-export function NodeInspector({
+export function Inspector({
   channel,
   selection,
   id,
@@ -146,7 +145,7 @@ export function NodeInspector({
   initialSection = 'overview',
   sendAvailable = true,
   testsAvailable = true,
-  send,
+  renderSend,
   tests,
   activity,
   danger,
@@ -162,7 +161,7 @@ export function NodeInspector({
   readonly initialSection?: 'overview' | 'activity' | 'send';
   readonly sendAvailable?: boolean;
   readonly testsAvailable?: boolean;
-  readonly send?: ReactNode;
+  readonly renderSend?: (configureRoutes: () => void) => ReactNode;
   readonly tests?: ReactNode;
   readonly activity?: ReactNode;
   readonly danger?: ReactNode;
@@ -170,7 +169,8 @@ export function NodeInspector({
 }) {
   const heading = useId();
   const drawerRef = useRef<HTMLElement>(null);
-  const routeFocus = useRef(false);
+  const [routeFocus, requestRouteFocus] = useState(0);
+  const handledRouteFocus = useRef(0);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement>(undefined);
   const { producers, consumers, toolsets } = channelNodes(channel);
@@ -222,11 +222,11 @@ export function NodeInspector({
   }, [open, selectionId]);
 
   useLayoutEffect(() => {
-    if (tab !== 'connection' || !routeFocus.current) return;
-    routeFocus.current = false;
-    const selector = '[data-studio-editor] fieldset[data-config-section]';
+    if (tab !== 'connection' || handledRouteFocus.current === routeFocus) return;
+    handledRouteFocus.current = routeFocus;
+    const selector = '[data-studio-editor] [data-studio-focus="relay-routes"]';
     recoverFocus(drawerRef.current?.querySelector<HTMLElement>(selector));
-  }, [tab]);
+  }, [tab, routeFocus]);
 
   function close() {
     onClose();
@@ -343,35 +343,31 @@ export function NodeInspector({
             )}
           </TabPanel>
           <TabPanel id="send" className="studio-drawer__body" keepMounted>
-            <OpenProducerConfiguration
-              value={() => {
-                routeFocus.current = true;
-                setTab('connection');
-              }}
-            >
-              {send}
-              {!sendAvailable &&
-                (selectedProducer ? (
-                  <p>
-                    {newProducer
-                      ? 'Save this source before sending a message.'
-                      : selectedProducer.type === 'nyxid_relay'
-                        ? 'Send is unavailable for this relay. Check the gateway’s outbound capability and your access.'
-                        : 'Send is unavailable for this source. Manual messages can be sent through eligible relay sources.'}
-                  </p>
-                ) : (
-                  <>
-                    <p>Choose a saved relay source to send a message.</p>
-                    {send &&
-                      onSelect &&
-                      outboundSources.map((node) => (
-                        <Button key={node.key} onClick={() => onSelect(node.selection, 'send')}>
-                          Send through {node.title}
-                        </Button>
-                      ))}
-                  </>
-                ))}
-            </OpenProducerConfiguration>
+            {renderSend?.(() => {
+              requestRouteFocus((request) => request + 1);
+              setTab('connection');
+            })}
+            {!sendAvailable &&
+              (selectedProducer ? (
+                <p>
+                  {newProducer
+                    ? 'Save this source before sending a message.'
+                    : selectedProducer.type === 'nyxid_relay'
+                      ? 'Send is unavailable for this relay. Check the gateway’s outbound capability and your access.'
+                      : 'Send is unavailable for this source. Manual messages can be sent through eligible relay sources.'}
+                </p>
+              ) : (
+                <>
+                  <p>Choose a saved relay source to send a message.</p>
+                  {renderSend &&
+                    onSelect &&
+                    outboundSources.map((node) => (
+                      <Button key={node.key} onClick={() => onSelect(node.selection, 'send')}>
+                        Send through {node.title}
+                      </Button>
+                    ))}
+                </>
+              ))}
           </TabPanel>
           <TabPanel id="advanced" className="studio-drawer__body" keepMounted>
             <SavedJson

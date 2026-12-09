@@ -2,9 +2,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
-import { NodeInspector } from './NodeInspector';
-import { Section, TextField } from './channelForm/Fields';
-import type { Channel } from './ChannelEditor';
+import { Inspector } from './studio/Inspector';
+import { Section, TextField } from './studio/FieldControls';
+import type { Channel } from './channelTypes';
 import type { ChannelSelection } from './channelTopology';
 
 const channel: Channel = {
@@ -46,9 +46,9 @@ function Editor() {
 }
 it('keeps the draft and disclosures through tab and tool switches', async () => {
   const tree = (selection: ChannelSelection) => (
-    <NodeInspector channel={channel} id="settings" selection={selection}>
+    <Inspector channel={channel} id="settings" selection={selection}>
       <Editor />
-    </NodeInspector>
+    </Inspector>
   );
   const { rerender } = render(tree({ kind: 'channel' }));
   const tabs = screen.getByRole('tablist', { name: 'Channel inspector' });
@@ -77,17 +77,17 @@ it('keeps the draft and disclosures through tab and tool switches', async () => 
 
 it('shows send availability while retaining a mounted draft', async () => {
   const tree = (available: boolean) => (
-    <NodeInspector
+    <Inspector
       channel={channel}
       id="availability"
       selection={{ kind: 'channel' }}
       sendAvailable={available}
       testsAvailable={available}
-      send={available ? <p>Send to saved destination</p> : undefined}
+      renderSend={available ? () => <p>Send to saved destination</p> : undefined}
       tests={<p>Run check</p>}
     >
       <Editor />
-    </NodeInspector>
+    </Inspector>
   );
   const { rerender } = render(tree(false));
   await userEvent.type(screen.getByLabelText('Draft name'), 'Keep original intent');
@@ -114,13 +114,13 @@ it('shows saved sender and chat rules separately and scopes ID disclosure to the
     },
   };
   const tree = (source: typeof relay) => (
-    <NodeInspector
+    <Inspector
       channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
       id="saved-rules"
       selection={{ kind: 'producer', index: 0 }}
     >
       <Editor />
-    </NodeInspector>
+    </Inspector>
   );
   const { rerender } = render(tree(relay));
   const summary = screen.getByRole('region', { name: 'Who can trigger' });
@@ -156,9 +156,9 @@ it.each([
     },
   };
   render(
-    <NodeInspector channel={saved} id="producer" selection={{ kind: 'producer', index: 0 }}>
+    <Inspector channel={saved} id="producer" selection={{ kind: 'producer', index: 0 }}>
       <Editor />
-    </NodeInspector>,
+    </Inspector>,
   );
   expect(screen.getByRole('region', { name: 'Who can trigger' })).toHaveTextContent(expected);
 });
@@ -171,16 +171,16 @@ it('supports keyboard tab selection and returns focus to the canvas opener', asy
         <button type="button" onClick={() => setOpen(true)}>
           Open settings
         </button>
-        <NodeInspector
+        <Inspector
           channel={channel}
           id="keyboard"
           selection={{ kind: 'channel' }}
           open={open}
           onClose={() => setOpen(false)}
-          send={<p>Send body</p>}
+          renderSend={() => <p>Send body</p>}
         >
           <Editor />
-        </NodeInspector>
+        </Inspector>
       </>
     );
   }
@@ -208,13 +208,13 @@ it('copies the same redacted JSON shown for the selected source', async () => {
     private_settings: { credential: 'fixture-private-value' },
   };
   render(
-    <NodeInspector
+    <Inspector
       channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
       selection={{ kind: 'producer', index: 0 }}
       id="preview"
     >
       {null}
-    </NodeInspector>,
+    </Inspector>,
   );
   await user.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
   const json = screen.getByRole('region', { name: 'Saved JSON' });
