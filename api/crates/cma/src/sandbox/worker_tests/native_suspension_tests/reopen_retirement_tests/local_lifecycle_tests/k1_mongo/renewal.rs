@@ -1,4 +1,4 @@
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::agent_manager::AgentManager;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker_tests::native_suspension_tests::{
@@ -118,12 +118,20 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
     let original_expiry = phases.server_time_ms().await.unwrap() + 4_500;
     assert!(original_expiry < placed.lease.deadline_at_ms);
     set_exact_expiry(&parent, &placed, original_expiry).await;
-    let (router, dispatch) = DispatchRouting::standalone(holder.into());
     manager.activate().await.unwrap();
-    let membership = ownership.subscribe_membership();
+    let router = Arc::new(ShardRouter::new(holder.into()));
+    let dispatch = DispatchRouting::new(ownership.clone(), router.clone());
     router
-        .replace_membership(&membership.borrow(), Instant::now())
+        .replace_membership(&ownership.subscribe_membership().borrow(), Instant::now())
         .unwrap();
+    // Keep placement current while the provider is held across a membership lease.
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let coordinator = ownership.clone();
+    let membership = tokio::spawn(async move {
+        router
+            .run_membership_updates(&coordinator, &[], None, stopped)
+            .await;
+    });
     let worker =
         fixture.worker_for_routing(&image, holder, execution.clone(), custody, dispatch.clone());
     worker.install_lifecycle_renewal(ownership.clone()).unwrap();
@@ -221,6 +229,8 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
             .count(),
         1,
     );
+    stop.send(true).unwrap();
+    membership.await.unwrap();
     manager.drain().await.unwrap();
     fixture.finish().await;
 }
