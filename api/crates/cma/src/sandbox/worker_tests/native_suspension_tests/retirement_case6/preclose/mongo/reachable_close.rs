@@ -2,13 +2,14 @@ use super::SealedFixture;
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
+use crate::sandbox::worker_tests::base_credential_rotation::open_numbered_create_fixture;
 use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
 use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::support::{
     open_manager, seed_accepted_mint,
 };
 use crate::sandbox::worker_tests::native_suspension_tests::Fixture;
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
-use crate::store::{MongoRegistrationCapacityStore, MongoSandboxStore};
+use crate::store::MongoRegistrationCapacityStore;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
     SandboxStore, SandboxStoreError,
@@ -81,7 +82,7 @@ async fn reachable_receiver_advances_persisted_close_without_releasing_quota() {
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_two_managers_at_disk_ceiling(
 ) {
-    let (database, seed) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let (database, seed) = open_numbered_create_fixture().await;
     MongoRegistrationCapacityStore::open(database.client(), database.name(), true)
         .await
         .unwrap();
