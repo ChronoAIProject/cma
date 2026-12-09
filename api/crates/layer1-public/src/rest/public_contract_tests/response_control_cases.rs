@@ -37,6 +37,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "anonymous",
         "owner_without_access",
         "unsupported",
+        "unavailable",
         "queued",
         "stale"
     ]
@@ -73,7 +74,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         caller.caller.authorization = Authorization::none();
     }
     let router = if review.is_some() {
-        review_router(f).await
+        review_router(f, mode == "unavailable").await
     } else {
         f.router
     };
@@ -92,7 +93,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
 pub(super) async fn verify_raw_command_review_queries() -> (&'static str, &'static str) {
     const PATH: &str = "/api/v2/agents/agt_fixture/command-reviews";
     const CODE: &str = "invalid_command_review_page";
-    let router = review_router(fixture(true).await).await;
+    let router = review_router(fixture(true).await, false).await;
     for limit in 1..=MAX_COMMAND_REVIEW_PAGE {
         let path = format!("{PATH}?limit={limit}");
         let (status, page) = call(&router, Method::GET, &path, "owner-a", None, None).await;
@@ -121,15 +122,20 @@ pub(super) async fn verify_raw_command_review_queries() -> (&'static str, &'stat
     ("GET /api/v2/agents/{agent_id}/command-reviews", CODE)
 }
 
-async fn review_router(f: Fixture) -> Router {
+async fn review_router(f: Fixture, unavailable: bool) -> Router {
     let parked = f
         .store
         .get_command(&AgentCommandId(SOURCE.into()))
         .await
         .unwrap()
         .unwrap();
+    let page = if unavailable {
+        Err(CommandLedgerError::Unavailable)
+    } else {
+        Ok(parked)
+    };
     let commands =
-        AgentCommandService::new(Arc::new(ReviewPage(parked)), f.access, Arc::new(Authority));
+        AgentCommandService::new(Arc::new(ReviewPage(page)), f.access, Arc::new(Authority));
     let reads = AgentReadService::new(f.store, Arc::new(super::super::agents_tests::TestResources));
     crate::responses::v2::router(ResponsesV2State::new(
         crate::agent_page::AgentPageOrigin::test(),
@@ -140,7 +146,7 @@ async fn review_router(f: Fixture) -> Router {
 
 // The production ledger selects parked commands. The public replay tests
 // supply that selected record to the real authorization and projection path.
-struct ReviewPage(AdmittedAgentCommand);
+struct ReviewPage(Result<AdmittedAgentCommand, CommandLedgerError>);
 
 #[async_trait::async_trait]
 impl AgentCommandStore for ReviewPage {
@@ -151,12 +157,13 @@ impl AgentCommandStore for ReviewPage {
         after: u64,
         limit: usize,
     ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
-        assert_eq!(agent, &self.0.receipt.envelope.agent_id);
+        let parked = self.0.as_ref().map_err(Clone::clone)?;
+        assert_eq!(agent, &parked.receipt.envelope.agent_id);
         assert_eq!(owner.as_str(), "owner-a");
         assert!((1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit));
         Ok(Page {
-            items: (after < self.0.receipt.agent_order)
-                .then(|| self.0.clone())
+            items: (after < parked.receipt.agent_order)
+                .then(|| parked.clone())
                 .into_iter()
                 .take(limit)
                 .collect(),
