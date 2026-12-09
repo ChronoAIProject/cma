@@ -2,6 +2,7 @@ use super::*;
 use reqwest::StatusCode;
 
 mod fixture;
+pub(crate) use fixture::prepare_generation_schema;
 
 pub(super) mod mongo {
     mod authority_log_overlap;
