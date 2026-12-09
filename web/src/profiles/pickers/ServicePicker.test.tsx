@@ -74,6 +74,22 @@ it('shows an empty catalog even when required services remain visible', async ()
   expect(screen.getByRole('checkbox', { name: 'ornn-api Required' })).toBeDisabled();
 });
 
+it('shows an empty catalog when it contains only model connections', async () => {
+  render(
+    picker({
+      listServices: vi.fn().mockResolvedValue([
+        { id: 'chrono-llm-public', name: 'Chrono LLM' },
+        { id: 'cma:codex-subscription', name: 'Codex subscription' },
+      ]),
+    }),
+  );
+  expect(await screen.findByText('No services available')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Codex');
+  expect(screen.getByRole('status')).toHaveTextContent('No services match your search.');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
 it('aborts old catalogs and hides their rows while the next owner catalog loads', async () => {
   let finish!: (entries: readonly ServiceCatalogEntry[]) => void;
   const first = { listServices: vi.fn().mockResolvedValue([service]) };

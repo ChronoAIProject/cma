@@ -61,12 +61,13 @@ export function ServicePicker({
     return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
   });
   const matchCount = visibleEntries.filter(({ matches }) => matches).length;
+  const hasSearchableServices = catalogEntries.some(({ id }) => !isCodexConnection(id));
   let resultText = '';
   if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
   else if (services.loading) resultText = 'Loading services';
   else if (!error) {
     if (!searchTerm)
-      resultText = catalogEntries.length ? 'Search to find services.' : 'No services available';
+      resultText = hasSearchableServices ? 'Search to find services.' : 'No services available';
     else if (matchCount === 0) resultText = 'No services match your search.';
     else
       resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`;
