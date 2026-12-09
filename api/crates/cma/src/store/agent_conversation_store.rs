@@ -14,10 +14,8 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
-use mongodb::options::ReadConcern;
 use sha2::{Digest, Sha256};
 
-use super::agent_log::scan_complete_log_with_snapshot_session;
 use super::agent_log_integrity::{
     ensure_append_batch_size, prepare_append, AppendCapacity, TransactionLogError,
 };

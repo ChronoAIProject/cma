@@ -24,7 +24,7 @@ mod response_readers_tests;
 mod rest;
 mod runtime_support;
 pub(crate) use rest::{rest_links, rest_router, REST_LINKS};
-pub(crate) use runtime_support::{AdapterAgentModelSupport, AdapterAgentSkillSupport};
+pub(crate) use runtime_support::AdapterAgentSkillSupport;
 
 pub(crate) struct AgentProjectionServices {
     external_review_origin: String,

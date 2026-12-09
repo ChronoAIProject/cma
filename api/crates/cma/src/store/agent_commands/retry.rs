@@ -296,6 +296,13 @@ pub(super) async fn reserve_command(
                     cleanup.disarm();
                 }
                 if is_confirmed_body_retry(&error) {
+                    if is_duplicate_key(&error)
+                        && store.response_identity_conflicts(request).await?
+                    {
+                        tracing::info!(agent_hash = %request.admission_agent_hash(),
+                            condition = "response_id_exists", "Command admission identity refused");
+                        return Err(CommandLedgerError::Conflict);
+                    }
                     transient_abort = true;
                     tracing::info!(agent_hash = %request.admission_agent_hash(),
                         driver_code = driver_code(&error),

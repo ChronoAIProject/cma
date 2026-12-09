@@ -135,11 +135,10 @@ pub(super) async fn production_adapter(
         home_routes: None,
     };
     if !config.runtime.allocate_agent_sandbox || config.runtime.retain_opensandbox {
-        let reclaimer =
-            BatchSandboxReclaimer::infer_namespaced(config.runtime.sandbox_namespace.clone())
-                .await
-                .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
-                .for_creator(config.deployment_id.clone());
+        let reclaimer = legacy_reclaimer(config)
+            .await
+            .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
+            .for_creator(config.deployment_id.clone());
         let client = SandboxClient::new(
             config.runtime.sandbox_base_url.clone(),
             config.runtime.sandbox_api_key.clone(),

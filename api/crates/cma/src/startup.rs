@@ -8,10 +8,6 @@ pub(crate) use admission::Admission;
 pub(crate) use recovery::supervise_fixture;
 pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
 
-#[cfg(test)]
-tokio::task_local! {
-    static NO_NATIVE_WARM_POOL_FIXTURE: ();
-}
 use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,

@@ -1,6 +1,7 @@
 mod access;
 mod account_deletion;
 pub(crate) mod account_erasure;
+mod account_quota;
 pub(crate) mod activity;
 mod adapter;
 #[cfg(test)]

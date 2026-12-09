@@ -9,6 +9,13 @@ impl ControlPlaneComposition {
         worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let (runtime_switch_routes, runtime_switch_refresh) =
+            crate::runtime_policy::Refresh::compose(
+                stores.runtime_switch_database(),
+                config.runtime_policy(),
+                config.runtime_switch_writes,
+            )
+            .await?;
         let foundation::Foundation {
             creation_outcomes,
             deletions,
@@ -86,7 +93,7 @@ impl ControlPlaneComposition {
             hierarchy,
             Arc::clone(&operations),
         )
-        .with_concurrent_detail_enrichment(config.features.concurrent_sandbox_detail_enrichment)
+        .with_runtime_policy(config.runtime_policy())
         .with_runtime_updates(runtime.updates.clone())
         .with_retained_recovery(runtime.recovery.clone())
         .with_retained_reopening(runtime.reopen.clone())

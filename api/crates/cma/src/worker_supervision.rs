@@ -32,6 +32,8 @@ impl Workers {
                 ("sandboxes", true),
                 ("sandbox_retirement_wakes", false),
                 ("outbox", false),
+                ("runtime_switch_refresh", false),
+                ("runtime_switch_activity", false),
                 ("workspaces", true),
                 ("sandbox_reconciliation", true),
                 ("agent_capacity_recovery", true),

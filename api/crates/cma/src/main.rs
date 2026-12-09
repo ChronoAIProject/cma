@@ -40,6 +40,7 @@ mod http_serving;
 mod image_manager_retirement;
 mod media_continuations;
 mod outbox;
+mod runtime_policy;
 #[cfg(test)]
 use cma_am_auth::permissions;
 mod producer_token;

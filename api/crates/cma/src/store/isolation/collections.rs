@@ -27,6 +27,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     migrations::measured_index::MANIFESTS,
     migrations::measured_index::BATCHES,
     agent_log_segments::active_proof::COLLECTION,
+    crate::store::legacy_answer::COLLECTION,
     budget::COLLECTION,
     agent_observation::COLLECTION,
     sandbox_metric_bindings::COLLECTION,
