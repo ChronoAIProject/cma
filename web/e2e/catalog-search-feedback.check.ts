@@ -167,6 +167,10 @@ test('Service picker shows zero matches, retains selected and required services,
   const github = picker.getByRole('checkbox', { name: 'GitHub' });
   const storage = picker.getByRole('checkbox', { name: 'Storage' });
   const required = picker.getByRole('checkbox', { name: 'ornn-api Required' });
+  await expect(status).toHaveText('Search to find services.');
+  await expect(storage).toHaveCount(0);
+  await search.fill('Storage');
+  await expect(status).toHaveText('1 service matches your search');
   await expect(storage).toBeVisible();
   await search.fill('missing');
   await expect(status).toHaveText('No services match your search.');
@@ -179,8 +183,10 @@ test('Service picker shows zero matches, retains selected and required services,
   await search.press('Home');
   await search.press('Shift+End');
   await search.press('Backspace');
-  await expect(status).toHaveText('4 services');
-  await expect(storage).toBeVisible();
+  await expect(status).toHaveText('Search to find services.');
+  await expect(storage).toHaveCount(0);
+  await expect(github).toBeChecked();
+  await expect(required).toBeChecked();
   await expect(search).toBeFocused();
   expect(boundary.writes).toEqual([]);
   expect(boundary.errors).toEqual([]);

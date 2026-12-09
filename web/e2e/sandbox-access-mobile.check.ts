@@ -180,7 +180,9 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
   ).toBeVisible();
   const search = access.getByRole('textbox', { name: 'Search services' });
   await expect(search).toBeEnabled();
-  await expect(access.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeVisible();
+  await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toHaveCount(
+    0,
+  );
 
   await assertAccessFits375(page);
 
@@ -190,10 +192,11 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
   await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeVisible();
   await expect(services.getByRole('checkbox', { name: /GitHub/ })).toHaveCount(0);
   await assertAccessFits375(page);
-  await search.fill('');
 
   // Selecting a long service name with missing connection wraps cleanly and keeps Save gated.
   await access.getByRole('checkbox', { name: new RegExp(longServiceName) }).check();
+  await search.fill('');
+  await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeChecked();
   await expect(access.getByText(`Verify connections for ${longServiceName}`)).toBeVisible();
   await expect(access.getByRole('button', { name: 'Save scope' })).toBeDisabled();
   await assertAccessFits375(page);
@@ -228,7 +231,7 @@ test('LOCAL paused Sandbox Access tab stays within 375x812 immediately across de
   const search = access.getByRole('textbox', { name: 'Search services' });
   const github = access.getByRole('checkbox', { name: /GitHub/ });
   await expect(search).toBeEnabled();
-  await expect(github).toBeEnabled();
+  await expect(github).toHaveCount(0);
 
   for (let cycle = 0; cycle < 2; cycle += 1) {
     await page.setViewportSize({ width: 375, height: 812 });

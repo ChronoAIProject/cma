@@ -56,24 +56,20 @@ export function ServicePicker({
     const pinned = fixedIds.has(entry.id);
     if (!pinned && isCodexConnection(entry.id)) return [];
     const selected = selectedIds.has(entry.id);
-    const matches = entry.name.toLocaleLowerCase().includes(searchTerm);
+    const matches = searchTerm !== '' && entry.name.toLocaleLowerCase().includes(searchTerm);
     return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
   });
   const matchCount = visibleEntries.filter(({ matches }) => matches).length;
-  const resultText =
-    catalog === undefined
-      ? 'The service catalogue is unavailable.'
-      : services.loading
-        ? 'Loading services'
-        : error
-          ? ''
-          : searchTerm && matchCount === 0
-            ? 'No services match your search.'
-            : !searchTerm && visibleEntries.every(({ pinned }) => pinned)
-              ? 'No services available'
-              : searchTerm
-                ? `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`
-                : `${matchCount} ${matchCount === 1 ? 'service' : 'services'}`;
+  let resultText = '';
+  if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
+  else if (services.loading) resultText = 'Loading services';
+  else if (!error) {
+    if (!searchTerm)
+      resultText = catalogEntries.length ? 'Search to find services.' : 'No services available';
+    else if (matchCount === 0) resultText = 'No services match your search.';
+    else
+      resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`;
+  }
   return (
     <div className="profile-field">
       <p id={helpId} className="profile-field__help">
