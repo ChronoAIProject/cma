@@ -3,6 +3,8 @@
 use super::*;
 use crate::auth::{
     bearer_authorization,
+    identity::VerifiedSubject,
+    identity_lifetime::request_bearer_evidence,
     permissions::PermissionEvidence,
     persistence::{ApiBearerCustody, SecretDigest, SecretValue},
     verification_error::ProviderVerificationError,
@@ -111,7 +113,10 @@ impl AuthState {
         context: &CallerContext,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        let record = self.checked_api_custody(context, credential).await?;
+        let evidence = request_bearer_evidence(self, credential);
+        let record = self
+            .checked_api_custody(context, credential, evidence)
+            .await?;
         if record
             .expires_at
             .is_some_and(|expiry| expiry <= SystemTime::now())
@@ -162,7 +167,9 @@ impl AuthState {
         context: &CallerContext,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        let record = self.checked_api_custody(context, credential).await?;
+        // Receipt reads straddle custody and resource I/O. Each release fence
+        // must observe any provider revocation since ingress.
+        let record = self.checked_api_custody(context, credential, None).await?;
         let retained = self
             .store
             .api_bearer(&record.id)
@@ -183,6 +190,7 @@ impl AuthState {
         &self,
         context: &CallerContext,
         credential: &str,
+        evidence: Option<std::sync::Arc<VerifiedSubject>>,
     ) -> Result<ApiBearerCustody, CommandAuthorizationError> {
         if !matches!(
             context.actor,
@@ -194,7 +202,7 @@ impl AuthState {
             return Err(CommandAuthorizationError::Revoked);
         }
         let request = self
-            .verify_independent_bearer(&context.caller.subject, credential)
+            .verify_independent_bearer(&context.caller.subject, credential, evidence)
             .await?;
         if request.credential_source != context.credential_source {
             return Err(CommandAuthorizationError::Revoked);
@@ -265,8 +273,9 @@ impl AuthState {
         {
             return Err(CommandAuthorizationError::Revoked);
         }
+        let token = record.access_token.expose();
         let request = self
-            .verify_independent_bearer(&record.subject, record.access_token.expose())
+            .verify_independent_bearer(&record.subject, token, request_bearer_evidence(self, token))
             .await?;
         if request.credential_source
             != (CredentialSource::Independent {
@@ -307,14 +316,13 @@ impl AuthState {
         &self,
         subject: &layer2_core::SubjectId,
         credential: &str,
+        evidence: Option<std::sync::Arc<VerifiedSubject>>,
     ) -> Result<RequestAuth, CommandAuthorizationError> {
         if !self.permits_oauth_or_key_commands(credential) {
             return Err(CommandAuthorizationError::Revoked);
         }
         self.require_ordinary_api_credential(credential).await?;
-        let (verified, used_provider_io) = if let Some(evidence) =
-            super::super::identity_lifetime::request_bearer_evidence(self, credential)
-        {
+        let (verified, used_provider_io) = if let Some(evidence) = evidence {
             (evidence, false)
         } else {
             let metadata = self
