@@ -5,7 +5,7 @@ use super::management::{inspect, load, load_by_record, open_pointer, seal_defini
 use super::state::{ManagementError, ManagementState};
 use crate::{auth::Creator, records::RecordError};
 use cmaeg_core::{
-    channel::{ChannelDefinition, ChannelMutationKind},
+    channel::{ChannelDefinition, ChannelMutationKind, Source},
     ids::{ChannelId, RecordId},
     seal::{open_blob, seal_retired_channel},
     ValidationError,
@@ -19,7 +19,7 @@ pub(crate) async fn inspect_live(
     channel_id: &ChannelId,
 ) -> Result<super::state::LoadedChannel, ManagementError> {
     let (loaded, retirement) = inspect(state, creator, channel_id).await?;
-    if prune_if_binding_retired(state, &loaded, retirement).await {
+    if prune_if_binding_retired(state, &loaded, retirement).await? {
         return Err(ManagementError::NotFound);
     }
     Ok(loaded)
@@ -29,52 +29,78 @@ async fn prune_if_binding_retired(
     state: &ManagementState,
     loaded: &super::state::LoadedChannel,
     retirement: Option<u64>,
-) -> bool {
+) -> Result<bool, ManagementError> {
+    let definition = &loaded.definition;
     if retirement.is_some()
-        || loaded.definition.mutation.is_some()
-        || loaded
-            .definition
+        || definition
             .creation
             .as_ref()
             .is_some_and(|creation| !creation.ready)
     {
-        return false;
+        return Ok(false);
     }
-    let provider = &loaded.definition.provider;
-    if !state.providers.has_cma_binding_contract(&provider.slug) {
-        return false;
-    }
-    let Some(agent_key) = loaded.definition.secrets.provider_credential.as_ref() else {
-        return false;
-    };
-    if state
-        .providers
-        .binding_retired(&provider.slug, &provider.binding_id, agent_key)
-        .await
-        != Some(true)
-    {
-        return false;
-    }
-    let _guard = state
-        .mutation_guard(loaded.definition.record_id.as_str())
-        .await;
-    match state
-        .records
-        .delete(&loaded.definition.record_id, loaded.record.version)
-        .await
-    {
-        Ok(_) | Err(RecordError::NotFound) => {
-            state.index.removed(&loaded.definition.record_id);
-            let _ = crate::connections::binding::release(state, &loaded.definition).await;
-            invalidate(state, &loaded.definition, Some(&loaded.channel_id));
-            true
+    if let Some(intent) = &definition.mutation {
+        if intent.operation != ChannelMutationKind::Delete
+            || intent.fingerprint != super::mutation::PRUNE_RETIRED_BINDING
+        {
+            return Ok(false);
         }
-        Err(RecordError::Conflict { .. }) => false,
-        Err(_) => {
-            invalidate(state, &loaded.definition, Some(&loaded.channel_id));
-            true
+    } else {
+        let provider = &definition.provider;
+        let Some(agent_key) = definition.secrets.provider_credential.as_ref() else {
+            return Ok(false);
+        };
+        if state
+            .providers
+            .binding_retired(&provider.slug, &provider.binding_id, agent_key)
+            .await
+            != Some(true)
+        {
+            return Ok(false);
         }
     }
+    let _guard = state.mutation_guard(definition.record_id.as_str()).await;
+    if definition
+        .sources
+        .iter()
+        .any(|source| matches!(source, Source::Discord { .. }))
+    {
+        // Pin the version before draining senders. A later owner read can finish
+        // this specific prune after a restart or a failed sender-stop receipt.
+        let version = super::mutation::original_version(definition, loaded.record.version);
+        let reservation = super::mutation::Reservation::acquire(
+            &state.records,
+            &state.master_keys,
+            definition,
+            loaded.record.version,
+            super::mutation::Intent {
+                operation: ChannelMutationKind::Delete,
+                expected_version: version,
+                fingerprint: super::mutation::PRUNE_RETIRED_BINDING.into(),
+                desired: definition,
+            },
+        )
+        .await?;
+        super::sender_stop::delete(state, definition, version).await?;
+        reservation.delete(&state.records).await?;
+    } else {
+        match state
+            .records
+            .delete(&loaded.definition.record_id, loaded.record.version)
+            .await
+        {
+            Ok(_) | Err(RecordError::NotFound) => {}
+            Err(RecordError::Conflict { .. }) => return Ok(false),
+            Err(_) => {
+                invalidate(state, definition, Some(&loaded.channel_id));
+                return Ok(true);
+            }
+        }
+    }
+    state.index.removed(&definition.record_id);
+    let _ = crate::connections::binding::release(state, definition).await;
+    invalidate(state, definition, Some(&loaded.channel_id));
+    Ok(true)
 }
 
 /// Retain provider cleanup without allowing the original create to activate.
