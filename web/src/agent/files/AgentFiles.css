@@ -274,15 +274,15 @@
   display: none;
 }
 .agent-files-panel .agent-files__layout:has([data-html-preview]) {
-  display: grid;
-  grid-template: minmax(44px, 1fr) minmax(min-content, 3fr) / minmax(0, 1fr);
   flex: 1 1 0;
-  min-height: min-content;
-}
-.agent-files-panel .agent-files__layout:has([data-html-preview]) .agent-files__rail {
   min-height: 0;
 }
+.agent-files-panel .agent-files__layout:has([data-html-preview]) .agent-files__rail {
+  flex: 0 1 8rem;
+  min-height: 44px;
+}
 .agent-files-panel .agent-files__preview:has([data-html-preview]) {
+  flex: 1 0 min-content;
   --html-preview-body-min-height: min-content;
   --html-preview-frame-height: 0px;
   --html-preview-frame-min-height: 6rem;

@@ -29,7 +29,9 @@ if (parent !== window && /^[a-f0-9-]{36}$/.test(generation)) {
   };
   window.addEventListener('message', receive);
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') reply('escape');
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    if (!event.repeat) reply('escape');
   });
   reply('ready');
 }

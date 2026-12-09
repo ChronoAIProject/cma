@@ -9,6 +9,18 @@ export function focusTarget(target: HTMLElement | null | undefined, options?: Fo
   target?.focus(options);
 }
 
+export let movingFocusFromPreview = false;
+
+export function focusFromPreviewFrame(frame: HTMLIFrameElement, target: HTMLElement | null) {
+  if (!document.hasFocus() || document.activeElement !== frame) return;
+  movingFocusFromPreview = true;
+  try {
+    focusTarget(target, { preventScroll: true });
+  } finally {
+    movingFocusFromPreview = false;
+  }
+}
+
 export function restoreOpenerFocus(target: HTMLElement | null | undefined) {
   if (!target) return;
   const options = { preventScroll: true };

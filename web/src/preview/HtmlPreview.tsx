@@ -2,6 +2,7 @@ import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } fro
 import { PREVIEW_BYTES } from '../api/agentFiles';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { focusFromPreviewFrame } from '../ui/focus';
 import { IconCloseOutline16, IconDownloadOutline16, IconFullscreenOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
@@ -30,7 +31,7 @@ function StaticFrame({
 }: {
   readonly source: string;
   readonly name: string;
-  readonly onEscape: () => void;
+  readonly onEscape: (frame: HTMLIFrameElement) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const escape = useEffectEvent(onEscape);
@@ -54,7 +55,7 @@ function StaticFrame({
         phase = 'result';
         target.postMessage([generation, 'render', source], '*');
       } else if (phase !== 'ready' && kind === 'escape') {
-        escape();
+        escape(element);
       } else if (
         phase === 'result' &&
         typeof kind === 'string' &&
@@ -122,11 +123,15 @@ export function HtmlPreview({
   const [mode, setMode] = useState<'preview' | 'code'>('preview');
   const [expanded, setExpanded] = useState(false);
   const expand = useRef<HTMLButtonElement>(null);
+  const exit = useRef<HTMLButtonElement>(null);
   const expandLabel = expanded ? 'Exit expanded view' : 'Expand preview';
   const collapse = () => setExpanded(false);
   const withinByteLimit =
     source.length <= PREVIEW_BYTES && new TextEncoder().encode(source).length <= PREVIEW_BYTES;
-  const onEscape = expanded ? collapse : onClose;
+  const onEscape = (frame: HTMLIFrameElement) => {
+    focusFromPreviewFrame(frame, (expanded ? exit : expand).current);
+    (expanded ? collapse : onClose)();
+  };
   const view = (
     <Tabs selected={mode} onSelect={setMode}>
       <div className="delivery-preview__actions html-preview__toolbar">
@@ -135,11 +140,11 @@ export function HtmlPreview({
           <Tab id="code">Code</Tab>
         </TabList>
         <Button
-          ref={expanded ? undefined : expand}
+          ref={expanded ? exit : expand}
           icon={expanded ? <IconCloseOutline16 /> : <IconFullscreenOutline16 />}
           aria-label={expandLabel}
           title={expandLabel}
-          onClick={() => setExpanded(!expanded)}
+          onClick={expanded ? collapse : () => setExpanded(true)}
         />
         <Button
           icon={<IconDownloadOutline16 />}

@@ -18,6 +18,7 @@ import { retainDocumentShareForSignIn } from '../state/documentShare';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
 import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
+import { movingFocusFromPreview } from '../ui/focus';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration, suspendVerifiedHandoffOwner } from '../state/verifiedHandoff';
 import { clearSignedOutTab, retainVerifiedTabOwner } from './tabRecovery';
@@ -267,6 +268,10 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         });
     };
     const backgroundRefresh = () => refresh();
+    const windowFocused = () => {
+      // A synchronous focus handoff inside the focused page can emit window focus.
+      if (!movingFocusFromPreview) refresh();
+    };
     refreshRef.current = backgroundRefresh;
     const navigation = () => {
       observeSignOut(true);
@@ -313,7 +318,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     refresh(true);
     window.addEventListener('popstate', navigation);
     window.addEventListener('cma:navigate', navigation);
-    window.addEventListener('focus', backgroundRefresh);
+    window.addEventListener('focus', windowFocused);
     window.addEventListener('online', backgroundRefresh);
     const unsubscribeVisibility = subscribeToPageFocus(visible);
 
@@ -332,7 +337,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('popstate', navigation);
       window.removeEventListener('cma:navigate', navigation);
-      window.removeEventListener('focus', backgroundRefresh);
+      window.removeEventListener('focus', windowFocused);
       window.removeEventListener('online', backgroundRefresh);
       unsubscribeVisibility();
     };

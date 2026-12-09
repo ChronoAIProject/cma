@@ -4,6 +4,21 @@ import { previewBoundary } from './deliverable-preview-fixtures';
 export const htmlPreviewHostCsp =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'";
 
+export function previewFileListing(path: string, sizeBytes: number) {
+  return [
+    'synthetic-rendered-report-with-a-filename-long-enough-to-wrap.HTML',
+    'clean.html',
+    'empty.html',
+    'notes.txt',
+  ].map((name) => ({
+    name,
+    path: path ? path + '/' + name : name,
+    kind: 'file',
+    size_bytes: sizeBytes,
+    hidden: false,
+  }));
+}
+
 export async function setupHtmlPreview(page: Page, baseURL: string) {
   const fixture = await previewBoundary(page, baseURL);
   await page.route(

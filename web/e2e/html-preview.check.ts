@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { samples } from './deliverable-preview-fixtures';
-import { htmlPreviewHostCsp, openDelivery, setupHtmlPreview } from './html-preview-fixtures';
+import {
+  htmlPreviewHostCsp,
+  openDelivery,
+  previewFileListing,
+  setupHtmlPreview,
+} from './html-preview-fixtures';
 import { emptyPreviewCases, svgCases } from './html-preview-svg.cases';
 
 const shell = '**/html-preview-renderer.html';
@@ -75,9 +80,11 @@ for (const [theme, width] of [
       await preview.getByRole('button', { name: 'Expand preview' }).click();
       await expect(page.getByRole('dialog', { name: 'unsafe.html' })).toBeVisible();
       await expect(frame.getByText('same origin link')).toBeVisible();
-      await frame.locator('body').press('Escape');
+      await frame.getByText('same origin link').click();
+      await page.keyboard.press('Escape');
       await expect(preview.getByRole('button', { name: 'Expand preview' })).toBeFocused();
-      await frame.locator('body').press('Escape');
+      await frame.getByText('same origin link').click();
+      await page.keyboard.press('Escape');
       await expect(iframe).toHaveCount(0);
       await expect(card).toBeFocused();
       await openDelivery(page);
@@ -104,20 +111,13 @@ for (const [theme, width] of [
     }) => {
       const { control } = await setupHtmlPreview(page, baseURL!);
       const bytes = Buffer.from(source);
-      const name = 'synthetic-rendered-report-with-a-filename-long-enough-to-wrap.HTML';
-      const entry = {
-        path: name,
-        name,
-        kind: 'file',
-        size_bytes: bytes.length,
-        hidden: false,
-      };
+      const entry = previewFileListing('', bytes.length)[0]!;
       await page.route('**/api/v1/agents/agt_contract/files/tree**', (route) => {
         const path = new URL(route.request().url()).searchParams.get('path') ?? '';
         return route.fulfill({
           json: {
             path,
-            entries: [{ ...entry, path: path ? path + '/' + entry.name : entry.name }],
+            entries: previewFileListing(path, bytes.length),
           },
         });
       });
@@ -177,6 +177,7 @@ for (const [theme, width] of [
       await expect(preview.getByText('Some content was removed from this preview.')).toBeVisible();
       if (width === 390) {
         expect((await iframe.boundingBox())?.height).toBeGreaterThanOrEqual(96);
+        await expect(iframe).toBeInViewport({ ratio: 1 });
         await expect(preview.getByText(notice)).toBeInViewport({ ratio: 1 });
       }
 
@@ -195,6 +196,10 @@ for (const [theme, width] of [
       await expect
         .poll(() => background.evaluate((node) => !!node.closest('[inert], [aria-hidden="true"]')))
         .toBe(true);
+      await frame.getByRole('heading').click();
+      await page.keyboard.press('Escape');
+      await expect(expand).toBeFocused();
+      await expand.press('Enter');
       await dialog.getByRole('button', { name: 'Close preview' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(row).toBeFocused();

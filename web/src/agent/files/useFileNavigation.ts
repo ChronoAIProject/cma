@@ -1,10 +1,8 @@
 import { useRef, useState } from 'react';
-import { restoreOpenerFocus } from '../../ui/focus';
 
 /** Only an explicitly selected, successfully listed path survives access rechecks. */
 export class FileNavigationMemory {
   private directory?: string;
-  private previewOpener?: { readonly element: HTMLButtonElement; readonly expires: number };
 
   read() {
     return this.directory;
@@ -13,24 +11,6 @@ export class FileNavigationMemory {
   remember(directory: string) {
     this.directory = directory;
   }
-
-  rememberPreviewOpener(element: HTMLButtonElement | null) {
-    this.previewOpener = element ? { element, expires: Date.now() + 5000 } : undefined;
-  }
-
-  restorePreviewOpener = (element: HTMLButtonElement | null) => {
-    const pending = this.previewOpener;
-    if (!pending || !element) return;
-    if (Date.now() > pending.expires) this.previewOpener = undefined;
-    else if (
-      !pending.element.isConnected &&
-      !element.disabled &&
-      element.dataset.filePreviewOpener === pending.element.dataset.filePreviewOpener
-    ) {
-      this.previewOpener = undefined;
-      restoreOpenerFocus(element);
-    }
-  };
 }
 
 export function useFileNavigation(initialDirectory: string, memory?: FileNavigationMemory) {

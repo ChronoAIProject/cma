@@ -26,7 +26,6 @@ export function FileTree({
   changes,
   rootPath = '',
   onFile,
-  restorePreviewOpener,
   onRename,
   renameDisabledReason,
 }: {
@@ -41,7 +40,6 @@ export function FileTree({
   readonly disabled?: boolean;
   readonly onDirectory: (path: string) => void;
   readonly onFile: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
-  readonly restorePreviewOpener?: (element: HTMLButtonElement | null) => void;
   readonly onRename?: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
   readonly renameDisabledReason?: string;
 }) {
@@ -74,8 +72,7 @@ export function FileTree({
           const row = (
             <button
               type="button"
-              ref={selected === file.path ? selectedRowRef : restorePreviewOpener}
-              data-file-preview-opener={`tree:${file.path}`}
+              ref={selected === file.path ? selectedRowRef : undefined}
               className="agent-files__row"
               aria-expanded={folder ? open : undefined}
               aria-current={selected === file.path ? 'true' : undefined}

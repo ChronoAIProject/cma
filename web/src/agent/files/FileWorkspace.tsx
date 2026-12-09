@@ -378,7 +378,6 @@ export function FileWorkspace({
         busy={busy}
         onError={failure}
         onSelect={selectFile}
-        restorePreviewOpener={navigationMemory?.restorePreviewOpener}
       />
       <FileExplorerControls
         toolbar={{
@@ -453,7 +452,6 @@ export function FileWorkspace({
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={selectFile}
-          restorePreviewOpener={navigationMemory?.restorePreviewOpener}
           onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
@@ -474,9 +472,6 @@ export function FileWorkspace({
               const opener = selection?.opener?.isConnected
                 ? selection.opener
                 : rename.railProps.selectedRowRef.current;
-              // Returning from the iframe can refresh access and rebuild the file row.
-              if (document.activeElement instanceof HTMLIFrameElement)
-                navigationMemory?.rememberPreviewOpener(opener);
               restoreOpenerFocus(opener);
               selectPreview();
             })
