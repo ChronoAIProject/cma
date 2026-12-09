@@ -56,13 +56,14 @@ export function SavedJson({
           value={saved}
         />
       )}
-      {draft?.map(({ kind, result }) => {
+      {draft?.map(({ kind, credentialChanges, result }) => {
         const title = kind === 'channel' ? 'Draft JSON' : 'Draft routing JSON';
         if (!result.valid)
           return (
             <section className="studio-drawer__json" key={kind} aria-label={title}>
               <h3>{title}</h3>
               <p>Resolve these draft issues to preview the configuration.</p>
+              {credentialChanges && <p>Credential changes are pending. Values are hidden.</p>}
               <ul>
                 {result.issues.map((issue, index) => (
                   <li key={index}>{issue.message}</li>
@@ -79,7 +80,7 @@ export function SavedJson({
             key={kind}
             title={title}
             context={`${scope} · From version ${channel.version}`}
-            value={value}
+            value={credentialChanges ? { ...value, credentials: '[redacted]' } : value}
           />
         );
       })}
