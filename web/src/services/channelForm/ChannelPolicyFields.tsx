@@ -123,6 +123,7 @@ export function ChannelPolicyFields({
               path="/partition/key"
               label="Group incoming messages by"
               value={partition.key}
+              includeValueInName
               options={partitionKeys.map((option) => ({
                 ...option,
                 unavailable: partitionKeyUnavailable(discovery, option.value, value.sources),
@@ -141,6 +142,7 @@ export function ChannelPolicyFields({
                 path="/partition/custom_key"
                 label="Group custom events by"
                 value={partition.custom_key ?? ''}
+                includeValueInName
                 options={[
                   {
                     value: '',

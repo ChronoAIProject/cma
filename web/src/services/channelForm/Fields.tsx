@@ -196,6 +196,7 @@ export function Choice({
   value,
   options,
   wrapOptionLabels,
+  includeValueInName,
   onChange,
   hint,
   validationMessage,
@@ -206,6 +207,7 @@ export function Choice({
   value: unknown;
   options: readonly (string | { value: string; label: string; unavailable?: string })[];
   wrapOptionLabels?: boolean;
+  includeValueInName?: boolean;
   onChange: (v: string) => void;
   hint?: string;
   validationMessage?: string;
@@ -240,6 +242,7 @@ export function Choice({
           value={current}
           options={entries}
           wrapOptionLabels={wrapOptionLabels}
+          includeValueInName={includeValueInName}
           onChange={onChange}
         />
       )}

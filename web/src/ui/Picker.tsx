@@ -8,6 +8,7 @@ import {
   ListBoxItem,
   Select,
   SelectStateContext,
+  SelectValue,
 } from 'react-aria-components/Select';
 import {
   useContext,
@@ -39,6 +40,7 @@ export interface PickerOption<Value extends string> {
 interface PickerProps<Value extends string> {
   readonly searchable?: boolean;
   readonly wrapOptionLabels?: boolean;
+  readonly includeValueInName?: boolean;
   readonly anchorRef?: Ref<HTMLButtonElement>;
   /** Names the control for a screen reader, and never drawn by it. */
   readonly label: string;
@@ -81,6 +83,7 @@ export function Picker<Value extends string>({
   size,
   searchable,
   wrapOptionLabels,
+  includeValueInName,
   anchorRef,
 }: PickerProps<Value>) {
   const ownerExiting = usePresenceExiting();
@@ -89,6 +92,7 @@ export function Picker<Value extends string>({
   const chosen = options.find((option) => option.value === value);
   const invalidField = field ? field['aria-invalid'] : invalid || undefined;
   const visibleValue = chosen?.label ?? unknownValueLabel;
+  const Value = includeValueInName ? SelectValue : 'span';
   // Keep unavailable rows keyboard reachable so their reason can be read.
   const disabledOptions = {
     disabledKeys: options
@@ -177,7 +181,7 @@ export function Picker<Value extends string>({
         )}
         className={`button button--outline button--${size ?? 'md'} picker__anchor`}
       >
-        <span className="picker__value">{visibleValue ?? ''}</span>
+        <Value className="picker__value">{visibleValue ?? ''}</Value>
         <IconChevronDownOutline14 className="picker__caret" />
       </SelectButton>
       <PickerPopup popupRef={popup}>

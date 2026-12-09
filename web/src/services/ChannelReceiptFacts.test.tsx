@@ -149,8 +149,12 @@ it('keeps mixed consumers, recipients, receipt steps and outcomes separate', () 
       }}
     />,
   );
-  const first = screen.getByRole('region', { name: 'Response and delivery for Sample task' });
-  const second = screen.getByRole('region', { name: 'Response and delivery for Sample helper' });
+  const first = screen.getByRole('region', {
+    name: 'Response and delivery for Sample task, event sample-event',
+  });
+  const second = screen.getByRole('region', {
+    name: 'Response and delivery for Sample helper, event sample-event',
+  });
   expect(within(first).getAllByRole('listitem')).toHaveLength(2);
   expect(within(first).getByText('Delivery confirmed')).toBeVisible();
   expect(within(first).getByText('unknown')).toBeVisible();

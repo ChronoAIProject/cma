@@ -233,6 +233,7 @@ export async function setupChannelList(
   baseURL: string,
   theme: 'dark' | 'light' = 'dark',
   snapshot = activityPage(),
+  definition: Record<string, unknown> = teamChannel.definition,
 ) {
   await page.clock.install({ time: new Date('2026-11-22T02:26:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -288,7 +289,7 @@ export async function setupChannelList(
       return route.fulfill({
         json: {
           items: [
-            { ...teamChannel, definition: { ...teamChannel.definition, name: 'Example team' } },
+            { ...teamChannel, definition: { ...definition, name: 'Example team' } },
             {
               ...teamChannel,
               channel_id: 'other-channel',

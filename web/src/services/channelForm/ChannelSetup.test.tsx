@@ -136,9 +136,9 @@ it('keeps required Agent identity visible while optional expert controls stay co
   expect(access.getByRole('button', { name: 'Admission policy' })).toHaveTextContent(
     'All messages',
   );
-  expect(access.getByRole('button', { name: 'Group incoming messages by' })).toHaveTextContent(
-    'Each sender in each conversation',
-  );
+  expect(
+    access.getByLabelText('Group incoming messages by', { selector: 'button' }),
+  ).toHaveAccessibleName('Each sender in each conversation Group incoming messages by');
   expect(fetcher).not.toHaveBeenCalled();
 });
 

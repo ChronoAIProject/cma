@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import axe from 'axe-core';
-import { setupChannelList } from './redesign-channel.fixture';
+import { teamChannel } from '../build/fixtures/eventGateway';
+import { activityPage, setupChannelList } from './redesign-channel.fixture';
 
 async function scan(page: Page) {
   return page.evaluate(async () => {
@@ -20,6 +21,17 @@ async function scan(page: Page) {
   });
 }
 
+async function expectLabelInName(grouping: Locator) {
+  const results = await grouping.evaluate(async (button) => {
+    const engine = (window as unknown as { axe: typeof axe }).axe;
+    const { passes, violations } = await engine.run(button, {
+      runOnly: ['label-content-name-mismatch'],
+    });
+    return { passed: passes.map(({ id }) => id), violations: violations.map(({ id }) => id) };
+  });
+  expect.soft(results).toEqual({ passed: ['label-content-name-mismatch'], violations: [] });
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600]) {
     test(`LOCAL Event Gateway axe at ${width}px in ${theme} mode`, async ({
@@ -27,7 +39,21 @@ for (const theme of ['light', 'dark'] as const) {
       baseURL,
     }, info) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      const fixture = await setupChannelList(page, baseURL!, theme);
+      const snapshot = activityPage();
+      const fixture = await setupChannelList(
+        page,
+        baseURL!,
+        theme,
+        {
+          ...snapshot,
+          items: [...snapshot.items, { ...snapshot.items[0]!, event_id: 'demo-event-02' }],
+        },
+        {
+          ...teamChannel.definition,
+          sources: [{ type: 'custom', auth: { type: 'bearer' } }],
+          partition: { version: 1, key: 'event_subject' },
+        },
+      );
       expect(await page.locator('body').getAttribute('data-ds-dark-theme')).toBe(
         theme === 'dark' ? '' : null,
       );
@@ -49,6 +75,12 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Enter');
       const editor = page.getByRole('dialog', { name: 'Channel settings', exact: true });
       await expect(editor.getByLabel('Channel name', { exact: true })).toHaveValue('Example team');
+      const grouping = editor.getByRole('button', { name: /Group incoming messages by/ });
+      await expect(grouping).toHaveText('Each event subject');
+      await grouping.scrollIntoViewIfNeeded();
+      await expect(grouping).toBeInViewport();
+      await expect.soft(grouping).toHaveAccessibleName(/Each event subject/);
+      await expectLabelInName(grouping);
       const channelEditor = await scan(page);
       await page.keyboard.press('Escape');
       await expect(settings).toBeFocused();
@@ -58,8 +90,21 @@ for (const theme of ['light', 'dark'] as const) {
       await showActivity.focus();
       await page.keyboard.press('Enter');
       await fixture.setPhase('reading Activity');
-      await expect(page.getByRole('dialog').getByText('demo-event-01')).toBeVisible();
+      const activityDialog = page.getByRole('dialog');
+      await expect(activityDialog.getByText('demo-event-01')).toBeVisible();
+      await expect(activityDialog.getByText('demo-event-02')).toBeVisible();
+      for (const event of ['demo-event-01', 'demo-event-02']) {
+        await expect
+          .soft(
+            activityDialog.getByRole('region', {
+              name: `Response and delivery for Sample task, event ${event}`,
+              exact: true,
+            }),
+          )
+          .toHaveCount(1);
+      }
       const activity = await scan(page);
+      expect.soft(activity.violations.map(({ id }) => id)).not.toContain('landmark-unique');
 
       await page.keyboard.press('Escape');
       await expect(showActivity).toBeFocused();
