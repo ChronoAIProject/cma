@@ -386,6 +386,7 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
             attachment,
             member_resource_version: member_rv,
             isolation_profile_sha256,
+            sandbox_ready: true,
         };
         state.claims.insert(
             req.fence.claim_name.clone(),

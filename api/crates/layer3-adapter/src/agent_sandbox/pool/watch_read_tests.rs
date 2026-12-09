@@ -239,6 +239,7 @@ async fn reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness() 
         .await
         .unwrap();
     binder.await.unwrap();
+    assert!(authority.sandbox_ready);
     {
         let state = fixture.state.lock().unwrap();
         for path in [MEMBER, VOLUME] {

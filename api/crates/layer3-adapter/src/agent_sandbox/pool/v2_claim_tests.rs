@@ -584,6 +584,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         assert!(created.contains(&expected), "{created:?}");
     }
     binder.await.unwrap();
+    assert!(authority.sandbox_ready);
     assert_eq!(authority.origin.claim.name, claim_name);
     assert_eq!(
         authority.origin.claim.sandbox_name.as_deref(),
@@ -1039,9 +1040,9 @@ async fn cleanup_unbindable_claim_without_sandbox_name_deletes_claim_without_dea
     }));
 }
 
-const COLD_CLAIM_CREATED: &str = "2026-11-17T00:00:00Z";
-
-async fn unready_cold_claim(fixture: &Fixture) -> V2ClaimRequest {
+#[tokio::test]
+async fn claim_and_adopt_once_waits_for_cold_fallback_member_ready_and_admits_runtime() {
+    let fixture = Fixture::new().await;
     fixture.reject_forbidden_lists();
     let s = v2_spec();
     let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
@@ -1065,31 +1066,129 @@ async fn unready_cold_claim(fixture: &Fixture) -> V2ClaimRequest {
         .await
         .unwrap();
 
-    let claim_req = request(status.binding.clone());
+    let mut claim_req = request(status.binding.clone());
     let claim_name = v2_claim_name(
         &fixture.client.config.deployment,
         &claim_req.home.sandbox_id,
         claim_req.runtime_generation,
     );
     let claim_key = "a".repeat(64);
+    let client = super::runtime_tests::client(&fixture, false);
+    claim_req.home.scope = Some(
+        crate::HomeVolumeScope::from_authority(
+            "native-vct-empty-v1",
+            &[
+                "fixture",
+                &fixture.client.config.namespace,
+                &fixture.client.config.deployment,
+            ],
+        )
+        .unwrap(),
+    );
     let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
     let mut blueprint = model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
     blueprint["operatingMode"] = json!("Running");
     let mut volume = blueprint["volumeClaimTemplates"][0].clone();
     volume["apiVersion"] = json!("v1");
     volume["kind"] = json!("PersistentVolumeClaim");
-    volume["metadata"]["name"] = json!(format!("home-{claim_name}"));
+    volume["metadata"]["name"] = json!("home-warm-member");
     volume["metadata"]["namespace"] = json!("cma-test");
     volume["metadata"]["uid"] = json!("pvc-uid");
     volume["metadata"]["resourceVersion"] = json!("51");
     volume["metadata"]["ownerReferences"] = json!([{
         "apiVersion": "agents.x-k8s.io/v1beta1",
         "kind": "Sandbox",
-        "name": claim_name,
+        "name": "warm-member",
         "uid": "member-uid",
         "controller": true,
         "blockOwnerDeletion": true
     }]);
+
+    let claim_path = format!("{}/sandboxclaims/{claim_name}", prefix());
+    let members_path = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
+    let patch_entered = std::sync::Arc::new(tokio::sync::Notify::new());
+    let patch_release = std::sync::Arc::new(tokio::sync::Notify::new());
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .response_gates
+        .push_back(super::fixture::ResponseGate {
+            call: format!("PATCH {MEMBER}"),
+            after_call: None,
+            entered: patch_entered.clone(),
+            release: patch_release.clone(),
+            disconnect: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+    let state_bg = fixture.state.clone();
+    let claim_name_bg = claim_name.clone();
+    let claim_path_bg = claim_path.clone();
+    let binder = tokio::spawn(async move {
+        // Phase 1: bind Claim to a cold-fallback Sandbox whose Ready condition is not yet True.
+        loop {
+            let bound = {
+                let mut locked = state_bg.lock().unwrap();
+                if let Some(claim_uid) = locked
+                    .rows
+                    .get(&claim_path_bg)
+                    .and_then(|r| r["metadata"]["uid"].as_str())
+                    .map(str::to_owned)
+                {
+                    let member = json!({
+                        "apiVersion": "agents.x-k8s.io/v1beta1",
+                        "kind": "Sandbox",
+                        "metadata": {
+                            "name": "warm-member",
+                            "namespace": "cma-test",
+                            "uid": "member-uid",
+                            "resourceVersion": "50",
+                            "generation": 1,
+                            "ownerReferences": [{
+                                "apiVersion": super::API_VERSION,
+                                "kind": "SandboxClaim",
+                                "name": claim_name_bg,
+                                "uid": claim_uid,
+                                "controller": true,
+                                "blockOwnerDeletion": true
+                            }]
+                        },
+                        "spec": blueprint,
+                        "status": {"conditions": [{"type": "Ready", "status": "False", "observedGeneration": 1}]}
+                    });
+                    locked.rows.insert(MEMBER.into(), member);
+                    locked.rows.insert(VOLUME.into(), volume.clone());
+                    locked.rows.get_mut(&claim_path_bg).unwrap()["status"] =
+                        json!({"sandbox": {"name": "warm-member"}});
+                    locked.watch.notify.notify_waiters();
+                    true
+                } else {
+                    false
+                }
+            };
+            if bound {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Phase 2: once PATCH MEMBER has stamped annotations/labels in rows (before returning
+        // its Ready=False reply), queue the Ready=True MODIFIED watch event and release PATCH.
+        patch_entered.notified().await;
+        {
+            let mut locked = state_bg.lock().unwrap();
+            let row = locked.rows.get_mut(MEMBER).unwrap();
+            assert!(row["metadata"]["annotations"][super::NATIVE_HOME_ANNOTATION].is_string());
+            row["metadata"]["resourceVersion"] = json!("60");
+            row["status"] = json!({
+                "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]
+            });
+            let ready_obj = row.clone();
+            locked.watch.push_script(
+                members_path,
+                WatchScript::Events(vec![json!({"type": "MODIFIED", "object": ready_obj})]),
+            );
+        }
+        patch_release.notify_one();
+    });
 
     let req = V2ClaimRequest {
         claim: claim_req,
@@ -1097,120 +1196,30 @@ async fn unready_cold_claim(fixture: &Fixture) -> V2ClaimRequest {
             op_id: "op-cold-claim".into(),
             op_fence: 1,
             claim_key,
-            claim_name: claim_name.clone(),
+            claim_name,
         },
         bind_timeout: Duration::from_secs(3),
     };
-    let mut claim = model::claim_v2(&fixture.client.config, &req.claim, &req.fence).unwrap();
-    claim.metadata.uid = Some("claim-uid".into());
-    claim.metadata.resource_version = Some("49".into());
-    let mut claim = serde_json::to_value(claim).unwrap();
-    claim["metadata"]["creationTimestamp"] = json!(COLD_CLAIM_CREATED);
-    claim["status"] = json!({"sandbox": {"name": claim_name}});
-    let member = json!({
-        "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
-        "metadata": {
-            "name": claim_name, "namespace": "cma-test", "uid": "member-uid",
-            "resourceVersion": "50", "generation": 1, "creationTimestamp": COLD_CLAIM_CREATED,
-            "ownerReferences": [{
-                "apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": claim_name,
-                "uid": "claim-uid", "controller": true, "blockOwnerDeletion": true
-            }]
-        },
-        "spec": blueprint,
-        "status": {"conditions": [{"type": "Ready", "status": "False", "observedGeneration": 1}]}
-    });
-    let mut state = fixture.state.lock().unwrap();
-    let claims = format!("{}/sandboxclaims", prefix());
-    state
-        .write_replies
-        .push_back((format!("POST {claims}"), 201, claim.clone()));
-    state.rows.insert(format!("{claims}/{claim_name}"), claim);
-    state.rows.insert(
-        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{claim_name}"),
-        member,
-    );
-    state.rows.insert(
-        format!("/api/v1/namespaces/cma-test/persistentvolumeclaims/home-{claim_name}"),
-        volume,
-    );
-    req
-}
-
-#[tokio::test]
-async fn cold_claim_home_is_adopted_before_ready_and_runtime_is_admitted_after_ready() {
-    let fixture = Fixture::new().await;
-    let req = unready_cold_claim(&fixture).await;
     let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
-    let name = &req.fence.claim_name;
-    let client = super::runtime_tests::client(&fixture, false);
-    let runtime =
-        super::runtime_tests::request_with_spec(&authority.attachment, 1, &req.claim.pool.spec);
-    let admit =
-        || client.admit_pool_runtime(&authority.origin.claim, &authority.attachment, &runtime);
-    assert_eq!(
-        admit().await.unwrap_err(),
-        AdapterError::Unavailable("native pool member is not ready".into())
-    );
-
-    fixture.edit("sandboxes", name, |member| {
-        member["status"]["conditions"][0]["status"] = json!("True");
-    });
-    let handle = admit().await.unwrap();
-    assert_eq!(handle.as_str(), format!("agent-sandbox:{name}:member-uid"));
-}
-
-#[tokio::test]
-async fn unready_cold_claim_reports_three_failed_starts_on_first_admission() {
-    let fixture = Fixture::new().await;
-    let req = unready_cold_claim(&fixture).await;
-    let name = &req.fence.claim_name;
-    let pod = json!({
-        "apiVersion": "v1", "kind": "Pod",
-        "metadata": {
-            "name": name, "namespace": "cma-test", "uid": "pod-uid", "creationTimestamp": COLD_CLAIM_CREATED,
-            "labels": {
-                "cma/control-plane": "cma-test",
-                "agents.x-k8s.io/sandbox-name-hash": super::super::pods::name_hash(name)
-            },
-            "ownerReferences": [{
-                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
-                "name": name, "uid": "member-uid", "controller": true
-            }]
-        },
-        "status": {"containerStatuses": [{
-            "name": "runtime", "image": "runtime", "imageID": "image", "ready": false, "restartCount": 2,
-            "state": {"waiting": {"reason": "CrashLoopBackOff"}},
-            "lastState": {"terminated": {
-                "containerID": "containerd://last", "exitCode": 2, "finishedAt": "2026-11-17T00:00:02Z"
-            }}
-        }]}
-    });
-    fixture
+    binder.await.unwrap();
+    assert!(authority.sandbox_ready);
+    assert_eq!(authority.member_resource_version, "60");
+    assert!(fixture
         .state
         .lock()
         .unwrap()
-        .rows
-        .insert(format!("/api/v1/namespaces/cma-test/pods/{name}"), pod);
+        .calls
+        .iter()
+        .any(|(call, _)| call == &format!("WATCH {members_path}")));
 
-    let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
-    let runtime =
-        super::runtime_tests::request_with_spec(&authority.attachment, 1, &req.claim.pool.spec);
-    let error = super::runtime_tests::client(&fixture, false)
-        .admit_pool_runtime(&authority.origin.claim, &authority.attachment, &runtime)
+    // Pre-stamped cma/sandbox, cma/runtime-generation, and OWNER_LABEL must allow
+    // subsequent admit_pool_runtime (post-txn2) without false conflict rejection.
+    let runtime_req = super::runtime_tests::request_with_spec(&authority.attachment, 1, &s);
+    let handle = client
+        .admit_pool_runtime(&authority.origin.claim, &authority.attachment, &runtime_req)
         .await
-        .unwrap_err();
-    assert_eq!(
-        error,
-        AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
-            crate::RuntimeStartupFailureClass::ExitedBeforeServing,
-            3,
-        ))
-    );
-    let state = fixture.state.lock().unwrap();
-    assert!(!state.calls.iter().any(|(call, _)| {
-        call == "WATCH /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes"
-    }));
+        .unwrap();
+    assert_eq!(handle.as_str(), "agent-sandbox:warm-member:member-uid");
 }
 
 #[tokio::test]
@@ -1302,18 +1311,20 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
         claim_req.runtime_generation,
     );
     let claim_key = "d".repeat(64);
-    mock.claim_and_adopt_once(&V2ClaimRequest {
-        claim: claim_req,
-        fence: V2ClaimFence {
-            op_id: "op-c".into(),
-            op_fence: 1,
-            claim_key: claim_key.clone(),
-            claim_name: claim_name.clone(),
-        },
-        bind_timeout: Duration::from_secs(1),
-    })
-    .await
-    .unwrap();
+    let auth = mock
+        .claim_and_adopt_once(&V2ClaimRequest {
+            claim: claim_req,
+            fence: V2ClaimFence {
+                op_id: "op-c".into(),
+                op_fence: 1,
+                claim_key: claim_key.clone(),
+                claim_name: claim_name.clone(),
+            },
+            bind_timeout: Duration::from_secs(1),
+        })
+        .await
+        .unwrap();
+    assert!(auth.sandbox_ready);
     mock.set_claim_termination_polls(&claim_name, 1);
     let empty_cp = AbortedClaimCheckpoint::default();
     assert_eq!(
