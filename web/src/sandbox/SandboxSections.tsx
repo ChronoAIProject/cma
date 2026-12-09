@@ -143,6 +143,7 @@ export function SandboxSections({
               {sandboxQuiet(sandbox) ? (
                 <>
                   <p>No Sandbox operation is in progress.</p>
+                  <p>{sandboxProgressCopy.savedHome}</p>
                   <SandboxActivity
                     client={client}
                     sandboxId={sandbox.id}

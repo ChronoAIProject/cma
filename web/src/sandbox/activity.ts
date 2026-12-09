@@ -1,5 +1,5 @@
 import type { AgentEvent, SandboxEvent } from '../api/types';
-import { eventLabel } from '../vocabulary/status';
+import { eventLabel, statusLabel } from '../vocabulary/status';
 
 export const activityLimit = 100;
 
@@ -24,7 +24,10 @@ const statuses: Readonly<Record<string, string>> = {
   ready: 'Ready',
   working: 'Working',
   waiting_approval: 'Needs approval',
+  stopping: statusLabel('stopping'),
   stopped: 'Stopped',
+  restarting: statusLabel('restarting'),
+  deleting: statusLabel('deleting'),
   deleted: 'Deleted',
 };
 const sandboxKinds = new Set([
@@ -59,30 +62,7 @@ export function activityEntry(
   const kind = event.kind;
   let message: string | undefined;
   let agentId: string | undefined;
-  if (kind.type === 'work_step_completed' || kind.type === 'work_step_failed') {
-    const step =
-      typeof kind.step === 'object' && kind.step !== null
-        ? (kind.step as { kind?: unknown }).kind
-        : kind.step;
-    const label = known(steps, step);
-    if (label !== undefined) {
-      const failure = kind.failure;
-      const provisioningRetry =
-        source === 'sandbox' &&
-        step === 'provision_runtime' &&
-        typeof failure === 'object' &&
-        failure !== null &&
-        'class' in failure &&
-        failure.class === 'retryable_transient';
-      const status =
-        kind.type === 'work_step_completed'
-          ? 'completed'
-          : provisioningRetry
-            ? 'retry scheduled'
-            : 'needs attention';
-      message = `${label}: ${status}`;
-    }
-  } else if (
+  if (
     kind.type === 'status_changed' ||
     (source === 'sandbox' && kind.type === 'agent_status_changed')
   ) {
