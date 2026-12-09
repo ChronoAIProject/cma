@@ -1405,7 +1405,8 @@ async fn drain_after_refill_guard_skips_k8s_claim_activates_cleanup_and_breaks_l
     assert_eq!(*store.refill_calls.lock().unwrap(), 1);
     assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 1);
-    assert!(outbox.notified().now_or_never().is_some());
+    // The guard is pending for its shard owner. This draining member has no work scope.
+    assert!(outbox.notified().now_or_never().is_none());
 }
 
 #[tokio::test]

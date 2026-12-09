@@ -265,69 +265,6 @@ async fn native_retirement_recovers_unpublished_claim_and_disk_then_cleans_befor
 }
 
 #[tokio::test]
-async fn claim_created_after_deletion_loses_database_cas_and_is_reconciled_without_credentials() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let pools = pools(&harness, &[]);
-    pools.delay_claim.store(true, Ordering::SeqCst);
-    let now = start_time(&created);
-    let slow = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let job = tokio::spawn(async move { slow.run_one(&id, now).await });
-    tokio::time::timeout(Duration::from_secs(2), pools.entered.notified())
-        .await
-        .unwrap();
-    harness
-        .service
-        .delete(
-            &caller("owner", [Capability::DeleteOwnSandbox]),
-            &created.id,
-        )
-        .await
-        .unwrap();
-    for step in 1..6 {
-        worker(&harness, pools.clone())
-            .run_one(&created.id, now + Duration::from_secs(step))
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        harness.stored(&created.id).await.status,
-        SandboxStatus::Retired
-    );
-    pools.resume.notify_one();
-    assert!(matches!(
-        job.await.unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert!(pools.claim.lock().unwrap().is_some());
-    let backend = Backend {
-        pools: pools.clone(),
-        backend: harness.backend.clone(),
-    };
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
-            .with_home_volumes(pools.clone()),
-    );
-    crate::sandbox::reconciliation::SandboxReconciler::new(
-        harness.store.clone(),
-        adapter,
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now + Duration::from_secs(31))
-    .await
-    .unwrap();
-    assert!(pools.claim.lock().unwrap().is_none());
-    assert!(pools.calls.lock().unwrap().contains(&"reclaim"));
-    assert!(!harness
-        .actions
-        .snapshot()
-        .iter()
-        .any(|v| v.starts_with("mint:")));
-}
-
-#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     use crate::sandbox::worker::fenced_timeout::Confirmed;

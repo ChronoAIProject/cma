@@ -29,6 +29,15 @@ impl ColdFixture {
         execution: Option<ProvisioningExecution>,
         native_deployment: Option<&str>,
     ) -> Self {
+        Self::open_for_route_and_origin(install, execution, native_deployment, None).await
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn open_for_route_and_origin(
+        install: Vec<String>,
+        execution: Option<ProvisioningExecution>,
+        native_deployment: Option<&str>,
+        lifecycle_operation: Option<&str>,
+    ) -> Self {
         let mongo = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
         let name = mongo.rows.namespace().db;
         // This scenario exercises a real Create admission in the fixture database.
@@ -75,6 +84,15 @@ impl ColdFixture {
         let harness = Harness::new(install, 0, Duration::ZERO).await;
         let mut sandbox = harness.create().await;
         sandbox.work.execution = execution;
+        if let Some(operation_id) = lifecycle_operation {
+            sandbox.origin = SandboxOrigin::Lifecycle {
+                operation_id: operation_id.into(),
+            };
+            sandbox.profile.content.workspace_profiles =
+                vec![crate::sandbox::worker_tests::seed_empty_workspace_profile(&profiles, 0).await];
+            sandbox.profile.digest =
+                layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+        }
         let id = sandbox.id.clone();
         let name = SandboxAdmissionName::Allocate(sandbox.name.clone());
         mongo

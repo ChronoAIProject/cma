@@ -1,10 +1,13 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, FencedTimeoutGuard, OperationContext, Outcome, PhaseBError, QuiescenceProof,
+    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, Outcome, PhaseBError,
+    QuiescenceProof,
 };
+use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, DateTime};
+use std::{fmt::Debug, future::Future};
 use tokio::time::Instant;
 
 #[path = "native_create_retry_tests.rs"]
@@ -269,21 +272,62 @@ async fn assignment_dependency_and_identity_errors_return_without_polling_or_ado
     }
 }
 
-#[tokio::test(start_paused = true)]
+async fn wait_for_assignment_observation<T: Debug>(
+    pools: &Pools,
+    execution: impl Future<Output = T>,
+) {
+    tokio::select! {
+        biased;
+        result = execution => panic!("Create exited before observing the pending Claim: {result:?}"),
+        observed = tokio::time::timeout(Duration::from_secs(10), pools.observed.notified()) => {
+            observed.expect("Create timed out before observing the pending Claim");
+        }
+    }
+}
+
+async fn run_assignment(
+    fixture: &ColdFixture,
+    phase_b: impl Future<Output = Result<ColdCreateReceipt, PhaseBError>>,
+) -> Result<Outcome, ExecError> {
+    let phases = fixture.mongo.store.sandbox_phases("provisioning");
+    let now_ms = || DateTime::now().timestamp_millis();
+    FencedTimeoutGuard::new(&phases, &now_ms)
+        .run::<_, QuiescenceProof>(
+            &fixture.context,
+            phase_b,
+            async |_| panic!("waiting for assignment must not exhaust Create"),
+            async |_| panic!("a pending Claim cannot publish Create"),
+            async |_, _| panic!("a pending Claim cannot roll back Create"),
+        )
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cancelling_assignment_wait_retains_original_claim_without_detached_work() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let pools = pools(&harness, &[]);
+    let fixture = Arc::new(ColdFixture::open(vec![], None).await);
+    let pools = pools_with_store(Arc::new(fixture.mongo.store.clone()), &[]);
     pools.pending_claim.store(true, Ordering::SeqCst);
-    let worker = worker(&harness, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let task = tokio::spawn(async move { worker.run_one(&id, now).await });
-    pools.observed.notified().await;
-    assert!(!task.is_finished());
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
-    let original = harness.stored(&created.id).await.lifecycle.home.unwrap();
+    let worker = mongo_native_worker(
+        &fixture,
+        pools.clone(),
+        &fixture.context.lease.owner_member,
+        false,
+    );
+    let running = fixture.clone();
+    let mut task = tokio::task::JoinSet::new();
+    let incumbent =
+        task.spawn(async move { run_assignment(&running, running.execute(&worker)).await });
+    wait_for_assignment_observation(&pools, task.join_next()).await;
+    assert!(!incumbent.is_finished());
+    incumbent.abort();
+    let result = tokio::time::timeout(Duration::from_secs(5), task.join_next())
+        .await
+        .expect("cancelled Create did not exit")
+        .expect("Create task must have a result");
+    assert!(result.unwrap_err().is_cancelled());
+
+    let original = fixture.read().await.lifecycle.home.unwrap();
     let claim = original
         .native_pool
         .as_ref()
@@ -295,10 +339,17 @@ async fn cancelling_assignment_wait_retains_original_claim_without_detached_work
     assert!(claim.sandbox_name.is_none());
     assert!(original.receipt.is_none());
     let observed = call_count(&pools, "observe");
+    assert!(observed > 0);
     pools.pending_claim.store(false, Ordering::SeqCst);
-    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(call_count(&pools, "observe"), observed);
     assert_eq!(pools.claim.lock().unwrap().as_ref(), Some(&claim));
     assert_eq!(call_count(&pools, "claim"), 1);
     assert_eq!(call_count(&pools, "adopt"), 0);
+    assert_eq!(fixture.read().await.lifecycle.home, Some(original));
+    Arc::into_inner(fixture)
+        .unwrap_or_else(|| panic!("Create still owns the fixture"))
+        .mongo
+        .drop_database()
+        .await;
 }

@@ -38,7 +38,7 @@ async fn owned(
             receiver.as_ref(),
             "test",
             &prepared,
-            &home_tests::home_policy(),
+            &prepared_home_policy(),
             proof,
         )
         .await

@@ -361,25 +361,29 @@ async fn claim_cadence_counts_response_time_without_delaying_first_observation()
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn claim_cadence_cancels_an_inflight_read_without_detached_observation() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let pools = pools(&h, &[]);
-    pools.pending_claim.store(true, Ordering::SeqCst);
-    pools.observation.set_delay(Duration::from_millis(400));
-    let worker = worker(&h, pools.clone());
-    let id = created.id.clone();
-    let now = start_time(&created);
-    let job = tokio::spawn(async move { worker.run_one(&id, now).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(pools.observation.active.load(Ordering::SeqCst), 1);
-    let original = h.stored(&created.id).await.lifecycle.home;
-    job.abort();
-    assert!(job.await.unwrap_err().is_cancelled());
+    let _clock = hold_observation_clock();
+    let fixture = CadenceFixture::open(true, Duration::from_millis(400)).await;
+    let pools = &fixture.pools;
+    let original = with_observation_clock(async {
+        let mut create = Box::pin(fixture.execute());
+        tokio::select! {
+            _ = &mut create => panic!("Create finished before the held observation"),
+            _ = pools.observation.wait_until_started(1) => {}
+        }
+        assert_eq!(pools.observation.active_reads(), 1);
+        let original = fixture.cold.read().await.lifecycle.home.unwrap();
+        assert!(original.native_pool.as_ref().unwrap().claim.is_some());
+        drop(create);
+        original
+    })
+    .await;
     assert_serial(&pools.observation);
     tokio::time::advance(Duration::from_secs(10)).await;
-    assert_eq!(pools.observation.starts.lock().unwrap().len(), 1);
-    assert_eq!(h.stored(&created.id).await.lifecycle.home, original);
-    assert_eq!(calls(&pools, "claim"), 1);
-    assert_eq!(calls(&pools, "adopt"), 0);
+    assert_eq!(pools.observation.started_reads(), 1);
+    assert_eq!(fixture.cold.read().await.lifecycle.home, Some(original));
+    assert_eq!(calls(pools, "claim"), 1);
+    assert_eq!(calls(pools, "adopt"), 0);
+    fixture.cold.mongo.drop_database().await;
 }

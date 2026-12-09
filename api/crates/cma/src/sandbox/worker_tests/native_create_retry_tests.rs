@@ -8,75 +8,153 @@ use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 #[path = "native_create_retry_provenance_tests.rs"]
 mod provenance;
 
-fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWorker> {
-    let adapter = Arc::new(
-        CodexAdapter::with_backend(
-            Backend {
-                pools: pools.clone(),
-                backend: h.backend.clone(),
-            },
-            CodexSandboxSpec::default(),
-        )
-        .with_home_volumes(pools),
-    );
-    let policy = layer3_adapter::HomeVolumePolicy {
-        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
-        storage_class: "storage".into(),
-        capacity_gib: 64,
-        template_name: String::new(),
-        template_generation: String::new(),
-    };
-    SandboxWorker::new(
-        h.worker_dependencies(h.store.clone(), adapter, h.credentials.clone()),
-        SandboxWorkerConfig::new("native-test", "test", runtime_image(), h.policy.clone())
-            .with_home_policy(Some(policy))
-            .with_native_create_retry(enabled),
-    )
-}
-
 fn pending_deadline() -> AdapterError {
     AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_create_retry_cannot_overwrite_retirement_or_successor_authority_during_wait() {
+    assert_assignment_wait_is_fenced(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_home_receipt_conflict_preserves_successor_lease_and_retirement() {
+    assert_assignment_wait_is_fenced(true).await;
+}
+
+async fn assert_assignment_wait_is_fenced(hold_claim_reply: bool) {
+    use layer2_core::sandbox::FixedSandboxCredentialPrerequisite;
+
     for retiring in [false, true] {
-        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let created = h.create().await;
-        let pools = pools(&h, &[]);
-        pools.pending_claim.store(true, Ordering::SeqCst);
-        let worker = cold_worker(&h, pools.clone(), true);
-        let id = created.id.clone();
-        let now = start_time(&created);
-        let job = tokio::spawn(async move { worker.run_one(&id, now).await });
-        pools.observed.notified().await;
-        if retiring {
-            h.service
-                .delete(
-                    &caller("owner", [Capability::DeleteOwnSandbox]),
-                    &created.id,
-                )
+        let fixture = ColdFixture::open(vec![], None).await;
+        // Settle mint before the assignment race so only Create authority can change.
+        fixture.accept_managed_key().await;
+        let store = &fixture.mongo.store;
+        let retirement = if retiring {
+            let api_store = store
+                .clone()
+                .enable_agent_ownership("retirement-worker".into())
                 .await
                 .unwrap();
+            Some(SandboxService::new(
+                Arc::new(api_store),
+                Arc::new(InMemoryProfileStore::default()),
+                fixture.harness.policy.clone(),
+                Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            ))
         } else {
-            let current = h.stored(&created.id).await;
-            h.store
-                .claim_sandbox_work(
-                    &created.id,
-                    "successor",
-                    current.work.lease.unwrap().expires_at,
-                    rfc3339_at(now + Duration::from_secs(7200)),
-                )
+            None
+        };
+        let pools = pools_with_store(Arc::new(store.clone()), &[]);
+        pools.delay_claim_reply
+            .store(hold_claim_reply, Ordering::SeqCst);
+        pools.pending_claim.store(!hold_claim_reply, Ordering::SeqCst);
+        let ctx = &fixture.context;
+        let worker = mongo_native_worker(&fixture, pools.clone(), &ctx.lease.owner_member, true);
+        let filter = doc! {"_id": ctx.resource_id()};
+        let phases = store.sandbox_phases("provisioning");
+        {
+            let phase_b = async {
+                match fixture.execute(&worker).await {
+                    Err(error) if hold_claim_reply => Err(error),
+                    Err(error @ PhaseBError::RetryNativeHomeAt { .. }) => Err(error),
+                    Err(error) => panic!("expected a native Home assignment retry, got {error:?}"),
+                    Ok(_) => panic!("Create completed while the Claim was still pending"),
+                }
+            };
+            let mut execution = std::pin::pin!(run_assignment(&fixture, phase_b));
+            if hold_claim_reply {
+                tokio::select! {
+                    result = execution.as_mut() => panic!("Create exited before Claim reply: {result:?}"),
+                    result = tokio::time::timeout(Duration::from_secs(10), pools.entered.notified()) => {
+                        result.expect("fixture must have created and held the Claim");
+                    }
+                }
+                assert!(pools.claim.lock().unwrap().is_some());
+            } else {
+                wait_for_assignment_observation(&pools, execution.as_mut()).await;
+            }
+            // Keep the incumbent waiting while the competing transaction commits.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                if let Some(service) = retirement {
+                    let retiring = service
+                        .delete(
+                            &caller("owner", [Capability::DeleteOwnSandbox]),
+                            &ctx.sandbox_id,
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(retiring.status, SandboxStatus::Retiring);
+                    let lease = retiring.operation_lease().unwrap();
+                    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+                    assert!(lease.op_fence > ctx.lease.op_fence);
+                } else {
+                    // Expire only the lease, then let the store claim the successor.
+                    let mut incumbent = fixture.read_scheduled_context().await;
+                    assert_eq!(incumbent.lease, ctx.lease);
+                    let expired = phases.server_time_ms().await.unwrap() - 1;
+                    let lease = mongodb::bson::serialize_to_document(&incumbent.lease).unwrap();
+                    let write = fixture
+                        .mongo
+                        .rows
+                        .update_one(
+                            doc! {"_id": ctx.resource_id(), "op_lease": lease},
+                            doc! {"$set": {"op_lease.lease_until_ms": expired}},
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(write.modified_count, 1);
+                    incumbent.lease.lease_until_ms = expired;
+                    let successor = phases
+                        .claim_expired_operation(&incumbent, "successor", incumbent.owner_epoch + 1)
+                        .await
+                        .unwrap();
+                    let Confirmed::Applied(successor) = successor else {
+                        panic!("successor must take the expired Create: {successor:?}");
+                    };
+                    assert_eq!(successor.lease.op_id, ctx.lease.op_id);
+                    assert_eq!(
+                        successor.lease.originating_fence(),
+                        ctx.lease.originating_fence()
+                    );
+                    assert_eq!(successor.lease.op_fence, ctx.lease.op_fence + 1);
+                    assert_eq!(fixture.read_scheduled_context().await, successor);
+                }
+            })
+            .await
+            .expect("competing authority did not commit while Create was waiting");
+
+            let changed = fixture.read().await;
+            if hold_claim_reply {
+                pools.resume.notify_one();
+            }
+            let row = fixture
+                .mongo
+                .rows
+                .find_one(filter.clone())
                 .await
                 .unwrap()
                 .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), execution)
+                    .await
+                    .expect("superseded Create did not exit")
+                    .unwrap(),
+                Outcome::StaleFence
+            );
+            assert_eq!(fixture.read().await, changed);
+            assert_eq!(
+                fixture.mongo.rows.find_one(filter).await.unwrap(),
+                Some(row)
+            );
         }
-        let changed = h.stored(&created.id).await;
-        assert_eq!(job.await.unwrap(), Err(SandboxStoreError::Conflict));
-        assert_eq!(h.stored(&created.id).await, changed);
         assert_eq!(call_count(&pools, "claim"), 1);
+        assert!(pools.disk.lock().unwrap().is_none());
         assert_eq!(call_count(&pools, "adopt"), 0);
         assert_eq!(call_count(&pools, "reclaim"), 0);
+        fixture.mongo.drop_database().await;
     }
 }
 
