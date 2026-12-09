@@ -6,6 +6,20 @@ const attributes =
   'id class style title alt src width height colspan rowspan scope datetime lang dir role';
 const rasterImage = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
 
+export function withinStyleRuleBudget(rules: CSSRuleList, limit: number) {
+  const pending = [rules];
+  let count = 0;
+  for (let list = pending.pop(); list; list = pending.pop()) {
+    count += list.length;
+    if (count > limit) return false;
+    for (const rule of list) {
+      const children = (rule as CSSRule & { readonly cssRules?: CSSRuleList }).cssRules;
+      if (children?.length) pending.push(children);
+    }
+  }
+  return true;
+}
+
 export function renderStaticHtml(source: string) {
   const clean = sanitizePreview(source, tags.split(' '), attributes.split(' '));
   let { removed } = clean;
@@ -17,7 +31,8 @@ export function renderStaticHtml(source: string) {
     (style) => style.namespaceURI === HTML_NS,
   );
   sheet.replaceSync(styles.map((style) => style.textContent).join('\n'));
-  if (sheet.cssRules.length > 2000) throw new Error('Preview has too many style rules');
+  if (!withinStyleRuleBudget(sheet.cssRules, 2000))
+    throw new Error('Preview has too many style rules');
   styles.forEach((style) => style.remove());
   for (const element of elements) {
     if (!(element instanceof HTMLElement) || element.namespaceURI !== HTML_NS) continue;

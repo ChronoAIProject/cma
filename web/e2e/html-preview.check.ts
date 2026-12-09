@@ -189,6 +189,7 @@ for (const [theme, width] of [
       await editor.fill(draft);
       await preview.getByRole('tab', { name: 'Preview' }).click();
       await expect(frame.getByRole('heading', { name: 'Uncommitted preview' })).toBeVisible();
+      await expect(preview.getByText('Some content was removed from this preview.')).toHaveCount(0);
       const download = page.waitForEvent('download');
       await preview.getByRole('button', { name: 'Download sample.HTML' }).click();
       expect(await readFile((await (await download).path())!)).toEqual(bytes);
@@ -254,48 +255,90 @@ test('the emitted shell authorizes its exact renderer bytes', async ({ request }
   expect(html).not.toContain("'unsafe-inline'");
 });
 
+async function mountRenderer(page: Page, host: string, source: string) {
+  await page.route(host, (route) =>
+    route.fulfill({
+      body: '<!doctype html><title>SVG preview fixture</title>',
+      headers: { 'content-type': 'text/html', 'content-security-policy': csp },
+    }),
+  );
+  await page.goto(host);
+  await page.evaluate((source) => {
+    const iframe = document.createElement('iframe');
+    const generation = crypto.randomUUID();
+    iframe.sandbox.add('allow-scripts');
+    iframe.referrerPolicy = 'no-referrer';
+    function receive(event: MessageEvent<unknown>) {
+      if (
+        event.source !== iframe.contentWindow ||
+        event.origin !== 'null' ||
+        !Array.isArray(event.data) ||
+        event.data[0] !== generation
+      )
+        return;
+      if (event.data[1] === 'ready')
+        iframe.contentWindow!.postMessage([generation, 'render', source], '*');
+      else {
+        document.body.dataset.result = event.data[1];
+        window.removeEventListener('message', receive);
+      }
+    }
+    window.addEventListener('message', receive);
+    iframe.src = `/html-preview-renderer.html#${generation}`;
+    document.body.append(iframe);
+  }, source);
+  const iframe = page.locator('iframe');
+  const child = (await (await iframe.elementHandle())!.contentFrame())!;
+  return { iframe, child };
+}
+
+test('reports rendered for a clean HTML document', async ({ page, baseURL }) => {
+  const { child } = await mountRenderer(
+    page,
+    baseURL + '/preview-test-host',
+    '<p>Clean report</p>',
+  );
+  await expect(page.locator('body')).toHaveAttribute('data-result', 'rendered');
+  await expect(child.getByText('Clean report')).toBeVisible();
+});
+
+for (const [count, status] of [
+  [2000, 'rendered'],
+  [2001, 'failed'],
+] as const) {
+  test(`applies the production rule budget to ${count} total CSS rules`, async ({
+    page,
+    baseURL,
+  }) => {
+    const rules = '.sample{color:rgb(12,34,56)}'.repeat(count - 1);
+    const { child } = await mountRenderer(
+      page,
+      baseURL + '/preview-test-host',
+      `<style>@media all {${rules}}</style><p class="sample">Report</p>`,
+    );
+    await expect(page.locator('body')).toHaveAttribute('data-result', status);
+    if (status === 'rendered') {
+      await expect(child.getByText('Report')).toHaveCSS('color', 'rgb(12, 34, 56)');
+    } else {
+      await expect(child.getByText('Report')).toHaveCount(0);
+      expect(await child.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    }
+  });
+}
+
 for (const sample of svgCases('/preview-svg')) {
   test(`SVG ${sample.kind} · ${sample.id}`, async ({ page, baseURL }) => {
     const host = baseURL + '/svg-test-host';
-    await page.route(host, (route) =>
-      route.fulfill({
-        body: '<!doctype html><title>SVG preview fixture</title>',
-        headers: { 'content-type': 'text/html', 'content-security-policy': csp },
-      }),
-    );
     const probes: string[] = [];
     await page.route('**/preview-svg/**', (route) => {
       probes.push(route.request().url());
       return route.fulfill({ status: 204 });
     });
-    await page.goto(host);
-    await page.evaluate((source) => {
-      const iframe = document.createElement('iframe');
-      const generation = crypto.randomUUID();
-      iframe.sandbox.add('allow-scripts');
-      iframe.referrerPolicy = 'no-referrer';
-      function receive(event: MessageEvent<unknown>) {
-        if (
-          event.source !== iframe.contentWindow ||
-          event.origin !== 'null' ||
-          !Array.isArray(event.data) ||
-          event.data[0] !== generation
-        )
-          return;
-        if (event.data[1] === 'ready')
-          iframe.contentWindow!.postMessage([generation, 'render', source], '*');
-        else {
-          document.body.dataset.result = event.data[1];
-          window.removeEventListener('message', receive);
-        }
-      }
-      window.addEventListener('message', receive);
-      iframe.src = `/html-preview-renderer.html#${generation}`;
-      document.body.append(iframe);
-    }, sample.html);
-    await expect(page.locator('body')).toHaveAttribute('data-result', /^(rendered|filtered)$/);
-    const iframe = page.locator('iframe');
-    const child = (await (await iframe.elementHandle())!.contentFrame())!;
+    const { iframe, child } = await mountRenderer(page, host, sample.html);
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-result',
+      sample.kind === 'negative' ? 'filtered' : 'rendered',
+    );
     await expect(child.getByText('Static fixture').first()).toBeVisible();
     const result = await child.evaluate(() => {
       const svg = [...document.querySelectorAll('svg')];
