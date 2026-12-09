@@ -218,6 +218,11 @@ pub(super) async fn roundtrip_with_blobs(
         .retain_restore(&request, &bytes, &receipt)
         .await
         .unwrap();
+    let verification_bytes = custody.read(&receipt).await.unwrap();
+    store
+        .retain_verification_evidence(&request, &bytes, &verification_bytes)
+        .await
+        .unwrap();
     store
         .complete(
             &request,
