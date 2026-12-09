@@ -50,19 +50,29 @@ impl AgentCommandService {
         let (authorized, request) = self
             .prepare_with_custody(context, credential, source, submission, custody)
             .await?;
+        let receipt = matches!(custody, CustodyUse::Receipt).then_some((context, credential));
+        self.lookup_prepared(&authorized, &request, receipt).await
+    }
+
+    pub(super) async fn lookup_prepared(
+        &self,
+        authorized: &AuthorizedResource,
+        request: &CommandReservation,
+        receipt: Option<(&CallerContext, &str)>,
+    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
         let target = ResourceTarget::Agent {
             agent_id: request.envelope.agent_id.clone(),
         };
         let capability = command_capability(&request.envelope.command);
         let record = self
-            .read_admitted(&authorized, &target, capability, &request)
+            .read_admitted(authorized, &target, capability, request)
             .await?;
-        if matches!(custody, CustodyUse::Receipt) {
+        if let Some((context, credential)) = receipt {
             // A live provider grant can change while the receipt read waits.
             // Fence the resource again after the provider check.
             let latest = self
                 .with_authority_bound(
-                    &authorized,
+                    authorized,
                     capability,
                     self.authority.input_receipt_authority(
                         context,
@@ -71,7 +81,7 @@ impl AgentCommandService {
                     ),
                 )
                 .await;
-            self.fence(&authorized, &target, capability).await?;
+            self.fence(authorized, &target, capability).await?;
             if latest?? != request.envelope.authorization {
                 return Err(CommandAuthorizationError::Revoked.into());
             }

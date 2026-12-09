@@ -226,10 +226,8 @@ fn eligible(lineage: &AgentLineage) -> bool {
     matches!(
         lineage.agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && matches!(
-        lineage.sandbox.status,
-        SandboxStatus::Active | SandboxStatus::CredentialRotating
-    ) && lineage.sandbox.lifecycle.checkpoint_capture.is_none()
+    ) && lineage.sandbox.status == SandboxStatus::Active
+        && lineage.sandbox.lifecycle.checkpoint_capture.is_none()
 }
 
 fn same_scope(before: &AgentLineage, after: &AgentLineage) -> bool {
