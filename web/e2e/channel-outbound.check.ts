@@ -357,6 +357,13 @@ for (const width of [390, 1600]) {
         .getByRole('dialog', { name: 'Telegram' })
         .getByRole('button', { name: 'Close' })
         .click();
+      await map.getByRole('button', { name: /^Consumer: Nyxbot reviewer,/ }).click();
+      const consumer = page.getByRole('dialog', { name: 'Nyxbot reviewer', exact: true });
+      await expect(consumer).toBeVisible();
+      await expect(consumer.getByRole('region', { name: 'Send to saved destination' })).toHaveCount(
+        0,
+      );
+      await consumer.getByRole('button', { name: 'Close' }).click();
       await map.getByRole('button', { name: 'Activity', exact: true }).click();
       const channelSettings = page.getByRole('dialog', { name: 'Channel settings' });
       await channelSettings
