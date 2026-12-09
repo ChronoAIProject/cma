@@ -101,6 +101,9 @@ async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> u
     authenticated
 }
 
+mod generation_schema;
+pub(crate) use generation_schema::prepare_generation_schema;
+
 pub(in crate::startup::recovery) struct Fixture {
     pub db: Database,
     pub uri: String,
@@ -309,50 +312,8 @@ impl Fixture {
         let client = Client::with_options(options).unwrap();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let db = client.database(&format!("cma_e1_{id}"));
-        let operator_uri = fixture_user(
-            &db,
-            &uri,
-            "fixture_operator",
-            cma_service_migrations::operator_role(db.name(), atomic_lifecycle::LEDGER),
-        )
-        .await;
-        let operator = Client::with_uri_str(operator_uri.as_str()).await.unwrap();
-        atomic_lifecycle::runner(&operator.database(db.name()))
-            .await
-            .unwrap()
-            .activate("Disposable fixture with drained legacy writers")
-            .await
-            .unwrap();
-
-        let writer_uri = fixture_user(
-            &db,
-            &uri,
-            "fixture_migrator",
-            atomic_lifecycle::role(db.name(), true),
-        )
-        .await;
-        let writer = Client::with_uri_str(writer_uri.as_str()).await.unwrap();
-        let runner = atomic_lifecycle::runner(&writer.database(db.name()))
-            .await
-            .unwrap();
-        let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
-        let image = format!(
-            "ghcr.io/fixture/cma-agent-manager@sha256:{}",
-            "b".repeat(64)
-        );
-        atomic_lifecycle::apply(
-            &runner,
-            &manifest.checksum(),
-            Release {
-                source: &"a".repeat(40),
-                image: &image,
-            },
-        )
-        .await
-        .unwrap();
-        let (migration_db, migration_uri) =
-            startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0, predecessor)
-                .await;
+        let (migration_db, migration_uri, operator_uri) =
+            prepare_generation_schema(&db, &uri, count == 0, predecessor).await;
         if count > 0 {
             crate::store::prepare_startup_floor_for_test(&db).await;
         }

@@ -6,6 +6,8 @@ async fn mongo_membership_expiry_rebuilds_the_am_generation_with_the_original_po
     use layer2_core::runtime_switches::{ChangeCommand, ReasonCode, RuntimeSwitchService};
     let (client, name) = database("runtime_switch_generation").await;
     let db = client.database(&name);
+    let test_uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
+    crate::startup::prepare_generation_schema(&db, &test_uri, false, false).await;
     while schema::apply_next(&db).await.unwrap() {}
     let store = Arc::new(MongoRuntimeSwitchStore::connect(db.clone()).await.unwrap());
     let epoch = Uuid::new_v4();
