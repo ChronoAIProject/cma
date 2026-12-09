@@ -86,14 +86,17 @@ it.each([
     reason: 'finish resuming',
   },
   { name: 'retiring', context: { sandbox: sandboxFixture('retiring') }, reason: 'being deleted' },
-])('keeps the deletion reason for a $name Sandbox', ({ context, reason }) => {
-  const actions = agentActions('paused', permissions, { viewerId: owner, ...context });
-  expect(actions.find(({ id }) => id === 'open_sandbox_to_resume')).toBeUndefined();
-  expect(actions.find(({ id }) => id === 'delete_agent')).toMatchObject({
-    disabled: true,
-    reason: expect.stringContaining(reason),
-  });
-});
+] satisfies { name: string; context: AgentActionContext; reason: string }[])(
+  'keeps the deletion reason for a $name Sandbox',
+  ({ context, reason }) => {
+    const actions = agentActions('paused', permissions, { viewerId: owner, ...context });
+    expect(actions.find(({ id }) => id === 'open_sandbox_to_resume')).toBeUndefined();
+    expect(actions.find(({ id }) => id === 'delete_agent')).toMatchObject({
+      disabled: true,
+      reason: expect.stringContaining(reason),
+    });
+  },
+);
 
 it('withholds the owner guidance without task deletion permission or parent ownership', () => {
   const contexts = [
