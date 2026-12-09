@@ -6,10 +6,6 @@ async function filters(page: Page) {
   const toggle = page.getByRole('button', { name: 'Filter', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
-async function choose(page: Page, picker: string, option: string) {
-  await page.getByRole('button', { name: picker, exact: true }).click();
-  await page.getByRole('option', { name: option, exact: true }).click();
-}
 async function environments(page: Page) {
   await page
     .getByRole('group', { name: 'Navigation view' })
@@ -110,7 +106,7 @@ test('LOCAL distinct lifecycle states preserve filters through Tasks, reload and
   for (const status of ['Provisioning', 'Pausing']) {
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
     await expect(page.getByRole('option', { name: 'Provisioning', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('option', { name: 'Installing', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: 'Pausing', exact: true })).toHaveCount(1);
     await expect(page.getByRole('option', { name: 'Starting', exact: true })).toHaveCount(0);
     await page.getByRole('option', { name: status, exact: true }).click();
     const group = page.getByRole('region', { name: `${status} sandboxes`, exact: true });

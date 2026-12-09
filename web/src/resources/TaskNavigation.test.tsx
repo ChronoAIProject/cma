@@ -43,7 +43,10 @@ it.each([true, false])(
       fetch: async (input) => {
         const url = new URL(String(input));
         requests.push(url);
-        if (url.pathname === '/api/v1/agents/provenance') return Response.json({ items: [task] });
+        if (url.pathname === '/api/v1/agents/provenance')
+          return Response.json({
+            items: [task, { ...task, agent_id: 'agt_stopping', status: 'stopping' }],
+          });
         return Response.json({ code: 'temporarily_unavailable' }, { status: 503 });
       },
     });
@@ -63,6 +66,8 @@ it.each([true, false])(
       ),
     ).toBeVisible();
     expect(requests[0]?.searchParams.get('task_status')).toBe('completed');
+    expect(screen.getAllByRole('treeitem')).toHaveLength(1);
+    expect(requests.some((url) => url.pathname.includes('agt_stopping'))).toBe(false);
     expect(requests.some((url) => /transcript|conversation|events/.test(url.pathname))).toBe(false);
     await userEvent.setup().click(screen.getByRole('link', { name: /^Shared research/ }));
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_shared_task' });
