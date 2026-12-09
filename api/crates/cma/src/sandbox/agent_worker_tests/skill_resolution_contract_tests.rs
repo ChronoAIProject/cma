@@ -128,9 +128,14 @@ async fn invalid_http_material_preserves_installed_skill_until_explicit_retry_su
 
 #[tokio::test]
 async fn request_timeout_keeps_original_installation_and_retries_the_same_intent() {
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use layer2_core::agent_ownership::ScopedCandidate;
+
     for fault in ["header", "body", "custody"] {
         let mut peer = Peer::start().await;
-        let (harness, original, custody) = ready(&mut peer).await;
+        let (harness, original, custody, _, coordinator) = ready_with_ownership(&mut peer).await;
         let (operations, caller) = operations(&harness);
         let pending = operations
             .install_skill(&caller, &original.id, reference("research", "1.1"))
@@ -138,10 +143,31 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
             .unwrap();
         let requests = harness.backend.requests().await.len();
         let worker = harness.worker.clone();
-        let id = original.id.clone();
+        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+        let membership = coordinator.subscribe_membership();
+        let publish = || {
+            router
+                .replace_membership(&membership.borrow(), tokio::time::Instant::now())
+                .unwrap();
+        };
+        publish();
+        let routing = DispatchRouting::new(coordinator.clone(), router.clone());
+        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let candidate = ScopedCandidate {
+            id: original.id.clone(),
+            sandbox_id: original.sandbox_id.clone(),
+            shard_id: layer2_core::sandbox_shard_id(original.sandbox_id.as_str()),
+            placement_revision: view.work_scope().unwrap().placement_revision,
+        };
         let now = SystemTime::now();
         let waiting = (fault == "custody").then(|| custody.stall());
-        let task = tokio::spawn(async move { worker.run_one(&id, now).await.unwrap() });
+        let task = tokio::spawn(async move {
+            let attempt = LifecycleAttempt::new(Phase::Execution, Some(&candidate.id));
+            worker
+                .run_scheduled_outcome_in(&candidate, now, &attempt, &routing)
+                .await
+                .unwrap()
+        });
         let held = if let Some(waiting) = waiting {
             tokio::time::timeout(Duration::from_secs(2), waiting)
                 .await
@@ -161,8 +187,12 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
         tokio::time::pause();
         let seconds = if fault == "custody" { 30 } else { 15 };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
-        tokio::time::advance(Duration::from_secs(seconds)).await;
-        assert!(finish(task).await);
+        for _ in 0..seconds {
+            tokio::time::advance(Duration::from_secs(1)).await;
+            coordinator.maintain().await.unwrap();
+            publish();
+        }
+        assert_eq!(finish(task).await, ScheduleOutcome::Completed);
         assert_deadline(deadline);
         let retrying = assert_preserved(&harness, &original, requests, 1).await;
         let entry = retrying.work.live_skills.last().unwrap();
@@ -192,14 +222,26 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
 #[tokio::test]
 async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_untouched() {
     let mut peer = Peer::start().await;
-    let (harness, original, _, placement) = ready_with_ownership(&mut peer).await;
+    let (harness, original, _, placement, _) = ready_with_ownership(&mut peer).await;
     let references = (0..4)
         .map(|index| reference(&format!("skill_{index}"), "2.0"))
         .collect();
     let admitted = harness.admit("partial", references).await;
     placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let requests = harness.backend.requests().await.len();
-    let ((), ()) = tokio::join!(harness.run(&admitted.id, harness.now), async {
+    use crate::sandbox::agent_worker_tests::lifecycle_failure_tests::acquisition_backoff::REFUSED_SKILL;
+
+    // Exercise the real worker through its rollback request. Durable Failed publication
+    // is checked by startup_invalid_and_missing_skill_material_fail_before_open_intent.
+    let refusal = REFUSED_SKILL.scope(std::cell::RefCell::new(None), async {
+        assert!(!harness
+            .worker
+            .run_one(&admitted.id, SystemTime::now())
+            .await
+            .unwrap());
+        REFUSED_SKILL.with(|observed| observed.take().unwrap())
+    });
+    let (refused, ()) = tokio::join!(refusal, async {
         let mut exchanges = Vec::new();
         for _ in 0..4 {
             exchanges.push(peer.next().await);
@@ -212,13 +254,14 @@ async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_unt
             }
         }
     },);
-    let failed = harness.stored(&admitted.id).await;
-    assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        "agent_skill_not_found"
-    );
-    assert!(failed.work.resolved_skills.is_none());
+    assert_eq!(refused.0, admitted.id);
+    assert_eq!(refused.1.public_failure().class, "agent_skill_not_found");
+    assert!(harness
+        .stored(&admitted.id)
+        .await
+        .work
+        .resolved_skills
+        .is_none());
     assert!(!harness
         .backend
         .snapshot(&harness.runtime)

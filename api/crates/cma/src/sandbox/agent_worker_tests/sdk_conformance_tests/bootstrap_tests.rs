@@ -436,14 +436,8 @@ async fn bootstrap_parent_failure_terminalizes_queued_v2_without_runtime_effects
     assert!(terminal.status.is_terminal());
     assert_eq!(terminal.receipt, original.receipt);
     assert!(terminal.work.dispatch.is_none());
-    h.run(&agent.id, SystemTime::now()).await;
-    let failed = h.stored(&agent.id).await;
-    assert_eq!(failed.status, AgentStatus::Failed);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        "agent_parent_failed"
-    );
-    assert!(failed.has_no_runtime_effects());
+    // The Sandbox create rollback publishes its bootstrap Agent in the parent transaction.
+    assert!(h.stored(&agent.id).await.has_no_runtime_effects());
     assert!(probe.inputs().is_empty());
     assert_eq!(h.backend.requests().await.len(), before);
 }

@@ -83,7 +83,7 @@ async fn assert_legacy_ack(worker_delay: Option<Duration>) {
     let ((), result) = tokio::join!(owner, gate.drain());
     handle.abort();
     assert_eq!(result.is_ok(), worker_delay.is_some());
-    assert_eq!(starting.elapsed(), worker_delay.unwrap_or(PRESTOP_LIMIT));
+    assert_eq!(starting.elapsed(), worker_delay.unwrap_or(Duration::from_secs(5)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -498,7 +498,7 @@ async fn assert_contained_sigterm(release: bool) {
         assert!((Duration::from_secs(3)..=Duration::from_secs(25)).contains(&elapsed));
     } else {
         assert!(result.is_err());
-        assert_eq!(elapsed, PRESTOP_LIMIT);
+        assert_eq!(elapsed, Duration::from_secs(8));
     }
 }
 

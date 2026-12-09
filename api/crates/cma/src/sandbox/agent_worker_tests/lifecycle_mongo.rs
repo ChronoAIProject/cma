@@ -371,11 +371,20 @@ async fn startup_invalid_and_missing_skill_material_fail_before_open_intent() {
     use layer2_core::sandbox::AgentCleanupDebt;
     use mongodb::bson::{doc, serialize_to_bson, Document};
 
-    for legacy in [false, true] {
+    for expected in [
+        "agent_skill_invalid",
+        "agent_skill_material_missing",
+        "agent_skill_not_found",
+    ] {
+        let legacy = expected == "agent_skill_material_missing";
         let mut invalid = runtime_skill("7.0", 'a', "fixture");
         invalid.source_url = "http://skills.example/archive".into();
         let skills = ScriptedSkills::new(if legacy {
             vec![]
+        } else if expected == "agent_skill_not_found" {
+            vec![Err(super::AgentSkillResolutionError::NotFound(
+                "skill_3".into(),
+            ))]
         } else {
             vec![Ok(vec![invalid])]
         });
@@ -420,11 +429,6 @@ async fn startup_invalid_and_missing_skill_material_fail_before_open_intent() {
         );
         let failed = harness.stored(&admitted.id).await;
         assert_eq!(failed.status, AgentStatus::Failed);
-        let expected = if legacy {
-            "agent_skill_material_missing"
-        } else {
-            "agent_skill_invalid"
-        };
         assert_eq!(failed.failure.unwrap().class, expected);
         assert!(failed.work.resolved_skills.is_none());
         assert_eq!(failed.work.cleanup_debt, retained);
