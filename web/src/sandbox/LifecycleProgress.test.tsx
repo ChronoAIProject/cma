@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { ApiError, sandboxLifecycle } from '@cma/client';
+import { ApiError } from '@cma/client';
+import { sandboxLifecycle } from '../api-client/instances/lifecycle.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import type { SandboxDetail } from '../api/types';

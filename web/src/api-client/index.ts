@@ -83,7 +83,6 @@ export type * from './agents/channel-usage.js';
 export type * from './agents/provider-associations.js';
 export type * from './instances/shared.js';
 export type * from './agents/events.js';
-export { sandboxLifecycle } from './instances/lifecycle.js';
 export type * from './instances/types.js';
 export type * from './instances/events.js';
 export type * from './instances/commands.js';
