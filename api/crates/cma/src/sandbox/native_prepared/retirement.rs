@@ -82,13 +82,54 @@ where
             Ok(value) => return Ok(value),
             Err(error @ AdapterError::Unavailable(_)) => {
                 let next_wake = (started + interval).min(deadline);
-                if started >= deadline || next_wake <= tokio::time::Instant::now() {
+                tokio::time::sleep_until(next_wake).await;
+                if tokio::time::Instant::now() >= deadline {
                     return Err(error);
                 }
-                tokio::time::sleep_until(next_wake).await;
                 interval = (interval * 2).min(CLEANUP_GC_MAX_POLL);
             }
             Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::{sleep, Instant};
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_pending_gc_read_retries_until_absence_or_deadline() {
+        let budget = Duration::from_secs(10);
+        for disappears in [true, false] {
+            let started = Instant::now();
+            let mut reads = 0;
+            let result = poll_gc_absent(|| {
+                assert!(
+                    started.elapsed() < budget,
+                    "read started after GC budget expired"
+                );
+                reads += 1;
+                let first = reads == 1;
+                async move {
+                    if first {
+                        sleep(Duration::from_millis(150)).await;
+                    } else if disappears {
+                        return Ok(());
+                    }
+                    Err(AdapterError::Unavailable("claim deletion pending".into()))
+                }
+            })
+            .await;
+
+            if disappears {
+                assert_eq!(result, Ok(()));
+                assert_eq!(reads, 2);
+            } else {
+                assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+                let elapsed = started.elapsed();
+                assert!(elapsed >= budget && elapsed <= budget + Duration::from_millis(1));
+            }
         }
     }
 }
