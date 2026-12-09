@@ -1,52 +1,13 @@
 import { useState } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import type { Channel } from '../channelTypes';
-import { consumerConfig, list, object, text, type ChannelSelection } from '../channelTopology';
+import type { ChannelSelection } from '../channelTopology';
+import { configurationPreview, routingPreview, type DraftPreview } from './configurationPreview';
 
-function sourcePreview(value: unknown) {
-  const source = object(value);
-  return {
-    type: text(source.type, '') || undefined,
-    platform: text(source.platform, '') || undefined,
-    authentication: text(object(source.auth).type, '') || undefined,
-    admission: text(object(source.admission).type, '') || undefined,
-    route_count: list(source.route_ids).length,
-  };
-}
-
-function consumerPreview(value: unknown) {
-  const consumer = object(value);
-  const provider = object(consumer.provider);
-  const target = object(provider.target);
-  return {
-    provider: text(provider.slug, '') || undefined,
-    target: { type: text(target.type, '') || undefined },
-    reply: { auto_final: object(consumer.reply).auto_final === true },
-  };
-}
-
-export function SavedJson({
-  channel,
-  selection,
-}: {
-  channel: Channel;
-  selection: ChannelSelection;
-}) {
+function JsonCard({ title, context, value }: { title: string; context: string; value: unknown }) {
   const [status, setStatus] = useState('');
-  const definition = channel.definition;
-  // Project the known public fields so opaque configuration cannot enter the preview.
-  const config =
-    selection.kind === 'producer'
-      ? sourcePreview(definition.sources[selection.index])
-      : selection.kind === 'consumer'
-        ? consumerPreview(consumerConfig(channel, selection.id))
-        : {
-            name: definition.name,
-            sources: definition.sources.map(sourcePreview),
-            grouping: text(object(definition.partition).key, '') || undefined,
-            ...consumerPreview(definition),
-          };
-  const preview = JSON.stringify(config, null, 2);
+  const preview = JSON.stringify(value, null, 2);
 
   async function copy() {
     try {
@@ -58,12 +19,70 @@ export function SavedJson({
   }
 
   return (
-    <section className="studio-drawer__json" aria-label="Saved JSON">
-      <h3>Saved JSON</h3>
-      <p>Version {channel.version} · Read-only · Credentials and private fields omitted</p>
+    <section className="studio-drawer__json" aria-label={title}>
+      <h3>{title}</h3>
+      <p>{context} · Read-only · Credentials and private fields omitted</p>
       <pre>{preview}</pre>
       <Button onClick={() => void copy()}>Copy redacted JSON</Button>
-      {status && <p role="status">{status}</p>}
+      <AsyncStatus as="p" live="polite" className={status ? undefined : 'sr-only'}>
+        {status}
+      </AsyncStatus>
     </section>
+  );
+}
+
+export function SavedJson({
+  channel,
+  selection,
+  draft,
+}: {
+  channel: Channel;
+  selection: ChannelSelection;
+  draft?: DraftPreview;
+}) {
+  const saved = configurationPreview(channel.definition, selection);
+  const scope = {
+    channel: 'Channel settings',
+    consumer: 'Agent',
+    producer: 'Source',
+    toolsets: 'Channel settings',
+  }[selection.kind];
+  return (
+    <>
+      {saved && (
+        <JsonCard
+          title="Saved JSON"
+          context={`${scope} · Version ${channel.version}`}
+          value={saved}
+        />
+      )}
+      {draft?.map(({ kind, result }) => {
+        const title = kind === 'channel' ? 'Draft JSON' : 'Draft routing JSON';
+        if (!result.valid)
+          return (
+            <section className="studio-drawer__json" key={kind} aria-label={title}>
+              <h3>{title}</h3>
+              <p>Resolve these draft issues to preview the configuration.</p>
+              <ul>
+                {result.issues.map((issue, index) => (
+                  <li key={index}>{issue.message}</li>
+                ))}
+              </ul>
+            </section>
+          );
+        const value =
+          kind === 'routing'
+            ? routingPreview(result.body.routing, selection)
+            : configurationPreview(result.body, selection);
+        return (
+          <JsonCard
+            key={kind}
+            title={title}
+            context={`${scope} · From version ${channel.version}`}
+            value={value}
+          />
+        );
+      })}
+    </>
   );
 }

@@ -1,9 +1,11 @@
 import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { OpenProducerConfiguration } from './ConfigurationSections';
 import { Button } from '../ui/Button';
+import { recoverFocus } from '../ui/plate';
 import { Tabs, Tab, TabList, TabPanel } from '../ui/Tabs';
 import './NodeInspector.css';
 import { SavedJson } from './studio/SavedJson';
+import type { DraftPreview } from './studio/configurationPreview';
 import { ChannelToolsets } from './ChannelToolsets';
 import type { Channel } from './ChannelEditor';
 import { ChannelEndpoints } from './ChannelEndpoints';
@@ -148,6 +150,7 @@ export function NodeInspector({
   tests,
   activity,
   danger,
+  previewDraft,
 }: {
   readonly channel: Channel;
   readonly selection: ChannelSelection;
@@ -163,6 +166,7 @@ export function NodeInspector({
   readonly tests?: ReactNode;
   readonly activity?: ReactNode;
   readonly danger?: ReactNode;
+  readonly previewDraft?: () => DraftPreview;
 }) {
   const heading = useId();
   const drawerRef = useRef<HTMLElement>(null);
@@ -214,20 +218,19 @@ export function NodeInspector({
     const previous = document.activeElement;
     if (previous instanceof HTMLElement && !previous.closest('.studio-drawer'))
       opener.current = previous;
-    titleRef.current?.focus();
+    recoverFocus(titleRef.current);
   }, [open, selectionId]);
 
   useLayoutEffect(() => {
     if (tab !== 'connection' || !routeFocus.current) return;
     routeFocus.current = false;
-    drawerRef.current
-      ?.querySelector<HTMLElement>('[data-studio-editor] fieldset[data-config-section]')
-      ?.focus();
+    const selector = '[data-studio-editor] fieldset[data-config-section]';
+    recoverFocus(drawerRef.current?.querySelector<HTMLElement>(selector));
   }, [tab]);
 
   function close() {
     onClose();
-    if (opener.current?.isConnected) opener.current.focus();
+    recoverFocus(opener.current);
   }
 
   const details =
@@ -371,7 +374,12 @@ export function NodeInspector({
             </OpenProducerConfiguration>
           </TabPanel>
           <TabPanel id="advanced" className="studio-drawer__body" keepMounted>
-            <SavedJson key={selectionId} channel={channel} selection={selection} />
+            <SavedJson
+              key={selectionId}
+              channel={channel}
+              selection={selection}
+              draft={open && tab === 'advanced' ? previewDraft?.() : undefined}
+            />
             {danger && (
               <section aria-label="Danger zone">
                 <h3>Danger zone</h3>

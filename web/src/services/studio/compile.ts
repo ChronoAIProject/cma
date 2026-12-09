@@ -231,6 +231,16 @@ export function prepareChannelSave(input: LegacyCompileInput): PreparedSave {
   );
 }
 
+export function previewChannelSave(input: LegacyCompileInput): Projection {
+  return projectChannel(
+    input,
+    input.entities ?? reconcileEntities(input.values),
+    undefined,
+    input.capabilities,
+    true,
+  );
+}
+
 function prepareProjection(
   input: LegacyCompileInput,
   currentEntities: EntityPaths,

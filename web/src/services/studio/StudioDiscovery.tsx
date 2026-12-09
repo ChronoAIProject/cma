@@ -1,6 +1,7 @@
 import { ApiError } from '@cma/client';
 import { useEffectEvent, useLayoutEffect, useState } from 'react';
 import { useSessionReadSignal } from '../../auth/context';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { ServiceError, type Denied } from '../client';
 
@@ -65,18 +66,23 @@ export function useStudioRead<T>(
 export function DiscoveryStatus({
   status,
   resource,
+  loadingResource = resource,
   retry,
 }: {
-  status: Read<unknown>['status'];
+  status: Read<unknown>['status'] | 'legacy';
   resource: string;
-  retry: () => void;
+  loadingResource?: string;
+  retry?: () => void;
 }) {
-  if (status === 'loading') return <p role="status">Loading {resource}…</p>;
-  if (status === 'denied') return <p role="status">You don’t have access to {resource}.</p>;
-  if (status === 'failed')
-    return (
-      <p role="status">
-        Couldn’t load {resource}. <Button onClick={retry}>Retry</Button>
-      </p>
-    );
+  const messages = {
+    loading: `Loading ${loadingResource}…`,
+    denied: `You don’t have access to ${resource}.`,
+    failed: `Couldn’t load ${resource}.`,
+  };
+  if (status === 'idle' || status === 'ready' || status === 'legacy') return null;
+  return (
+    <AsyncStatus as="p" live="polite">
+      {messages[status]} {status === 'failed' && <Button onClick={retry}>Retry</Button>}
+    </AsyncStatus>
+  );
 }

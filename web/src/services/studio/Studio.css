@@ -1,8 +1,20 @@
 .studio-wizard {
   display: grid;
   min-width: 0;
-  min-height: calc(100dvh - 140px);
   grid-template-rows: auto 1fr auto;
+}
+@media (min-width: 601px) and (min-height: 640px) {
+  .gateway-detail--create:has(.studio-wizard):not([hidden]) {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+  }
+  .studio-wizard {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .studio-wizard__body {
+    overflow-y: auto;
+  }
 }
 .studio-wizard__header,
 .studio-wizard__footer {
@@ -210,10 +222,31 @@
   }
   .studio-platforms {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
-  .studio-options label {
-    align-items: start;
-    flex-direction: column;
+  .studio-wizard__body > .channel-form-section {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .studio-platforms label {
+    gap: 6px;
+    padding: 7px;
+    box-sizing: border-box;
+    font-size: 13px;
+    line-height: 1.15;
+  }
+  .studio-platforms .studio-options__icon {
+    width: 26px;
+    height: 26px;
+  }
+  .studio-platforms label:has(:checked) {
+    padding-inline-end: 18px;
+  }
+  .studio-platforms .studio-options__selected {
+    inset-inline-end: 2px;
+    width: 14px;
+    height: 14px;
   }
   .studio-pipeline,
   .studio-review-details > div {

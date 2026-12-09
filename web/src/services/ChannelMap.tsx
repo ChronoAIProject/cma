@@ -67,6 +67,7 @@ export function ChannelMap({
           <>
             {activityPreview}
             <div className="channel-map__actions">
+              {groups[0]?.length === 0 && <p>No sources configured</p>}
               {onActivity ? <Button onClick={onActivity}>Activity</Button> : null}
               {canAddProducer && !channel.definition.connection_ref ? (
                 <Button

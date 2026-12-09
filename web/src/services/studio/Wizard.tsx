@@ -10,11 +10,12 @@ import {
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { Form } from '../../ui/Form';
+import { recoverFocus } from '../../ui/plate';
 import { object, records, text, type Fields } from '../channelForm/model';
 import { ValidationMessageScope } from '../channelForm/ValidationPath';
 import type { useDefaultModel } from '../channelForm/defaultModel';
 import type { useChannelForm } from '../channelForm/formState';
-import { AgentPanel } from './AgentPanel';
+import { AgentPanel, useStudioAgents } from './AgentPanel';
 import { ConnectFields } from './ConnectPanel';
 import type { Facts } from './ConnectionPanel';
 import { HmacCredentialsScope } from './CredentialFields';
@@ -140,6 +141,13 @@ export function Wizard({
   const summary = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const { draft, credentials, routing, errors, issues } = channelForm;
+  const target = object(object(draft.provider).target);
+  const githubSource = records(draft.sources).find((source) => source.type === 'github');
+  const agents = useStudioAgents(active && step !== 'connect' && target.type === 'existing_agent');
+  const agentTitle =
+    agents.read.status === 'ready'
+      ? agents.read.value.items.find(({ id }) => id === target.agent_id)?.title
+      : undefined;
   const entities = channelForm.entities();
   const gateway = facts.capabilities.gateway;
   const [lastGateway, setLastGateway] = useState(gateway);
@@ -191,7 +199,7 @@ export function Wizard({
     if (!active) return;
     const target = root.current && errorField(root.current, focus?.path);
     if (!target || !focus) {
-      heading.current?.focus();
+      recoverFocus(heading.current);
       return;
     }
     revealInvalidField(target);
@@ -199,22 +207,21 @@ export function Wizard({
     const descriptions = previous
       ?.split(/\s+/)
       .map((id) => target.ownerDocument.getElementById(id)?.textContent);
-    if (descriptions?.some((text) => text?.includes(focus.message))) {
-      target.focus();
-      return;
-    }
-    target.setAttribute(
-      'aria-describedby',
-      [previous, focus.description].filter(Boolean).join(' '),
-    );
-    target.focus();
+    const needsDescription = !descriptions?.some((text) => text?.includes(focus.message));
+    if (needsDescription)
+      target.setAttribute(
+        'aria-describedby',
+        [previous, focus.description].filter(Boolean).join(' '),
+      );
+    recoverFocus(target);
+    if (!needsDescription) return;
     return () => {
       if (previous === null) target.removeAttribute('aria-describedby');
       else target.setAttribute('aria-describedby', previous);
     };
   }, [step, focus, active]);
   useLayoutEffect(() => {
-    if (visibleIssues.length && !focus) summary.current?.focus();
+    if (visibleIssues.length && !focus) recoverFocus(summary.current);
   }, [attempt, visibleIssues.length, focus]);
 
   function show(next: Step, issue?: { path: string; description: string; message: string }) {
@@ -326,7 +333,12 @@ export function Wizard({
                 />
               ) : step === 'agent' ? (
                 <>
-                  <AgentPanel {...panel} create />
+                  <AgentPanel
+                    {...panel}
+                    create
+                    agents={agents}
+                    onEditAccess={() => show('connect')}
+                  />
                   {defaultModel.status === 'loading' && (
                     <AsyncStatus as="p" live="polite">
                       Loading deployment default…
@@ -340,25 +352,33 @@ export function Wizard({
                   )}
                 </>
               ) : (
-                review && <SetupReview result={review} onBack={show} />
+                review && (
+                  <SetupReview
+                    result={review}
+                    agentTitle={agentTitle}
+                    githubSource={githubSource}
+                    githubName={facts.github.selected?.display_name}
+                    onBack={show}
+                  />
+                )
               )}
             </HmacCredentialsScope>
           </ValidationMessageScope>
         </fieldset>
         {feedback}
+        {pending && !busy && onCancel && <Button onClick={onCancel}>Cancel</Button>}
       </div>
       <div className="studio-wizard__footer">
-        <div className="service-actions">
+        {step === 'connect' ? (
           <Button onClick={onCancel}>Cancel</Button>
-          {step !== 'connect' && (
-            <Button
-              disabled={pending || busy}
-              onClick={() => show(step === 'agent' ? 'connect' : 'agent')}
-            >
-              Back
-            </Button>
-          )}
-        </div>
+        ) : (
+          <Button
+            disabled={pending || busy}
+            onClick={() => show(step === 'agent' ? 'connect' : 'agent')}
+          >
+            Back
+          </Button>
+        )}
         <Button type="submit" variant="primary" disabled={pending || busy}>
           {step === 'review' ? (busy ? 'Creating channel…' : 'Create channel') : 'Next'}
         </Button>

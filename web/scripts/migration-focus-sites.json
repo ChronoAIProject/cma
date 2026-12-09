@@ -215,7 +215,7 @@
     "reason": "An explicit status request moves focus to its result."
   },
   {
-    "path": "services/ChannelEditor.tsx",
+    "path": "services/studio/StudioFields.tsx",
     "metric": "focus",
     "anchor": "focusElement ( first )",
     "owner": "caller",

@@ -219,7 +219,7 @@ it('copies the same redacted JSON shown for the selected source', async () => {
   await user.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
   const json = screen.getByRole('region', { name: 'Saved JSON' });
   const preview = json.querySelector('pre')!.textContent!;
-  expect(JSON.parse(preview)).toEqual({ type: 'custom', authentication: 'hmac', route_count: 0 });
+  expect(JSON.parse(preview)).toEqual({ type: 'custom', authentication: 'hmac' });
   expect(json).not.toHaveTextContent(/fixture-signing-value|fixture-private-value/);
   await user.click(within(json).getByRole('button', { name: 'Copy redacted JSON' }));
   expect(await navigator.clipboard.readText()).toBe(preview);

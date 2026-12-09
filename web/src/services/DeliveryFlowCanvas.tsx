@@ -125,7 +125,6 @@ export function DeliveryFlowCanvas(props: Parameters<typeof Flow>[0]) {
         <section key={index} aria-label={['Sources', 'Routing', 'Agents'][index]}>
           <h3>{['Sources', 'Routing', 'Agents'][index]}</h3>
           {group.map(renderNode)}
-          {index === 0 && group.length === 0 && <p>No sources configured</p>}
         </section>
       ))}
       {toolsets && (

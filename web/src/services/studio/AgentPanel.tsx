@@ -16,19 +16,19 @@ import {
 } from './contracts/grouping';
 import { CredentialsFields } from './CredentialFields';
 import { ProfileFields } from './ProfileFields';
-import { bind, type EditorFields } from './StudioFields';
+import { AdvancedFields, bind, type EditorFields } from './StudioFields';
 import { ReplyFields } from './ReplyFields';
 
-export function ProviderFields({
+function ProviderFields({
   value,
   onChange,
-  immutable = false,
-}: EditorFields & { immutable?: boolean }) {
+  agents,
+}: EditorFields & { agents?: ReturnType<typeof useStudioAgents> }) {
   const field = bind({ value, onChange }, '/provider');
   const target = object(value.target);
   return (
     <Section title="Agent target">
-      {immutable ? (
+      {!agents ? (
         <>
           <p>Provider: {String(value.slug ?? 'Unavailable')}</p>
           <p>
@@ -40,6 +40,7 @@ export function ProviderFields({
       ) : (
         <>
           <StudioOptions
+            className="studio-agent-rows"
             {...field('/target/type', 'Choose an agent target', 'profile')}
             options={[
               {
@@ -63,23 +64,30 @@ export function ProviderFields({
             <ExistingAgent
               id={text(target.agent_id)}
               onChange={field('/target/agent_id', '').onChange}
+              agents={agents}
             />
           )}
-          <TextField
-            {...field('/slug', 'Provider')}
-            validationMessage={providerSlugMessage(value.slug)}
-            required
-          />
         </>
       )}
     </Section>
   );
 }
 
-function ExistingAgent({ id, onChange }: { id: string; onChange: (id: string) => void }) {
-  const [manual, setManual] = useState(false);
+export function useStudioAgents(active: boolean) {
   // The CMA inventory read has its own authority. A refusal leaves manual entry available.
-  const agents = useStudioRead(true, readStudioAgents, () => {}, true);
+  return useStudioRead(active, readStudioAgents, () => {}, true);
+}
+
+function ExistingAgent({
+  id,
+  onChange,
+  agents,
+}: {
+  id: string;
+  onChange: (id: string) => void;
+  agents: ReturnType<typeof useStudioAgents>;
+}) {
+  const [manual, setManual] = useState(false);
   const rows = agents.read.status === 'ready' ? agents.read.value.items : [];
   const available = rows.some((agent) => agent.id === id);
   return (
@@ -165,36 +173,67 @@ export function AgentPanel({
   onChange,
   credentials,
   create,
-}: EditorFields & { credentials: EditorFields; create: boolean }) {
+  agents,
+  onEditAccess,
+}: EditorFields & {
+  credentials: EditorFields;
+  create: boolean;
+  agents?: ReturnType<typeof useStudioAgents>;
+  onEditAccess?: () => void;
+}) {
   const field = bind({ value, onChange });
+  const provider = object(value.provider);
+  const existing = object(provider.target).type === 'existing_agent';
+  const grouping = partitionKeys.find(({ value: key }) => key === object(value.partition).key);
+  const profile = (
+    <ProfileFields
+      value={object(value.profile)}
+      onChange={field('/profile', '').onChange}
+      guided={create}
+      immutableIdentity={!create}
+    />
+  );
   return (
     <>
-      <ProviderFields
-        value={object(value.provider)}
-        onChange={field('/provider', '').onChange}
-        immutable={!create}
-      />
+      <ProviderFields value={provider} onChange={field('/provider', '').onChange} agents={agents} />
+      {(!create || !existing) && profile}
       {create && (
         <>
-          <GroupingFields value={value} onChange={onChange} />
-          <ReplyFields value={value} onChange={onChange} />
-          {records(object(value.reply).sinks).some(({ type }) => type === 'result_webhook') && (
-            <CredentialsFields
-              {...credentials}
-              title="Channel HMAC credentials"
-              keys={[]}
-              hmac
-              create
-            />
+          <section className="studio-connection" aria-label="Grouping and replies">
+            <p>
+              {grouping?.label} ·{' '}
+              {object(value.reply).auto_final ? 'Automatic final replies' : 'No automatic reply'}
+            </p>
+            <AdvancedFields title="Customize grouping & access">
+              <GroupingFields value={value} onChange={onChange} />
+              {onEditAccess && <Button onClick={onEditAccess}>Edit sender access</Button>}
+              <ReplyFields value={value} onChange={onChange} />
+              {records(object(value.reply).sinks).some(({ type }) => type === 'result_webhook') && (
+                <CredentialsFields
+                  {...credentials}
+                  title="Channel HMAC credentials"
+                  keys={[]}
+                  hmac
+                  create
+                />
+              )}
+            </AdvancedFields>
+          </section>
+          {existing && (
+            <details className="channel-advanced">
+              <summary>Agent configuration</summary>
+              {profile}
+            </details>
           )}
+          <AdvancedFields title="Advanced provider settings">
+            <TextField
+              {...field('/provider/slug', 'Provider')}
+              validationMessage={providerSlugMessage(provider.slug)}
+              required
+            />
+          </AdvancedFields>
         </>
       )}
-      <ProfileFields
-        value={object(value.profile)}
-        onChange={field('/profile', '').onChange}
-        guided={create}
-        immutableIdentity={!create}
-      />
       <CredentialsFields
         {...credentials}
         title="Agent provider credentials"

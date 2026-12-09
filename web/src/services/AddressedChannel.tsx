@@ -19,6 +19,7 @@ import { useChannelActivity } from './useChannelActivity';
 import { ProfileRevisionPanel } from './ProfileRevisionPanel';
 import { ChannelPartitionRecovery } from './ChannelPartitionRecovery';
 import { recoveryConsumers } from './partitionRecovery';
+import type { DraftPreview } from './studio/configurationPreview';
 export function AddressedChannel({
   channel,
   active,
@@ -97,11 +98,12 @@ export function AddressedChannel({
   };
   const recoveryFor = (consumer: string) =>
     consumers.some((item) => item.id === consumer) ? () => inspectPartition(consumer) : undefined;
-  const renderInspector = (fields: ReactNode) => (
+  const renderInspector = (fields: ReactNode, preview?: () => DraftPreview) => (
     <NodeInspector
       channel={current}
       selection={selected}
       id={inspectorId}
+      previewDraft={selected.kind === 'toolsets' ? undefined : preview}
       open={active && inspecting}
       initialSection={inspectorSection}
       onSelect={selectNode}

@@ -1,5 +1,5 @@
 import { channelResponseMatches } from './channelEvidence';
-import { useDefaultModel } from './channelForm/defaultModel';
+import { useChannelDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './studio/CredentialFields';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
@@ -19,7 +19,8 @@ import { Button } from '../ui/Button';
 import { Form } from '../ui/Form';
 import { useChannelForm, type ChannelFormValues } from './channelForm/formState';
 import { submissionIssue } from './studio/fieldRegistry';
-import { prepareChannelSave } from './studio/compile';
+import { prepareChannelSave, previewChannelSave } from './studio/compile';
+import { previewDraft, type DraftPreview } from './studio/configurationPreview';
 import { useChannelSave, useChannelRecoveryCheck } from '../data/services/channels/save';
 import { ServiceError, type Denied } from './client';
 import { useConnectionFacts } from './studio/ConnectionPanel';
@@ -71,7 +72,7 @@ export function ChannelEditor({
   readonly recoverDraft?: boolean;
   readonly initialDraft?: NewChannelDraft;
   /** The inspector wraps the fields while the navigation prompt stays outside it. */
-  readonly renderEditor?: (editor: ReactNode) => ReactNode;
+  readonly renderEditor?: (editor: ReactNode, preview: () => DraftPreview) => ReactNode;
   readonly onPendingChange?: (pending: boolean) => void;
   readonly onCancel?: () => void;
   readonly createHeader?: ReactNode;
@@ -100,30 +101,13 @@ export function ChannelEditor({
   const canWrite = useChannelWriteGuard(create || writable);
   const canEdit = useChannelWriteGuard(active && (create || writable));
   const isMounted = useChannelWriteGuard(true);
-  const { profile, provider } = draft;
-  const model = object(object(profile).model);
-  const defaultModel = useDefaultModel(
-    active &&
-      create &&
-      !initialDraft &&
-      !pending &&
-      object(provider).slug === 'cma_codex' &&
-      object(object(provider).target).type !== 'existing_agent' &&
-      model.access === 'managed' &&
-      model.model === undefined,
+  const defaultModel = useChannelDefaultModel(
+    active && create && !initialDraft && !pending,
     ownerSubject,
-    (value) => {
-      const current = form.getValues();
-      const currentProfile = object(current.draft.profile);
-      const currentModel = object(currentProfile.model);
-      if (activeRequest.current || currentModel.model !== undefined) return;
-      const next = {
-        ...current.draft,
-        profile: { ...currentProfile, model: { ...currentModel, model: value } },
-      };
-      if (channelForm.isDirty) channelForm.edit('draft', next);
-      else form.reset({ ...current, draft: next });
-      if (recoverDraft && channelForm.isDirty)
+    channelForm,
+    () => !activeRequest.current,
+    (next) => {
+      if (recoverDraft)
         writeNewChannelDraft(
           ownerSubject,
           next,
@@ -167,7 +151,8 @@ export function ChannelEditor({
   }
   const additional = section.kind === 'consumer' && section.id !== 'default';
   const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
-  const invalidProfile = section.kind === 'consumer' && hasInvalidProfile(object(profile), false);
+  const invalidProfile =
+    section.kind === 'consumer' && hasInvalidProfile(object(draft.profile), false);
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     section.kind === 'channel'
@@ -268,6 +253,15 @@ export function ChannelEditor({
       setBusy(false);
     }
   }
+  const compileInput = (kind: 'channel' | 'routing', values: ChannelFormValues) => ({
+    kind,
+    values,
+    baseline,
+    section,
+    discovery: facts.capabilities.gateway,
+    capabilities: facts.capabilities,
+    entities: channelForm.entities(),
+  });
   function submit(kind: 'channel' | 'routing', values: ChannelFormValues) {
     if (!canEdit() || activeRequest.current) return;
     if (pending) {
@@ -275,15 +269,7 @@ export function ChannelEditor({
       return;
     }
     if (kind === 'routing' && invalidRouting) return;
-    const prepared = prepareChannelSave({
-      kind,
-      values,
-      baseline,
-      section,
-      discovery: facts.capabilities.gateway,
-      capabilities: facts.capabilities,
-      entities: channelForm.entities(),
-    });
+    const prepared = prepareChannelSave(compileInput(kind, values));
     if (!prepared.valid) {
       channelForm.reportStudioIssues(prepared.issues);
       return;
@@ -488,7 +474,11 @@ export function ChannelEditor({
           }
         />
       ) : renderEditor ? (
-        renderEditor(fields)
+        renderEditor(fields, () =>
+          previewDraft(section, form.getValues(), form.formState.defaultValues, (kind, values) =>
+            previewChannelSave(compileInput(kind, values)),
+          ),
+        )
       ) : (
         fields
       )}

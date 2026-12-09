@@ -48,6 +48,72 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('shows the scoped compiled draft and redacts private data from both JSON previews', async () => {
+  const previewGateway = {
+    ...gateway,
+    authoring: {
+      ...gateway.authoring!,
+      platforms: gateway.authoring!.platforms.map((platform) => ({
+        ...platform,
+        verification_modes: [
+          ...platform.verification_modes,
+          { id: 'native_event', writes_enabled: true },
+        ],
+      })),
+    },
+  };
+  const channel: Channel = {
+    ...relay,
+    definition: {
+      ...relay.definition,
+      sources: [
+        {
+          ...relay.definition.sources[0]!,
+          issuer: 'https://relay.example.test',
+          bot_username: 'saved-bot',
+          opaque: { token: 'synthetic-private-value' },
+        },
+      ],
+    },
+  };
+  const selection = { kind: 'producer', index: 0 } as const;
+  render(
+    <RelayCapabilitiesContext value={previewGateway}>
+      <ChannelEditor
+        channel={channel}
+        section={selection}
+        denied={vi.fn()}
+        onDone={vi.fn()}
+        renderEditor={(fields, previewDraft) => (
+          <NodeInspector
+            channel={channel}
+            selection={selection}
+            id="preview"
+            previewDraft={previewDraft}
+          >
+            {fields}
+          </NodeInspector>
+        )}
+      />
+    </RelayCapabilitiesContext>,
+  );
+  fireEvent.change(screen.getByLabelText('Bot username'), { target: { value: 'draft-bot' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
+  const saved = screen.getByRole('region', { name: 'Saved JSON' });
+  const draft = screen.getByRole('region', { name: 'Draft JSON' });
+  expect(JSON.parse(saved.querySelector('pre')!.textContent!)).toMatchObject({
+    bot_username: 'saved-bot',
+    route_ids: ['fixture-route'],
+  });
+  expect(draft).toHaveTextContent('draft-bot');
+  expect(JSON.parse(draft.querySelector('pre')!.textContent!)).toMatchObject({
+    bot_username: 'draft-bot',
+    route_ids: ['fixture-route'],
+  });
+  expect(saved).not.toHaveTextContent('synthetic-private-value');
+  expect(draft).not.toHaveTextContent('synthetic-private-value');
+});
+
 it.each([true, false])(
   'keeps the actual outbound composer mounted with initial availability %s',
   async (initial) => {

@@ -177,6 +177,7 @@ for (const width of [390, 1600]) {
       await expect(wait).toBeFocused();
       await wait.fill('300');
       await expectFieldErrorCleared(wait);
+      await page.getByText('Advanced provider settings', { exact: true }).click();
       const provider = page.getByLabel('Provider', { exact: true });
       for (const invalid of ['', '   ', 'Invalid.Provider']) {
         await provider.fill(invalid);

@@ -1,5 +1,6 @@
 import { useRef, type RefObject } from 'react';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { ChannelNodeIcon } from '../ChannelNodeIcon';
 import { Choice, Section } from '../channelForm/Fields';
 import { useServerFieldError } from '../channelForm/ValidationPath';
@@ -155,12 +156,12 @@ export function ConnectFields({
       />
       {error && <p className="channel-field-error">{error}</p>}
       {!selected && <p>Choose a source to see its connection settings.</p>}
-      {gateway.status === 'loading' && <p role="status">Loading available sources…</p>}
-      {gateway.status === 'failed' && (
-        <p role="status">
-          Couldn’t load sources. <Button onClick={gateway.retry}>Retry</Button>
-        </p>
-      )}
+      <DiscoveryStatus
+        status={gateway.status}
+        resource="sources"
+        loadingResource="available sources"
+        retry={gateway.retry}
+      />
       {catalog.max !== undefined && rows.length > 1 && (
         <p>
           {catalog.used} of {catalog.max} sources
@@ -279,7 +280,7 @@ export function ConnectFields({
                 onChange(
                   fitPartition(gateway, { ...value, sources: rows.filter((_, i) => i !== index) }),
                 );
-                addSource.current?.focus();
+                recoverFocus(addSource.current);
               }}
             >
               Remove source

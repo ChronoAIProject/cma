@@ -124,7 +124,7 @@ async function savedChannel(
 
 async function readAdmission(page: Page, info: TestInfo, stage: string) {
   const admission = page
-    .getByRole('complementary')
+    .getByRole('complementary', { name: 'Telegram', exact: true })
     .getByRole('group', { name: 'Admission', exact: true });
   const policy = admission.getByRole('button', { name: 'Admission policy', exact: true });
   const sender = admission.getByLabel('Allowed sender IDs 1', { exact: true });
@@ -183,7 +183,7 @@ export function registerChannelAdmissionCases() {
           theme,
         );
         const fixture = await savedChannel(page, baseURL, { admission: scopedAdmission, width });
-        const dialog = page.getByRole('complementary');
+        const dialog = page.getByRole('complementary', { name: 'Telegram', exact: true });
         const summary = dialog.getByRole('region', { name: 'Who can trigger' });
         await expect(summary).toBeVisible();
         await expect(summary).toContainText(
@@ -231,7 +231,7 @@ export function registerChannelAdmissionCases() {
     baseURL,
   }, info) => {
     const fixture = await savedChannel(page, baseURL!);
-    const dialog = page.getByRole('complementary');
+    const dialog = page.getByRole('complementary', { name: 'Telegram', exact: true });
     await dialog.getByRole('button', { name: 'Admission policy', exact: true }).click();
     await page.getByRole('option', { name: 'Allowed senders', exact: true }).click();
     await dialog.getByRole('button', { name: 'Add Allowed sender IDs', exact: true }).click();
@@ -267,7 +267,7 @@ export function registerChannelAdmissionCases() {
     baseURL,
   }, info) => {
     const fixture = await savedChannel(page, baseURL!, { rejectUpdate: true });
-    const dialog = page.getByRole('complementary');
+    const dialog = page.getByRole('complementary', { name: 'Telegram', exact: true });
     const readBack = [await readAdmission(page, info, 'before-rejection')];
     await dialog.getByRole('button', { name: 'Admission policy', exact: true }).click();
     await page.getByRole('option', { name: 'All messages', exact: true }).click();

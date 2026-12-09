@@ -1,5 +1,6 @@
 import { attachmentPathError, validateAttachmentOrigin } from './contracts/fields';
 import { AdvancedFields } from './StudioFields';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { Choice, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
 import { object, strings, text, type Fields } from '../channelForm/model';
@@ -137,6 +138,16 @@ export function useGitHubFacts(active: boolean, value: Fields, denied: Denied) {
   };
 }
 
+export function githubScope(value: Fields) {
+  const ids = (field: string) =>
+    Array.isArray(value[field]) ? value[field].filter(Number.isSafeInteger).join(', ') : '';
+  return {
+    installations: ids('installation_ids'),
+    repositories: ids('repository_ids'),
+    excludedRepositories: ids('deny_repository_ids'),
+  };
+}
+
 export function GitHubFields({
   value,
   onChange,
@@ -145,6 +156,7 @@ export function GitHubFields({
   const [copyStatus, setCopyStatus] = useState('');
   const field = bind({ value, onChange });
   const authorized = github.installation;
+  const selectedScope = githubScope(value);
   const selectedIds = Array.isArray(value.repository_ids) ? value.repository_ids : [];
   const selection = field('/repository_ids', 'Repositories');
   return (
@@ -176,6 +188,26 @@ export function GitHubFields({
         retry={github.apps.retry}
       />
       {github.more && <Button onClick={github.more}>Load more Apps</Button>}
+      {(selectedScope.installations ||
+        selectedScope.repositories ||
+        selectedScope.excludedRepositories) && (
+        <dl className="studio-review-details" aria-label="Selected GitHub scope">
+          <div>
+            <dt>Installations</dt>
+            <dd>{selectedScope.installations || 'None'}</dd>
+          </div>
+          <div>
+            <dt>Repositories</dt>
+            <dd>{selectedScope.repositories || 'None selected'}</dd>
+          </div>
+          {selectedScope.excludedRepositories && (
+            <div>
+              <dt>Excluded repositories</dt>
+              <dd>{selectedScope.excludedRepositories}</dd>
+            </div>
+          )}
+        </dl>
+      )}
       {github.selected && (
         <>
           <TextField
@@ -188,6 +220,9 @@ export function GitHubFields({
             resource="installation binding"
             retry={github.binding.retry}
           />
+          {authorized?.repositories.length === 0 && (
+            <p className="channel-field-hint">No authorized repositories in this binding.</p>
+          )}
           {authorized ? (
             <>
               <Toggle
@@ -218,9 +253,11 @@ export function GitHubFields({
               ))}
             </>
           ) : (
-            <p className="channel-field-hint">
-              No authorized installations or repositories for this app.
-            </p>
+            github.binding.read.status === 'idle' && (
+              <p className="channel-field-hint">
+                Enter a binding reference to check current authorization.
+              </p>
+            )
           )}
           {/^https:\/\//.test(github.selected.webhook_url) && (
             <>
@@ -235,7 +272,11 @@ export function GitHubFields({
               >
                 Copy URL
               </Button>
-              {copyStatus && <p role="status">{copyStatus}</p>}
+              {copyStatus && (
+                <AsyncStatus as="p" live="polite">
+                  {copyStatus}
+                </AsyncStatus>
+              )}
               <p>
                 Use this URL in your GitHub App webhook settings. GitHub signs requests with
                 X-Hub-Signature-256.

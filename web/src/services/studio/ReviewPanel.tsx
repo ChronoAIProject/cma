@@ -3,6 +3,8 @@ import { IconCheckOutline14 } from '../../ui/icons';
 import { partitionKeys } from './contracts/grouping';
 import type { validateChannel } from './compile';
 import type { ConnectionChoice } from './contracts/catalogue';
+import { strings, text, type Fields } from '../channelForm/model';
+import { githubScope } from './WebhookFields';
 
 export const platformNames = {
   discord: 'Discord',
@@ -31,14 +33,37 @@ export function choicePlatform(choice: ConnectionChoice) {
 
 export function ReviewPanel({
   result,
+  agentTitle,
+  githubSource,
+  githubName,
   onBack,
 }: {
   result: ReturnType<typeof validateChannel> | { valid: false };
+  agentTitle?: string;
+  githubSource?: Fields;
+  githubName?: string;
   onBack: (step: 'connect' | 'agent') => void;
 }) {
   const facts = result.valid ? result.review : undefined;
-  const source = facts?.sources.map(sourceLabel).join(', ');
-  const agent = facts?.target.type === 'existing_agent' ? facts.target.agentId : 'Dedicated Agent';
+  const source = facts?.sources
+    .map((source) =>
+      source.type === 'github' && githubSource
+        ? githubName || text(githubSource.app_ref) || sourceLabel(source)
+        : sourceLabel(source),
+    )
+    .join(', ');
+  const agent =
+    facts?.target.type === 'existing_agent'
+      ? agentTitle || facts.target.agentId
+      : 'Dedicated Agent';
+  const scope = githubSource && githubScope(githubSource);
+  const filters = githubSource && [
+    ['Installations', scope?.installations || 'None'],
+    ['Repositories', scope?.repositories || 'None'],
+    ['Excluded repositories', scope?.excludedRepositories || 'None'],
+    ['Events', strings(githubSource.events).join(', ')],
+    ['Actions', strings(githubSource.actions).join(', ')],
+  ];
   const reply = facts?.reply.automatic ? 'Automatic final replies' : 'No automatic reply';
   const pipeline = [
     ['Source', source],
@@ -78,6 +103,12 @@ export function ReviewPanel({
             <dt>Sources</dt>
             <dd>{source}</dd>
           </div>
+          {filters?.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
           <div>
             <dt>Agent target</dt>
             <dd>{agent}</dd>

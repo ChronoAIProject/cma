@@ -41,6 +41,7 @@ for (const width of [390, 1440]) {
     await page.getByLabel('Allowed sender IDs 1', { exact: true }).fill('local-sender');
     await nextStudioStep(page);
     await expect(page.getByRole('heading', { name: 'Choose an Agent and replies' })).toBeFocused();
+    await page.getByText('Customize grouping & access', { exact: true }).click();
     await expect(
       page.getByRole('checkbox', { name: /^Send final answers automatically/ }),
     ).toBeChecked();
