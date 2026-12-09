@@ -106,7 +106,7 @@ def reviewed_output(root, package, manifest):
 
 REVIEWED_GENERATOR_DATA = {
     "api/crates/layer3-adapter": {
-        "api/crates/layer3-adapter/runtime-versions.json": "df57c5de661d179acc3a7d0d9f5931e178fa1d7e689be817dc8ac545f03dd00b",
+        "api/crates/layer3-adapter/runtime-versions.json": "35da98568a0e82aa1ef588fb4aece15c91ba83a039b0cc1473cae09232d5bf29",
     },
 }
 
