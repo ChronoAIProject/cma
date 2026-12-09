@@ -440,3 +440,7 @@ fn flatten_first(pipeline: &mut Vec<Document>, field: &str) {
     );
     pipeline.push(doc! { "$set": set });
 }
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod tests;

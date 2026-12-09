@@ -4,9 +4,8 @@ use mongodb::bson::{doc, Document};
 use super::super::super::agent_log_segments;
 use super::super::super::sandbox_mongo::AGENT_LOG;
 
-/// Drop large warm-pool claim guard, terminal-receipt, and unused profile script
-/// fields that command reservation never reads while preserving `record.lifecycle.home`
-/// and `warm_pool_v2_detached_authority` required by `read_sandbox` / `Sandbox::validate`.
+/// Drop unused claim and operation metadata. The full profile is part of the
+/// admission fingerprint checked by `read_sandbox`.
 pub(super) fn sandbox_projection_stage() -> Document {
     doc! { "$set": {
         "warm_pool_v2_claim_guard": "$$REMOVE",
@@ -16,8 +15,6 @@ pub(super) fn sandbox_projection_stage() -> Document {
         "op_image_update_rollback": "$$REMOVE",
         "op_image_update_target_dispatch": "$$REMOVE",
         "op_committed_phase": "$$REMOVE",
-        "record.profile.content.software_install_commands": "$$REMOVE",
-        "record.profile.content.environment_variables": "$$REMOVE",
     } }
 }
 
