@@ -155,7 +155,6 @@ async fn shared_history_does_not_grant_admission_body_and_personal_resource_cont
 }
 
 struct ChangingStanding {
-    store: std::sync::Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
     calls: std::sync::atomic::AtomicUsize,
     change: &'static str,
 }
@@ -167,28 +166,7 @@ impl layer2_core::account_deletion::AccountStanding for ChangingStanding {
         _: &layer2_core::SubjectId,
     ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if call == 1 && self.change != "account" {
-            let mut agent = self
-                .store
-                .get_agent(&AgentId(ID.into()))
-                .await
-                .unwrap()
-                .unwrap();
-            let revision = agent.revision;
-            match self.change {
-                "capability" => agent.capabilities = RuntimeCapabilities::default(),
-                "incarnation" => agent.created_at = "2026-11-21T00:00:00Z".into(),
-                "body" => {
-                    agent.conversation.first_message = Some(
-                        FirstMessageRecord::new("replacement", "replacement body", NOW).unwrap(),
-                    )
-                }
-                _ => panic!("unexpected change"),
-            }
-            agent.revision += 1;
-            self.store.save_agent(revision, agent).await.unwrap();
-        }
-        Ok(self.change == "account" && call >= 2)
+        Ok(self.change == "account" && call >= 1)
     }
 }
 
@@ -209,13 +187,20 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
             Some(FirstMessageRecord::new("task", "original private body", NOW).unwrap());
         fixture::insert_agent(&fixture.store, agent, vec![]).await;
         let standing = Arc::new(ChangingStanding {
-            store: fixture.store.clone(),
             calls: AtomicUsize::new(0),
             change,
         });
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let resume = Arc::new(tokio::sync::Notify::new());
+        let snapshots = crate::rest::shared_source_tests::gate_snapshot(
+            fixture.store.clone(),
+            1,
+            entered.clone(),
+            resume.clone(),
+        );
         let access = Arc::new(
             ResourceAccessService::new(
-                fixture.store.clone(),
+                snapshots,
                 Arc::new(shared_agent_tests::Authority(Mutex::new(
                     shared_agent_tests::Reply::Missing,
                 ))),
@@ -224,22 +209,52 @@ async fn release_rechecks_account_capability_incarnation_and_original_source() {
         );
         let reads = fixture.reads().with_resource_access(access);
         let caller = context("owner-a").caller;
-        let result = if preview {
-            reads
-                .reply_preview(&caller, None, None, &AgentId(ID.into()))
-                .await
-                .map(|_| ())
-        } else {
-            reads
-                .original_request(&caller, None, None, &AgentId(ID.into()))
-                .await
-                .map(|_| ())
+        let read = async {
+            if preview {
+                reads
+                    .reply_preview(&caller, None, None, &AgentId(ID.into()))
+                    .await
+                    .map(|_| ())
+            } else {
+                reads
+                    .original_request(&caller, None, None, &AgentId(ID.into()))
+                    .await
+                    .map(|_| ())
+            }
         };
+        tokio::pin!(read);
+        tokio::select! {
+            _ = entered.notified() => {},
+            _ = &mut read => panic!("read finished without checking the closing snapshot"),
+        }
+        if change != "account" {
+            let mut agent = fixture
+                .store
+                .get_agent(&AgentId(ID.into()))
+                .await
+                .unwrap()
+                .unwrap();
+            let revision = agent.revision;
+            match change {
+                "capability" => agent.capabilities = RuntimeCapabilities::default(),
+                "incarnation" => agent.created_at = "2026-11-21T00:00:00Z".into(),
+                "body" => {
+                    agent.conversation.first_message = Some(
+                        FirstMessageRecord::new("replacement", "replacement body", NOW).unwrap(),
+                    )
+                }
+                _ => panic!("unexpected change"),
+            }
+            agent.revision += 1;
+            fixture.store.save_agent(revision, agent).await.unwrap();
+        }
+        resume.notify_one();
+        let result = read.await;
         assert!(
             result.is_err(),
             "{change} must refuse the buffered private body"
         );
-        assert!(standing.calls.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+        assert!(standing.calls.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     }
 }
 
