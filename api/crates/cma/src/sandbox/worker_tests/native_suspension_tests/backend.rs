@@ -60,6 +60,8 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub fail_close_transiently: Arc<AtomicBool>,
     pub fail_retirement_status_preflight: Arc<AtomicBool>,
     pub status_override: Arc<Mutex<Option<layer3_adapter::RuntimeStatus>>>,
+    pub(super) retained_home_owner:
+        Arc<std::sync::OnceLock<layer3_adapter::owner_protocol::SandboxTransportOwner>>,
     pub close_transport:
         Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
     pub inspection_transport:

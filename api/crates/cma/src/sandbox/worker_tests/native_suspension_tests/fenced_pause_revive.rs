@@ -145,6 +145,151 @@ async fn native_pause_resume_survives_lost_responses_and_each_control_plane_rest
     fixture.finish().await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn worker_revives_a_retained_paused_sandbox_without_a_stored_owner_epoch() {
+    use mongodb::bson::{doc, Bson, Document};
+
+    let mut fixture = FencedNativeFixture::new().await;
+    let image = runtime_image();
+    let different_default = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image)
+        .await;
+    let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
+    let conversation = agent.conversation.conversation_id.as_deref().unwrap();
+    let slot = layer3_adapter::AgentSlot::new(agent.id.to_string());
+    let before = fixture.backend().snapshot().await;
+    assert_eq!(before.agents[&slot].0.to_string(), conversation);
+    let paused = fixture.pause(&active).await;
+    let source = paused.retained_runtime_binding().unwrap();
+    assert_eq!(Some(source), active.runtime.as_ref());
+    let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(
+        parked.conversation.conversation_id.as_deref(),
+        Some(conversation)
+    );
+
+    // Reproduce a pre-upgrade Mongo document. Its retained Home still knows
+    // the incumbent that last ran this conversation.
+    let rows = fixture.database().collection::<Document>("sandboxes");
+    let key = doc! { "_id": paused.id.as_str(), "status": "paused" };
+    let row = rows.find_one(key.clone()).await.unwrap().unwrap();
+    let epoch = row
+        .get_i64("owner_epoch")
+        .or_else(|_| row.get_i32("owner_epoch").map(i64::from))
+        .unwrap();
+    assert!(epoch > 0);
+    let incumbent = crate::dependency_test_support::owner_epoch_contract::owner(
+        &paused,
+        &paused.operation_lease().unwrap().owner_member,
+        u64::try_from(epoch).unwrap(),
+        source,
+    );
+    fixture
+        .backend()
+        .retained_home_owner
+        .set(incumbent)
+        .unwrap();
+    let mut exact = key.clone();
+    exact.insert("owner_epoch", epoch);
+    assert_eq!(
+        rows.update_one(exact, doc! { "$unset": { "owner_epoch": "" } })
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
+    assert!(!rows
+        .find_one(key)
+        .await
+        .unwrap()
+        .unwrap()
+        .contains_key("owner_epoch"));
+
+    fixture
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id.clone(),
+            paused.owner.clone(),
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
+    let ctx = fixture.context(&paused.id).await;
+    assert_eq!(ctx.owner_epoch, 0);
+    let admitted = rows
+        .find_one(doc! { "_id": paused.id.as_str(), "status": "reviving" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.get("owner_epoch"), Some(&Bson::Null));
+    for field in [
+        "op_runtime_transition_permit",
+        "op_revive_dispatch",
+        "op_revive_rollback_suspend_permit",
+    ] {
+        assert!(
+            !admitted.contains_key(field),
+            "unexpected preexisting {field}"
+        );
+    }
+
+    let inputs = fixture
+        .store
+        .read_retained_revive_inputs(&ctx)
+        .await
+        .unwrap()
+        .expect("the same live lease must see the pinned source and parked child");
+    assert_eq!(inputs.sandbox.retained_runtime_binding(), Some(source));
+    assert_eq!(inputs.slots.len(), 1);
+    assert_eq!(inputs.slots[0].0.id, agent.id);
+
+    // Sample the worker's exact pre-dispatch proof while the original lease
+    // is live. Always drive the worker before diagnosing a missing Resume.
+    let source_visible = fixture
+        .store
+        .read_revive_unlaunched_source(&ctx)
+        .await
+        .map(|source| source.is_some());
+    let ran = fixture
+        .worker(&different_default)
+        .run_one(&paused.id, SystemTime::now())
+        .await;
+    assert_eq!(
+        physical_count(&fixture, "resume"),
+        1,
+        "worker result {ran:?}, unlaunched stopped predecessor visible before dispatch: {source_visible:?}"
+    );
+    assert!(ran.unwrap());
+    assert_eq!(physical_count(&fixture, "create"), 1);
+    assert_eq!(physical_count(&fixture, "agent-receiver:batch-reopen"), 1);
+
+    let resumed = fixture.stored(&paused.id).await;
+    assert_eq!(resumed.status, SandboxStatus::Active);
+    let binding = resumed.runtime.as_ref().unwrap();
+    assert_eq!(binding.runtime_id, source.runtime_id);
+    assert_eq!(binding.runtime_version, image);
+    assert!(binding.provision_generation > source.provision_generation);
+    assert_ne!(binding.boot_id, source.boot_id);
+    assert_eq!(resumed.lifecycle.home, paused.lifecycle.home);
+    let after = fixture.backend().snapshot().await;
+    assert_eq!(after.request.image.uri, image);
+    assert_eq!(after.request.volumes, before.request.volumes);
+    assert_eq!(after.agents[&slot].0.to_string(), conversation);
+    let reopened = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(reopened.status, AgentStatus::Ready);
+    assert_eq!(
+        reopened.conversation.conversation_id.as_deref(),
+        Some(conversation)
+    );
+    assert!(reopened.conversation.runtime_generation > parked.conversation.runtime_generation);
+    fixture.finish().await;
+}
+
 async fn create_with_empty_bootstrap_roster(fixture: &FencedNativeFixture) -> Sandbox {
     let mut sandbox = fixture.provider.harness.create().await;
     let database = fixture.database();

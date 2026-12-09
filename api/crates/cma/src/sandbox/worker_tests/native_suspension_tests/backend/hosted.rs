@@ -353,6 +353,23 @@ impl HostedBackend for NativeBackend {
             .exchange(&self.pod(handle).await?, request)
             .await?;
         if let ResponseFrame::RuntimeStatus(status) = &mut response {
+            if let Some(owner) = self.retained_home_owner.get() {
+                use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+                // The Home retains the incumbent across boots. The replacement
+                // reports that record under its own observed runtime identity.
+                status.owner_watermark = Some(SandboxOwnerWatermark {
+                    receiver: layer3_adapter::wire::v4::RuntimeIdentity {
+                        sandbox_id: status.sandbox_id.clone(),
+                        generation: status.generation,
+                        home_identity: status.home_identity.clone(),
+                        boot_id: status.boot_id.clone(),
+                    },
+                    record: SandboxOwnerRecord::Present {
+                        owner: owner.clone(),
+                        retired: false,
+                    },
+                });
+            }
             if let Some(replacement) = self.status_override.lock().unwrap().as_ref() {
                 *status = replacement.clone();
             }
