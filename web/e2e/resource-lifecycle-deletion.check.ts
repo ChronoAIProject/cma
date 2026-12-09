@@ -435,7 +435,9 @@ for (const width of [390, 1600]) {
         const queue = page.getByRole('dialog', { name: 'Deletion progress' });
         const row = queue.getByRole('listitem').filter({ hasText: boundary.sandbox.id });
         await expect(row, `queue visit ${attempt}`).toContainText(
-          'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
+          attempt === 1
+            ? 'Sandbox delete request accepted. Open the receipt to check the current cleanup status.'
+            : 'Sandbox deletion stopped.',
         );
         await insideViewport(queue);
         await row.getByRole('button', { name: 'View Sandbox deletion status (1)' }).press('Enter');
