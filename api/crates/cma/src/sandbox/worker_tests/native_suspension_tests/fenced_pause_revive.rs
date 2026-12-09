@@ -197,7 +197,17 @@ async fn retry_context(
         .retry_at(&original.sandbox_id)
         .await
         .expect("lost provider response must schedule a durable retry");
-    if let Ok(wait) = ready_at.duration_since(SystemTime::now()) {
+    let status =
+        crate::sandbox::worker::execution::persisted_sandbox_status(original.lease.op_kind)
+            .unwrap();
+    let server_ms = fixture
+        .store
+        .sandbox_phases(status.as_str())
+        .server_time_ms()
+        .await
+        .unwrap();
+    let server_now = mongodb::bson::DateTime::from_millis(server_ms).to_system_time();
+    if let Ok(wait) = ready_at.duration_since(server_now) {
         tokio::time::sleep(wait).await;
     }
     let retry = fixture.context(&original.sandbox_id).await;
