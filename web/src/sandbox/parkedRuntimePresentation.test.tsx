@@ -90,7 +90,10 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByText(/This operation continues|Elapsed:/)).not.toBeInTheDocument();
-  expect(screen.getByText(/Started:/)).toBeInTheDocument();
+  expect(screen.getByText(/Started:/).querySelector('time')).toHaveAttribute(
+    'datetime',
+    '2026-11-19T00:00:00Z',
+  );
   expect(screen.getByText(/Status updates interrupted/)).toBeVisible();
   await tick(4999);
   expect(readSandboxEvents).toHaveBeenCalledTimes(1);
