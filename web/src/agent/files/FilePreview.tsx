@@ -1,4 +1,4 @@
-import { useRef, type ComponentProps, type MouseEventHandler, type Ref } from 'react';
+import { useContext, useRef, type ComponentProps, type MouseEventHandler, type Ref } from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -13,6 +13,9 @@ import { IconDownloadOutline16, IconEditOutline16, IconTrashOutline16 } from '..
 import { SelectedFilePath } from './FilePaths';
 import { ImagePreview } from './ImagePreview';
 import { FileCreateForm } from './FileCreateForm';
+import { usePresenceExiting } from '../../ui/Presence';
+import { DeliverablePreviewContext } from '../previewSelection';
+import { HtmlPreview, htmlPreviewEnabled } from '../../preview/HtmlPreview';
 
 export function textContent(content: AgentFileContent): string | undefined {
   try {
@@ -82,6 +85,48 @@ export function FilePreview({
   const editor = useRef<HTMLTextAreaElement>(null);
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
+  const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected && !hideHeader;
+  const exiting = usePresenceExiting();
+  const inactive = hiddenForDeliverable || exiting;
+  const html = !!file && original !== undefined && htmlPreviewEnabled(file.name);
+  const code =
+    file && draft !== undefined ? (
+      <>
+        <textarea
+          ref={editor}
+          className="agent-files__editor"
+          aria-label={`Contents of ${file.name}`}
+          value={draft}
+          readOnly={readOnly || busy || !!renameForm}
+          spellCheck={false}
+          onChange={(event) => onDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 's') {
+              event.preventDefault();
+              if (!readOnly && dirty && !busy) onSave();
+            }
+          }}
+        />
+        {!readOnly ? (
+          <div className="agent-files__editor-footer">
+            <Button size="sm" disabled={busy || !dirty} onClick={onReload}>
+              Reload file
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy || !dirty}
+              onClick={() => {
+                focusTarget(editor.current);
+                onSave();
+              }}
+            >
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    ) : null;
   return (
     <section
       className="agent-files__preview"
@@ -104,14 +149,16 @@ export function FilePreview({
               </code>
               {dirty ? <span aria-label="Unsaved changes">Unsaved</span> : null}
               <div className="agent-files__actions">
-                <Button
-                  size="sm"
-                  icon={<IconDownloadOutline16 />}
-                  aria-label="Download file"
-                  title="Download file"
-                  disabled={busy}
-                  onClick={onDownload}
-                />
+                {html && !loading ? null : (
+                  <Button
+                    size="sm"
+                    icon={<IconDownloadOutline16 />}
+                    aria-label="Download file"
+                    title="Download file"
+                    disabled={busy}
+                    onClick={onDownload}
+                  />
+                )}
                 {!readOnly && onRename && file.kind === 'file' ? (
                   <Button
                     size="sm"
@@ -148,41 +195,18 @@ export function FilePreview({
               onToggle={onExpandImage}
             />
           ) : draft !== undefined ? (
-            <>
-              <textarea
-                ref={editor}
-                className="agent-files__editor"
-                aria-label={`Contents of ${file.name}`}
-                value={draft}
-                readOnly={readOnly || busy || !!renameForm}
-                spellCheck={false}
-                onChange={(event) => onDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === 's') {
-                    event.preventDefault();
-                    if (!readOnly && dirty && !busy) onSave();
-                  }
-                }}
+            html && !inactive ? (
+              <HtmlPreview
+                key={file.path}
+                name={file.name}
+                source={draft}
+                editor={code}
+                busy={busy}
+                onDownload={onDownload}
               />
-              {!readOnly ? (
-                <div className="agent-files__editor-footer">
-                  <Button size="sm" disabled={busy || !dirty} onClick={onReload}>
-                    Reload file
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={busy || !dirty}
-                    onClick={() => {
-                      focusTarget(editor.current);
-                      onSave();
-                    }}
-                  >
-                    {busy ? 'Saving…' : 'Save'}
-                  </Button>
-                </div>
-              ) : null}
-            </>
+            ) : (
+              code
+            )
           ) : !content && canPreviewFile(file) ? (
             <div>
               <AsyncStatus kind="refresh" message="File preview unavailable." />
@@ -194,7 +218,11 @@ export function FilePreview({
             <AsyncStatus
               kind="empty"
               className="agent-files__empty"
-              message="Preview unavailable. Download this file to view its contents."
+              message={
+                htmlPreviewEnabled(file.name) && file.size_bytes > PREVIEW_BYTES
+                  ? 'This file exceeds the 1 MiB preview limit.'
+                  : 'Preview unavailable. Download this file to view its contents.'
+              }
             />
           )}
         </>

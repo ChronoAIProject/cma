@@ -13,6 +13,7 @@ import type { DeliverableSelection } from './previewSelection';
 import { previewFormat, usePreviewRead, type PreviewValue } from './previewRead';
 import { downloadFailureStatus, statusText } from './AnswerDeliverables';
 import { saveDelivery } from './saveDelivery';
+import { htmlPreviewEnabled } from '../preview/HtmlPreview';
 
 export function DeliverablePreview({
   selected,
@@ -69,6 +70,7 @@ export function DeliverablePreview({
   const format = previewFormat(item);
   const imageMime = format === 'file' ? imageType(item.reference.name) : undefined;
   const text = content && !imageMime ? textContent(content) : undefined;
+  const html = format === 'file' && htmlPreviewEnabled(item.reference.name);
   return (
     <aside
       ref={root}
@@ -97,18 +99,20 @@ export function DeliverablePreview({
               : 'Published artifact'}
         </p>
         <div className="delivery-preview__actions">
-          <Button
-            size="sm"
-            aria-label={`Download ${item.reference.name}`}
-            disabled={
-              downloading ||
-              !value ||
-              !['ready', 'unchecked', 'version_changed'].includes(value.status)
-            }
-            onClick={() => void download()}
-          >
-            {downloading ? 'Downloading…' : 'Download'}
-          </Button>
+          {html && text !== undefined ? null : (
+            <Button
+              size="sm"
+              aria-label={`Download ${item.reference.name}`}
+              disabled={
+                downloading ||
+                !value ||
+                !['ready', 'unchecked', 'version_changed'].includes(value.status)
+              }
+              onClick={() => void download()}
+            >
+              {downloading ? 'Downloading…' : 'Download'}
+            </Button>
+          )}
           {reading.state.status === 'error' || (value && value.status !== 'ready') ? (
             <Button
               size="sm"
@@ -128,7 +132,7 @@ export function DeliverablePreview({
         ) : null}
         {reading.state.status === 'error' || value?.status === 'error' ? (
           <AsyncStatus as="p" live="polite">
-            Preview failed; retry.
+            {html ? 'Preview couldn’t load.' : 'Preview failed; retry.'}
           </AsyncStatus>
         ) : !value ? (
           <AsyncStatus as="p" live="polite">
@@ -136,7 +140,9 @@ export function DeliverablePreview({
           </AsyncStatus>
         ) : value.tooLarge ? (
           <AsyncStatus as="p" live="polite">
-            Preview exceeds the 1 MiB limit. Download to view this file.
+            {html
+              ? 'This file exceeds the 1 MiB preview limit.'
+              : 'Preview exceeds the 1 MiB limit. Download to view this file.'}
           </AsyncStatus>
         ) : value.unsupported ? (
           <AsyncStatus as="p" live="polite">
