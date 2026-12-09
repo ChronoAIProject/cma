@@ -97,6 +97,15 @@ it('renders the canonical provisioning status and omits retired status labels', 
   expect(
     activityEntry(event(1, { type: 'status_changed', to: 'provisioning' }), 'sandbox')?.message,
   ).toBe('Sandbox: Starting');
+  for (const [to, label] of [
+    ['stopping', 'Stopping'],
+    ['restarting', 'Restarting'],
+    ['deleting', 'Deleting'],
+  ]) {
+    expect(
+      activityEntry(event(1, { type: 'agent_status_changed', agent_id: 'agent-1', to }), 'sandbox'),
+    ).toMatchObject({ message: label, agentId: 'agent-1' });
+  }
   for (const status of ['installing', 'credential_rotating']) {
     expect(
       activityEntry(event(1, { type: 'status_changed', to: status }), 'sandbox'),

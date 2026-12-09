@@ -119,29 +119,6 @@ export function SandboxRuntimeFacts({
   );
 }
 
-function automaticUpdatesText(
-  update: SandboxRuntimeUpdate,
-  status: SandboxDetail['status'] | undefined,
-): string {
-  if (status === 'failed') return 'Unavailable while the Sandbox needs attention';
-  if (update.currentVersionConfirmed === false) {
-    return 'Unavailable until the runtime version is confirmed';
-  }
-  if (update.automaticUpdateEligible !== true) {
-    return (
-      update.automaticUpdateBlockedReason ??
-      (update.automaticUpdateEligible === false
-        ? 'Not available for this Sandbox'
-        : 'Eligibility not confirmed')
-    );
-  }
-  if (update.state === 'queued' || update.state === 'updating') {
-    return 'Waiting for the current runtime update to finish';
-  }
-  if (update.state === 'failed') return 'Waiting for the previous runtime update to be retried';
-  return `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`;
-}
-
 function selectDetails(element: HTMLTextAreaElement | null) {
   element?.focus();
   element?.select();

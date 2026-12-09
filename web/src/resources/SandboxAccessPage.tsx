@@ -8,6 +8,7 @@ import { PageHeader } from '../ui/PageHeader';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { accessibleSandboxObservation } from './HierarchyTree';
 import { useAccessibleSandbox } from '../data/resourceAccess';
 import { WorkspaceBranch } from './WorkspaceContents';
 import { Button } from '../ui/Button';

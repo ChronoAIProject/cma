@@ -114,6 +114,9 @@ it.each([
       'Working',
       'Waiting for approval',
       'Preparing',
+      'Stopping',
+      'Restarting',
+      'Deleting',
       'Paused',
       'Stopped',
       'Failed',
@@ -135,7 +138,7 @@ it.each([
   },
 );
 
-it.each(['Provisioning', 'Installing'])(
+it.each(['Provisioning', 'Pausing'])(
   'aligns %s rows, count and empty state without changing deletion progress',
   async (label) => {
     const callbacks = { onAction: vi.fn(), onNavigate: vi.fn() };

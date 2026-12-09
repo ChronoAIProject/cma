@@ -96,7 +96,7 @@ export function LifecycleProgress({
         )}
       </div>
       <Presence>{stale ? <p role="status">{copy.disconnected}</p> : null}</Presence>
-      {parked ? null : <p>{copy.background}</p>}
+      <p>{parked ? 'No Sandbox operation is in progress.' : copy.background}</p>
       <SandboxActivity
         client={client}
         sandboxId={sandbox.id}

@@ -1,6 +1,11 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useId } from 'react';
-import { type AccessibleSandboxSummary, type AccessibleWorkspaceSummary } from '@cma/client';
+import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
+import type {
+  AccessibleSandboxDetail,
+  AccessibleSandboxSummary,
+  AccessibleWorkspaceSummary,
+} from '@cma/client';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
 import { stateMeta } from '../shell/treePresentation';
@@ -156,7 +161,7 @@ function WorkspaceTreeBranch({
       selected={route.kind === 'workspace' && route.workspaceId === id}
       expanded={open}
       controlsId={childrenId}
-      meta={stateMeta(sandboxChildStatus(sandbox, status))}
+      meta={stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))}
       onNavigate={onNavigate}
       onToggle={() => expansion.toggle(node)}
       branchNotice={hierarchyNotice(current.state, 'Agents', agents?.length)}
