@@ -71,7 +71,7 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
     '1 deletion request · 1 unconfirmed',
   );
   expect(
-    screen.getByText('1 deletions need checking').closest('.manager-navigation__list'),
+    screen.getByText('1 deletion needs checking').closest('.manager-navigation__list'),
   ).toBeNull();
   await userEvent.setup().click(screen.getByRole('button', { name: 'Tasks' }));
   expect(screen.getByRole('group', { name: 'Retired' })).toBeVisible();

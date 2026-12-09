@@ -444,6 +444,7 @@ for (const width of [390, 1600]) {
           'Automatic cleanup stopped after repeated failures. Contact support with this request reference.',
         );
         await expect(receipt.getByText(request.key, { exact: true })).toBeVisible();
+        await expect(receipt.getByText(/while deletion finishes/)).toHaveCount(0);
         if (attempt === 3) {
           boundary.sandbox = { ...boundary.sandbox, status: 'retired', lifecycle: undefined };
           await receipt.getByRole('button', { name: 'Refresh status' }).press('Enter');

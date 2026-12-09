@@ -190,3 +190,55 @@ for (const touch of [true, false]) {
     });
   });
 }
+
+test('LOCAL paused task Options gives the keyboard to the menu', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  if (browserName === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  }
+  const boundary = new LocalStartup();
+  boundary.sandbox = { ...boundary.sandbox, status: 'paused' };
+  boundary.agent = {
+    ...boundary.agent,
+    status: 'paused',
+    sandbox: { ...boundary.agent.sandbox, status: 'paused' },
+  };
+  boundary.workspace = {
+    ...boundary.workspace,
+    agents: boundary.workspace.agents.map((agent) => ({ ...agent, status: 'paused' })),
+  };
+  await boundary.route(page, baseURL!);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/agent-manager');
+  const row = page.locator(`[data-node-id="agent:${boundary.agent.id}"]`);
+  const options = row.getByRole('button', { name: /^Options for/ });
+  const menu = page.getByRole('menu');
+  const stop = menu.getByRole('menuitem', { name: /^Stop\b/ });
+  const resume = menu.getByRole('menuitem', { name: /^Open Sandbox to resume/ });
+  await options.click();
+  await expect(stop).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(options).toBeFocused();
+  for (const [opener, key] of [
+    [options, 'Enter'],
+    [row, 'Shift+F10'],
+  ] as const) {
+    await opener.press(key);
+    await expect(stop).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(resume).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  }
+  await options.press('Enter');
+  await expect(stop).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(menu).toHaveCount(0);
+  await expect(options).not.toBeFocused();
+  noEffects(boundary);
+});
