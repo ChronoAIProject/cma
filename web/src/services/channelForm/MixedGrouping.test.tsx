@@ -118,3 +118,46 @@ describe.each(['new', 'saved'] as const)('%s mixed channel', (mode) => {
     }
   });
 });
+
+it.each(['conversation_and_sender', 'thread'])(
+  'restores inherited %s grouping on a saved Telegram-only channel',
+  async (key) => {
+    const channel: Channel = {
+      channel_id: 'synthetic-channel',
+      record_id: 'synthetic-record',
+      version: 2,
+      provider: { slug: 'cma_codex', level: 'l3' },
+      endpoints: { custom_event_url: '', nyxid_callback_url: '' },
+      definition: {
+        name: 'Telegram channel',
+        sources: [{ ...defaultSource('nyxid_relay'), route_ids: ['first', 'second'] }],
+        partition: { version: 1, key, custom_key: 'event_subject' },
+        reply: { auto_final: true, sinks: [{ type: 'source' }] },
+      },
+    };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      return Response.json({
+        ...channel,
+        version: 3,
+        definition: { ...channel.definition, ...body },
+      });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(
+      <RelayCapabilitiesContext value={discovery}>
+        <ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />
+      </RelayCapabilitiesContext>,
+    );
+    fireEvent.click(choiceButton('Group custom events by'));
+    const inherit = screen.getByRole('option', { name: /Use the same grouping/ });
+    expect(inherit).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(inherit);
+    expect(screen.queryByText('Group custom events by', { selector: 'label' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    await screen.findByText('Changes saved.');
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(body.partition).toEqual({ version: 1, key });
+    expect(body.sources[0].route_ids).toEqual(['first', 'second']);
+  },
+);

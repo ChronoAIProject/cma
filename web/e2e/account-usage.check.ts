@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { metricRow } from '../src/usage/metrics/fixtures.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { channelCapabilities, gatewaySession, teamChannel } from '../build/fixtures/eventGateway';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
 
@@ -458,3 +459,40 @@ test('LOCAL mobile Usage returns focus to the retained account trigger', async (
     expect(metrics.reads.filter((url) => url.pathname.endsWith('/series'))).toEqual([]);
   expect(boundary.writes).toEqual([]);
 });
+
+for (const width of [360, 390]) {
+  test(`LOCAL Gateway account drawer opens Usage at ${width}px with large text`, async ({
+    page,
+    baseURL,
+  }) => {
+    const metrics = new LocalUsageMetrics();
+    await new LocalStartup().route(page, baseURL!);
+    await metrics.route(page);
+    await metrics.session(page);
+    await page.route('**/api/event-gateway/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+      if (path.endsWith('/v1/channel-capabilities'))
+        return route.fulfill({ json: channelCapabilities });
+      return route.fulfill({
+        json: { items: path.endsWith('/v1/channels') ? [teamChannel] : [], next_cursor: null },
+      });
+    });
+    await page.setViewportSize({ width, height: width === 360 ? 780 : 844 });
+    await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
+    await page.goto('/event-gateway');
+    await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+    const navigation = page.getByRole('dialog', { name: 'Navigation', exact: true });
+    await expect(navigation.getByRole('treeitem', { name: /^Team workspace/ })).toBeVisible();
+    const account = navigation.getByRole('button', { name: /Account menu for/ });
+    const usage = page.getByRole('dialog', { name: 'Your usage' });
+    await expect(page.locator('html')).toHaveCSS('--cma-system-font-scale', '1.15');
+    await account.click();
+    await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
+    await expect(usage.getByRole('button', { name: 'Apply usage filters' })).toBeVisible();
+    await expect(page).toHaveURL(/\/usage(?:\?|$)/);
+    await usage.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page).toHaveURL(/\/event-gateway$/);
+    await expect(account).toBeFocused();
+  });
+}

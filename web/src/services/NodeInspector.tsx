@@ -168,7 +168,7 @@ export function NodeInspector({
   readonly children: ReactNode;
   readonly open?: boolean;
   readonly onClose?: () => void;
-  readonly initialSection?: 'overview' | 'activity';
+  readonly initialSection?: 'overview' | 'activity' | 'send';
   readonly sendAvailable?: boolean;
   readonly testsAvailable?: boolean;
   readonly send?: ReactNode;
@@ -194,7 +194,7 @@ export function NodeInspector({
     const targetSection = `${id}-${initialSection}`;
     requestedSection.current = targetSection;
     const frame = requestAnimationFrame(() => {
-      scrollToConfiguration(targetSection, false, false);
+      scrollToConfiguration(targetSection, false, initialSection === 'send');
       setActiveSection(targetSection);
       revealHorizontalItem(navRef.current, navButtons.current.get(targetSection));
     });

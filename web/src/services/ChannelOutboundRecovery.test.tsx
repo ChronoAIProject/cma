@@ -197,6 +197,7 @@ it('isolates previous receipts across owners and channel records and keeps reads
 });
 
 it('shows a retained receipt on its producer and keeps channel recovery when the producer is removed', () => {
+  const onOpenProducer = vi.fn();
   storeOutboundIntent(outboundStorageKey('alice', 'record'), {
     draft: intent.draft,
     receipt: { delivery_id: 'delivery', route_id: 'route', status: 'cancelled', delivery: null },
@@ -223,6 +224,7 @@ it('shows a retained receipt on its producer and keeps channel recovery when the
         channel={selectedChannel}
         selection={selection}
         denied={vi.fn()}
+        onOpenProducer={onOpenProducer}
       />
     </RelayCapabilitiesContext>
   );
@@ -246,6 +248,38 @@ it('shows a retained receipt on its producer and keeps channel recovery when the
   );
   expect(screen.getByText('Old draft')).toBeVisible();
   expect(screen.getByText('Cancelled before sending.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'New message' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss receipt' }));
+  expect(onOpenProducer).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBeNull();
+});
+
+it('opens the receipt’s saved producer when starting a new message from channel settings', () => {
+  const key = outboundStorageKey('alice', 'record');
+  storeOutboundIntent(key, {
+    draft: intent.draft,
+    receipt: { delivery_id: 'delivery', route_id: 'route', status: 'cancelled' },
+    uncertain: false,
+  });
+  const onOpenProducer = vi.fn();
+  render(
+    <RelayCapabilitiesContext
+      value={
+        { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
+      }
+    >
+      <ChannelOutboundMessage
+        owner="alice"
+        channel={channel}
+        selection={{ kind: 'channel' }}
+        denied={vi.fn()}
+        onOpenProducer={onOpenProducer}
+      />
+    </RelayCapabilitiesContext>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New message' }));
+  expect(onOpenProducer.mock.calls).toEqual([[0]]);
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
 
 it('refuses another archive while the bounded slot is occupied and preserves both receipts', async () => {

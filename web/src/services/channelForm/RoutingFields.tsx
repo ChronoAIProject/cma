@@ -180,10 +180,12 @@ export function ConsumerPolicyFields({
 }
 export function RoutingFields({
   value,
+  sources,
   onChange,
   limitErrors,
 }: {
   value: Fields;
+  sources: unknown;
   onChange: (v: Fields) => void;
   limitErrors: ReturnType<typeof routingLimitErrors>;
 }) {
@@ -193,6 +195,9 @@ export function RoutingFields({
   const consumers = channelConsumers(value);
   const maxTargets = effectiveMaxTargets(value);
   const defaultTargets = defaultTargetsValidation(value);
+  const telegramUnavailable = records(sources).some((source) => source.type === 'telegram')
+    ? undefined
+    : 'Requires a Direct Telegram bot attached to this channel.';
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   return (
     <>
@@ -251,7 +256,7 @@ export function RoutingFields({
           value={destination.type ?? ''}
           options={[
             { value: '', label: 'None' },
-            { value: 'telegram_chat', label: 'Telegram chat' },
+            { value: 'telegram_chat', label: 'Telegram chat', unavailable: telegramUnavailable },
             { value: 'relay_conversation', label: 'NyxID conversation' },
             { value: 'sinks', label: 'Channel result webhooks' },
           ]}
@@ -272,6 +277,7 @@ export function RoutingFields({
           <TextField
             label="Reply source ID"
             value={destination.source_id}
+            hint={destination.type === 'telegram_chat' ? telegramUnavailable : undefined}
             onChange={(source_id) => set('default_reply', { ...destination, source_id })}
             required
           />

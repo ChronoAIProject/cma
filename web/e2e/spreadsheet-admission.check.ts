@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { starterTitle } from '../src/create/taskTemplateLabels.test-support';
 
 const ERROR = 'Enter a complete HTTP or HTTPS link to your spreadsheet.';
 const LINK = ' https://example.com/synthetic.csv ';
@@ -11,7 +12,7 @@ const body = (link: string) => ({
 });
 
 async function chooseTemplate(page: Page, name: string) {
-  const button = page.getByRole('button', { name, exact: true });
+  const button = page.getByRole('button', { name: starterTitle(name), exact: true });
   const menu = page.getByRole('button', { name: 'Templates', exact: true });
   await expect(button.or(menu).first()).toBeVisible();
   if (await button.isVisible()) {

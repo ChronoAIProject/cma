@@ -75,7 +75,12 @@ export function DocumentOutline({
         items.push({
           position,
           level: Number(node.attrs.level),
-          text: node.textContent.trim() || 'Untitled heading',
+          text:
+            node
+              .textBetween(0, node.content.size, null, (leaf) =>
+                leaf.type.name === 'hardBreak' ? ' ' : leaf.textContent,
+              )
+              .trim() || 'Untitled heading',
         });
     });
     return items;
