@@ -6,9 +6,10 @@
 //! `retire_owner_sandbox`, the scheduler's routed sweep body around
 //! `SandboxWorker::run_due_in`, the sweep's publication entry
 //! `resume_retirement`, and the removal eligibility read that purge and
-//! account erasure perform. Every transaction those entries open emits the
-//! production `transaction phase entered` event inside the phase's span,
-//! and the seal's outbox wake records the thread that polled it.
+//! account erasure perform. The MongoDB driver reports the first command
+//! of each transaction in its caller's span. The seal's outbox wake also
+//! records the thread that polled it.
+use super::super::super::retirement_retry_tests::mongo_with_options;
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::dependency_test_support::worker_stack::{
@@ -26,14 +27,14 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::Bson;
+use mongodb::event::{command::CommandEvent, EventHandler};
 use std::collections::BTreeSet;
 use std::future::Future;
 use tracing::Instrument as _;
 
 /// The sealed-retirement worker's policy retention (`sealed_retirement_worker`).
 const RETENTION: Duration = Duration::from_secs(60);
-const TRANSACTION_STARTED: &str = "transaction phase entered";
-const BARRIER: &[(&str, &str)] = &[("worker", "transaction_barrier"), ("phase", "read")];
+const TRANSACTION_STARTED: &str = "first transaction command";
 
 type Wakes = Arc<Mutex<Vec<Wake>>>;
 
@@ -98,7 +99,17 @@ impl Witness {
         record_environment(name);
         let setup = setup_runtime();
         let (database, store, worker, routing) = on(&setup, async {
-            let (database, store) = mongo().await;
+            let (database, store) = mongo_with_options(|options| {
+                options.command_event_handler = Some(EventHandler::callback(|event| {
+                    let CommandEvent::Started(event) = event else {
+                        return;
+                    };
+                    if matches!(event.command.get_bool("startTransaction"), Ok(true)) {
+                        tracing::debug!(command = %event.command_name, "{TRANSACTION_STARTED}");
+                    }
+                }));
+            })
+            .await;
             let store = Arc::new(store.enable_agent_ownership(MEMBER.into()).await.unwrap());
             let worker = crate::sandbox::sealed_retirement_worker(Arc::clone(&store)).await;
             (database, store, worker, DispatchRouting::fixture())
@@ -135,7 +146,7 @@ impl Witness {
         self.sites.push(entry);
         let markers: Vec<_> = self
             .capture
-            .matching(TRANSACTION_STARTED, BARRIER)
+            .matching(TRANSACTION_STARTED, &[])
             .into_iter()
             .filter(|marker| marker.label.as_deref() == Some(label))
             .collect();

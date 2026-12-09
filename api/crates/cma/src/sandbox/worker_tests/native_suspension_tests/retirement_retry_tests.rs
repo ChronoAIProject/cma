@@ -1,9 +1,17 @@
 use super::*;
 
 pub(super) async fn mongo() -> (mongodb::Database, crate::store::MongoSandboxStore) {
+    mongo_with_options(|_| {}).await
+}
+
+pub(super) async fn mongo_with_options(
+    configure: impl FnOnce(&mut mongodb::options::ClientOptions),
+) -> (mongodb::Database, crate::store::MongoSandboxStore) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
-    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    configure(&mut options);
+    let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&format!("cma_b5_{}", uuid::Uuid::new_v4().simple()));
     let store = crate::store::MongoSandboxStore::open(&client, database.name())
         .await
