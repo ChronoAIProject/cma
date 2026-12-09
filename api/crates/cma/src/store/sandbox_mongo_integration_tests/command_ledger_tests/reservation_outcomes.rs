@@ -20,15 +20,20 @@ async fn reservation_requires_acknowledged_abort_and_recovers_unknown_commit_by_
             observed_commits.fetch_add(1, Ordering::Relaxed);
         }
         CommandEvent::Started(event)
-            if event.command_name == "find"
-                && event
-                    .command
-                    .get_str("find")
-                    .is_ok_and(|name| name == "agent_commands")
-                && matches!(event.command.get_bool("autocommit"), Ok(false))
-                && event.command.get_document("filter").is_ok_and(|filter| {
-                    filter.contains_key("scope") && filter.contains_key("key_sha256")
-                }) =>
+            if matches!(event.command.get_bool("autocommit"), Ok(false))
+                && ((event.command_name == "find"
+                    && event
+                        .command
+                        .get_str("find")
+                        .is_ok_and(|name| name == "agent_commands")
+                    && event.command.get_document("filter").is_ok_and(|filter| {
+                        filter.contains_key("scope") && filter.contains_key("key_sha256")
+                    }))
+                    || (event.command_name == "aggregate"
+                        && event
+                            .command
+                            .get_str("aggregate")
+                            .is_ok_and(|name| name == "sandboxes"))) =>
         {
             observed_attempts.fetch_add(1, Ordering::Relaxed);
         }

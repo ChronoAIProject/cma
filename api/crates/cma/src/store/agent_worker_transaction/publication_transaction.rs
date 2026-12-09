@@ -1,4 +1,5 @@
 //! Commit or abort one publication snapshot, including prepared eligibility.
+pub(in crate::store) use super::prepared_replay::publish_startup_ready;
 use super::*;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
@@ -11,7 +12,11 @@ use tokio::time::{timeout_at, Instant};
 use crate::store::agent_capacity_recovery::observations::{cohort, Outcome, Stage};
 use crate::store::agent_write_coordination::CLEANUP_RETRY_DEADLINE;
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::store::{AgentWorkPublication, AgentWorkPublicationParents};
+use layer2_core::sandbox::store::{
+    AgentStartupReady, AgentWorkPublication, AgentWorkPublicationParents, PreparedAgentOpenContext,
+};
+
+pub(super) type PreparedPublication<'a> = (&'a PreparedAgentOpenContext, &'a AgentStartupReady);
 
 #[derive(Default)]
 pub(super) struct PublicationGuards<'a> {
@@ -58,7 +63,7 @@ pub(in crate::store) async fn commit_connection(
 pub(super) async fn commit(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     skill_guard: Option<&layer2_core::sandbox::store::AgentSkillResultGuard>,
 ) -> Result<bool, SandboxStoreError> {
@@ -129,7 +134,7 @@ enum TransactionAttempt {
 fn run<'a>(
     store: &'a MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&'a layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'a>>,
     repeated_marker: Option<&'a AgentLogEntry>,
     attempts: Attempts,
     skill_guard: Option<&'a layer2_core::sandbox::store::AgentSkillResultGuard>,
@@ -147,7 +152,7 @@ fn run<'a>(
 async fn run_transaction(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,
-    observed: Option<&layer2_core::sandbox::store::PreparedAgentOpenContext>,
+    observed: Option<PreparedPublication<'_>>,
     repeated_marker: Option<&AgentLogEntry>,
     attempts: Attempts,
     skill_guard: Option<&layer2_core::sandbox::store::AgentSkillResultGuard>,
@@ -155,25 +160,21 @@ async fn run_transaction(
     let (limit, parents, observed_connection) = match attempts {
         Attempts::KeepProposal => (TRANSACTION_ATTEMPTS, None, None),
         Attempts::Connection(parents) => (TRANSACTION_ATTEMPTS, None, Some(parents)),
-        Attempts::Rebuild(parents) => (1, Some(parents), None),
+        Attempts::Rebuild(parents) => (TRANSACTION_ATTEMPTS, Some(parents), None),
     };
     ensure_append_batch_size(mutation.agent_logs.len())?;
     let mut timing = contention::PublicationTiming::new(&mutation);
     let deadline = CLEANUP_RETRY_DEADLINE.try_with(|deadline| *deadline).ok();
-    let admission = PUBLISH_CONNECTION_DEADLINE
-        .try_with(|cutoff| *cutoff)
-        .ok()
-        .and_then(|cutoff| {
-            let ownership = store.agent_ownership.as_deref()?;
-            let owner = execution_owner()?;
-            (owner.agent_id == mutation.agent.id
-                && ownership.uses_member_admission(&owner.instance_id))
-            .then_some((ownership, owner.instance_id, cutoff))
-        });
-    let admission_deadline = admission.as_ref().map(|(_, _, cutoff)| {
+    let publish_cutoff = PUBLISH_CONNECTION_DEADLINE.try_with(|cutoff| *cutoff).ok();
+    let admission = store.agent_ownership.as_deref().and_then(|ownership| {
+        let owner = execution_owner()?;
+        (owner.agent_id == mutation.agent.id && ownership.uses_member_admission(&owner.instance_id))
+            .then_some((ownership, owner.instance_id))
+    });
+    let admission_deadline = admission.as_ref().map(|_| {
         let store_deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         store_deadline
-            .min(*cutoff)
+            .min(publish_cutoff.unwrap_or(store_deadline))
             .min(deadline.unwrap_or(store_deadline))
     });
     let lock_writer = || async {
@@ -209,7 +210,7 @@ async fn run_transaction(
             return Err(SandboxStoreError::Conflict);
         }
         let permit = match (&admission, admission_deadline) {
-            (Some((ownership, member, _)), Some(until)) => ownership
+            (Some((ownership, member)), Some(until)) => ownership
                 .admit_member_write(member, until, "publish_connection")
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?,
@@ -371,7 +372,7 @@ async fn run_transaction(
                 }
                 history_cache.committed(store);
                 timing.committed();
-                if let Some(observed) = observed {
+                if let Some((observed, _)) = observed {
                     contention::diagnose_prepared_commit(&mutation, observed);
                 }
                 crate::telemetry::work::admission_writer_committed(
@@ -458,6 +459,6 @@ fn positively_aborted(error: &mongodb::error::Error) -> bool {
 fn notify_retirement(store: &MongoSandboxStore, receipt: &PublicationReceipt) {
     if receipt.retirement_woken {
         tracing::debug!(sandbox_id = %receipt.agent.sandbox_id, "Last Agent stop woke retirement");
-        store.sandbox_admitted.notify_one();
+        store.notify_sandbox_admitted(&receipt.agent.sandbox_id);
     }
 }

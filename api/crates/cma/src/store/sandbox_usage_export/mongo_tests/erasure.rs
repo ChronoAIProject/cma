@@ -115,10 +115,7 @@ async fn account_erasure_preserves_owned_and_foreign_usage_and_unprojected_sourc
     owned.credential.delivered = false;
     owned.retired_at = Some(TWO_MINUTES.into());
     owned.purge_after = Some(TWO_MINUTES.into());
-    owned.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        TWO_MINUTES.into(),
-    );
+    owned.work = layer2_core::sandbox::SandboxWorkState::settled(TWO_MINUTES.into());
     fixture.store.save_sandbox(1, owned.clone()).await.unwrap();
     let mut before = Vec::new();
     for name in COLLECTIONS {

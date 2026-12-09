@@ -51,7 +51,7 @@ async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
             agent.conversation.conversation_id = Some(conversation_id.clone());
             agent.conversation.runtime_generation = Some(runtime_generation);
             agent.ready_at = Some(NOW.into());
-            agent.work.step = AgentWorkStep::None;
+            agent.work.settle(NOW.into());
             events.push(AgentLogKind::ConversationOpened {
                 conversation_id,
                 runtime_generation,

@@ -24,9 +24,8 @@ impl Drop for BindingServer {
 }
 impl BindingServer {
     async fn new(interruptible: bool) -> Self {
-        let harness = Arc::new(Harness::new(Arc::new(EmptyAgentSkillResolver)).await);
-        let agent = harness.admit("binding-http", vec![]).await;
-        let agent = harness.drive_ready(&agent.id).await;
+        let (harness, agent) = ready_sdk_agent("binding-http").await;
+        let harness = Arc::new(harness);
         let key =
             ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
         let binding = seed(&harness, &agent, &key).await;

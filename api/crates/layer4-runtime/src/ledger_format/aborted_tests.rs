@@ -128,10 +128,10 @@ async fn staged_effect_schema_accounting_and_identity_residue_never_get_discarde
         "UPDATE metadata SET generation=x'0000000000000002'",
         "UPDATE metadata SET home='foreign'",
         "UPDATE metadata SET admission='import_held'",
-        "DELETE FROM metadata", "DELETE FROM accounting", "DROP TABLE cleanup_budget",
+        "DELETE FROM metadata", "DELETE FROM accounting", "DROP TABLE mutation_receipts",
         "INSERT INTO authority VALUES(x'0000000000000001','resource',x'0000000000000001',x'01',NULL,NULL)",
         "INSERT INTO scope_budget VALUES(x'0000000000000001',0,0)",
-        "INSERT INTO cleanup_budget VALUES(x'0000000000000001','resource',1)",
+        "INSERT INTO mutation_scopes(scope,current_fence) VALUES('slot',x'0000000000000001')",
         "INSERT INTO operations VALUES(x'0000000000000001','operation',x'01',0,1,NULL)",
         "INSERT INTO logical_processes VALUES(x'0000000000000001','agent','/cwd','/home')",
     ] {
@@ -272,15 +272,12 @@ async fn interrupted_initial_supervisor_restarts_and_reports_durable_installatio
     )
     .await
     .unwrap();
-    let response = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::Install(
-            layer3_adapter::InstallRequest::new("recovered-initial-install", vec![]),
-        ))
-        .await;
-    assert!(
-        matches!(response, layer3_adapter::wire::ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+    let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
+    assert_eq!(status, 200, "{body}");
+    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+        serde_json::from_value(body).unwrap();
+    assert_eq!(reply.authority_fence, 1);
+    assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
     let status = supervisor
         .dispatch(layer3_adapter::wire::RequestFrame::RuntimeStatus(
             layer3_adapter::RuntimeStatusRequest {
@@ -353,4 +350,96 @@ async fn empty_prefix_private_mode_refusal_logs_cause_and_preserves_wire_and_byt
     }
     assert!(!text.contains(fixture.root.to_str().unwrap()));
     assert_eq!(bytes(&fixture), before);
+}
+
+async fn historic_fresh_intent(step: &str) -> (Fixture, Descriptor, PathBuf) {
+    let fixture = Fixture::new();
+    set_failure(&fixture.config, step);
+    assert!(fixture.open().await.is_err());
+    set_failure(&fixture.config, "");
+    let root = &fixture.config.state_root;
+    let intent = publication::FreshIntent::read(&fixture.config).unwrap();
+    let descriptor = intent.target.historical();
+    for path in descriptor
+        .base_markers()
+        .into_iter()
+        .chain([root.join(MANIFEST)])
+    {
+        if path.exists() {
+            std::fs::write(path, descriptor.bytes().unwrap()).unwrap();
+        }
+    }
+    std::fs::write(root.join(publication::INTENT), descriptor.bytes().unwrap()).unwrap();
+    let directory = if step == "committed" { DATABASE } else { STAGE };
+    let path = root.join(directory).join("ledger.sqlite3");
+    let database = rusqlite::Connection::open(&path).unwrap();
+    super::publication_tests::make_historical_schema(&database);
+    database.close().unwrap();
+    (fixture, descriptor, path)
+}
+
+#[tokio::test]
+async fn historical_fresh_intent_preserves_store_across_cutover_and_reopen() {
+    for step in ["intent", "committed"] {
+        let (fixture, source, source_path) = historic_fresh_intent(step).await;
+        let predecessor = std::fs::read(source_path).unwrap();
+        for _ in 0..2 {
+            let supervisor = crate::supervisor::Supervisor::start(
+                fixture.config.clone(),
+                crate::writer_fence::SupervisorBoundary::default(),
+            )
+            .await
+            .unwrap();
+            let root = &fixture.config.state_root;
+            assert!(!root.join(publication::INTENT).exists(), "{step}");
+            assert!(
+                !root.join(publication::CONVERSION_INTENT).exists(),
+                "{step}"
+            );
+            let target = Descriptor::load(&fixture.config).unwrap();
+            assert_eq!(target.version, LIVE_VERSION, "{step}");
+            assert_eq!(target.store, source.store, "{step}");
+            assert_eq!(
+                std::fs::read(root.join(publication::PREDECESSOR).join("ledger.sqlite3")).unwrap(),
+                predecessor,
+                "{step}"
+            );
+            let db =
+                rusqlite::Connection::open(root.join(DATABASE).join("ledger.sqlite3")).unwrap();
+            assert_eq!(
+                target.database_generation(&db).unwrap(),
+                fixture.config.generation,
+                "{step}"
+            );
+            crate::ledger_storage::require_incremental(&db).unwrap();
+            drop(supervisor);
+        }
+    }
+}
+
+#[tokio::test]
+async fn historical_fresh_intent_rejects_foreign_or_nonfresh_store() {
+    for change in [
+        "UPDATE metadata SET store_id=zeroblob(16)",
+        "UPDATE metadata SET generation=x'0000000000000002'",
+        "CREATE TABLE unexpected (value INTEGER)",
+        "CREATE TABLE sqlitefixture (value INTEGER)",
+        "UPDATE accounting SET revision=1",
+        "INSERT INTO cleanup_budget VALUES(x'0000000000000001','resource',1)",
+    ] {
+        let (fixture, source, path) = historic_fresh_intent("intent").await;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(change).unwrap();
+        db.close().unwrap();
+        let original = std::fs::read(&path).unwrap();
+        assert!(fixture.open().await.is_err(), "{change}");
+        assert_eq!(std::fs::read(path).unwrap(), original, "{change}");
+        let root = &fixture.config.state_root;
+        assert_eq!(
+            std::fs::read(root.join(publication::INTENT)).unwrap(),
+            source.bytes().unwrap(),
+            "{change}"
+        );
+        assert!(!root.join(DATABASE).exists(), "{change}");
+    }
 }

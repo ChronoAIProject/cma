@@ -1,13 +1,13 @@
 //! A prepared conversation may publish its completed open and readiness atomically.
+use crate::sandbox::agent_work::OriginalOpenReceipt;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind,
-    Workspace, Worktree, WorktreeStatus,
+    Agent, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxEventKind, Workspace, Worktree,
+    WorktreeStatus,
 };
 use crate::seconds_from_rfc3339;
 
-use super::agent_work_evidence_validation::validate_histories;
-use super::agent_work_transition_validation::validate_position;
-use super::{AgentWorkMutation, SandboxStoreError};
+use super::{AgentStartupReady, AgentWorkMutation, SandboxStoreError};
 
 /// Stack-local parent snapshots used by the worker's fresh runtime observation.
 /// A store must compare and write-fence these in the publication transaction.
@@ -19,53 +19,78 @@ pub struct PreparedAgentOpenContext {
 }
 
 /// This validates the mutation shape, not preparation ownership or live attachment.
-/// The caller retains a live staged attachment; the store proves the exact prepared
-/// profile, including its immutable instructions, and fences parents.
+/// The caller supplies the independently verified Open proof. The store must
+/// fence the prepared source, pinned request, and parents before committing.
 pub fn validate_prepared_agent_open_ready(
     current: &Agent,
     tree: &Worktree,
     actual_last_seq: u64,
     mutation: &AgentWorkMutation,
+    proof: &AgentStartupReady,
 ) -> Result<(), SandboxStoreError> {
-    super::agent_work_validation::validate_common(current, tree, actual_last_seq, mutation)?;
-    validate_position(current, tree, false)?;
-    validate_histories(current, &mutation.agent, &mutation.appended_at)?;
     let next = &mutation.agent;
-    let [add, home] = current.work.receipts.as_slice() else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    let [debt] = current.work.cleanup_debt.as_slice() else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    let Some(receipt) = next.work.receipts.get(2) else {
-        return Err(SandboxStoreError::Conflict);
-    };
+    let lease = current
+        .operation_lease()
+        .filter(|lease| {
+            lease.op_kind == MajorOpKind::StartAgent
+                && lease.phase == OpExecPhase::Executing
+                && lease.op_fence == mutation.fence
+                && lease.op_fence == current.operation_fence()
+                && lease.owner_member == mutation.holder
+        })
+        .ok_or(SandboxStoreError::Conflict)?;
+    let appended_ms = seconds_from_rfc3339(&mutation.appended_at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or(SandboxStoreError::Conflict)?;
+    let receipt = OriginalOpenReceipt::from_startup(
+        lease.op_id.clone(),
+        lease.originating_fence(),
+        proof,
+        mutation.appended_at.clone(),
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    let effect = lease
+        .effect_keys(current.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let exact_lineage = tree.id == current.worktree_id
+        && tree.workspace_id == current.workspace_id
+        && tree.sandbox_id == current.sandbox_id
+        && tree.owner == current.owner
+        && tree.agent_id.as_ref() == Some(&current.id);
     if current.status != AgentStatus::Starting
-        || current.work.step != AgentWorkStep::OpenConversation
+        || current.requested_stop_reason.is_some()
+        || current.ready_at.is_some()
         || !matches!(current.origin, AgentOrigin::Lifecycle { .. })
         || current
             .work
             .warm_conversation_id
-            .as_ref()
-            .is_none_or(|id| id.is_empty())
+            .as_deref()
+            .is_none_or(str::is_empty)
+        || current.work.original_open.is_some()
         || current.work.resolved_skills.as_deref() != Some(&[])
         || !current.profile.content.skills.is_empty()
         || current.conversation.settings.is_some()
         || current.conversation.conversation_id.is_some()
         || current.conversation.runtime_generation.is_some()
         || !current.work.live_skills.is_empty()
-        || add.step != AgentWorkStep::AddWorktree
-        || home.step != AgentWorkStep::MaterializeHome
-        || debt.step != AgentWorkStep::OpenConversation
-        || receipt.step != debt.step
-        || receipt.operation_id != debt.operation_id
-        || receipt.request_sha256 != debt.request_sha256
-        || receipt.completed_at != mutation.appended_at
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| {
-                seconds_from_rfc3339(&mutation.appended_at).is_none_or(|at| at >= expires)
-            })
-        })
+        || actual_last_seq != current.conversation.last_seq
+        || current.revision != mutation.expected_agent_revision
+        || tree.status != WorktreeStatus::Creating
+        || !exact_lineage
+        || proof.agent_id != current.id
+        || proof.authority_fence != lease.op_fence
+        || proof.effect_key != effect.as_str()
+        || proof.runtime_generation != 1
+        || current.work.warm_conversation_id.as_deref() != Some(proof.conversation_id.as_str())
+        || proof.worktree_path != tree.path
+        || proof.worktree_branch != format!("cma/{}-{effect}", tree.name)
+        || proof.worktree_base_commit != tree.base_commit
+        || seconds_from_rfc3339(&current.updated_at)
+            .zip(seconds_from_rfc3339(&mutation.appended_at))
+            .is_none_or(|(updated, appended)| updated > appended)
+        || appended_ms >= lease.lease_until_ms
+        || appended_ms >= lease.deadline_at_ms
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -73,32 +98,22 @@ pub fn validate_prepared_agent_open_ready(
     expected.conversation.conversation_id = current.work.warm_conversation_id.clone();
     expected.conversation.runtime_generation = Some(1);
     expected.work.cleanup_debt.clear();
-    expected.work.receipts.push(receipt.clone());
-    expected
-        .work
-        .advance(
-            &mutation.holder,
-            mutation.fence,
-            AgentWorkStep::PublishConnection,
-            mutation.appended_at.clone(),
-        )
-        .map_err(|_| SandboxStoreError::Conflict)?;
+    expected.work.original_open = Some(receipt);
+    expected.work.settle(mutation.appended_at.clone());
     expected
         .transition(AgentStatus::Ready, mutation.appended_at.clone(), None)
         .map_err(|_| SandboxStoreError::Conflict)?;
     expected.conversation.last_seq = current
         .conversation
         .last_seq
-        .checked_add(3)
+        .checked_add(2)
         .ok_or(SandboxStoreError::SequenceConflict)?;
     let mut ready_tree = tree.clone();
+    ready_tree.branch.clone_from(&proof.worktree_branch);
     ready_tree
         .transition(WorktreeStatus::Ready)
         .map_err(|_| SandboxStoreError::Conflict)?;
     let logs = vec![
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::OpenConversation,
-        },
         AgentLogKind::ConversationOpened {
             conversation_id: expected
                 .conversation

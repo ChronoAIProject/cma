@@ -6,10 +6,10 @@ import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { assertPublicHomeSeed, installRequest, sha256 } from './runtime-image-probe.mjs';
+import { assertPublicHomeSeed, sha256 } from './runtime-image-probe.mjs';
 
 const executable = '/usr/local/bin/layer4-runtime';
-export const bootstrapChecks = [
+export const historicalBootstrapChecks = [
   'bootstrap-native-initialization', 'bootstrap-waiting-no-listener',
   'bootstrap-wrong-pod-refused', 'bootstrap-stdin-assignment',
   'bootstrap-exact-replay', 'bootstrap-conflicting-config-refused',
@@ -17,6 +17,9 @@ export const bootstrapChecks = [
   'bootstrap-fresh-process-waiting', 'bootstrap-old-assignment-refused',
   'bootstrap-retained-installation', 'bootstrap-retained-install-replay',
 ];
+export const bootstrapChecks = historicalBootstrapChecks.map(check =>
+  check === 'bootstrap-agent-resource-capability' ? 'bootstrap-contract-negotiated' : check)
+  .concat('bootstrap-stale-fence', 'bootstrap-v3-refused', 'bootstrap-archive-route-absent');
 export const bootstrapStages = [...bootstrapChecks, 'bootstrap-process-stop', 'bootstrap-complete'];
 const fields = (value, keys) => assert.deepEqual(Object.keys(value).sort(), [...keys].sort());
 
@@ -64,39 +67,109 @@ export function statusRequest(request) {
     home_identity: request.environment.CHRONO_RUNTIME_HOME_IDENTITY };
 }
 
-export function assertRuntimeStatus(status, request, installed, previousBoot) {
-  assert.match(status.boot_id, /^[0-9a-f]{32}$/);
-  if (previousBoot) assert.notEqual(status.boot_id, previousBoot);
-  assert.deepEqual(status, { ...statusRequest(request), boot_id: status.boot_id,
-    installation_ready: installed, credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true });
-  return status.boot_id;
+export const bootstrapPath = '/runtime/bootstrap';
+export const ledgerMediaType = 'application/vnd.cma.runtime-ledger-status.v4+json';
+export const statusAccept = ledgerMediaType;
+const hex = /^[0-9a-f]{64}$/;
+const bootId = /^[0-9a-f]{32}$/;
+const counterNames = ['revision', 'receipt_scopes', 'operations', 'terminal',
+  'max_terminal_per_scope', 'admitted', 'started', 'indeterminate', 'authority',
+  'logical_processes', 'allocated_bytes', 'maximum_bytes'];
+
+// Fixed U2 supervisor_operation_key("bootstrap") from
+// ("release-smoke-sandbox", "release-smoke-operation", 1).
+const bootstrapOperation = 'ed9efb69a607a466700bc5d49675e5cd3238708c6958a31f823338db5da7f5e6';
+export function bootstrapRequest(runtime, value, commands, fence = 1) {
+  return {
+    authority_fence: fence,
+    provenance: { originating_fence: 1, runtime },
+    request: {
+      rt_op_id: bootstrapOperation,
+      credential: { value, custody_generation: 1 },
+      install: { commands, timeout_s: 30, total_timeout_s: 60, output_limit: 4096 },
+      default_workspace: { workspace_id: 'release-smoke-workspace', name: 'ci-bootstrap',
+        source: { type: 'init' }, clone_depth: 1 },
+    },
+  };
 }
 
-export function assertInstallReceipt(receipt, request) {
-  fields(receipt, ['t', 'operation_id', 'request_sha256', 'commands']);
-  assert.equal(receipt.t, 'install');
-  assert.equal(receipt.operation_id, request.operation_id);
-  assert.equal(receipt.request_sha256, request.request_sha256);
-  assert.equal(receipt.commands.length, request.commands.length);
-  for (const [index, command] of receipt.commands.entries()) {
+// This isolated fixture uses an init workspace and carries no GitHub route.
+export function bootstrapPayloadSha256({ rt_op_id, credential, install, default_workspace: workspace }) {
+  assert.equal(credential.github_route ?? null, null);
+  assert.deepEqual(workspace.source, { type: 'init' });
+  assert.equal(workspace.repository_connection_id ?? null, null);
+  const { commands, timeout_s, total_timeout_s, output_limit } = install;
+  const { workspace_id, name, clone_depth } = workspace;
+  return sha256(JSON.stringify([rt_op_id, [credential.custody_generation ?? null, null],
+    { commands, timeout_s, total_timeout_s, output_limit },
+    { workspace_id, name, source: { type: 'init' }, clone_depth }]));
+}
+
+export function assertInstallReceipt(response, envelope) {
+  fields(response, ['authority_fence', 'receipt']);
+  assert.equal(response.authority_fence, envelope.authority_fence);
+  const receipt = response.receipt;
+  fields(receipt, ['rt_op_id', 'default_workspace', 'install_commands']);
+  assert.equal(receipt.rt_op_id, envelope.request.rt_op_id);
+  const workspace = receipt.default_workspace;
+  assert.equal(workspace.workspace_id, envelope.request.default_workspace.workspace_id);
+  assert.equal(workspace.name, envelope.request.default_workspace.name);
+  assert.match(workspace.resolved_commit, /^[0-9a-f]{40}$/);
+  assert.equal(receipt.install_commands.length, envelope.request.install.commands.length);
+  for (const [index, command] of receipt.install_commands.entries()) {
     fields(command, ['index', 'exit_code', 'stdout_sha256', 'stderr_sha256']);
     assert.equal(command.index, index);
     assert.equal(command.exit_code, 0);
-    assert.match(command.stdout_sha256, /^[0-9a-f]{64}$/);
-    assert.match(command.stderr_sha256, /^[0-9a-f]{64}$/);
+    assert.match(command.stdout_sha256, hex);
+    assert.match(command.stderr_sha256, hex);
   }
 }
 
-export function assertInstallReplay(receipt, original, marker) {
-  assert.deepEqual(receipt, original);
+export function assertInstallReplay(response, original, marker, fence = original.authority_fence) {
+  assert.deepEqual(response, { authority_fence: fence, receipt: original.receipt });
   assert.equal(marker, 'installed\n');
 }
 
-export function validateBootstrapProof(proof, runtimeDigest) {
-  fields(proof, ['checks', 'runtime']);
-  assert.deepEqual(proof.checks, bootstrapChecks);
-  assert.match(proof.runtime, /^[0-9a-f]{64}$/);
-  assert.equal(proof.runtime, runtimeDigest);
+export function validateLedgerStatus(value, runtime, previousBoot, expected = {}) {
+  fields(value, ['runtime_contract', 'runtime', 'ledger']);
+  assert.equal(value.runtime_contract, '4');
+  const { ledger, runtime: status } = value;
+  for (const field of ['sandbox_id', 'generation', 'home_identity']) assert.equal(status[field], runtime[field]);
+  const capabilityFlags = ['agent_browser', 'agent_filesystem', 'agent_attachment_upload',
+    'agent_skill_install', 'agent_skill_upgrade', 'agent_model_catalog',
+    'exact_github_credential_route', 'github_repository_scope'];
+  const coreFields = ['sandbox_id', 'generation', 'home_identity', 'boot_id',
+    'installation_ready', 'credential_ready', 'restore_pending', 'agent_processes'];
+  fields(status, [...coreFields, ...capabilityFlags.filter(field => Object.hasOwn(status, field))]);
+  for (const field of capabilityFlags) if (Object.hasOwn(status, field)) assert.equal(typeof status[field], 'boolean');
+  assert.equal(status.agent_skill_install, true);
+  assert.equal(status.agent_model_catalog, true);
+  assert.match(status.boot_id, bootId);
+  if (runtime.boot_id !== undefined) assert.equal(status.boot_id, runtime.boot_id);
+  if (previousBoot !== undefined) assert.notEqual(status.boot_id, previousBoot);
+  assert.equal(status.restore_pending, false);
+  assert.equal(typeof status.installation_ready, 'boolean');
+  assert.equal(typeof status.credential_ready, 'boolean');
+  assert.equal(status.agent_processes, 0);
+  if (expected.installed !== undefined) assert.equal(status.installation_ready, expected.installed);
+  if (expected.credentialed !== undefined) assert.equal(status.credential_ready, expected.credentialed);
+  assert.ok(status.installation_ready || !status.credential_ready);
+  fields(ledger, ['format', 'counters']);
+  assert.equal(ledger.format, 'indexed');
+  const c = ledger.counters;
+  fields(c, ['store_id', ...counterNames]);
+  assert.match(c.store_id, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.notEqual(c.store_id, '00000000-0000-0000-0000-000000000000');
+  for (const name of counterNames) assert.ok(Number.isSafeInteger(c[name]) && c[name] >= 0);
+  assert.equal(c.operations, c.terminal + c.admitted + c.started + c.indeterminate);
+  assert.equal(c.receipt_scopes === 0, c.operations === 0);
+  assert.equal(c.max_terminal_per_scope === 0, c.terminal === 0);
+  assert.ok(c.receipt_scopes <= c.operations && c.max_terminal_per_scope <= c.terminal);
+  assert.ok(c.max_terminal_per_scope <= 256
+    && c.max_terminal_per_scope <= c.operations - Math.max(0, c.receipt_scopes - 1)
+    && c.terminal <= c.receipt_scopes * c.max_terminal_per_scope);
+  assert.ok(c.maximum_bytes > 0 && c.allocated_bytes <= c.maximum_bytes);
+  return status;
 }
 
 async function availablePort() {
@@ -165,39 +238,89 @@ async function stopRuntime(running, graceful = false) {
   if (graceful) assert.deepEqual(running.result, { code: 0, signal: null });
 }
 
-async function requestHttp(url, body, token) {
-  return fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(5000),
-    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { 'x-cma-runtime-token': token } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}) });
+export async function requestHttp(url, body, token, accept) {
+  return await fetch(url, { method: body === undefined ? 'GET' : 'POST',
+    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(token ? { 'x-cma-runtime-token': token } : {}), ...(accept ? { accept } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15000), redirect: 'error' });
 }
 
-async function control(base, body, token) {
-  const response = await requestHttp(`${base}/runtime/control`, body, token);
+export async function responseJson(response, sensitive = []) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    assert.ok(size <= 32768, 'runtime evidence exceeds the byte limit');
+    chunks.push(chunk);
+  }
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size));
+  assert.ok(sensitive.every(value => !text.includes(value)));
+  return JSON.parse(text);
+}
+
+export async function negotiatedStatus(base, request, token, expectedBoot, previousBoot, expected) {
+  const response = await requestHttp(base + '/runtime/control', request, token, statusAccept);
   assert.equal(response.status, 200);
-  const bytes = await response.text();
-  assert.ok(bytes.length < 65536 && !bytes.includes(token));
-  return JSON.parse(bytes);
+  assert.equal(response.headers.get('content-type'), ledgerMediaType);
+  const status = validateLedgerStatus(await responseJson(response, [token]),
+    { sandbox_id: request.sandbox_id, generation: request.generation, home_identity: request.home_identity,
+      boot_id: expectedBoot }, previousBoot, expected);
+  return { sandbox_id: status.sandbox_id, generation: status.generation,
+    home_identity: status.home_identity, boot_id: status.boot_id };
 }
 
-async function authenticatedStatus(running, base, request, installed, previousBoot, oldToken) {
+export function assertReadiness(readiness, phase) {
+  assert.equal(readiness.status, 'ready');
+  assert.equal(readiness.phase, phase);
+  assert.match(readiness.boot_id, bootId);
+}
+
+async function authenticatedStatus(running, base, request, expected, previousBoot, oldToken) {
   await waitFor(running, async () => {
     try {
-      const response = await requestHttp(`${base}/ready`);
+      const response = await requestHttp(base + '/readyz');
       await response.arrayBuffer();
       return response.status === 200;
-    }
-    catch { return false; }
+    } catch { return false; }
   });
-  assert.deepEqual(await (await requestHttp(`${base}/ready`)).json(), {
-    status: 'ready', phase: installed ? 'installed' : 'provisioned',
-  });
+  const readiness = await (await requestHttp(base + '/readyz')).json();
+  assertReadiness(readiness, expected.phase);
   const frame = statusRequest(request);
   for (const token of [undefined, 'wrong', ...(oldToken ? [oldToken] : [])]) {
-    const refused = await requestHttp(`${base}/runtime/control`, frame, token);
+    const refused = await requestHttp(base + '/runtime/control', frame, token, statusAccept);
     assert.equal(refused.status, 401);
     await refused.arrayBuffer();
   }
-  return assertRuntimeStatus(await control(base, frame, request.environment.CHRONO_RUNTIME_CONTROL_TOKEN), request, installed, previousBoot);
+  return negotiatedStatus(base, frame, request.environment.CHRONO_RUNTIME_CONTROL_TOKEN,
+    readiness.boot_id, previousBoot, expected);
+}
+
+export async function assertRetiredRoutes(base, token) {
+  const formerTags = ['install', 'credential', 'credential_for_receiver', 'bootstrap_restore',
+    'prepare_workspace', 'recover_workspace_prepare', 'workspace_setup', 'workspace_removal_support',
+    'reconcile_workspace_removal', 'remove_workspace', 'add_worktree', 'remove_worktree',
+    'prepare_agent_resources', 'materialize_agent_home', 'install_agent_skill', 'remove_agent_home',
+    'open_agent', 'close_agent', 'prove_agent_process_closed', 'close_confirmed_agent_open',
+    'fence_agent_restart', 'capture_agent', 'checkpoint', 'checkpoint_for_teardown',
+    'resume_checkpoint_writers', 'restore'];
+  for (const tag of formerTags) {
+    const response = await requestHttp(base + '/runtime/control', { t: tag }, token);
+    assert.equal(response.status, 400);
+    assert.equal((await responseJson(response, [token])).code, 'unknown_frame');
+  }
+  // Keep the historical URL entirely inside this authenticated negative probe.
+  const archive = base + '/runtime/' + 'checkpoints/' + 'home-' + '0'.repeat(64) + '.cma';
+  for (const method of ['GET', 'PUT']) {
+    const response = await fetch(archive, { method, headers: { 'x-cma-runtime-token': token },
+      signal: AbortSignal.timeout(3000), redirect: 'error' });
+    assert.equal(response.status, 404);
+    await response.arrayBuffer();
+  }
+  const legacyOwner = base + '/runtime/agents/ci-slot/manager-ownership/' + 'legacy';
+  const response = await requestHttp(legacyOwner, {}, token);
+  assert.equal(response.status, 404);
+  await response.arrayBuffer();
 }
 
 export async function bootstrapProbe(onStage = () => {}) {
@@ -218,12 +341,7 @@ export async function bootstrapProbe(onStage = () => {}) {
       const temporary = mkdtempSync('/tmp/cma-bootstrap-');
       temporaries.push(temporary);
       assert.deepEqual(readdirSync(temporary), []);
-      const environment = waitingEnvironment(podUid, socket, temporary);
-      // Probe the setting inherited by a real process in this image.
-      const restart = process.env.CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED;
-      assert.equal(restart, 'true');
-      environment.CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED = restart;
-      return environment;
+      return waitingEnvironment(podUid, socket, temporary);
     };
     const firstEnvironment = freshEnvironment(`ci-${randomUUID()}`);
     const initialize = spawnSync(executable, ['--initialize-home-tree', volume], {
@@ -240,7 +358,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     assert.deepEqual(readdirSync(join(volume, 'state')), []);
     assert.deepEqual(readdirSync(join(volume, 'transfer')), []);
     const request = { version: 1, pod_uid: firstEnvironment.CHRONO_RUNTIME_POD_UID, environment: {
-      CHRONO_SANDBOX_ID: `ci-bootstrap-${randomUUID()}`, CHRONO_RUNTIME_GENERATION: '1',
+      CHRONO_SANDBOX_ID: 'release-smoke-sandbox', CHRONO_RUNTIME_GENERATION: '1',
       CHRONO_RUNTIME_HOME_IDENTITY: randomBytes(32).toString('base64url'),
       CHRONO_RUNTIME_CONTROL_TOKEN: randomBytes(32).toString('hex'),
       CHRONO_RUNTIME_HOME: join(volume, 'home', 'cma'), CHRONO_RUNTIME_STATE_ROOT: join(volume, 'state'),
@@ -266,34 +384,25 @@ export async function bootstrapProbe(onStage = () => {}) {
     assert.deepEqual(assignRuntime(request, firstEnvironment), assigned);
     complete('bootstrap-conflicting-config-refused');
     onStage('bootstrap-http-auth-status');
-    const firstBoot = await authenticatedStatus(running, base, request, false);
+    const firstRuntime = await authenticatedStatus(running, base, request, { phase: 'provisioned', installed: false, credentialed: false });
     complete('bootstrap-http-auth-status');
-    onStage('bootstrap-agent-resource-capability');
-    const extendedResponse = await fetch(`${base}/runtime/control`, {
-      method: 'POST', headers: { 'content-type': 'application/json',
-        accept: 'application/vnd.chrono.cma.agent-resources-status+json, ' +
-          'application/vnd.chrono.cma.agent-process-restart-status.v1+json',
-        'x-cma-runtime-token': request.environment.CHRONO_RUNTIME_CONTROL_TOKEN },
-      body: JSON.stringify(statusRequest(request)), signal: AbortSignal.timeout(15000), redirect: 'error',
-    });
-    assert.equal(extendedResponse.status, 200);
-    const extended = await extendedResponse.json();
-    assert.equal(extended.agent_resource_preparation, true);
-    assert.equal(extended.agent_process_restart, true);
-    delete extended.agent_resource_preparation;
-    delete extended.agent_process_restart;
-    assert.equal(assertRuntimeStatus(extended, request, false), firstBoot);
-    // The opt-in does not change the response for subsequent old readers.
-    assert.equal(await authenticatedStatus(running, base, request, false), firstBoot);
-    complete('bootstrap-agent-resource-capability');
+    complete('bootstrap-contract-negotiated');
     onStage('bootstrap-install-once');
-    const install = installRequest(['printf \'installed\\n\' >> "$HOME/ci-bootstrap-install-count"']);
-    const installed = await control(base, install, request.environment.CHRONO_RUNTIME_CONTROL_TOKEN);
-    assertInstallReceipt(installed, install);
+    const secret = randomBytes(32).toString('hex');
+    const originalToken = request.environment.CHRONO_RUNTIME_CONTROL_TOKEN;
+    const mutation = bootstrapRequest(firstRuntime, secret,
+      ['test "$(id -u)" = 10001 && test -z "${CHRONO_SANDBOX_ID+x}"',
+        'printf \'installed\\n\' >> "$HOME/ci-bootstrap-install-count"']);
+    const issue = async (envelope, token) => {
+      const response = await requestHttp(base + bootstrapPath, envelope, token);
+      assert.equal(response.status, 200);
+      return responseJson(response, [secret, token]);
+    };
+    const installed = await issue(mutation, originalToken);
+    assertInstallReceipt(installed, mutation);
     const marker = () => readFileSync(join(volume, 'home', 'cma', 'ci-bootstrap-install-count'), 'utf8');
-    assertInstallReplay(await control(base, install, request.environment.CHRONO_RUNTIME_CONTROL_TOKEN), installed, marker());
-    assert.equal(await authenticatedStatus(running, base, request, true), firstBoot);
-    for (const temporary of temporaries) assert.equal(existsSync(join(temporary, 'cma-checkpoints')), false);
+    assertInstallReplay(await issue(mutation, originalToken), installed, marker());
+    assert.deepEqual(await authenticatedStatus(running, base, request, { phase: 'credentialed', installed: true, credentialed: true }), firstRuntime);
     complete('bootstrap-install-once');
     onStage('bootstrap-process-stop');
     await stopRuntime(running, true);
@@ -310,21 +419,47 @@ export async function bootstrapProbe(onStage = () => {}) {
     complete('bootstrap-old-assignment-refused');
     onStage('bootstrap-retained-installation');
     const resumed = { ...request, pod_uid: secondEnvironment.CHRONO_RUNTIME_POD_UID, environment: {
-      ...request.environment, CHRONO_RUNTIME_GENERATION: '2', CHRONO_RUNTIME_CONTROL_TOKEN: randomBytes(32).toString('hex'),
+      ...request.environment, CHRONO_RUNTIME_CONTROL_TOKEN: randomBytes(32).toString('hex'),
     } };
     assignRuntime(resumed, secondEnvironment);
-    await authenticatedStatus(running, base, resumed, true, firstBoot, request.environment.CHRONO_RUNTIME_CONTROL_TOKEN);
+    const newToken = resumed.environment.CHRONO_RUNTIME_CONTROL_TOKEN;
+    const replayRuntime = await authenticatedStatus(running, base, resumed,
+      { phase: 'installed', installed: true, credentialed: false }, firstRuntime.boot_id, originalToken);
+    assert.equal(marker(), 'installed\n');
     complete('bootstrap-retained-installation');
     onStage('bootstrap-retained-install-replay');
-    assertInstallReplay(await control(base, install, resumed.environment.CHRONO_RUNTIME_CONTROL_TOKEN), installed, marker());
-    for (const temporary of temporaries) assert.equal(existsSync(join(temporary, 'cma-checkpoints')), false);
+    const takeover = { ...mutation, authority_fence: 2,
+      provenance: { ...mutation.provenance, runtime: replayRuntime } };
+    assertInstallReplay(await issue(takeover, newToken), installed, marker(), 2);
     complete('bootstrap-retained-install-replay');
+    onStage('bootstrap-stale-fence');
+    const stale = await requestHttp(base + bootstrapPath, { ...takeover, authority_fence: 1 }, newToken);
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await responseJson(stale, [secret, newToken]), { code: 'stale_fence', current_fence: 2 });
+    assert.equal(marker(), 'installed\n');
+    complete('bootstrap-stale-fence');
+    onStage('bootstrap-v3-refused');
+    await assertRetiredRoutes(base, newToken);
+    complete('bootstrap-v3-refused');
+    complete('bootstrap-archive-route-absent');
+    const stamp = spawnSync(executable, ['--print-build-info'], {
+      encoding: 'utf8', timeout: 10000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    assert.equal(stamp.status, 0);
+    const contract = {
+      negotiated: '4', buildInfo: JSON.parse(stamp.stdout), initialBoot: firstRuntime.boot_id,
+      replayBoot: replayRuntime.boot_id, homeSha256: sha256(firstRuntime.home_identity),
+      operationSha256: sha256(mutation.request.rt_op_id),
+      payloadSha256: bootstrapPayloadSha256(mutation.request),
+      receiptSha256: sha256(JSON.stringify(installed.receipt)), originatingFence: 1, authorityFence: 2,
+      staleFence: 1, terminalOutcome: 'completed', v3Refused: true, archiveRouteAbsent: true,
+    };
     onStage('bootstrap-process-stop');
     await stopRuntime(running, true);
     running = null;
     onStage('bootstrap-complete');
-    const proof = { checks: completed, runtime };
-    validateBootstrapProof(proof, runtime);
+    const proof = { checks: completed, runtime, contract };
+    assert.deepEqual(proof.checks, bootstrapChecks);
     return proof;
   } finally {
     await stopRuntime(running);

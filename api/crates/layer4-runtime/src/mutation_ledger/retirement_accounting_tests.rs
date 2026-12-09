@@ -1,6 +1,6 @@
 use super::tests::{finish, inventory};
 use super::*;
-use crate::mutation_ledger::{budget, lifecycle_tests::lifecycle, tests::Fixture};
+use crate::mutation_ledger::{lifecycle_tests::lifecycle, tests::Fixture};
 use layer3_adapter::{AgentCloseRequest, AgentSlot};
 
 async fn mutate(ledger: &Ledger, sql: String) {
@@ -54,7 +54,7 @@ async fn retirement_inventory_reconciles_global_counters_and_detects_missing_row
     for sql in [
         format!(
             "UPDATE accounting SET reserved=reserved+{}",
-            budget::OUTCOME
+            super::accounting::HISTORICAL_OUTCOME_BYTES
         ),
         "UPDATE accounting SET operations=operations+1".into(),
         "UPDATE accounting SET authority=authority+1".into(),
@@ -63,7 +63,7 @@ async fn retirement_inventory_reconciles_global_counters_and_detects_missing_row
         "DELETE FROM authority".into(),
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         finish(&ledger, 0).await;
         inventory(&ledger).await;
         mutate(&ledger, sql).await;
@@ -78,7 +78,7 @@ async fn retirement_inventory_reconciles_global_counters_and_detects_missing_row
 async fn retirement_inventory_reconciles_available_and_consumed_cleanup_reservations() {
     for live in [false, true] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         cycle(&ledger, &fixture.config, if live { 3 } else { 6 }).await;
         inventory(&ledger).await;
         let sql = if live {
@@ -95,7 +95,7 @@ async fn retirement_inventory_reconciles_available_and_consumed_cleanup_reservat
 #[tokio::test]
 async fn retirement_inventory_reconciles_covered_outstanding_work_without_normal_budget() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     cycle(&ledger, &fixture.config, 3).await;
     let (operation, receipt) = lifecycle(&fixture.config, "accounting-agent")[3].clone();
     ledger.admit(4, vec![operation.clone()]).await.unwrap();
@@ -103,7 +103,10 @@ async fn retirement_inventory_reconciles_covered_outstanding_work_without_normal
     let before = ledger.snapshot().await.unwrap();
     assert_eq!(before.pending, 0);
     assert_eq!(before.operations - before.terminal, 1);
-    assert_eq!(before.reserved_bytes, 3 * budget::OUTCOME);
+    assert_eq!(
+        before.reserved_bytes,
+        3 * super::accounting::HISTORICAL_OUTCOME_BYTES
+    );
     inventory(&ledger).await;
     let id = operation.operation_id;
     ledger
@@ -128,7 +131,7 @@ async fn retirement_inventory_reconciles_covered_outstanding_work_without_normal
     inventory(&ledger).await;
     assert_eq!(
         ledger.snapshot().await.unwrap().reserved_bytes,
-        2 * budget::OUTCOME
+        2 * super::accounting::HISTORICAL_OUTCOME_BYTES
     );
     ledger.close().await.unwrap();
 }
@@ -139,7 +142,7 @@ async fn retirement_inventory_refuses_scope_counter_swaps_even_when_global_total
         let mut fixture = Fixture::new();
         fixture.config.home_identity = Some("accounting-home".into());
         fixture.config.generation = 1;
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         if processes {
             cycle(&ledger, &fixture.config, 3).await;
         } else {
@@ -151,7 +154,7 @@ async fn retirement_inventory_refuses_scope_counter_swaps_even_when_global_total
         }
         ledger.close().await.unwrap();
         fixture.config.generation = 2;
-        let ledger = fixture.open(false).await;
+        let ledger = fixture.open_historical(false).await;
         let operation = if processes {
             lifecycle(&fixture.config, "accounting-agent")[2].0.clone()
         } else {
@@ -187,7 +190,7 @@ async fn retirement_inventory_refuses_missing_or_orphan_nonzero_scope_budget() {
         let mut fixture = Fixture::new();
         fixture.config.home_identity = Some("accounting-home".into());
         fixture.config.generation = 2;
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         let operation = Operation::close_agent(&AgentCloseRequest::new(
             "agent:accounting-agent:close:v1",
             AgentSlot::new("accounting-agent"),
@@ -215,7 +218,7 @@ async fn retirement_inventory_reconciles_process_projection_counts_without_mutat
         "UPDATE scope_budget SET processes=processes+1",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         cycle(&ledger, &fixture.config, 3).await;
         inventory(&ledger).await;
         mutate(&ledger, sql.into()).await;

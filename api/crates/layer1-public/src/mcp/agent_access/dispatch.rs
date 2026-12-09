@@ -122,44 +122,48 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             if !valid {
                 return rpc_error(id, -32602, "Invalid initialize parameters");
             }
-            result(
-                id,
-                json!({
-                    "protocolVersion":VERSION,
-                    "serverInfo":{"name":"cma-agent-access","version":"1"},
-                    "capabilities":{"tools":{"listChanged":false}},
-                    "instructions":format!("Use agent_key_scope_revision when a required NyxID service lacks permission. Reuse request_key only to recover or observe the same attempt. When status is failed and the owner asks to retry, submit the returned next_request as a new attempt; keep that new key on transport retries. Failed attempts retain their history and do not grant consent to a new attempt. Wait for owner approval and CMA confirmation before retrying the service. {}", if state.documents.is_some() { super::documents::INSTRUCTIONS } else { "" }),
-                }),
-            )
+            result(id, state.initialize_result.clone())
         }
         "ping" => result(id, json!({})),
         "tools/list" => {
             if rpc.params.get("cursor").is_some() {
                 return rpc_error(id, -32602, "This tool list has no continuation cursor");
             }
-            let mut tools = list();
-            if state.documents.is_some() {
-                tools["tools"]
-                    .as_array_mut()
-                    .expect("static tool list")
-                    .extend(super::documents::list());
-            }
-            if state.deliverables.is_some() {
-                tools["tools"]
-                    .as_array_mut()
-                    .expect("static tool list")
-                    .push(super::deliverables::tool());
-            }
-            if state.computer_recovery.is_some() {
-                tools["tools"]
-                    .as_array_mut()
-                    .expect("static tool list")
-                    .push(super::computer_recovery::tool());
-            }
-            result(id, tools)
+            result(id, state.tools_list.clone())
         }
         _ => rpc_error(id, -32601, "Method not found"),
     }
+}
+
+pub(super) fn initialize_result(has_documents: bool) -> Value {
+    json!({
+        "protocolVersion": VERSION,
+        "serverInfo": {"name": "cma-agent-access", "version": "1"},
+        "capabilities": {"tools": {"listChanged": false}},
+        "instructions": format!(
+            "Use agent_key_scope_revision when a required NyxID service lacks permission. Reuse request_key only to recover or observe the same attempt. When status is failed and the owner asks to retry, submit the returned next_request as a new attempt; keep that new key on transport retries. Failed attempts retain their history and do not grant consent to a new attempt. Wait for owner approval and CMA confirmation before retrying the service. {}",
+            if has_documents { super::documents::INSTRUCTIONS } else { "" }
+        ),
+    })
+}
+
+pub(super) fn tools_list(
+    has_documents: bool,
+    has_deliverables: bool,
+    has_computer_recovery: bool,
+) -> Value {
+    let mut tools = list();
+    let entries = tools["tools"].as_array_mut().expect("static tool list");
+    if has_documents {
+        entries.extend(super::documents::list());
+    }
+    if has_deliverables {
+        entries.push(super::deliverables::tool());
+    }
+    if has_computer_recovery {
+        entries.push(super::computer_recovery::tool());
+    }
+    tools
 }
 
 #[derive(Deserialize)]

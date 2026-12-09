@@ -86,14 +86,14 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
     let state = fixture.fixture.state.lock().unwrap();
     assert_eq!(
         state.calls.len(),
-        8,
-        "three graph reads, four transition reads, one CAS"
+        5,
+        "three graph reads, one pod list, one CAS"
     );
     for (path, expected) in [
         (fixture.claim_path.as_str(), 1),
         (VOLUME, 1),
-        (MEMBER, 4),
-        ("/api/v1/namespaces/cma-test/pods", 1),
+        (MEMBER, 1),
+        ("/api/v1/namespaces/cma-test/pods/warm-member", 1),
     ] {
         assert_eq!(
             state
@@ -105,22 +105,20 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
             "{path}"
         );
     }
-    assert_eq!(
-        state.calls[6].0,
-        format!("GET {MEMBER}"),
-        "fresh final CAS authority"
-    );
-    let (call, patch) = &state.calls[7];
+    let (call, patch) = &state.calls[4];
     assert_eq!(call, &format!("PATCH {MEMBER}"));
     assert_eq!(patch["metadata"]["uid"], before["metadata"]["uid"]);
     assert_eq!(
         patch["metadata"]["resourceVersion"],
         before["metadata"]["resourceVersion"]
     );
-    assert_eq!(
-        state.rows[MEMBER]["spec"]["podTemplate"],
-        before["spec"]["podTemplate"]
-    );
+    let mut expected_template = before["spec"]["podTemplate"].clone();
+    expected_template["spec"]["initContainers"] = json!([]);
+    expected_template["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
+    assert_eq!(state.rows[MEMBER]["spec"]["podTemplate"], expected_template);
     assert_eq!(state.rows[VOLUME]["metadata"]["uid"], "pvc-uid");
     assert_eq!(
         state.rows[MEMBER]["metadata"]["annotations"]["cma/runtime-generation"],
@@ -164,8 +162,8 @@ async fn native_resume_graph_reads_start_together_and_replay_reacquires_authorit
             .unwrap();
         assert_eq!(
             reads.calls.lock().unwrap().len(),
-            4,
-            "fresh graph plus idempotency check"
+            3,
+            "fresh graph also proves idempotency"
         );
     }
 }
@@ -385,12 +383,16 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
                 "stale authority cannot write"
             );
             let path = request.uri().path();
-            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
-                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
+            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
+                (
+                    404,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"NotFound","code":404,"message":"absent"}),
+                )
             } else {
-                rows.get(path).unwrap().clone()
+                (200, rows.get(path).unwrap().clone())
             };
-            if path == MEMBER && recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3 {
+            if path == MEMBER && recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 match change {
                     "uid" => body["metadata"]["uid"] = json!("replacement"),
                     "version" => body["metadata"]["resourceVersion"] = json!(""),
@@ -407,7 +409,7 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(200)
+                        .status(status)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),
@@ -434,7 +436,7 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
         );
         assert_eq!(
             member_reads.load(std::sync::atomic::Ordering::SeqCst),
-            4,
+            1,
             "{change}"
         );
     }

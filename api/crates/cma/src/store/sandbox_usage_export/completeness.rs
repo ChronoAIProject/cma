@@ -10,6 +10,7 @@ use crate::{
     },
     store::sandbox_events::TransactionEventError,
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
     bson::{spec::BinarySubtype, Binary},
     ClientSession,
@@ -27,6 +28,15 @@ fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
 
 fn outbox_id(namespace: &str, id: &str) -> Document {
     doc! {"usage_completeness_outbox_v1":format!("{}/{id}", hash(namespace.as_bytes()))}
+}
+
+fn statement_id(namespace: &str, source: &str, minute: u64, basis: Basis, revision: u64) -> String {
+    let identity = DeterministicKeyTree::new(source, namespace, revision);
+    payload::billing_id(
+        &identity,
+        "completeness-statement",
+        &format!("{basis:?}/{minute}"),
+    )
 }
 
 fn millis(seconds: u64) -> Result<Number, SandboxStoreError> {
@@ -234,7 +244,7 @@ impl CaptureStore {
         facts.sort_by(|a, b| a.fact_id.cmp(&b.fact_id));
         let statement = Statement {
             schema_version: 1,
-            statement_id: uuid::Uuid::new_v4().to_string(),
+            statement_id: statement_id(&stream.namespace, &stream.id, minute, Basis::Allocated, 1),
             revision: Number(1),
             previous_statement_digest: None,
             producer_namespace: stream.namespace.clone(),
@@ -364,7 +374,13 @@ impl CaptureStore {
                     .into(),
             );
         }
-        statement.statement_id = uuid::Uuid::new_v4().to_string();
+        statement.statement_id = statement_id(
+            &statement.producer_namespace,
+            source,
+            minute,
+            statement.basis,
+            statement.revision.0,
+        );
         statement.validate().map_err(|_| Domain(corrupt()))?;
         let bytes = serde_json_canonicalizer::to_vec(&statement).map_err(|_| Domain(corrupt()))?;
         if bytes.len() > 512 * 1024 {

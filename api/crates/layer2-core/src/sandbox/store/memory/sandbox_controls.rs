@@ -1,6 +1,7 @@
 use super::*;
 use crate::ids::SandboxCommandId;
 use crate::sandbox::control::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::sync::Arc;
 
 #[async_trait]
@@ -129,12 +130,23 @@ impl SandboxControlStore for InMemorySandboxStore {
             .map_err(|_| SandboxControlError::Conflict)?;
         let timestamp = crate::now_rfc3339();
         let at = timestamp.as_str();
-        let plan = plan_sandbox_control(
-            record,
-            &snapshot.lineage.sandbox,
-            at,
-            self.managed_runtime_version().as_deref(),
-        )?;
+        let kind = match record.envelope.command {
+            SandboxControl::Pause => MajorOpKind::PauseSandbox,
+            SandboxControl::Revive => MajorOpKind::ReviveSandbox,
+            SandboxControl::Retire => MajorOpKind::RetireSandbox,
+        };
+        let at_ms = crate::seconds_from_rfc3339(at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1_000))
+            .ok_or(SandboxControlError::Corrupt)?;
+        let lease = ActiveOpLease::successor(
+            snapshot.lineage.sandbox.operation_lease(),
+            record.envelope.command_id.to_string(),
+            kind,
+            "memory-sandbox-control".into(),
+            at_ms,
+        );
+        let plan = plan_sandbox_control(record, &snapshot.lineage.sandbox, at, lease)?;
         let mut candidate = state.clone();
         let mut next = record.clone();
         next.revision = 2;

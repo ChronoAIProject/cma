@@ -67,8 +67,16 @@ pub(in crate::store) async fn project(
         return Ok(None);
     }
     store
-        .fence_agent_effect(&current.id, scope.session())
-        .await?;
+        .fence_agent_effect_transaction(&current.id, scope.session())
+        .await
+        .map_err(|error| match error {
+            crate::store::agent_ownership::FenceError::Domain(error) => {
+                TransactionLogError::Domain(error)
+            }
+            crate::store::agent_ownership::FenceError::Driver(error) => {
+                TransactionLogError::Driver(error)
+            }
+        })?;
     let mut next = current.clone();
     next.conversation
         .first_message

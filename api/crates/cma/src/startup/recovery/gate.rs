@@ -1,19 +1,20 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
-    agent_manager::{relay::Relay, AgentManager, DrainCause},
+    agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
     startup::admission::unavailable,
 };
 use axum::{
     body::{Body, Bytes},
     extract::{Request, State},
-    http::Method,
+    http::{header::CONTENT_TYPE, Method, StatusCode},
     response::Response,
     Router,
 };
 use http_body::{Frame, SizeHint};
 use std::{
+    future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -27,9 +28,8 @@ mod inventory;
 #[cfg(test)]
 mod inventory_tests;
 
-// Leave time for the response to reach a client with a two-second fault budget.
 const HEADER_BUDGET: Duration = Duration::from_millis(1500);
-const BOUNDED_REQUESTS: usize = 64;
+const BOUNDED_REQUESTS: usize = 128;
 const GENERATION_REQUESTS: u32 = 65_536;
 
 #[derive(Clone)]
@@ -59,6 +59,14 @@ pub(super) struct Generation {
     relay: Option<Arc<Relay>>,
     requests: Arc<Semaphore>,
     dependency: Option<super::Dependency>,
+    execution: Option<Execution>,
+    ready_observed: AtomicBool,
+    draining: watch::Sender<bool>,
+}
+
+struct Execution {
+    startup: (u64, std::time::Instant),
+    shard_router: Arc<ShardRouter>,
 }
 
 impl Gate {
@@ -78,7 +86,7 @@ impl Gate {
 
     pub(super) fn publish(&self, generation: Arc<Generation>) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Waiting) {
+        if !matches!(*state, Service::Waiting) || !generation.available() {
             return false;
         }
         *state = Service::Serving(generation);
@@ -87,7 +95,8 @@ impl Gate {
 
     pub(super) fn withdraw(&self) {
         let mut state = self.state.lock().unwrap();
-        if matches!(*state, Service::Serving(_)) {
+        if let Service::Serving(generation) = &*state {
+            generation.drain_placement();
             *state = Service::Waiting;
         }
     }
@@ -100,7 +109,13 @@ impl Gate {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, Service::Draining(_)) {
             let relay = match &*state {
-                Service::Serving(generation) => generation.relay.clone(),
+                Service::Serving(generation) => {
+                    generation.drain_placement();
+                    if let Some(manager) = &generation.manager {
+                        manager.stop_admission();
+                    }
+                    generation.relay.clone()
+                }
                 _ => None,
             };
             *state = Service::Draining(relay);
@@ -189,15 +204,38 @@ impl Generation {
             relay,
             requests: Arc::new(Semaphore::new(GENERATION_REQUESTS as usize)),
             dependency,
+            execution: None,
+            ready_observed: AtomicBool::new(false),
+            draining: watch::channel(false).0,
         })
+    }
+
+    pub(super) fn with_execution(
+        mut self: Arc<Self>,
+        startup: (u64, std::time::Instant),
+        shard_router: Arc<ShardRouter>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("unpublished generation")
+            .execution = Some(Execution {
+            startup,
+            shard_router,
+        });
+        self
+    }
+
+    pub(super) fn drain_placement(&self) {
+        self.draining.send_replace(true);
+        if let Some(execution) = &self.execution {
+            execution.shard_router.drain();
+        }
     }
 
     pub(super) async fn join(&self, until: Instant) -> Result<(), String> {
         if let Some(relay) = &self.relay {
             relay.drain_generation_tasks(until).await?;
         }
-        // The supervisor has withdrawn the generation. Admission cannot take
-        // any new permits while this waits for requests and response streams.
+        // Withdrawal keeps admission closed while existing streams finish.
         let _all = tokio::time::timeout_at(until, self.requests.acquire_many(GENERATION_REQUESTS))
             .await
             .map_err(|_| "Generation requests did not quiesce")?;
@@ -227,6 +265,30 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
             return gate.refuse(&request, reason);
         }
     };
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(request.uri().path(), "/ready" | "/readyz")
+    {
+        let response = dispatch_admitted(generation.clone(), request, permit).await;
+        let state = gate.state.lock().unwrap();
+        return match &*state {
+            Service::Serving(current)
+                if Arc::ptr_eq(current, &generation) && current.available() =>
+            {
+                if response.status() == StatusCode::OK {
+                    super::first_ready(
+                        generation
+                            .execution
+                            .as_ref()
+                            .map(|execution| execution.startup),
+                        &generation.ready_observed,
+                    );
+                }
+                response
+            }
+            Service::Draining(_) => unavailable("draining"),
+            _ => unavailable("store"),
+        };
+    }
     if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
@@ -244,9 +306,7 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
         }
         return unavailable("capacity");
     };
-    // The response budget is independent of completion of an admitted call.
-    // Keep its capacity and generation custody through a client disconnect or
-    // deadline so an in-progress create can settle under its original key.
+    // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
     let mut request = tokio::spawn(async move {
         let _slot = slot;
@@ -272,23 +332,46 @@ async fn dispatch_admitted(
     let serve = generation.app.clone().oneshot(request);
     let response = match &generation.dependency {
         Some(dependency) => {
-            let serve = layer1_public::request_custody::scope(permit.clone(), serve);
+            let serve = layer1_public::request_custody::scope_with_drain(
+                permit.clone(),
+                generation.draining.subscribe(),
+                serve,
+            );
             super::dependency::SERVING
                 .scope(dependency.clone(), serve)
                 .await
         }
-        None => serve.await,
+        None => {
+            layer1_public::request_custody::scope_with_drain(
+                permit.clone(),
+                generation.draining.subscribe(),
+                serve,
+            )
+            .await
+        }
     }
     .expect("router is infallible");
     if response.status().is_server_error() && !generation.available() {
         return unavailable("store");
     }
     let (parts, body) = response.into_parts();
+    let is_sse = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/event-stream"));
+    let draining = is_sse.then(|| {
+        let mut rx = generation.draining.subscribe();
+        Box::pin(async move {
+            let _ = rx.wait_for(|draining| *draining).await;
+        }) as Pin<Box<dyn Future<Output = ()> + Send>>
+    });
     Response::from_parts(
         parts,
         Body::new(TrackedBody {
             body,
             _permit: permit,
+            draining,
         }),
     )
 }
@@ -315,6 +398,7 @@ fn covered(request: &Request) -> bool {
 struct TrackedBody {
     body: Body,
     _permit: Arc<OwnedSemaphorePermit>,
+    draining: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl http_body::Body for TrackedBody {
@@ -325,6 +409,11 @@ impl http_body::Body for TrackedBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if let Some(draining) = self.draining.as_mut() {
+            if draining.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(None);
+            }
+        }
         Pin::new(&mut self.body).poll_frame(cx)
     }
 
@@ -338,129 +427,5 @@ impl http_body::Body for TrackedBody {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        http::{HeaderMap, StatusCode},
-        routing::{get, post},
-    };
-    use tokio::sync::Notify;
-
-    async fn request(app: &Router, path: &str) -> Response {
-        app.clone()
-            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
-            .await
-            .unwrap()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_probe_in_flight_during_loss_cannot_reopen_admission() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let dependency = super::super::Dependency::default();
-        let started = Instant::now();
-        dependency.checked(started, true);
-        let generation = Generation::new(
-            Router::new().route("/api/v1/sandboxes", get(|| async { "ok" })),
-            None,
-            None,
-            Some(dependency.clone()),
-        );
-        assert!(gate.publish(generation.clone()));
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::OK
-        );
-        tokio::time::advance(Duration::from_millis(1)).await;
-        dependency.connectivity_lost();
-        dependency.checked(started, true);
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-        dependency.checked(Instant::now(), true);
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::OK
-        );
-        gate.close();
-        assert!(!gate.publish(generation));
-        assert_eq!(
-            request(&app, "/api/v1/sandboxes").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn first_header_deadline_retains_work_and_a_response_body_retains_its_generation() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let dep = super::super::Dependency::default();
-        dep.checked(Instant::now(), true);
-        let complete = Arc::new(Notify::new());
-        let work = complete.clone();
-        let generation = Generation::new(
-            Router::new()
-                .route(
-                    "/api/v1/agents",
-                    post(move |headers: HeaderMap| async move {
-                        assert_eq!(headers["idempotency-key"], "original-create-key");
-                        work.notified().await;
-                        "finished"
-                    }),
-                )
-                .route("/stream", get(|| async { "body" })),
-            None,
-            None,
-            Some(dep),
-        );
-        assert!(gate.publish(generation.clone()));
-        let stream = request(&app, "/stream").await;
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/v1/agents")
-                    .header("idempotency-key", "original-create-key")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        gate.withdraw();
-        assert!(generation.join(Instant::now()).await.is_err());
-        complete.notify_one();
-        tokio::task::yield_now().await;
-        assert!(generation.join(Instant::now()).await.is_err());
-        drop(stream);
-        generation
-            .join(Instant::now() + Duration::from_millis(10))
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn quarantine_router_keeps_its_own_discovery_and_readiness_responses() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let generation = Generation::new(
-            Router::new()
-                .route("/api/v1/conformance", get(|| async { "discovery" }))
-                .route("/ready", get(|| async { StatusCode::SERVICE_UNAVAILABLE })),
-            None,
-            None,
-            None,
-        );
-        assert!(gate.publish(generation));
-        assert_eq!(
-            request(&app, "/api/v1/conformance").await.status(),
-            StatusCode::OK
-        );
-        assert_eq!(
-            request(&app, "/ready").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-    }
-}
+#[path = "gate_tests.rs"]
+mod tests;

@@ -2,8 +2,26 @@ use super::{
     records::{Captured, Stream},
     *,
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox_usage_evidence::MinuteFact;
 use serde_json::{json, Value};
+
+pub(super) fn billing_id(
+    identity: &DeterministicKeyTree,
+    action: &str,
+    coordinate: &str,
+) -> String {
+    let key = identity.provider_mutation_key(&format!("billing/{action}"), coordinate, 0);
+    // Existing readers require the version-4 UUID representation. Take the
+    // bytes from the derived key and set the version and variant for that wire format.
+    let key_prefix = u128::from_str_radix(&key.as_str()[..32], 16)
+        .expect("a derived operation key is lowercase hexadecimal");
+    uuid::Builder::from_bytes(key_prefix.to_be_bytes())
+        .with_version(uuid::Version::Random)
+        .with_variant(uuid::Variant::RFC4122)
+        .into_uuid()
+        .to_string()
+}
 
 fn ms(seconds: u64) -> Result<String, SandboxStoreError> {
     seconds
@@ -20,12 +38,25 @@ pub(super) struct Ids {
 }
 
 impl Ids {
-    pub fn new() -> Self {
+    pub fn for_window(
+        stream: &Stream,
+        capture: &Captured,
+        part: u64,
+        facts: &[MinuteFact],
+    ) -> Self {
+        let opening =
+            DeterministicKeyTree::new(&stream.id, &stream.source_epoch, stream.first_revision);
+        let window = DeterministicKeyTree::new(
+            &stream.id,
+            capture.source.transaction_id(),
+            capture.source.revision,
+        );
         Self {
-            opening: uuid::Uuid::new_v4().to_string(),
-            usage: uuid::Uuid::new_v4().to_string(),
-            facts: (0..layer2_core::sandbox_usage_evidence::MAX_FACTS)
-                .map(|_| uuid::Uuid::new_v4().to_string())
+            opening: billing_id(&opening, "allocated-opening", ""),
+            usage: billing_id(&window, "allocated-usage", &part.to_string()),
+            facts: facts
+                .iter()
+                .map(|fact| billing_id(&window, "allocated-fact", &fact.part.to_string()))
                 .collect(),
         }
     }
@@ -147,4 +178,24 @@ pub(super) fn fact_value(
         "coverage":{"cpu":coverage(fact.quantity.uptime_seconds)?,"memory":coverage(fact.quantity.uptime_seconds)?,
             "disk":coverage(fact.retained_home_seconds)?}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn billing_ids_preserve_wire_format_and_distinguish_effects() {
+        let admitted = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 1);
+        let opening = billing_id(&admitted, "opening", "0");
+        let uuid = uuid::Uuid::parse_str(&opening).unwrap();
+        assert_eq!(uuid.get_version_num(), 4);
+        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+        assert_eq!(uuid.to_string(), opening);
+        assert_eq!(billing_id(&admitted, "opening", "0"), opening);
+        assert_ne!(billing_id(&admitted, "usage", "0"), opening);
+        assert_ne!(billing_id(&admitted, "opening", "1"), opening);
+        let successor = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 2);
+        assert_ne!(billing_id(&successor, "opening", "0"), opening);
+    }
 }

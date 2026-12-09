@@ -2,6 +2,7 @@ use super::*;
 
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
+const DEFAULT_CUSTODY_RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceWorkerConfig {
@@ -12,6 +13,7 @@ pub(crate) struct WorkspaceWorkerConfig {
     pub deployment_id: String,
     pub lease_duration: Duration,
     pub retry_delay: Duration,
+    pub custody_retry_delay: Duration,
 }
 
 impl WorkspaceWorkerConfig {
@@ -24,6 +26,7 @@ impl WorkspaceWorkerConfig {
             deployment_id: deployment_id.into(),
             lease_duration: DEFAULT_LEASE,
             retry_delay: DEFAULT_RETRY,
+            custody_retry_delay: DEFAULT_CUSTODY_RETRY,
         }
     }
 

@@ -45,39 +45,41 @@ impl WarmPoolAdministration for Pools {
             runtime_versions: vec![],
         })
     }
-    async fn configure(
+    async fn configure_outcome(
         &self,
         _: &Caller,
         key: &str,
         _: ConfigureWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
         self.0.lock().unwrap().push(key.into());
-        Ok(view())
+        Ok(AdminPoolWriteOutcome::accepted(view()))
     }
-    async fn resize(
+    async fn resize_outcome(
         &self,
         _: &Caller,
+        _: Option<&str>,
         _: &str,
         body: ResizeWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
         self.0.lock().unwrap().push("resize".into());
         if body.expected_revision != 1 {
-            Err(WarmPoolError::Conflict)
+            Err(WarmPoolError::Conflict.into())
         } else {
-            Ok(view())
+            Ok(AdminPoolWriteOutcome::accepted(view()))
         }
     }
-    async fn reconcile(
+    async fn reconcile_outcome(
         &self,
         _: &Caller,
+        _: Option<&str>,
         _: &str,
         body: ReconcileWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
         self.0.lock().unwrap().push("reconcile".into());
         if body.expected_revision != 1 {
-            Err(WarmPoolError::Conflict)
+            Err(WarmPoolError::Conflict.into())
         } else {
-            Ok(view())
+            Ok(AdminPoolWriteOutcome::accepted(view()))
         }
     }
 }

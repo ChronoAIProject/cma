@@ -1,5 +1,7 @@
 use super::*;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::AgentWorkDiscovery;
+use std::collections::BTreeSet;
 
 pub(super) struct ProbeStore {
     pub inner: Arc<MongoSandboxStore>,
@@ -10,6 +12,8 @@ pub(super) struct ProbeStore {
     pub attempts: AtomicUsize,
     pub observation: Arc<Mutex<fixture::Observation>>,
     pub ownership: Option<Arc<MongoAgentOwnership>>,
+    /// The exact Agent returned by the worker's scoped skill claim.
+    pub claimed: Mutex<Option<Agent>>,
     pub proposed: Mutex<Option<AgentWorkMutation>>,
     pub before: Mutex<Option<Agent>>,
 }
@@ -47,19 +51,20 @@ impl ProbeStore {
                     .await
                     .unwrap()
                     .unwrap();
-                let revision = parent.revision;
                 if matches!(self.case, Case::ParentPause) {
-                    parent
-                        .begin_pause(rfc3339_at(SystemTime::now()), None)
-                        .unwrap();
+                    parent = self
+                        .inner
+                        .admit_parent_pause_fixture(&parent, "skill-parent-pause", "fixture-member")
+                        .await;
                 } else {
+                    let revision = parent.revision;
                     parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                     parent.revision += 1;
+                    self.inner
+                        .save_sandbox(revision, parent.clone())
+                        .await
+                        .unwrap();
                 }
-                self.inner
-                    .save_sandbox(revision, parent.clone())
-                    .await
-                    .unwrap();
                 assert_eq!(
                     self.inner.get_sandbox(&parent.id).await.unwrap(),
                     Some(parent)
@@ -178,6 +183,14 @@ impl ProbeStore {
                         AgentStatus::Stopped,
                         "actual cleanup must finish before Delete admission"
                     );
+                    assert!(
+                        self.inner
+                            .read_owner_stop_acknowledgement(&stopped)
+                            .await
+                            .unwrap()
+                            .is_some(),
+                        "Delete must follow the guarded Stop acknowledgement"
+                    );
                     self.inner
                         .schedule_agent_delete(AgentDeleteRequest {
                             target: AgentControlTarget::from(&stopped),
@@ -208,6 +221,44 @@ impl ProbeStore {
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for ProbeStore {
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        self.inner
+            .claim_in(scope, candidate, now, retry_revision)
+            .await
+    }
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.inner
+            .due_skills_in(scope, now, limit, receiver_holds)
+            .await
+    }
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        let claimed = self
+            .inner
+            .claim_skill_in(scope, candidate, now, lease_duration)
+            .await?;
+        if let Some(agent) = &claimed {
+            *self.claimed.lock().unwrap() = Some(agent.clone());
+        }
+        Ok(claimed)
+    }
     async fn due_agent_work_filtered(
         &self,
         now: &str,
@@ -221,12 +272,6 @@ impl AgentWorkerStore for ProbeStore {
         page: &PageRequest,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         self.inner.live_agent_connections(page).await
-    }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
     }
     async fn due_agent_work(
         &self,

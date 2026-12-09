@@ -33,7 +33,12 @@ export interface AgentRunOptions extends AgentStreamOptions {
 }
 
 export interface AgentReplayOptions extends AgentStreamOptions {
+  /** Agent-global cursor. For a turn replay, this must identify the same position as lastSeqNo. */
   readonly after?: number;
+  /** Durable turn identifier from RUN_STARTED. */
+  readonly turnId?: number;
+  /** Last fully applied event within the selected turn. */
+  readonly lastSeqNo?: number;
   /** False reads one captured durable history and closes without reconnecting. */
   readonly follow?: boolean;
   /** Maximum consecutive connections without a newly acknowledged durable event. */

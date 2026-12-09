@@ -70,9 +70,9 @@ pub(in crate::hosted::provider_transport) trait Observer:
 struct Metrics {
     role: &'static str,
     gauges: [metrics::Gauge; 7],
-    checkouts: [[metrics::Counter; 4]; 3],
-    waits: [[metrics::Histogram; 4]; 3],
-    refusals: [[[metrics::Counter; 2]; 3]; 3],
+    checkouts: [[metrics::Counter; 4]; 4],
+    waits: [[metrics::Histogram; 4]; 4],
+    refusals: [[[metrics::Counter; 2]; 3]; 4],
 }
 impl Metrics {
     fn new(role: &'static str) -> Self {
@@ -82,7 +82,7 @@ impl Metrics {
             gauge.increment(0.0);
             gauge
         });
-        let lanes = ["close_agent", "control", "ownership"];
+        let lanes = ["close_agent", "control", "ownership", "status"];
         let outcomes = [
             Outcome::Fresh,
             Outcome::Reused,

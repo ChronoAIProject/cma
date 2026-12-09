@@ -66,6 +66,7 @@ mod inbox;
 mod inbox_activity;
 mod journal;
 mod journal_model;
+pub(crate) use journal_model::matches_source_lease_head;
 mod message_event;
 mod message_event_inbox;
 mod protocol;

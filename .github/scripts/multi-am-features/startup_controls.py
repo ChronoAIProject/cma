@@ -7,7 +7,8 @@ import sys
 
 def controls():
     names = Path(__file__).with_name('startup-controls.txt').read_text().splitlines()
-    if len(names) != 53 or len(set(names)) != len(names) or not all(
+    # Numbered Ready covers the parent envelopes after standalone prepared replay was retired.
+    if len(names) != 52 or len(set(names)) != len(names) or not all(
             re.fullmatch(r'[a-z0-9_]+(?:::[a-z0-9_]+)+', name) for name in names):
         raise ValueError('lifecycle publication control inventory is invalid')
     return names

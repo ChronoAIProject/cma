@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {
+    let id = crate::WorkspaceId("workspace".into());
+    let mut workspace = store.get_workspace(&id).await.unwrap().unwrap();
+    let revision = workspace.revision;
+    workspace.revision += 1;
+    workspace.profile.content.setup_commands = vec!["printf fixture".into()];
+    workspace.profile.digest = crate::profiles::content_digest(&workspace.profile.content).unwrap();
+    store.save_workspace(revision, workspace).await.unwrap();
+}
+
 pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
     use crate::sandbox::agent_operation_dispatch::{new_operation, operation_log, runtime_target};
     use crate::sandbox::store::{
@@ -14,7 +24,7 @@ pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
     let revision = current.revision;
     current.status = AgentStatus::Ready;
     current.ready_at = Some(NOW.into());
-    current.work.step = AgentWorkStep::None;
+    current.work.settle(NOW.into());
     current.conversation.conversation_id = current.work.warm_conversation_id.clone();
     current.conversation.runtime_generation = Some(1);
     current.revision += 1;
@@ -76,7 +86,7 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let mut workspace = store
@@ -88,19 +98,82 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.revision += 1;
     store
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
     let revision = agent.revision;
-    agent.work.step = AgentWorkStep::OpenConversation;
     agent.work.warm_conversation_id = Some("prepared-conversation".into());
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
     assert_eq!(agent.bootstrap_lineage(&parent, &workspace), None);
     (store, authority, agent)
+}
+
+#[tokio::test]
+async fn authorization_reads_the_admitted_start_agent_lease() {
+    use crate::sandbox::store::{AgentAdmission, AgentAdmissionStore};
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    let parent = sandbox("sandbox", "owner");
+    let workspace = workspace("workspace", "sandbox", "owner");
+    let sample = agent(
+        "agent",
+        "worktree",
+        "workspace",
+        "sandbox",
+        "owner",
+        AgentStatus::Starting,
+    );
+    let agent_id = AgentId::generate();
+    store.create_sandbox(parent).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let created = store
+        .admit_agent(AgentAdmission {
+            binding: None,
+            created_by: None,
+            owner: workspace.owner,
+            workspace_id: workspace.id,
+            agent_id: agent_id.clone(),
+            worktree_id: WorktreeId::generate(),
+            profile: sample.profile,
+            capabilities: sample.capabilities,
+            title: None,
+            first_message: None,
+            origin: AgentOrigin::Manual,
+            creation_key: "start-agent-authorization".into(),
+            event_at: NOW.into(),
+        })
+        .await
+        .unwrap();
+
+    assert!(created.creation().agent.operation_lease().is_none());
+    let lease = store.startup_lease_for_test(&agent_id).unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    let observed = store.get_agent(&agent_id).await.unwrap().unwrap();
+    assert_eq!(observed.operation_lease(), Some(&lease));
+
+    let access = ResourceAccessService::new(store.clone(), Arc::new(Authority::new()));
+    let authorized = access
+        .authorize(
+            &context("owner"),
+            Some("selected-credential"),
+            &ResourceTarget::Agent {
+                agent_id: agent_id.clone(),
+            },
+            ResourceCapability::Interact,
+            AccessPurpose::Mutation {
+                started_at: SystemTime::now(),
+            },
+        )
+        .await
+        .unwrap();
+    let authorized_agent = authorized.snapshot.lineage.agent.unwrap();
+    assert_eq!(authorized_agent.operation_lease(), Some(&lease));
+    assert_eq!(authorized_agent, observed);
+    assert_eq!(store.startup_lease_for_test(&agent_id), Some(lease));
 }
 
 #[tokio::test]
@@ -217,7 +290,15 @@ async fn prepared_refresh_excludes_generic_agents_mismatched_lifecycle_and_contr
                     operation_id: "other-creation".into(),
                 }
             }
-            3 => agent.work.step = AgentWorkStep::None,
+            3 => {
+                agent.hydrate_operation_lease(crate::sandbox::lifecycle::ActiveOpLease::successor(
+                    agent.operation_lease(),
+                    format!("stop:{}", agent.id),
+                    crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+                    "fixture-member".into(),
+                    i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+                ))
+            }
             4 => {}
             _ => unreachable!(),
         }

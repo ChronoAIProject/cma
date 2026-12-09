@@ -111,6 +111,23 @@ fn descriptor_publication_preserves_success_and_existing_descriptor_on_retry() {
 }
 
 #[test]
+fn interrupted_descriptor_publication_retries_without_reusing_the_old_inode() {
+    let fixture = Fixture::new();
+    let directory = fixture.directory();
+    let name = "ready.json";
+    let digest = Sha256::digest(name.as_bytes());
+    let abandoned = fixture.0.join(format!(".publish-{digest:x}-0.tmp"));
+    std::fs::write(&abandoned, REPLACEMENT).unwrap();
+    let before = identity(&abandoned);
+
+    write(&directory, name, contents, || Ok(()), |_| Ok(())).unwrap();
+
+    assert_eq!(identity(&abandoned), before);
+    assert_eq!(std::fs::read(abandoned).unwrap(), REPLACEMENT);
+    assert_eq!(std::fs::read(fixture.0.join(name)).unwrap(), COMPLETE);
+}
+
+#[test]
 fn withdrawal_preserves_replaced_ready_and_sealed_descriptors() {
     for name in ["ready.json", "sealed.json"] {
         for replace_at_cleanup in [false, true] {

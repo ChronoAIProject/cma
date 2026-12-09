@@ -1,244 +1,316 @@
-//! Do not strand a newly claimed connection lease after known-aborted publication.
-use std::time::{Duration, SystemTime};
+//! Recover an authenticated retained connection under the routed Agent owner.
+use std::future::Future;
+use std::sync::Arc;
+use std::time::SystemTime;
 
-use layer2_core::sandbox::store::{AgentWorkPublicationParents, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentWorkStep, FirstMessageRecord};
+use layer2_core::agent_ownership::{
+    execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
+};
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError};
+use layer2_core::AgentId;
 
-use super::support::WorkerFailure;
+use super::inspection_park::{RetainedAttempt, RETAINED};
+use super::startup_support::AttachmentFailure;
 use super::AgentWorker;
-use crate::sandbox::live_agents::LiveAgentAttachment;
+use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::store::agent_failure_pacing::{
+    ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
+};
+use crate::store::MongoSandboxStore;
 
-const MAX_RELEASE_RETRIES: usize = 8;
+type RetainedRetirementsGuard<'a> =
+    std::sync::MutexGuard<'a, std::collections::HashMap<AgentId, Arc<RetainedAttempt>>>;
 
-/// Unknown transaction commit results do not prove that the commit aborted;
-/// releasing their lease could race with a background commit. Their recovery is
-/// bounded by the 150s claim cap on `PublishConnection` / `DispatchFirstMessage`.
-pub(super) fn is_ambiguous_commit(error: &SandboxStoreError) -> bool {
-    matches!(
-        error,
-        SandboxStoreError::Unavailable(detail)
-            if detail.contains("ambiguous commit")
-                || detail.contains("remained unknown")
-                || detail.contains("unknown commit")
-    )
-}
-
-/// Brief bounded backoff (25ms..150ms) to absorb transient store unavailability
-/// or write conflicts from concurrent command admissions (`agent_command_admission_fence`).
-pub(super) fn publication_retry_backoff(attempt: usize) -> Duration {
-    Duration::from_millis(((attempt as u64 + 1) * 25).min(150))
+pub(super) enum RetainedRun<T> {
+    Completed(T),
+    Parked,
 }
 
 impl AgentWorker {
-    pub(in crate::sandbox) async fn finish_connection_publication(
+    pub(super) async fn reconcile_retained_connection(
         &self,
-        agent: Agent,
-        attachment: &LiveAgentAttachment,
-        parents: Option<AgentWorkPublicationParents>,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        match self
-            .try_finish_connection_publication(agent.clone(), attachment, parents, now)
-            .await
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
+    ) -> Result<bool, SandboxStoreError> {
+        let observed = &candidate.id;
+        if !scope.accepts(candidate)
+            || observed.sandbox_id != candidate.sandbox_id
+            || !observed.recovery_eligible
+            || self
+                .dependencies
+                .store
+                .agent_inspection_parked(&observed.agent_id)
+                .await?
         {
-            Err(SandboxStoreError::Conflict) => {
-                self.retry_connection_publication(&agent, now + started.elapsed())
+            return Ok(false);
+        }
+        let placement = AgentPlacementTarget {
+            agent_id: observed.agent_id.clone(),
+            sandbox_id: candidate.sandbox_id.clone(),
+        };
+        // The routed sweep has already acquired the exact placement. Never
+        // substitute a fresh epoch for a stale or differently scoped execution.
+        let authority = match execution_authority() {
+            Some(authority) => authority,
+            None => {
+                let coordinator = self
+                    .config
+                    .ownership
+                    .as_ref()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                let Some(authority) = coordinator
+                    .acquire_target(&placement)
                     .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                else {
+                    return Ok(false);
+                };
+                authority
             }
-            Err(error)
-                if matches!(error, SandboxStoreError::Unavailable(_))
-                    && !is_ambiguous_commit(&error) =>
-            {
-                self.retry_connection_publication_unavailable(
-                    &agent,
-                    &error,
-                    now + started.elapsed(),
-                )
+        };
+        if authority.placement_target() != Some(&placement)
+            || authority.token.agent_id != observed.agent_id
+            || authority.token.instance_id != scope.member_instance_id
+            || authority.token.protocol != scope.protocol
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent recovery receiver has different placement",
+            ));
+        }
+        if !authority.is_current() {
+            return Ok(false);
+        }
+        let target = LiveAgentTarget {
+            agent_id: observed.agent_id.clone(),
+            conversation_id: observed.conversation_id.clone(),
+            runtime_generation: observed.runtime_generation,
+        };
+        // A routed sweep owns the outermost run of this authority and parks after it.
+        let routed = RETAINED.try_with(Clone::clone).ok();
+        let attempt = routed.clone().unwrap_or_default();
+        let work = async {
+            let attempt_started = tokio::time::Instant::now();
+            let now = SystemTime::now();
+            let ConnectionRetryAdmission::Due(retry) =
+                store.admit_connection_retry(observed, now).await?
+            else {
+                return Ok(false);
+            };
+            if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
+                if authority.is_current() {
+                    self.record_retained_refusal(
+                        store,
+                        &retry,
+                        ConnectionRetryRefusal::ParentNotReady,
+                        now + attempt_started.elapsed(),
+                    )
+                    .await?;
+                }
+                return Ok(false);
+            }
+            let ConnectionRetryAdmission::Due(retry) =
+                store.claim_retained_inspection(retry).await?
+            else {
+                return Ok(false);
+            };
+            let retry = attempt.admit(retry);
+            let attached = layer3_adapter::owner_protocol::observe_inspection_failure(
+                attempt.observer(),
+                None,
+                Box::pin(self.attach_runtime_witness(
+                    store,
+                    &authority,
+                    &target,
+                    &candidate.sandbox_id,
+                    None,
+                )),
+            )
+            .await;
+            match attached {
+                Ok(installed) => {
+                    // A consumed park is confirmed before recovery reports success. Until
+                    // then the verified attachment keeps this attempt's exact witness, and
+                    // the next sweep completes the retirement without a receiver exchange.
+                    let retired = !retry.consumed_park()
+                        || (authority.is_current()
+                            && store
+                                .complete_retained_inspection(retry)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    tracing::warn!(agent_id = %target.agent_id, %error, "Confirming a consumed Agent inspection park failed");
+                                    false
+                                }));
+                    if !retired {
+                        self.hold_retained_retirement(&target.agent_id, attempt.clone())?;
+                        return Err(SandboxStoreError::Unavailable(
+                            "consumed Agent inspection park was not retired".into(),
+                        ));
+                    }
+                    self.clear_on_demand_attachment(&target.agent_id);
+                    if installed {
+                        self.wake_command_scheduler(&target.agent_id);
+                    }
+                    if authority.is_current() {
+                        if let Err(error) = store.clear_connection_retry(retry).await {
+                            tracing::debug!(agent_id = %target.agent_id, %error, "Clearing retained connection retry evidence failed");
+                        }
+                    }
+                    Ok(installed)
+                }
+                Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
+                Err(AttachmentFailure::InspectionUnavailable(_)) if authority.is_current() => {
+                    self.record_retained_refusal(
+                        store,
+                        retry,
+                        ConnectionRetryRefusal::RuntimeUnavailable,
+                        now + attempt_started.elapsed(),
+                    )
+                    .await?;
+                    Ok(false)
+                }
+                Err(error) => Err(error.into()),
+            }
+        };
+        if routed.is_some() {
+            return authority
+                .run(Box::pin(work))
                 .await
-            }
-            // Unknown commit outcomes do not prove publication aborted and cannot
-            // start a second transaction; the short claim cap bounds recovery.
-            result => result,
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        match self
+            .run_parking_retained(store, &authority, attempt.clone(), Box::pin(work))
+            .await?
+        {
+            RetainedRun::Completed(installed) => Ok(installed),
+            RetainedRun::Parked => Ok(false),
         }
     }
 
-    pub(in crate::sandbox::agent_worker) async fn finish_interaction_step_attempt(
+    /// Run connection work as the outermost user of this authority. A receiver refusal
+    /// revokes the authority and cancels the work, so a refused retained recovery is
+    /// parked only after the run, under the epoch that admitted it.
+    pub(super) async fn run_parking_retained<T>(
         &self,
-        claimed: &Agent,
-        result: Result<(), SandboxStoreError>,
-        now: SystemTime,
+        store: &MongoSandboxStore,
+        authority: &Arc<Authority>,
+        attempt: Arc<RetainedAttempt>,
+        work: impl Future<Output = Result<T, SandboxStoreError>>,
+    ) -> Result<RetainedRun<T>, SandboxStoreError> {
+        match authority.run(RETAINED.scope(attempt.clone(), work)).await {
+            Ok(result) => result.map(RetainedRun::Completed),
+            Err(_) => {
+                if authority.receiver_cancelled()
+                    && self
+                        .park_retained_refusal(store, &authority.token, &attempt)
+                        .await?
+                {
+                    return Ok(RetainedRun::Parked);
+                }
+                Err(SandboxStoreError::Conflict)
+            }
+        }
+    }
+
+    /// A parked Agent waits for its operator or probe. The one exception is a park this
+    /// process consumed and verified: its conversation stays attached here, and the sweep
+    /// completes the retirement under the same owner.
+    pub(super) async fn parked_for_reconciliation(
+        &self,
+        store: &MongoSandboxStore,
+        target: &LiveAgentTarget,
+    ) -> Result<bool, SandboxStoreError> {
+        use layer2_core::sandbox::store::AgentWorkerStore as _;
+        if !store.agent_inspection_parked(&target.agent_id).await? {
+            return Ok(false);
+        }
+        Ok(!(self.dependencies.registry.target_is_attached(target)
+            && self.retained_retirement(&target.agent_id)?.is_some()))
+    }
+
+    fn retained_retirements(&self) -> Result<RetainedRetirementsGuard<'_>, SandboxStoreError> {
+        self.retained_retirements.lock().map_err(|_| {
+            SandboxStoreError::Unavailable("retained retirement state was poisoned".into())
+        })
+    }
+
+    fn hold_retained_retirement(
+        &self,
+        agent: &AgentId,
+        attempt: Arc<RetainedAttempt>,
     ) -> Result<(), SandboxStoreError> {
-        let Err(error) = result else {
+        let mut held = self.retained_retirements()?;
+        held.insert(agent.clone(), attempt);
+        Ok(())
+    }
+
+    fn retained_retirement(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Option<Arc<RetainedAttempt>>, SandboxStoreError> {
+        let held = self.retained_retirements()?;
+        Ok(held.get(agent).cloned())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_retained_retirements_for_test(&self, target: &LiveAgentTarget) {
+        assert!(self.dependencies.registry.target_is_attached(target));
+        let held = self.retained_retirements.lock().unwrap();
+        assert!(held
+            .get(&target.agent_id)
+            .and_then(|attempt| attempt.admitted())
+            .is_some_and(ConnectionRetryObservation::consumed_park));
+        let interruption = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = held;
+            panic!("interrupted retained retirement update");
+        }));
+        assert!(interruption.is_err());
+        assert!(self.retained_retirements.is_poisoned());
+    }
+
+    /// Finish retiring a park this owner consumed for a conversation it holds attached.
+    pub(super) async fn complete_attached_retirement(
+        &self,
+        store: &MongoSandboxStore,
+        target: &LiveAgentTarget,
+    ) -> Result<(), SandboxStoreError> {
+        let Some(attempt) = self.retained_retirement(&target.agent_id)? else {
             return Ok(());
         };
-        if is_ambiguous_commit(&error) {
-            return Err(error);
-        }
-        match claimed.work.step {
-            AgentWorkStep::PublishConnection => self
-                .retry_connection_publication(claimed, now)
-                .await
-                .or(Err(error)),
-            AgentWorkStep::DispatchFirstMessage => self
-                .release_stranded_dispatch_claim(claimed, now)
-                .await
-                .or(Err(error)),
-            _ => Err(error),
-        }
-    }
-
-    async fn retry_connection_publication(
-        &self,
-        claimed: &Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let failure = WorkerFailure::retryable(
-            "agent_connection_publication_conflict",
-            "connection publication conflicted; retrying the unchanged connection claim",
-        );
-        let delay = self
-            .retry_decision(claimed, &failure, Duration::from_secs(1))
-            .delay;
-        self.retry_connection_with_failure(claimed, failure, now, delay)
-            .await
-    }
-
-    async fn retry_connection_publication_unavailable(
-        &self,
-        claimed: &Agent,
-        error: &SandboxStoreError,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let failure = WorkerFailure::retryable(
-            "agent_connection_publication_unavailable",
-            format!("connection publication unavailable ({error}); retrying promptly"),
-        );
-        let delay = self
-            .retry_decision(claimed, &failure, Duration::from_secs(1))
-            .delay;
-        self.retry_connection_with_failure(claimed, failure, now, delay)
-            .await
-    }
-
-    pub(super) async fn retry_connection_failure(
-        &self,
-        claimed: &Agent,
-        failure: WorkerFailure,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let delay = self.failure_retry_delay(claimed, &failure);
-        self.retry_connection_with_failure(claimed, failure, now, delay)
-            .await
-    }
-
-    async fn retry_connection_with_failure(
-        &self,
-        claimed: &Agent,
-        failure: WorkerFailure,
-        now: SystemTime,
-        delay: Duration,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        for attempt in 0..MAX_RELEASE_RETRIES {
-            let current = match self.dependencies.store.get_agent(&claimed.id).await {
-                Ok(Some(current)) => current,
-                Ok(None) => return Err(SandboxStoreError::NotFound),
-                Err(SandboxStoreError::Unavailable(_)) if attempt + 1 < MAX_RELEASE_RETRIES => {
-                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            if current.work.step == AgentWorkStep::PublishConnection
-                && current.work.lease.is_none()
-                && current.work.attempts == claimed.work.attempts.saturating_add(1)
-                && current.work.next_fence == claimed.work.next_fence
-            {
-                return Ok(());
-            }
-            let durable_at = layer2_core::seconds_from_rfc3339(&current.updated_at)
-                .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
-                .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
-            let at = (now + started.elapsed()).max(durable_at);
-            if !same_connection_claim(claimed, &current, &self.config.holder, at)
-                && !super::connection_recovery_progress::same_recovery_claim(
-                    claimed,
-                    &current,
-                    &self.config.holder,
-                    at,
-                )
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            match self
-                .retry_at(current, failure.clone(), at, at + delay)
-                .await
-            {
-                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_RELEASE_RETRIES => {
-                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
-                }
-                Err(ref err @ SandboxStoreError::Unavailable(_))
-                    if !is_ambiguous_commit(err) && attempt + 1 < MAX_RELEASE_RETRIES =>
-                {
-                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
-                }
-                result => return result,
-            }
-        }
-        Err(SandboxStoreError::Conflict)
-    }
-}
-
-pub(in crate::sandbox) fn same_connection_claim(
-    claimed: &Agent,
-    current: &Agent,
-    holder: &str,
-    now: SystemTime,
-) -> bool {
-    let previous_preferences = &claimed.conversation.preferences;
-    let preferences = &current.conversation.preferences;
-    if claimed.work.step != AgentWorkStep::PublishConnection
-        || current.revision < claimed.revision
-        || current.conversation.last_seq < claimed.conversation.last_seq
-        || preferences.revision < previous_preferences.revision
-        || (preferences.title != previous_preferences.title
-            && preferences.revision == previous_preferences.revision)
-        || preferences.validate().is_err()
-        || current.work != claimed.work
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            lease.holder != holder
-                || lease.fence == 0
-                || layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|seconds| {
-                    now >= SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-                })
-        })
-    {
-        return false;
-    }
-    if current.conversation.first_message != claimed.conversation.first_message {
-        let Some(first) = current.conversation.first_message.as_ref() else {
-            return false;
+        let Some(observed) = attempt.admitted() else {
+            return Ok(());
         };
-        if claimed.conversation.first_message.is_some()
-            || FirstMessageRecord::new(&claimed.creation_key, &first.text, &first.queued_at)
-                .as_ref()
-                != Ok(first)
-        {
-            return false;
+        match store.complete_retained_inspection(observed).await {
+            Ok(true) => {
+                let mut held = self.retained_retirements()?;
+                if held
+                    .get(&target.agent_id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &attempt))
+                {
+                    held.remove(&target.agent_id);
+                }
+                drop(held);
+                // Commands deferred behind the unconfirmed park may now run.
+                self.wake_command_scheduler(&target.agent_id);
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(agent_id = %target.agent_id, %error, "Completing a consumed Agent inspection park retirement failed");
+            }
         }
+        Ok(())
     }
-    // Only metadata that can legitimately arrive while the connection is
-    // published is adopted (including concurrent command admission fences that
-    // leave the aggregate unchanged). Work/lease, settings, target, parent
-    // binding, active turn, pending operations and existing queued input stay exact.
-    let mut normalized = current.clone();
-    normalized.revision = claimed.revision;
-    normalized.updated_at = claimed.updated_at.clone();
-    normalized.title = claimed.title.clone();
-    normalized.conversation.last_seq = claimed.conversation.last_seq;
-    normalized.conversation.first_message = claimed.conversation.first_message.clone();
-    normalized.conversation.preferences.title = previous_preferences.title.clone();
-    normalized.conversation.preferences.revision = previous_preferences.revision;
-    normalized == *claimed
+
+    async fn record_retained_refusal(
+        &self,
+        store: &MongoSandboxStore,
+        observation: &ConnectionRetryObservation,
+        refusal: ConnectionRetryRefusal,
+        completed_at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        store
+            .record_connection_retry(observation, refusal, completed_at, self.config.retry_delay)
+            .await
+            .map(|_| ())
+    }
 }

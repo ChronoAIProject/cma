@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_ledger_maintenance::LedgerSourceFormatV1;
 
 fn request() -> CollectionRequest {
     serde_json::from_value(serde_json::json!({
@@ -48,7 +49,7 @@ fn bounded_collection_request_fingerprint_binds_authority_source_and_original_op
     for case in 0..7 {
         let mut changed = value.clone();
         match case {
-            0 => changed.operation_id = uuid::Uuid::new_v4().to_string(),
+            0 => changed.operation_id = uuid::Uuid::from_u128(3).to_string(),
             1 => changed.binding.maintenance_epoch += 1,
             2 => changed.binding.sandbox_revision += 1,
             3 => changed.binding.generation += 1,
@@ -154,7 +155,6 @@ fn collection_authority_requires_original_bytes_complete_evidence_and_exact_bind
 
 #[test]
 fn collection_uses_the_shared_binding_identity_for_both_source_formats() {
-    use crate::runtime_ledger_maintenance::LedgerSourceFormatV1;
     for format in [LedgerSourceFormatV1::V1, LedgerSourceFormatV1::V2] {
         let mut request = request();
         request.binding.source_format = format;
@@ -174,6 +174,52 @@ fn collection_uses_the_shared_binding_identity_for_both_source_formats() {
         };
         assert_ne!(request.fingerprint(), other.fingerprint());
         assert!(!observation.validate_for(&other));
+    }
+}
+
+#[test]
+fn historical_collection_readback_binds_original_page_and_group_bytes() {
+    for source_format in [LedgerSourceFormatV1::V1, LedgerSourceFormatV1::V2] {
+        let mut request = request();
+        request.binding.source_format = source_format;
+        let page = LedgerCandidatePageV1 {
+            format: "runtime-ledger-candidates-v1".into(),
+            binding: request.binding.clone(),
+            active_revision: request.active_revision,
+            cursor: None,
+            next_cursor: None,
+            groups: request.groups.clone(),
+            complete: true,
+        };
+        let page_bytes = serde_json::to_vec_pretty(&page).unwrap();
+        request.page_sha256 = format!("{:x}", Sha256::digest(&page_bytes));
+        let batch = observation(&request);
+        let batch_bytes = serde_json::to_vec_pretty(&batch).unwrap();
+
+        let read_request =
+            CollectionRequest::decode(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(read_request.matches_page(&page_bytes, &request.binding));
+        let read_batch = CollectionObservation::decode_for(&batch_bytes, &read_request).unwrap();
+        assert_eq!(read_batch.evidence, batch.evidence);
+        assert!(!read_request.matches_page(&serde_json::to_vec(&page).unwrap(), &request.binding));
+
+        let mut wrong_boot = request.binding.clone();
+        wrong_boot.boot_id = "c".repeat(32);
+        assert!(!read_request.matches_page(&page_bytes, &wrong_boot));
+        let mut changed_lineage = read_request.clone();
+        changed_lineage.binding.roots_sha256 = "a".repeat(64);
+        assert!(CollectionObservation::decode_for(&batch_bytes, &changed_lineage).is_none());
+
+        let mut unknown_batch = batch;
+        unknown_batch.format = "unknown".into();
+        assert!(CollectionObservation::decode_for(
+            &serde_json::to_vec(&unknown_batch).unwrap(),
+            &read_request
+        )
+        .is_none());
+        let mut oversized = batch_bytes;
+        oversized.resize(MAX_COLLECTION_OBSERVATION_BYTES + 1, b' ');
+        assert!(CollectionObservation::decode_for(&oversized, &read_request).is_none());
     }
 }
 

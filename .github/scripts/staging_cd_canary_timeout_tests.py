@@ -29,7 +29,7 @@ class CanaryTimeoutTests(unittest.TestCase):
             image = {"Id": config, "Os": "linux", "Architecture": "amd64", "Config": {
                 "User": "10001:10001", "Labels": {"org.opencontainers.image.revision": source,
                     "org.opencontainers.image.source": "https://github.com/ChronoAIProject/cma",
-                    "dev.chrono.cma.runtime-contract": "3", "dev.chrono.cma.runtime-bootstrap": "1",
+                    "dev.chrono.cma.runtime-contract": "4", "dev.chrono.cma.runtime-bootstrap": "1",
                     "dev.chrono.cma.home-layout": "2"}}}
             pidfile, resource = root / "pid", root / "late-resource"
             docker = root / "docker"

@@ -6,9 +6,10 @@ use crate::ingress_budget::{
 use crate::{
     agent_sandbox::AgentSandboxClient,
     provider::ProviderSandboxRequest,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    wire::{RequestFrame, ResponseFrame},
     *,
 };
+use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -36,10 +37,10 @@ mod retirement;
 #[path = "agent_sandbox_status.rs"]
 mod status;
 use context::observation;
+pub use context::NativeRuntimeHydration;
 pub use context::NativeStatusInspection;
 
-#[async_trait::async_trait]
-impl HostedBackend for AgentSandboxBackend {
+super::adapter::native_hosted_backend! {
     fn stale_turn_producer(
         &self,
         _: &RuntimeHandle,
@@ -50,6 +51,30 @@ impl HostedBackend for AgentSandboxBackend {
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         Some(binding::MAX_ASSIGNMENTS.saturating_sub(self.assignments.lock().unwrap().len()))
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.transport.read_sandbox_owner_watermark(handle, receiver).await
+    }
+
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.transport.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.transport.confirm_sandbox_owner(handle, confirmation).await
+    }
+
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -61,6 +86,40 @@ impl HostedBackend for AgentSandboxBackend {
         _handle: &RuntimeHandle,
     ) -> Option<&dyn super::CapacityRecoveryNativeTransport> {
         Some(self)
+    }
+
+    async fn hydrate_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        boot_id: Option<&str>,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        self.hydrate_native_runtime(handle, request, home, boot_id).await
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        home: &HomeVolumeAttachment,
+        hydration: &crate::hosted::NativeRuntimeHydration,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        let proof = self.client.native_runtime_proof(handle, &hydration.request, home).await?;
+        if proof.pod() != &hydration.pod
+            || !proof.matches(&hydration.request, home)?
+            || !observation(proof.member())?.lifecycle.is_running()
+        {
+            return Err(AdapterError::Rejected("bound Sandbox changed before publication".into()));
+        }
+        authority.revalidate().await?;
+        if self.client.pod_binding(handle).await? != hydration.pod {
+            return Err(AdapterError::Rejected("bound Sandbox Pod changed before publication".into()));
+        }
+        let identity = crate::hosted::deployment::provider_request_identity(&hydration.request)?;
+        let digest = crate::provider_request_digest(&hydration.request)?;
+        self.transport.publish_native_runtime(handle, &identity.sandbox_id, &digest, publish).await
     }
 
     async fn read_file_with_binding(
@@ -125,9 +184,9 @@ impl HostedBackend for AgentSandboxBackend {
     }
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
         let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let handle = match self.client.provision_pool_runtime(&request).await? {
-            Some(handle) => handle,
-            None => self.client.create(&request).await?,
+        let (handle, request) = match self.client.provision_native_pool(&request).await? {
+            Some(admitted) => admitted,
+            None => (self.client.create(&request).await?, request),
         };
         timing.completed("runtime_admission");
         self.bind(&handle, &request).await?;
@@ -143,9 +202,9 @@ impl HostedBackend for AgentSandboxBackend {
             return self.provision(request).await;
         }
         let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let handle = self
+        let (handle, request) = self
             .client
-            .provision_pool_runtime_with_home(&request, home)
+            .provision_native_pool_with_home(request, home)
             .await?;
         timing.completed("runtime_admission");
         self.bind(&handle, &request).await?;
@@ -226,12 +285,7 @@ impl HostedBackend for AgentSandboxBackend {
         next: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.client.resume(handle, previous, next).await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn resume_with_home(
         &self,
@@ -243,12 +297,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .resume_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn upgrade_with_home(
         &self,
@@ -260,12 +309,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .upgrade_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn provision_receipted(
         &self,
@@ -279,6 +323,21 @@ impl HostedBackend for AgentSandboxBackend {
             .await?;
         self.bind(receipt.handle(), &request).await?;
         Ok(receipt)
+    }
+    async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
+        Ok(true)
+    }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        let result = self.client.finalize_create_allocation(rollback, journal).await?;
+        if let (Some(handle), Some(_)) = (&rollback.original_runtime, result.as_ref()) {
+            self.forget_assignment(handle);
+            self.transport.retire(handle).await?;
+        }
+        Ok(result)
     }
     async fn finalize_runtime(
         &self,
@@ -296,6 +355,14 @@ impl HostedBackend for AgentSandboxBackend {
         self.client.runtime_termination(handle).await
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
+    }
+
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.client
             .inventory()
@@ -309,23 +376,7 @@ impl HostedBackend for AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<Option<RuntimeObservation>> {
-        let Some(object) = timed(
-            Stage::NativeIdentity,
-            self.client.validate_request(handle, request),
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        self.bind_adopted(handle, request, &object, None).await?;
-        // The first object authorized binding, but readiness and assignment can
-        // change while that operation waits. Revalidate the exact provider
-        // object before exposing a current Running observation.
-        timed(
-            Stage::NativeIdentity,
-            self.refreshed_adoption_observation(handle, request, None),
-        )
-        .await
+        self.adopt_unattached(handle, request).await
     }
     async fn adopt_with_home(
         &self,
@@ -401,6 +452,22 @@ impl HostedBackend for AgentSandboxBackend {
         }
         self.teardown(&expected.handle).await
     }
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.transport.read_open_agent_notice(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.transport.exchange_mutation(handle, request).await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -423,23 +490,27 @@ impl HostedBackend for AgentSandboxBackend {
     ) -> Result<Vec<u8>> {
         self.transport.export_agent_history(handle, agent).await
     }
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.transport.verify_checkpoint_hold(handle, request).await
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.transport
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {

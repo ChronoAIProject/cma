@@ -82,6 +82,9 @@ impl Fixture {
                 .await
                 .unwrap(),
         );
+        resources
+            .install_sandbox_admission_routing_fixture()
+            .unwrap();
         let definitions = Arc::new(seed.store.clone());
         let service = LaunchService::new(
             definitions.clone(),
@@ -268,12 +271,14 @@ impl Fixture {
         ready.status = active.status;
         ready.runtime = active.runtime;
         ready.lifecycle = active.lifecycle;
+        ready.hydrate_operation_lease(sandbox.operation_lease().cloned());
         let mut credential = active.credential;
         credential.source = ready.credential.source.clone();
         credential.reaches = ready.credential.reaches.clone();
         credential.sign_in = ready.credential.sign_in;
         ready.credential = credential;
         ready.work = active.work;
+        super::super::tests::retain_workspace_fixture_runtime(&mut ready);
         ready.revision += 1;
         ready.validate().unwrap();
         self.resources
@@ -338,27 +343,22 @@ impl Fixture {
 async fn declared_agent_under_trigger_workspace(retain_first: bool) {
     use layer2_core::profiles::{AgentProfileSnapshot, AgentProfileStore};
     use layer2_core::sandbox::{
-        store::{AgentAdmission, AgentAdmissionStore, WorkspaceStore},
-        AgentOrigin, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+        store::{AgentAdmission, AgentAdmissionStore},
+        AgentOrigin,
     };
     let mut fixture = Fixture::new("round3_trigger_declared_agent").await;
     let sandbox = fixture.ready_for_workspace().await;
-    let mut workspace = fixture.create_workspace(&sandbox).await.unwrap();
+    let workspace = fixture.create_workspace(&sandbox).await.unwrap();
     assert!(matches!(
         workspace.origin,
         layer2_core::sandbox::WorkspaceOrigin::Trigger { .. }
     ));
-    let expected = workspace.revision;
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-    workspace.revision += 1;
-    fixture
-        .resources
-        .save_workspace(expected, workspace.clone())
-        .await
-        .unwrap();
+    let workspace = super::super::tests::publish_fixture_workspace_ready(
+        &fixture.resources,
+        &sandbox,
+        &workspace.id,
+    )
+    .await;
     let db = fixture.seed.client.database(&fixture.seed.database);
     if retain_first {
         erase(&db, &fixture.seed.owner).await;

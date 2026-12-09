@@ -1,187 +1,406 @@
 //! Reopen a retained conversation under its admitted runtime and current work lease.
 use super::{
-    support::{claimed_fence, runtime_options, AgentContext, PublicationParents, WorkerFailure},
+    restart_teardown::runtime_identity,
+    support::{runtime_options, AgentContext},
     AgentWorker,
 };
-use crate::sandbox::worker::lifecycle::reopen_output;
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    store::{
-        owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentWorkPublication,
-        OwnerRestartOutputFence, SandboxMutationGuard, SandboxStoreError,
-    },
-    Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+    store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
+    Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
-use layer2_core::{rfc3339_at, seconds_from_rfc3339};
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction, AgentRestartRuntime};
-use std::time::SystemTime;
+use layer3_adapter::codex::render_launch;
+use layer3_adapter::hosted::{
+    with_hosted_attachment_identity, with_numbered_access_tool_request, HostedAttachmentIdentity,
+};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, MutationProvenance, ReopenAgent, RestartAgentPayload, RestartAgentRequest,
+};
+use layer3_adapter::wire::FencedRequest;
+use layer3_adapter::{
+    AdapterError, AgentOpenRequest, ConversationChannel, ConversationId, ConversationUpdate,
+};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CustodyLoss {
+    Withdrawn,
+    Expired,
+}
 
 impl AgentWorker {
-    pub(super) async fn restart_conversation(
+    pub(super) fn track_restart_lease(
         &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let context = match self.context(&agent).await {
-            Ok(context) => context,
-            Err(_) => return self.retry_restart(agent, now + started.elapsed()).await,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
+        let Some(coordinator) = self.config.ownership.as_ref() else {
+            return Ok(None);
         };
-        let work = self.dependencies.store.agent_restart_work(&agent).await?;
-        let acceptance = work.acceptance.clone();
-        if !self
-            .runtime_is_pinned(&context, &acceptance.source.runtime)
-            .await
-        {
-            return self.retry_restart(agent, now + started.elapsed()).await;
-        }
-
-        let open = match &work.dispatched_open {
-            Some(open) => open.clone(),
-            None => {
-                let mut request = AgentOpenRequest::new(
-                    AgentProcessAction::Open
-                        .operation_id(agent.id.as_str(), acceptance.next_incarnation),
-                    runtime_options(&agent, &context.sandbox, &context.worktree),
-                    Some(acceptance.source.conversation_id.clone()),
-                );
-                request.restart_runtime = Some(acceptance.source.runtime.clone());
-                request
-            }
-        };
-        let claimed = self
-            .dependencies
-            .store
-            .prepare_agent_restart_dispatch(AgentRestartDispatch {
-                claimed: agent,
-                work,
-                open: open.clone(),
-                dispatched_at: rfc3339_at(now + started.elapsed()),
-            })
-            .await?;
-
-        let fence = claimed_fence(&claimed, &self.config.holder)?;
-        let lease = claimed
-            .work
-            .lease
-            .clone()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let expires = seconds_from_rfc3339(&lease.expires_at).ok_or(SandboxStoreError::Conflict)?;
-        let send_at = seconds_from_rfc3339(&rfc3339_at(now + started.elapsed()))
-            .ok_or(SandboxStoreError::Conflict)?;
-        let remaining = expires.saturating_sub(send_at);
-        if remaining == 0 {
-            return Err(SandboxStoreError::Conflict);
-        }
-
-        let runtime_generation = claimed
-            .conversation
-            .runtime_generation
-            .and_then(|prior| prior.checked_add(1))
-            .ok_or(SandboxStoreError::Conflict)?;
-        let guard = AgentReopenGuard {
-            sandbox: SandboxMutationGuard::capture(&context.sandbox),
-            agent_fence: claimed.work.next_fence,
-            native_conversation_id: acceptance.source.conversation_id.clone(),
-            runtime_generation,
-            owner_restart: Some(OwnerRestartOutputFence {
-                agent_id: claimed.id.clone(),
-                restart_operation: acceptance.operation_id,
-                open_operation: open.operation_id.clone(),
-                open_request_sha256: open.request_sha256.clone(),
+        coordinator
+            .track_lifecycle_lease(LifecycleLeaseClaim {
+                resource: LifecycleResource::Agent,
+                resource_id: agent.id.as_str().to_owned(),
+                status: AgentStatus::Restarting.as_str().to_owned(),
                 lease: lease.clone(),
-            }),
+            })
+            .map(Some)
+            .map_err(|_| ())
+    }
+
+    async fn restart_and_attach(
+        &self,
+        agent: &Agent,
+        context: &AgentContext,
+        request: &RestartAgentRequest,
+        open: &AgentOpenRequest,
+        stream_id: Option<uuid::Uuid>,
+        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(DurableAgentControlReceipt, ConversationChannel), AdapterError> {
+        let adapter = &self.dependencies.adapter;
+        let reply = with_numbered_access_tool_request(
+            open.clone(),
+            adapter.restart_agent(&context.runtime, request),
+        )
+        .await?;
+        let evidence = DurableAgentControlReceipt::restart(request, reply)?;
+        let DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        } = &evidence
+        else {
+            return Err(AdapterError::Rejected(
+                "expected Restart acknowledgement".into(),
+            ));
         };
-        let (updates, mut receiver) = tokio::sync::mpsc::channel(256);
-        let handshake = async {
-            let channel = self
-                .dependencies
-                .adapter
-                .reconnect_agent(
-                    &context.runtime,
-                    fence,
-                    &open,
-                    &guard.native_conversation_id,
-                    updates,
-                )
-                .await?;
-            if channel.conversation_id.as_deref() != Some(&guard.native_conversation_id) {
-                return Err(layer3_adapter::AdapterError::Rejected(
-                    "restart returned another conversation".into(),
-                ));
-            }
-            if let Some(settings) = &claimed.conversation.settings {
-                channel.input.send(settings.runtime_input()).await?;
-            }
-            Ok(channel)
+        let conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
+        let identity = HostedAttachmentIdentity {
+            runtime: context.runtime.clone(),
+            slot: response.receipt.reopened.agent_id.clone(),
+            authority_fence: response.authority_fence,
+            boot_id: provenance.runtime.boot_id.clone(),
+            rt_op_id: response.receipt.rt_op_id.clone(),
+            conversation_id: response.receipt.reopened.conversation_id.clone(),
+            stream_id,
         };
-        let timeout = self
-            .config
-            .open_timeout
-            .min(std::time::Duration::from_secs(remaining));
-        let channel = tokio::time::timeout(
-            timeout,
-            reopen_output::drain(
-                handshake,
-                &mut receiver,
-                self.dependencies.updates.as_ref(),
-                &claimed.id,
-                &guard,
-                true,
+        let channel = with_hosted_attachment_identity(
+            identity,
+            adapter.reconnect_agent(
+                &context.runtime,
+                request.authority_fence,
+                open,
+                conversation,
+                updates,
             ),
         )
-        .await;
-        // The output recorder can advance the Agent revision while retaining this lease.
-        let current = self
-            .dependencies
-            .store
-            .get_agent(&claimed.id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        if current.work.lease.as_ref() != Some(&lease) {
-            return Err(SandboxStoreError::Conflict);
+        .await?;
+        if channel.conversation_id.as_deref() != Some(conversation) {
+            return Err(AdapterError::Rejected(
+                "attached Restart conversation changed".into(),
+            ));
         }
-        let Ok(Ok(channel)) = channel else {
-            return self.retry_restart(current, now + started.elapsed()).await;
-        };
-        let opened = self.dependencies.store.agent_restart_work(&current).await?;
-        if opened.dispatched_open.as_ref() != Some(&open)
-            || !self
-                .runtime_is_pinned(&context, &opened.acceptance.source.runtime)
-                .await
+        if let Some(settings) = &agent.conversation.settings {
+            channel.input.send(settings.runtime_input()).await?;
+        }
+        Ok((evidence, channel))
+    }
+
+    async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
+        if context.sandbox.status != SandboxStatus::Active
+            || context.sandbox.in_flight_operation().is_some()
+            || context.workspace.status != WorkspaceStatus::Ready
+            || context.worktree.status != WorktreeStatus::Ready
         {
-            return self.retry_restart(current, now + started.elapsed()).await;
+            return false;
         }
-        let attachment = match self.attach(
-            &current,
-            guard.native_conversation_id,
-            runtime_generation,
-            channel.input,
-            receiver,
-        ) {
-            Ok(attachment) => attachment,
-            Err(_) => return self.retry_restart(current, now + started.elapsed()).await,
+        let status = match context.runtime_status.as_ref() {
+            Some(status) => status.ready_process_identity(),
+            None => self
+                .dependencies
+                .adapter
+                .runtime_status(&context.runtime)
+                .await
+                .and_then(|status| status.ready_process_identity()),
         };
-        // The native Open and retained output are already confirmed. Rebuild
-        // only the Ready publication if compatible parent revisions moved.
-        let parents = PublicationParents {
-            sandbox: context.sandbox,
-            workspace: context.workspace,
-            worktree: context.worktree,
-        };
-        match self
-            .try_publish_lifecycle_work(
-                current.clone(),
-                Some(parents),
-                now + started.elapsed(),
-                |agent, at, parents| async move {
-                    let proposal =
-                        owner_restart_ready(&agent, &self.config.holder, fence, rfc3339_at(at))?;
-                    self.commit_lifecycle_publication(proposal, parents).await
+        status.is_ok_and(|identity| identity == runtime_identity(pin))
+    }
+}
+
+fn restart_request(
+    agent: &Agent,
+    source: &AgentRestartSource,
+    lease: &ActiveOpLease,
+    attachment: &AgentOpenRequest,
+) -> Result<RestartAgentRequest, AdapterError> {
+    let originating_fence = lease.originating_fence();
+    if lease.op_kind != MajorOpKind::RestartAgent
+        || lease.phase != OpExecPhase::Executing
+        || originating_fence == 0
+        || originating_fence > lease.op_fence
+    {
+        return Err(AdapterError::Rejected(
+            "invalid admitted Agent Restart fence".into(),
+        ));
+    }
+    let launch = render_launch(attachment)?;
+    Ok(FencedRequest::new_v4(
+        lease.op_fence,
+        RestartAgentPayload {
+            rt_op_id: lease
+                .effect_keys(agent.id.as_str())
+                .supervisor_operation_key("restart_agent")
+                .to_string(),
+            agent: ReopenAgent {
+                agent_id: launch.agent_id,
+                conversation_id: ConversationId::new(source.conversation_id.clone()),
+                cwd: launch.cwd,
+                home: launch.home,
+                launch: AgentProcessPlan {
+                    program: launch.program,
+                    args: launch.args,
+                    env: launch.env,
                 },
+            },
+        },
+        MutationProvenance {
+            originating_fence,
+            runtime: runtime_identity(source.runtime()),
+            workspace_id: Some(agent.workspace_id.to_string()),
+        },
+    ))
+}
+
+fn current_time_ms() -> Result<i64, SandboxStoreError> {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .ok_or(SandboxStoreError::Conflict)
+}
+
+fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
+    lease
+        .deadline_at_ms
+        .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
+}
+
+fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
+    let remaining = restart_execution_cutoff_ms(lease).saturating_sub(now_ms);
+    Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
+}
+
+async fn wait_for_restart_custody_loss(
+    tracked: Option<&TrackedLifecycleLease>,
+    lease: &ActiveOpLease,
+    clock: &(dyn Fn() -> i64 + Sync),
+) -> CustodyLoss {
+    let Some(tracked) = tracked else {
+        let remaining = lease.lease_until_ms.saturating_sub(clock());
+        if remaining > 0 {
+            tokio::time::sleep(Duration::from_millis(remaining as u64)).await;
+        }
+        return CustodyLoss::Expired;
+    };
+    let mut watch = tracked.subscribe();
+    loop {
+        let Some(expires_at) = watch
+            .borrow_and_update()
+            .as_ref()
+            .map(|claim| claim.lease.lease_until_ms)
+        else {
+            return CustodyLoss::Withdrawn;
+        };
+        let remaining = expires_at.saturating_sub(clock());
+        if remaining <= 0 {
+            return CustodyLoss::Expired;
+        }
+        tokio::select! {
+            changed = watch.changed() => {
+                if changed.is_err() {
+                    return CustodyLoss::Withdrawn;
+                }
+            }
+            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
+        }
+    }
+}
+
+impl AgentWorker {
+    pub(super) async fn run_scoped_restart(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Outcome, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+
+        let source = store.scoped_restart_source(agent, lease).await?;
+        let context = self
+            .context(agent)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let key = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("restart_agent");
+        let open = AgentOpenRequest::new(
+            key.as_str(),
+            runtime_options(agent, &context.sandbox, &context.worktree),
+            Some(source.conversation_id.clone()),
+        );
+        let request = restart_request(agent, &source, lease, &open)
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let rollback_inline = |cause| {
+            self.reserve_and_run_restart_rollback(
+                store,
+                agent,
+                lease,
+                cause,
+                Some((&context, &source)),
+            )
+        };
+        let cutoff_ms = restart_execution_cutoff_ms(lease);
+        let Some(dispatch) = store
+            .pin_scoped_restart_dispatch(agent, lease, request, open)
+            .await?
+        else {
+            if current_time_ms()? >= cutoff_ms {
+                return rollback_inline(RollbackCause::Deadline).await;
+            }
+            return Ok(Outcome::Superseded);
+        };
+        let request = dispatch.request();
+        let now_ms = current_time_ms()?;
+        if now_ms >= cutoff_ms {
+            return rollback_inline(RollbackCause::Deadline).await;
+        }
+        let tracked_lease = match self.track_restart_lease(agent, lease) {
+            Ok(tracked) => tracked,
+            Err(()) => return Ok(Outcome::StaleFence),
+        };
+        let remaining_to_cutoff = restart_deadline_remaining(lease, now_ms);
+        let bounded_by_cutoff = remaining_to_cutoff <= self.config.open_timeout;
+        let deadline_timeout = remaining_to_cutoff.min(self.config.open_timeout);
+        let (updates, receiver) = tokio::sync::mpsc::channel(256);
+        let effect = async {
+            if !self.runtime_is_pinned(&context, source.runtime()).await {
+                return Err(AdapterError::Unavailable(
+                    "retained Restart receiver is unavailable".into(),
+                ));
+            }
+            self.restart_and_attach(
+                agent,
+                &context,
+                &request,
+                &dispatch.attachment,
+                dispatch.stream_id,
+                updates,
             )
             .await
-        {
-            Ok(AgentWorkPublication::Published) => {
+        };
+        let wall_clock = || current_time_ms().unwrap_or(i64::MAX);
+        let (acknowledgement, channel) = tokio::select! {
+            biased;
+            () = tokio::time::sleep(deadline_timeout) => {
+                let reached_deadline = bounded_by_cutoff || current_time_ms()? >= cutoff_ms;
+                tracing::warn!(
+                    agent_id = %agent.id,
+                    operation_id = %lease.op_id,
+                    op_fence = lease.op_fence,
+                    reached_deadline,
+                    "RestartAgent attempt timed out"
+                );
+                if reached_deadline {
+                    drop(tracked_lease);
+                    return rollback_inline(RollbackCause::Deadline).await;
+                }
+                return Ok(Outcome::RetryScheduled);
+            }
+            custody = wait_for_restart_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
+                if current_time_ms()? >= cutoff_ms {
+                    tracing::warn!(
+                        agent_id = %agent.id,
+                        operation_id = %lease.op_id,
+                        op_fence = lease.op_fence,
+                        "RestartAgent custody ended at deadline; rolling back inline"
+                    );
+                    drop(tracked_lease);
+                    return rollback_inline(RollbackCause::Deadline).await;
+                }
+                tracing::warn!(
+                    agent_id = %agent.id,
+                    operation_id = %lease.op_id,
+                    op_fence = lease.op_fence,
+                    withdrawn = custody == CustodyLoss::Withdrawn,
+                    "RestartAgent worker lease lost before deadline"
+                );
+                return Ok(match custody {
+                    CustodyLoss::Withdrawn => Outcome::StaleFence,
+                    CustodyLoss::Expired => Outcome::RetryScheduled,
+                });
+            }
+            result = effect => match result {
+                Ok(result) => result,
+                Err(AdapterError::StaleFence { .. }) => return Ok(Outcome::StaleFence),
+                Err(AdapterError::AccessRevoked) => return Ok(Outcome::Superseded),
+                Err(error) => {
+                    let reached_deadline = current_time_ms()? >= cutoff_ms;
+                    tracing::warn!(
+                        agent_id = %agent.id,
+                        operation_id = %lease.op_id,
+                        op_fence = lease.op_fence,
+                        reached_deadline,
+                        error = %error,
+                        "RestartAgent effect failed"
+                    );
+                    if reached_deadline {
+                        drop(tracked_lease);
+                        return rollback_inline(RollbackCause::Deadline).await;
+                    }
+                    return Ok(Outcome::RetryScheduled);
+                }
+            },
+        };
+        let generation = agent
+            .conversation
+            .runtime_generation
+            .and_then(|generation| generation.checked_add(1))
+            .ok_or(SandboxStoreError::Conflict)?;
+        let offered =
+            super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
+        if offered.require(agent.capabilities.iter()).is_err() {
+            drop(tracked_lease);
+            return rollback_inline(RollbackCause::EffectRefused).await;
+        }
+        let attachment = self
+            .dependencies
+            .registry
+            .attach(
+                agent.id.clone(),
+                source.conversation_id.clone(),
+                generation,
+                lease.op_fence,
+                agent.capabilities.clone(),
+                channel.input,
+                receiver,
+                self.dependencies.updates.clone(),
+            )
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let state = store
+            .publish_scoped_restart_ready(
+                agent,
+                lease,
+                &dispatch,
+                &acknowledgement,
+                &layer2_core::now_rfc3339(),
+            )
+            .await;
+        let outcome = match state {
+            Ok(TransitionOutcome::Applied) => {
                 if self
                     .dependencies
                     .registry
@@ -193,41 +412,57 @@ impl AgentWorker {
                         .recover_lost_publication(&attachment)
                         .await;
                 }
-                Ok(())
+                return Ok(Outcome::Published);
             }
-            Ok(AgentWorkPublication::KnownAborted) => {
-                self.dependencies.registry.rollback(&attachment);
-                self.retry_restart(current, now + started.elapsed()).await
-            }
-            Err(error) => {
-                self.dependencies.registry.rollback(&attachment);
-                Err(error)
-            }
+            Ok(TransitionOutcome::StaleFence) => Ok(Outcome::StaleFence),
+            Ok(TransitionOutcome::Superseded) => Ok(Outcome::Superseded),
+            Err(error) => Err(error),
+        };
+        self.dependencies.registry.rollback(&attachment);
+        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
+            drop(tracked_lease);
+            return rollback_inline(RollbackCause::Deadline).await;
         }
+        outcome
     }
+}
 
-    async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRestartRuntime) -> bool {
-        context.sandbox.status == SandboxStatus::Active
-            && context.sandbox.lifecycle.operation.is_none()
-            && context.workspace.status == WorkspaceStatus::Ready
-            && context.worktree.status == WorktreeStatus::Ready
-            && self
-                .dependencies
-                .adapter
-                .runtime_status(&context.runtime)
-                .await
-                .is_ok_and(|status| status.restart_runtime().as_ref().ok() == Some(pin))
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    async fn retry_restart(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        self.handle_failure(
-            agent,
-            WorkerFailure::retryable(
-                "agent_restart_pending",
-                "the admitted Agent restart is awaiting exact runtime confirmation",
-            ),
-            now,
+    #[test]
+    fn restart_retry_cannot_extend_the_original_deadline() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "restart".into(),
+            MajorOpKind::RestartAgent,
+            "worker".into(),
+            0,
         )
-        .await
+        .unwrap();
+        lease.lease_until_ms = 90_000;
+        let cutoff = restart_execution_cutoff_ms(&lease);
+        assert_eq!(cutoff, 45_000 - RESTART_AGENT_ROLLBACK_HEADROOM_MS);
+        assert_eq!(
+            restart_deadline_remaining(&lease, cutoff - 250),
+            Duration::from_millis(250)
+        );
+        assert!(restart_deadline_remaining(&lease, cutoff).is_zero());
+    }
+
+    #[tokio::test]
+    async fn restart_custody_wait_expires_when_untracked() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "restart".into(),
+            MajorOpKind::RestartAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        lease.lease_until_ms = 5_000;
+        let loss = wait_for_restart_custody_loss(None, &lease, &|| 5_000).await;
+        assert_eq!(loss, CustodyLoss::Expired);
     }
 }

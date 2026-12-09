@@ -6,7 +6,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::any;
 use axum::Router;
-use layer3_adapter::{CredentialFrame, GithubCredentialRoute};
+use layer3_adapter::{wire::v4::CredentialPlan, GithubCredentialRoute};
 use tokio::sync::RwLock;
 
 use crate::config::{ProxyConfig, RuntimeConfig};
@@ -41,8 +41,8 @@ impl CredentialHolder {
         Self::default()
     }
 
-    pub(crate) async fn install(&self, frame: &CredentialFrame) -> Result<()> {
-        let value = frame.value.expose();
+    pub(crate) async fn install(&self, credential: &CredentialPlan) -> Result<()> {
+        let value = credential.value.expose();
         if value.is_empty()
             || value.len() > MAX_CREDENTIAL_BYTES
             || value.contains('\r')
@@ -53,16 +53,16 @@ impl CredentialHolder {
                 "runtime credential is empty or not a usable bearer value",
             ));
         }
-        if frame.custody_generation == Some(0) {
+        if credential.custody_generation == Some(0) {
             return Err(RuntimeError::rejected(
                 "credential_generation_invalid",
                 "credential custody generation must be positive",
             ));
         }
-        if frame
+        if credential
             .github_route
             .as_ref()
-            .is_some_and(|route| frame.custody_generation.is_none() || !route.is_valid())
+            .is_some_and(|route| credential.custody_generation.is_none() || !route.is_valid())
         {
             return Err(RuntimeError::rejected(
                 "credential_github_route_invalid",
@@ -71,8 +71,8 @@ impl CredentialHolder {
         }
         let candidate = Credential {
             value: value.to_string(),
-            generation: frame.custody_generation,
-            github_route: frame.github_route.clone(),
+            generation: credential.custody_generation,
+            github_route: credential.github_route.clone(),
         };
         let mut current = self.inner.write().await;
         if let Some(installed) = current.as_ref() {

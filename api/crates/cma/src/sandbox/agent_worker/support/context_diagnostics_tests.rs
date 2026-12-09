@@ -1,4 +1,3 @@
-use super::*;
 use crate::sandbox::agent_worker_tests::context_overlap_fixture::missing_runtime;
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
@@ -21,8 +20,9 @@ impl Write for Output {
     }
 }
 
-async fn inspection_failure(step: AgentWorkStep, expected_lines: usize) {
-    let (worker, agent) = missing_runtime(step).await;
+#[tokio::test]
+async fn ordinary_inspection_failure_has_joinable_hashed_identity() {
+    let (worker, agent) = missing_runtime().await;
     let authority = Authority::new(
         OwnershipToken {
             agent_id: agent.id.clone(),
@@ -40,8 +40,9 @@ async fn inspection_failure(step: AgentWorkStep, expected_lines: usize) {
         .with_writer(move || writer.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
+    let inspection = worker.context(&agent);
     assert!(authority
-        .run(worker.context(&agent).instrument(tracing::warn_span!(
+        .run(inspection.instrument(tracing::warn_span!(
             "private_inspection",
             private_context = "private-inspection-parent"
         )))
@@ -59,7 +60,7 @@ async fn inspection_failure(step: AgentWorkStep, expected_lines: usize) {
                 .contains("runtime inspection completed")
         })
         .collect::<Vec<_>>();
-    assert_eq!(events.len(), expected_lines);
+    assert_eq!(events.len(), 1);
     let identity = authority.receiver_correlation();
     assert_eq!(
         identity.sandbox_sha256,
@@ -90,14 +91,4 @@ async fn inspection_failure(step: AgentWorkStep, expected_lines: usize) {
         assert!(fields.get("agent_id").is_none());
         assert!(fields.get("sandbox_id").is_none());
     }
-}
-
-#[tokio::test]
-async fn ordinary_inspection_failure_has_joinable_hashed_identity() {
-    inspection_failure(AgentWorkStep::AddWorktree, 1).await;
-}
-
-#[tokio::test]
-async fn overlapped_inspection_failure_has_joinable_hashed_identity() {
-    inspection_failure(AgentWorkStep::OpenConversation, 2).await;
 }

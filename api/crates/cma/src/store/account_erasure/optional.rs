@@ -19,6 +19,7 @@ pub(super) struct Receipt {
     pub usage_projections_absent: bool,
     pub active_log_proofs_absent: bool,
     pub legacy_answer_proofs_absent: bool,
+    pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
 impl Receipt {
@@ -33,6 +34,8 @@ impl Receipt {
                 && collection == crate::store::agent_log_segments::active_proof::COLLECTION)
             || (self.legacy_answer_proofs_absent
                 && collection == crate::store::legacy_answer::COLLECTION)
+            || (self.pool_claim_leases_absent
+                && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
     }
 }
 
@@ -76,6 +79,12 @@ pub(super) async fn inspect(
         legacy_answer_proofs_absent: absent(
             db,
             crate::store::legacy_answer::COLLECTION,
+            Some(false),
+        )
+        .await?,
+        pool_claim_leases_absent: absent(
+            db,
+            cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,
             Some(false),
         )
         .await?,

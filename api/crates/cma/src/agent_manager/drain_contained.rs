@@ -2,11 +2,41 @@ use super::*;
 use futures_util::{stream, StreamExt};
 use layer2_core::agent_ownership::Settlement;
 
+enum MembershipDrain {
+    Live,
+    Expired,
+}
+
 impl AgentManager {
     pub(crate) async fn drain_contained(
         &self,
         cause: DrainCause,
         process_until: Instant,
+    ) -> Result<(), String> {
+        self.drain_with_membership(cause, process_until, MembershipDrain::Live)
+            .await
+    }
+
+    pub(crate) async fn drain_after_membership_expiry(&self, until: Instant) -> Result<(), String> {
+        self.coordinator
+            .confirm_expired_membership(until)
+            .await
+            .map_err(|error| {
+                format!("Agent Manager membership expiry was not confirmed: {error}")
+            })?;
+        self.drain_with_membership(
+            DrainCause::OwnershipFailure,
+            until,
+            MembershipDrain::Expired,
+        )
+        .await
+    }
+
+    async fn drain_with_membership(
+        &self,
+        cause: DrainCause,
+        process_until: Instant,
+        membership: MembershipDrain,
     ) -> Result<(), String> {
         let episode = self.drain_episode.get_or_init(|| {
             let episode = drain_episode::DrainEpisode::new(cause, process_until);
@@ -14,7 +44,24 @@ impl AgentManager {
             episode
         });
         let result = episode
-            .run(self.finish_contained_drain(episode.until))
+            .run(async {
+                if matches!(membership, MembershipDrain::Live) {
+                    episode
+                        .membership_withdrawn
+                        .get_or_try_init(|| self.coordinator.confirm_draining(episode.until))
+                        .await
+                        .map_err(|error| {
+                            format!("Agent Manager draining membership was not confirmed: {error}")
+                        })?;
+                }
+                if self.coordinator.contains_failures() {
+                    self.finish_contained_drain(episode.until).await
+                } else {
+                    let supervisor = self.join_supervisor(episode.until).await;
+                    let custody = self.drain_inner(episode.until).await;
+                    supervisor.and(custody)
+                }
+            })
             .await;
         if result.is_err() {
             self.coordinator.fail().await;
@@ -27,14 +74,13 @@ impl AgentManager {
 
     async fn finish_contained_drain(&self, until: Instant) -> Result<(), String> {
         let supervisor = self.join_supervisor(until).await;
-        let custody = self.coordinator.prepare_drain(until).await;
+        let custody = self.coordinator.quiesce_drain(until).await;
         self.lifecycle
             .get()
             .ok_or("Agent Manager lifecycle drain is missing")?
             .drain(Duration::from_secs(5).min(until.saturating_duration_since(Instant::now())))
             .await
             .map_err(|_| "Agent Manager local lifecycle drain was not confirmed")?;
-        self.drain_retirement_capture(until).await?;
         // Publication is closed and lifecycle work has terminated. Include
         // late known acquisition results and every noncurrent responsibility.
         let authorities = self.coordinator.owned().await;
@@ -76,7 +122,6 @@ impl AgentManager {
             .drain(until.saturating_duration_since(Instant::now()))
             .await
             .map_err(|_| "Agent Manager local lifecycle drain was not confirmed")?;
-        self.drain_retirement_capture(until).await?;
         self.coordinator
             .abort_operations_until(until)
             .await

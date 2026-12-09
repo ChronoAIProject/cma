@@ -62,6 +62,7 @@ impl Admission {
         *self.phase.borrow() == Phase::Draining
     }
 
+    #[cfg(test)]
     pub(crate) async fn stopping(&self) {
         let mut phase = self.phase.subscribe();
         let _ = phase.wait_for(|phase| *phase == Phase::Draining).await;

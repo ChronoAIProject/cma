@@ -24,7 +24,7 @@ impl MongoStores {
         config: crate::config::CreationOutcomesConfig,
         contain_documents: bool,
     ) -> Result<CreationOutcomes, StoreError> {
-        CreationOutcomes::open_with_containment(
+        CreationOutcomes::open_existing(
             self.client.database(&self.database),
             config,
             contain_documents,

@@ -188,7 +188,7 @@ fn historical_completed_and_current_unknown_outcomes_keep_distinct_scopes() {
         let started = Record::started(&config, &operation).unwrap();
         let record = if generation == 2 {
             started
-                .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: operation.operation_id.clone(),
                     request_sha256: operation.request_sha256.clone(),
                     agent_id: layer3_adapter::AgentSlot::new("agent"),

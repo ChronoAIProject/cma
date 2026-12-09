@@ -30,7 +30,7 @@ pub(super) async fn old_writer_append(store: &MongoSandboxStore, id: &AgentId) -
             assert_eq!(result.matched_count, 1);
             store.agent_log.insert_one(log_document(&AgentLogEntry {
                 agent_id: id.clone(), seq: sequence, appended_at: NOW.into(),
-                kind: AgentLogKind::WorkStepCompleted { step: AgentWorkStep::None }
+                kind: AgentLogKind::AvailableCommandsSet { commands: vec![] }
             }).unwrap()).session(&mut session).await?;
             session.commit_transaction().await?;
             Ok::<_, mongodb::error::Error>(sequence)
@@ -52,9 +52,7 @@ async fn mixed_writer_race_and_disable_reenable_keep_original_history() {
     let (client, name) = database("bounded_mixed_writers").await;
     let (legacy, agent, _) = fixture(&name, &client).await;
     let (store, agent) = prepare_history(legacy, agent, 1000).await;
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
+    let kind = AgentLogKind::AvailableCommandsSet { commands: vec![] };
     let (old, new) = tokio::join!(
         old_writer_append(&store, &agent.id),
         store.append_agent_log(&agent.id, NOW.into(), kind.clone())
@@ -190,9 +188,7 @@ async fn metadata_decision_table_separates_fallback_from_corruption() {
                             agent_id: agent.id.clone(),
                             seq: 1001,
                             appended_at: NOW.into(),
-                            kind: AgentLogKind::WorkStepCompleted {
-                                step: AgentWorkStep::None,
-                            },
+                            kind: AgentLogKind::AvailableCommandsSet { commands: vec![] },
                         })
                         .unwrap(),
                     )
@@ -212,9 +208,7 @@ async fn metadata_decision_table_separates_fallback_from_corruption() {
                 .append_agent_log(
                     &agent.id,
                     NOW.into(),
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::None,
-                    },
+                    AgentLogKind::AvailableCommandsSet { commands: vec![] },
                 )
                 .await;
             assert_eq!(result.is_ok(), repairable, "{case}: {result:?}");

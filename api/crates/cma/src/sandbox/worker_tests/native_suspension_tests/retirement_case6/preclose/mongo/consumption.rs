@@ -1,142 +1,66 @@
-use super::*;
-use crate::store::native_retirement_action::{
-    capture::RetirementCaptureConsumer, RetirementAction, RetirementRecords,
-};
+use super::{SandboxStoreError, SealedFixture};
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::assert_seal_rollback;
+use layer2_core::sandbox::store::AgentStore;
+use layer2_core::SubjectId;
+use mongodb::bson::{doc, Document};
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_capture_consumption_requires_current_parent_and_participants() {
-    let f = Fixture::new().await;
-    let offer = f
-        .store
-        .offer_retirement_capture(&f.parent, &f.child.id)
-        .await
-        .unwrap();
-    let bound = f
-        .authority
-        .run(
-            f.store
-                .bind_retirement_capture(&f.child, offer, Uuid::new_v4()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let children = [f.child.clone()];
-    assert!(f
-        .store
-        .observed(&f.parent, &children)
-        .await
-        .unwrap()
-        .is_none());
-    let capture = receive(&f, &bound, f.authority.clone(), "404 Not Found").await;
-    f.store
-        .complete_retirement_capture(&bound, capture.sealed().unwrap())
-        .await
-        .unwrap();
-
-    let mut unclaimed = f.parent.clone();
-    unclaimed.work.lease = None;
-    let mut stale = f.parent.clone();
-    stale.revision -= 1;
-    let mut replaced = f.parent.clone();
-    replaced.runtime.as_mut().unwrap().boot_id = Some("00000000000000000000000000000002".into());
-    let mut replaced_image = f.parent.clone();
-    replaced_image.runtime.as_mut().unwrap().runtime_version = "replacement-image".into();
-    let mut replaced_home = f.parent.clone();
-    replaced_home
-        .lifecycle
-        .home
-        .as_mut()
-        .unwrap()
-        .receipt
-        .as_mut()
-        .unwrap()
-        .storage_generation = "replacement-home-generation".into();
-    for candidate in [
-        &unclaimed,
-        &stale,
-        &replaced,
-        &replaced_image,
-        &replaced_home,
-    ] {
-        assert!(matches!(
-            f.store.observed(candidate, &children).await,
-            Err(SandboxStoreError::Conflict)
-        ));
-    }
-    assert!(f.store.observed(&f.parent, &[]).await.unwrap().is_none());
-    let captured = f
-        .store
-        .observed(&f.parent, &children)
-        .await
-        .unwrap()
-        .unwrap();
-    let (observation, fences) = captured.observation();
-    let action = RetirementAction::new(&f.parent, observation, &children, fences).unwrap();
+    let fixture = SealedFixture::open("qualify").await;
+    let request = fixture.request("fixture-retiring-manager");
+    let foreign = SubjectId::new("fixture-foreign-owner");
+    let original = fixture.snapshot().await;
     assert_eq!(
-        RetirementCaptureConsumer::admit(&f.store, &unclaimed, &action, &captured).await,
-        Err(SandboxStoreError::Conflict)
+        fixture
+            .store
+            .seal_retirement(&RetireRequest {
+                owner: &foreign,
+                ..request
+            })
+            .await
+            .unwrap_err(),
+        SandboxStoreError::NotFound,
     );
+    assert_eq!(fixture.snapshot().await, original);
 
-    let sandboxes = f.collection("sandboxes");
-    let parent_filter = doc! {"_id": f.parent.id.as_str()};
-    let parent_row = f.parent_row().await;
-    let expired = "2026-01-01T00:00:00Z";
-    sandboxes
-        .update_one(
-            parent_filter.clone(),
-            doc! {"$set": {
-                "work_lease_expires_at": expired, "record.work.lease.expires_at": expired,
-            }},
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        RetirementCaptureConsumer::admit(&f.store, &f.parent, &action, &captured).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    sandboxes
-        .replace_one(parent_filter, parent_row)
-        .await
-        .unwrap();
-
-    let agents = f.collection("agents");
-    let filter = doc! {"_id":f.child.id.as_str()};
-    let revision = i64::try_from(f.child.revision).unwrap();
-    let original = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! { "_id": fixture.child.id.as_str() };
+    let child = agents.find_one(filter.clone()).await.unwrap().unwrap();
     agents
         .update_one(
             filter.clone(),
-            doc! {"$set":{"revision":revision+1,"record.revision":revision+1}},
+            doc! {
+                "$set": { "owner": foreign.as_str(), "record.owner": foreign.as_str() }
+            },
         )
         .await
         .unwrap();
-    assert_eq!(
-        RetirementCaptureConsumer::admit(&f.store, &f.parent, &action, &captured).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(f.store.action(&f.parent.id).await.unwrap(), None);
-    agents.replace_one(filter, original).await.unwrap();
+    let drifted = fixture.snapshot().await;
+    assert!(fixture.store.seal_retirement(&request).await.is_err());
+    assert_eq!(fixture.snapshot().await, drifted);
+    agents.replace_one(filter, child).await.unwrap();
+    assert_seal_rollback(&fixture.database, &fixture.store, &fixture.parent, &request).await;
+    assert_eq!(fixture.snapshot().await, original);
 
-    let owners = f.collection("cma_agent_manager_owners");
-    let filter = doc! {"_id":f.child.id.as_str()};
-    let original = owners.find_one(filter.clone()).await.unwrap().unwrap();
-    owners
-        .update_one(filter.clone(), doc! {"$inc": {"epoch":1_i64}})
-        .await
-        .unwrap();
+    let receipt = fixture.seal().await;
+    let committed = fixture.snapshot().await;
     assert_eq!(
-        RetirementCaptureConsumer::admit(&f.store, &f.parent, &action, &captured).await,
-        Err(SandboxStoreError::Conflict)
+        committed.hierarchy["agents"][0].get_str("status").unwrap(),
+        "deleted"
     );
-    assert_eq!(f.store.action(&f.parent.id).await.unwrap(), None);
-    owners.replace_one(filter, original).await.unwrap();
-
-    RetirementCaptureConsumer::admit(&f.store, &f.parent, &action, &captured)
-        .await
-        .unwrap();
-    assert_eq!(f.store.action(&f.parent.id).await.unwrap(), Some(action));
-    assert!(f.store.observation(&f.parent.id).await.unwrap().is_none());
-    assert_eq!(phase(&f.parent_row().await), "observed");
-    f.cleanup().await;
+    let mut late_child = fixture.child.clone();
+    late_child.id = layer2_core::AgentId::generate();
+    late_child.worktree_id = layer2_core::WorktreeId::generate();
+    assert_eq!(
+        fixture.store.create_agent(late_child).await.unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    assert_eq!(
+        fixture.store.seal_retirement(&request).await.unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    assert_eq!(fixture.snapshot().await, committed);
+    fixture.database.drop().await.unwrap();
 }

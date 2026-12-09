@@ -170,7 +170,7 @@ impl BotSetupService {
                             setup.connection_ref = None;
                             setup.external_bot_id = None;
                             setup.selected_services.clear();
-                            setup.configuration.sandbox.nyxid_services.clear();
+                            setup.configuration.sandbox.service_scopes.clear();
                             setup.admission = None;
                         }
                         setup.owner = Some(owner);
@@ -262,7 +262,7 @@ impl BotSetupService {
                                     .filter(|s| s.selected)
                                     .map(|s| s.id.clone())
                                     .collect();
-                                setup.configuration.sandbox.nyxid_services = services
+                                setup.configuration.sandbox.service_scopes = services
                                     .iter()
                                     .filter(|s| s.selected)
                                     .map(|s| crate::ServiceId::new(&s.id))
@@ -300,7 +300,7 @@ impl BotSetupService {
                             }
                             // Subsequent catalog reads use these explicit IDs,
                             // not the old default profile's service selections.
-                            setup.configuration.sandbox.nyxid_services = services
+                            setup.configuration.sandbox.service_scopes = services
                                 .iter()
                                 .filter(|s| setup.selected_services.contains(&s.id))
                                 .map(|s| crate::ServiceId::new(&s.slug))

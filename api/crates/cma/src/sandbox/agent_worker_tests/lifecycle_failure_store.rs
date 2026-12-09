@@ -1,20 +1,23 @@
-//! A real in-memory lifecycle store with failures at selected I/O boundaries.
+//! A lifecycle store with injectable failures at selected I/O boundaries.
 use super::*;
-use layer2_core::agent_ownership::Authority;
+use layer2_core::agent_ownership::{Authority, DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
+use std::collections::BTreeSet;
 
-pub(in crate::sandbox::agent_worker_tests) struct Store {
-    pub inner: Arc<InMemorySandboxStore>,
+pub(in crate::sandbox::agent_worker_tests) struct Store<S = InMemorySandboxStore> {
+    pub inner: Arc<S>,
     read_delays: Mutex<BTreeMap<(&'static str, usize), Duration>>,
     pub agent_reads: Mutex<Vec<AgentId>>,
     pub delayed_observations: Mutex<Vec<AgentId>>,
     pub failures: Mutex<BTreeMap<(&'static str, usize), SandboxStoreError>>,
     pub calls: Mutex<BTreeMap<&'static str, usize>>,
     pub cancel_claim: Mutex<Option<Arc<Authority>>>,
+    pub observed_startup: Mutex<Option<AgentStartupClaim>>,
 }
-impl Store {
-    pub fn new(inner: Arc<InMemorySandboxStore>) -> Arc<Self> {
+impl<S> Store<S> {
+    pub fn new(inner: Arc<S>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             read_delays: Mutex::default(),
@@ -23,6 +26,7 @@ impl Store {
             failures: Mutex::default(),
             calls: Mutex::default(),
             cancel_claim: Mutex::default(),
+            observed_startup: Mutex::default(),
         })
     }
     pub fn fail(&self, method: &'static str, call: usize, error: SandboxStoreError) {
@@ -42,6 +46,14 @@ impl Store {
         }
         Ok(())
     }
+    async fn cancel_after_claim(&self) {
+        let cancel = self.cancel_claim.lock().unwrap().take();
+        if let Some(authority) = cancel {
+            authority.revoke();
+            std::future::pending::<()>().await;
+        }
+    }
+
     fn observe(&self, method: &'static str) -> Result<usize, SandboxStoreError> {
         let mut calls = self.calls.lock().unwrap();
         let count = calls.entry(method).or_default();
@@ -54,7 +66,7 @@ impl Store {
 }
 
 #[async_trait::async_trait]
-impl SandboxStore for Store {
+impl<S: SandboxStore> SandboxStore for Store<S> {
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
         self.observe("create_sandbox")?;
         self.inner.create_sandbox(sandbox).await
@@ -82,7 +94,7 @@ impl SandboxStore for Store {
 }
 
 #[async_trait::async_trait]
-impl WorkspaceStore for Store {
+impl<S: WorkspaceStore> WorkspaceStore for Store<S> {
     async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
         self.observe("create_workspace")?;
         self.inner.create_workspace(workspace).await
@@ -115,7 +127,7 @@ impl WorkspaceStore for Store {
 }
 
 #[async_trait::async_trait]
-impl WorktreeStore for Store {
+impl<S: WorktreeStore> WorktreeStore for Store<S> {
     async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
         self.observe("create_worktree")?;
         self.inner.create_worktree(worktree).await
@@ -143,7 +155,7 @@ impl WorktreeStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentStore for Store {
+impl<S: AgentStore> AgentStore for Store<S> {
     async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
         self.observe("create_agent")?;
         self.inner.create_agent(agent).await
@@ -175,7 +187,7 @@ impl AgentStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentLogStore for Store {
+impl<S: AgentLogStore> AgentLogStore for Store<S> {
     async fn append_agent_log(
         &self,
         agent_id: &AgentId,
@@ -199,7 +211,93 @@ impl AgentLogStore for Store {
 }
 
 #[async_trait::async_trait]
-impl AgentWorkerStore for Store {
+impl<S: AgentWorkerStore> AgentWorkerStore for Store<S> {
+    async fn due_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        after: Option<&ScopedCursor<(String, AgentId)>>,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<DuePage<AgentId, (String, AgentId)>, SandboxStoreError> {
+        self.observe_read("due_agent_work").await?;
+        self.inner.due_in(scope, now, after, limit, filter).await
+    }
+
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        self.observe("claim_agent_work")?;
+        let claim = self
+            .inner
+            .claim_in(scope, candidate, now, retry_revision)
+            .await?;
+        if let Some(startup) = &claim {
+            *self.observed_startup.lock().unwrap() = Some(startup.clone());
+            self.cancel_after_claim().await;
+        }
+        Ok(claim)
+    }
+
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.observe_read("due_skills_in").await?;
+        self.inner
+            .due_skills_in(scope, now, limit, receiver_holds)
+            .await
+    }
+
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        self.observe("claim_skill_in")?;
+        self.inner
+            .claim_skill_in(scope, candidate, now, lease_duration)
+            .await
+    }
+
+    async fn startup_custody(
+        &self,
+        claim: &AgentStartupClaim,
+        renew: Option<&ActiveOpLease>,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        self.observe_read("startup_custody").await?;
+        self.inner.startup_custody(claim, renew).await
+    }
+
+    async fn startup_recovery_custody(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        self.observe_read("startup_recovery_custody").await?;
+        self.inner.startup_recovery_custody(claim).await
+    }
+
+    async fn publish_startup_ready(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &AgentStartupReady,
+        appended_at: &str,
+    ) -> Result<AgentStartupPublication, SandboxStoreError> {
+        self.observe("commit_agent_work")?;
+        self.inner
+            .publish_startup_ready(claim, proof, appended_at)
+            .await
+    }
+
     async fn live_agent_connections(
         &self,
         page: &PageRequest,
@@ -207,12 +305,19 @@ impl AgentWorkerStore for Store {
         self.observe("live_agent_connections")?;
         self.inner.live_agent_connections(page).await
     }
-    async fn schedule_agent_connection_recovery(
+    async fn live_agent_connections_in(
         &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.observe("schedule_agent_connection_recovery")?;
-        self.inner.schedule_agent_connection_recovery(request).await
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        after: Option<&layer2_core::agent_ownership::ScopedCursor<AgentId>>,
+        limit: u16,
+    ) -> Result<
+        layer2_core::agent_ownership::DuePage<AgentConnectionRecoveryCandidate, AgentId>,
+        SandboxStoreError,
+    > {
+        self.observe("live_agent_connections")?;
+        self.inner
+            .live_agent_connections_in(scope, after, limit)
+            .await
     }
     async fn due_agent_work_filtered(
         &self,
@@ -235,11 +340,7 @@ impl AgentWorkerStore for Store {
             .inner
             .claim_agent_work(id, holder, now, lease_expires_at)
             .await;
-        let cancel = self.cancel_claim.lock().unwrap().take();
-        if let Some(authority) = cancel {
-            authority.revoke();
-            std::future::pending::<()>().await;
-        }
+        self.cancel_after_claim().await;
         result
     }
     async fn commit_agent_work(

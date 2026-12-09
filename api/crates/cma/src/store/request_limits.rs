@@ -16,23 +16,34 @@ pub(crate) struct MongoRequestLimits {
 }
 
 impl MongoRequestLimits {
+    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        super::schema::initialize_collections(database, &[COLLECTION]).await?;
-        let limits = super::durability::majority_collection(database, COLLECTION);
-        limits
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "expires_at": 1 })
-                    .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(Self {
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        super::schema::ensure_collections(database, &[COLLECTION]).await?;
+        let rows: mongodb::Collection<Document> =
+            crate::store::durability::majority_collection(database, COLLECTION);
+        crate::store::schema::startup_indexes(
+            &rows,
+            [IndexModel::builder()
+                .keys(doc! { "expires_at": 1 })
+                .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
+                .build()],
+        )
+        .await
+        .map_err(unavailable)
+    }
+
+    pub(super) fn handles(database: &Database) -> Self {
+        let limits = crate::store::durability::majority_collection(database, COLLECTION);
+        Self {
             limits,
             #[cfg(test)]
             test_clock_millis: None,
-        })
+        }
     }
 
     #[cfg(test)]

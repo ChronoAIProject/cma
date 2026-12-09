@@ -326,3 +326,266 @@ async fn prepublication_failure_preserves_an_earlier_ambiguous_anchor() {
     assert_eq!(store.agent_message_snapshot(id).await.unwrap(), advanced);
     assert_eq!(store.agent_log(id, 0, 200).await.unwrap(), logs);
 }
+
+fn idle_commands_update(cursor: u64) -> ConversationUpdate {
+    retained(
+        cursor,
+        Some(ConversationUpdate::Said(
+            layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
+                layer3_adapter::AvailableCommandsUpdate::new(vec![
+                    layer3_adapter::AvailableCommand::new("review", "Review the worktree"),
+                ]),
+            ),
+        )),
+    )
+}
+
+fn assert_single_commands_entry(logs: &[AgentLogEntry]) {
+    let entries: Vec<_> = logs
+        .iter()
+        .filter(|entry| matches!(entry.kind, AgentLogKind::AvailableCommandsSet { .. }))
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "expected one commands update: {entries:?}"
+    );
+    assert_eq!(
+        entries[0].kind,
+        AgentLogKind::AvailableCommandsSet {
+            commands: vec![crate::sandbox::AgentAvailableCommand {
+                name: "review".into(),
+                description: "Review the worktree".into(),
+            }],
+        }
+    );
+}
+
+struct BeginTurnOnFirstCommit {
+    store: crate::sandbox::store::InMemorySandboxStore,
+    begin_turn_next: AtomicBool,
+    commit_calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl AgentLogStore for BeginTurnOnFirstCommit {
+    async fn append_agent_log(
+        &self,
+        id: &AgentId,
+        at: String,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        self.store.append_agent_log(id, at, kind).await
+    }
+
+    async fn agent_log(
+        &self,
+        id: &AgentId,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.agent_log(id, after, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentStore for BeginTurnOnFirstCommit {
+    async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.create_agent(agent).await
+    }
+    async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.store.get_agent(id).await
+    }
+    async fn save_agent(&self, revision: u64, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.save_agent(revision, agent).await
+    }
+    async fn list_agents(
+        &self,
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Agent>, SandboxStoreError> {
+        self.store.list_agents(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentConversationStore for BeginTurnOnFirstCommit {
+    async fn agent_message_snapshot(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<crate::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
+        self.store.agent_message_snapshot(id).await
+    }
+
+    async fn agent_message_checkpoint(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
+        self.store.agent_message_checkpoint(id).await
+    }
+
+    async fn commit_agent_message_update(
+        &self,
+        current: Agent,
+        previous: Option<AgentMessageCheckpoint>,
+        next: AgentMessageCheckpoint,
+        mutation: Option<AgentConversationMutation>,
+    ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
+        self.commit_calls.fetch_add(1, Ordering::SeqCst);
+        if self.begin_turn_next.swap(false, Ordering::SeqCst) {
+            self.store
+                .commit_agent_conversation(begin_turn(&self.store, current.clone()))
+                .await?;
+            let conflict = self
+                .store
+                .commit_agent_message_update(current, previous, next, mutation)
+                .await;
+            assert_eq!(conflict, Err(SandboxStoreError::Conflict));
+            return conflict;
+        }
+        self.store
+            .commit_agent_message_update(current, previous, next, mutation)
+            .await
+    }
+
+    async fn commit_agent_conversation(
+        &self,
+        mutation: AgentConversationMutation,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.commit_agent_conversation(mutation).await
+    }
+
+    async fn pending_agent_approvals(
+        &self,
+        id: &AgentId,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.pending_agent_approvals(id).await
+    }
+}
+
+#[tokio::test]
+async fn idle_update_retries_cleanly_after_conflict_with_concurrent_turn_start() {
+    let (store, ready) = ready_agent(None).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(ready.conversation.active_turn, None);
+    let expected_turn = ready.conversation.last_seq + 1;
+    let racing = Arc::new(BeginTurnOnFirstCommit {
+        store: store.clone(),
+        begin_turn_next: AtomicBool::new(true),
+        commit_calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let recorder = DurableAgentUpdateRecorder::new(racing.clone());
+    let mut assembly = AgentMessageAssembly::default();
+    let update = idle_commands_update(1);
+    let ConversationUpdate::RuntimeOutput { receipt, .. } = &update else {
+        unreachable!("retained idle update must carry a receipt");
+    };
+
+    let commit = recorder
+        .record_output(&ready.id, 1, &mut assembly, &update, NOW.into())
+        .await
+        .expect("uncommitted Conflict during idle update must retry cleanly after turn start");
+    assert_eq!(racing.commit_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(commit.committed.as_ref(), Some(&receipt.source));
+    assert!(!commit.outcome.turn_closed);
+    assert!(assembly.pending_update.is_none());
+
+    let committed = store
+        .agent_message_snapshot(&ready.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.agent.status, AgentStatus::Working);
+    assert_eq!(
+        committed.agent.conversation.active_turn,
+        Some(expected_turn)
+    );
+    assert_eq!(
+        committed.checkpoint.as_ref().unwrap().output.as_ref(),
+        Some(&receipt.source)
+    );
+    let logs = store.agent_log(&ready.id, 0, 200).await.unwrap();
+    assert!(logs.iter().any(|entry| {
+        entry.seq == expected_turn
+            && matches!(
+                entry.kind,
+                AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == expected_turn
+            )
+    }));
+    assert_single_commands_entry(&logs);
+}
+
+#[tokio::test]
+async fn idle_prepublication_retry_succeeds_after_turn_starts() {
+    let (store, ready) = ready_agent(None).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(ready.conversation.active_turn, None);
+    let before = store.agent_message_snapshot(&ready.id).await.unwrap();
+    let before_logs = store.agent_log(&ready.id, 0, 200).await.unwrap();
+    let recorder = DurableAgentUpdateRecorder::new(Arc::new(LostCommitReply {
+        store: store.clone(),
+        fail_next: AtomicBool::new(false),
+        publication_error: std::sync::Mutex::new(Some(prepublication_failure())),
+        advance_on_read: AtomicBool::new(false),
+        publish_on_commit: AtomicBool::new(false),
+    }));
+    let mut assembly = AgentMessageAssembly::default();
+    let update = idle_commands_update(1);
+    let ConversationUpdate::RuntimeOutput { receipt, .. } = &update else {
+        unreachable!("retained idle update must carry a receipt");
+    };
+
+    assert!(matches!(
+        recorder
+            .record_output(&ready.id, 1, &mut assembly, &update, NOW.into())
+            .await,
+        Err(AgentConversationError::Unavailable(detail)) if detail.contains("preflight failure")
+    ));
+    assert_eq!(
+        assembly
+            .pending_update
+            .as_ref()
+            .map(|pending| pending.active_turn),
+        Some(None)
+    );
+    assert_eq!(
+        store.agent_message_snapshot(&ready.id).await.unwrap(),
+        before
+    );
+    assert_eq!(
+        store.agent_log(&ready.id, 0, 200).await.unwrap(),
+        before_logs
+    );
+
+    store
+        .commit_agent_conversation(begin_turn(&store, ready.clone()))
+        .await
+        .unwrap();
+    let working = store
+        .agent_message_snapshot(&ready.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = working.agent.conversation.active_turn.unwrap();
+
+    let recovered = recorder
+        .record_output(&ready.id, 1, &mut assembly, &update, NOW.into())
+        .await
+        .expect("unpublished idle update must retry cleanly after active_turn starts");
+    assert_eq!(recovered.committed.as_ref(), Some(&receipt.source));
+    assert!(!recovered.outcome.turn_closed);
+    assert!(assembly.pending_update.is_none());
+
+    let committed = store
+        .agent_message_snapshot(&ready.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.agent.status, AgentStatus::Working);
+    assert_eq!(committed.agent.conversation.active_turn, Some(turn));
+    assert_eq!(
+        committed.checkpoint.as_ref().unwrap().output.as_ref(),
+        Some(&receipt.source)
+    );
+    assert_single_commands_entry(&store.agent_log(&ready.id, 0, 200).await.unwrap());
+}

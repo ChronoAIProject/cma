@@ -9,7 +9,8 @@
       {owner: 1, sandbox_id: 1, agent_id: 1});
     if (!operation) return print('null');
     const owner = operation.owner;
-    const work = {status: 1, 'record.work.step': 1, 'record.work.attempts': 1};
+    const work = {status: 1, 'op_lease.op_kind': 1, 'op_lease.phase': 1,
+      'op_lease.op_fence': 1, 'record.work.attempts': 1};
     const agent = operation.agent_id && await database.agents.findOne({_id: operation.agent_id, owner,
       'record.origin.operation_id': operationId}, {...work, sandbox_id: 1, workspace_id: 1, worktree_id: 1});
     const sandboxId = operation.sandbox_id ?? agent?.sandbox_id;
@@ -22,8 +23,11 @@
     }, {status: 1, 'record.base_commit': 1});
     function progress(row) {
       if (!row) return null;
-      const work = row.record?.work;
-      return {status: row.status, step: work?.step?.kind ?? work?.step, attempts: Number(work?.attempts)};
+      const lease = row.op_lease;
+      const operation = lease?.op_kind ? {
+        kind: lease.op_kind, phase: lease.phase, fence: Number(lease.op_fence),
+      } : null;
+      return {status: row.status, operation, attempts: Number(row.record?.work?.attempts)};
     }
     const commitSet = commit => typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit);
     print(JSON.stringify({

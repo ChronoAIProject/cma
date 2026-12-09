@@ -11,6 +11,11 @@ async fn frozen_census_before_legal_receipts_still_matches() {
     assert_eq!(schema_sha256(), pre_legal_consent::SHA256);
     let current = manifest().await;
     assert!(matches_current(&current, current.clone()).unwrap());
+    for &name in super::super::census_catalog::OPERATIONAL_ONLY {
+        let mut extra = current.clone();
+        extra.database[0].collection = name.into();
+        assert!(validate_manifest_census(&extra).is_err());
+    }
     let mut missing = current;
     missing.database.pop();
     assert!(validate_manifest_census(&missing).is_err());

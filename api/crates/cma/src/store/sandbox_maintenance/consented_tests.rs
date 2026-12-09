@@ -1,5 +1,6 @@
 //! Real replica-set transactions prove consent/quietness and lifecycle receipt atomicity.
 use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentStore, SandboxEventStore,
     SandboxMutationGuard, SandboxStore,
@@ -7,8 +8,18 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxStatus};
 use mongodb::bson::doc;
 
+use super::revival_tests::approved_with_native_home as approved_fixture;
 use super::*;
-use crate::store::agent_access_requests::tests::approved_fixture;
+
+impl MongoSandboxStore {
+    /// Seed historical quiet workflows under the exact access-request lease.
+    pub(crate) async fn schedule_access_request_pause(
+        &self,
+        lease: &AgentAccessLease,
+    ) -> Result<SandboxMaintenanceOutcome, AgentAccessError> {
+        self.schedule_access_lifecycle(lease, Action::Pause).await
+    }
+}
 
 async fn record(store: &MongoSandboxStore, id: &str) -> AgentAccessRecord {
     access::read(
@@ -43,18 +54,12 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     assert_eq!(paused.revision, before.revision + 1);
     let saved = record(&store, &approved.id).await;
     assert_eq!(saved.phase, AgentAccessPhase::Pausing);
+    let pause = paused.in_flight_operation().unwrap().clone();
+    assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(pause.phase, OpExecPhase::Executing);
     assert_eq!(
         saved.progress.pause_operation_id.as_deref(),
-        Some(
-            paused
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id
-                .as_str()
-        )
+        Some(pause.op_id.as_str())
     );
     assert_eq!(saved.decision, approved.decision);
     assert_eq!(saved.requester, approved.requester);
@@ -81,21 +86,36 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     assert_eq!(record(&restarted, &approved.id).await, saved);
     let mut completed = paused;
     completed.status = SandboxStatus::Paused;
-    completed.runtime = None;
-    completed.lifecycle.operation = None;
-    completed.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        layer2_core::now_rfc3339(),
-    );
+    completed.lifecycle.suspended_runtime = completed.runtime.take().map(Box::new);
+    assert_eq!(completed.operation_lease(), Some(&pause));
+    assert!(completed.in_flight_operation().is_none());
+    completed.work = layer2_core::sandbox::SandboxWorkState::settled(layer2_core::now_rfc3339());
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
     assert_eq!(
         store.schedule_access_request_pause(lease).await.unwrap(),
         SandboxMaintenanceOutcome::AlreadyScheduled
     );
-    completed.lifecycle.next_authority += 2;
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    let later = ActiveOpLease::successor(
+        Some(&pause),
+        "later-fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "later-member".into(),
+        now,
+    )
+    .unwrap();
+    completed.hydrate_operation_lease(Some(later.clone()));
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": completed.id.as_str()},
+            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_bson(&later).unwrap()}},
+        )
+        .await
+        .unwrap();
     assert_eq!(
         store.schedule_access_request_pause(lease).await,
         Err(AgentAccessError::Conflict)
@@ -354,6 +374,7 @@ async fn consented_pause_retries_transient_writes_and_reconciles_ambiguous_atomi
         options.app_name = Some(app_name.clone());
         let named_client = mongodb::Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&named_client, &name).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let before = original
             .get_sandbox(&approved.requester.sandbox_id)
             .await
@@ -383,28 +404,33 @@ async fn consented_pause_retries_transient_writes_and_reconciles_ambiguous_atomi
             )
             .await
             .unwrap();
-        let result = store
-            .schedule_access_request_pause(approved.lease.as_ref().unwrap())
-            .await;
+        let request_lease = approved.lease.as_ref().unwrap();
+        let result = store.schedule_access_request_pause(request_lease).await;
         named_client
             .database("admin")
             .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
             .await
             .unwrap();
         assert_eq!(result.unwrap(), SandboxMaintenanceOutcome::Scheduled);
+        let workflow = record(&store, &approved.id).await;
+        assert_eq!(workflow.phase, AgentAccessPhase::Pausing);
+        let admitted = store.get_sandbox(&before.id).await.unwrap().unwrap();
+        assert_eq!(admitted.revision, before.revision + 1);
+        let operation = admitted.in_flight_operation().unwrap();
+        assert_eq!(operation.op_kind, MajorOpKind::PauseSandbox);
         assert_eq!(
-            record(&store, &approved.id).await.phase,
-            AgentAccessPhase::Pausing
+            workflow.progress.pause_operation_id.as_ref(),
+            Some(&operation.op_id)
         );
         assert_eq!(
             store
-                .get_sandbox(&before.id)
+                .schedule_access_request_pause(request_lease)
                 .await
-                .unwrap()
-                .unwrap()
-                .revision,
-            before.revision + 1
+                .unwrap(),
+            SandboxMaintenanceOutcome::AlreadyScheduled
         );
+        assert_eq!(store.get_sandbox(&before.id).await.unwrap(), Some(admitted));
+        assert_eq!(record(&store, &approved.id).await, workflow);
         assert_eq!(
             store
                 .sandbox_events(&before.id, 0, 100)

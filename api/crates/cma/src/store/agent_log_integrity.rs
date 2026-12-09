@@ -7,7 +7,10 @@ use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::{doc, Binary, Bson, Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
-use super::agent_log::{log_document, log_id, read_entry};
+#[cfg(test)]
+use super::agent_log::log_document;
+use super::agent_log::{log_id, read_entry};
+use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
 
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
@@ -96,7 +99,7 @@ mod tests;
 pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
 pub(super) use metadata::parse_integrity;
 use metadata::{hash_raw, history_identity, LogIntegrity};
-pub(super) use proof::{trusted_summary, trusted_summary_at_head};
+pub(super) use proof::{quarantine_row, trusted_summary, trusted_summary_and_tail_at_head};
 pub(super) use scan::{
     scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy, ScanOptions,
 };
@@ -105,6 +108,17 @@ pub(super) use scan::{
     scan_complete_log_with_snapshot_session,
 };
 pub(super) use semantic::audit_checkpoint;
+
+pub(super) async fn trusted_summary_at_head(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<Option<LogSummary>, TransactionLogError> {
+    Ok(trusted_summary_and_tail_at_head(store, agent, row, session)
+        .await?
+        .map(|(summary, _)| summary))
+}
 
 pub(super) fn empty_summary() -> LogSummary {
     LogSummary::default()
@@ -165,6 +179,7 @@ pub(super) fn prepare_append(
 ) -> Result<PreparedAppend, SandboxStoreError> {
     ensure_append_batch_size(appended.len())?;
     let mut documents = Vec::with_capacity(appended.len());
+    let mut active_turn = agent.conversation.active_turn;
     for (offset, entry) in appended.iter().enumerate() {
         let expected = summary
             .entry_count
@@ -174,7 +189,7 @@ pub(super) fn prepare_append(
         if entry.agent_id != agent.id || entry.seq != expected {
             return Err(SandboxStoreError::SequenceConflict);
         }
-        let raw = RawDocumentBuf::try_from(&log_document(entry)?)
+        let raw = RawDocumentBuf::try_from(&turn_log_document(entry, &mut active_turn)?)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         documents.push(raw);
     }

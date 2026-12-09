@@ -25,9 +25,9 @@ async fn only_a_proved_pre_entry_refusal_recovers_a_concurrent_file_edit() {
     let contents = Arc::new(Mutex::new(FILE_BYTES.to_vec()));
     let first = Replica::bind(&uri, &db, &agent, 0, Some(contents.clone())).await;
     let second = Replica::bind(&uri, &db, &agent, 1, Some(contents.clone())).await;
-    let membership = first.instance.coordinator.store.membership().await.unwrap();
-    let preferred = &candidates(&agent.id, &membership, None).unwrap()[0].instance_id;
-    let (owner, ingress) = if first.instance.coordinator.instance_id == *preferred {
+    let preferred =
+        super::super::preferred_member(first.instance.coordinator.store.as_ref(), &agent.id).await;
+    let (owner, ingress) = if first.instance.coordinator.instance_id == preferred {
         (&first, &second)
     } else {
         (&second, &first)

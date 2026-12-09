@@ -1,6 +1,6 @@
 use super::*;
-use l3::hosted::{HostedAgentOpenSettings, HostedBackend, ProviderHostedControlTransport};
-use l3::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use l3::hosted::{HostedBackend, ProviderHostedControlTransport};
+use l3::wire::ResponseFrame;
 
 pub(super) struct FileBackend(pub Arc<ProviderHostedControlTransport>);
 
@@ -19,17 +19,6 @@ impl HostedBackend for FileBackend {
         request: RequestFrame,
     ) -> l3::Result<ResponseFrame> {
         self.0.exchange(handle, request).await
-    }
-
-    async fn open_agent(
-        &self,
-        _: &l3::RuntimeHandle,
-        _: FencedRequest<l3::AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<l3::ConversationUpdate>,
-    ) -> l3::Result<(l3::ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("file reads do not open an Agent")
     }
 
     async fn teardown(&self, _: &l3::RuntimeHandle) -> l3::Result<()> {

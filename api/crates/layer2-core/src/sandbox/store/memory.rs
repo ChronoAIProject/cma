@@ -1,11 +1,9 @@
+use super::*;
 use crate::sandbox::{SandboxOrigin, SandboxStatus};
 use async_trait::async_trait;
 
-use super::*;
-
 #[macro_use]
 mod macros;
-
 mod admission;
 mod agent_admission;
 #[cfg(test)]
@@ -22,6 +20,8 @@ mod agent_conversation;
 #[cfg(test)]
 mod agent_conversation_tests;
 mod agent_lifecycle;
+use agent_lifecycle::startup::observation;
+pub(super) use agent_lifecycle::startup::MemoryAgentStartup;
 #[cfg(test)]
 mod agent_lifecycle_tests;
 mod agent_log;
@@ -77,6 +77,7 @@ mod retained_reopen_tests;
 mod runtime_activity;
 mod sandbox_controls;
 mod sessions;
+mod startup_commands;
 mod targeted_controls;
 #[cfg(test)]
 mod targeted_controls_tests;
@@ -378,6 +379,18 @@ impl WorktreeStore for InMemorySandboxStore {
 
 #[async_trait]
 impl AgentStore for InMemorySandboxStore {
+    async fn trigger_ready_for_claim(
+        &self,
+        command: &super::super::agent_io::AdmittedAgentCommand,
+    ) -> Result<(), SandboxStoreError> {
+        startup_commands::bound_first_command_proof(&self.lock(), command, false).map(|_| ())
+    }
+    async fn trigger_execution_proof(
+        &self,
+        command: &super::super::agent_io::AdmittedAgentCommand,
+    ) -> Result<super::super::agent_io::TriggerExecutionProof, SandboxStoreError> {
+        startup_commands::bound_first_command_proof(&self.lock(), command, true)
+    }
     async fn require_legacy_first_message(&self, agent: &Agent) -> Result<(), SandboxStoreError> {
         let current = self
             .get_agent(&agent.id)
@@ -413,13 +426,13 @@ impl AgentStore for InMemorySandboxStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        Ok(self.lock().agents.get(id).cloned())
+        Ok(observation::get_agent(&self.lock(), id))
     }
 
     async fn save_agent(
         &self,
         expected_revision: u64,
-        agent: Agent,
+        mut agent: Agent,
     ) -> Result<(), SandboxStoreError> {
         let id = agent.id.clone();
         let mut state = self.lock();
@@ -439,6 +452,7 @@ impl AgentStore for InMemorySandboxStore {
             .work
             .validate_resolved_skills(&agent.profile.content.skills)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        observation::strip_observed_lease(&state, current, &mut agent)?;
         save_record!(state, agents, id, expected_revision, agent)
     }
 

@@ -198,7 +198,14 @@ async fn protected_failure(cookie: bool, fault: &str) {
     let calls = Arc::new(AtomicUsize::new(0));
     let app = application(fixture.auth.clone(), calls.clone());
     {
-        let mut reply = fixture.control.userinfo.write().await;
+        // Every bearer route uses introspection. Cookie verification also
+        // compares userinfo to the retained owner.
+        let endpoint = if cookie {
+            &fixture.control.userinfo
+        } else {
+            &fixture.control.introspection
+        };
+        let mut reply = endpoint.write().await;
         match fault {
             "malformed" => reply.body = "{".into(),
             "partial" => {
@@ -231,7 +238,15 @@ async fn protected_failure(cookie: bool, fault: &str) {
             attempted <= 2,
             "cookie={cookie} fault={fault} path={path} dispatches={attempted}\n{metrics}"
         );
-        assert_eq!(attempted, if fault == "store" { 0 } else { 2 });
+        let expected = if fault == "store" {
+            0
+        } else {
+            1 + u64::from(cookie || path == "/auth/session")
+        };
+        assert_eq!(
+            attempted, expected,
+            "cookie={cookie} fault={fault} path={path}"
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }

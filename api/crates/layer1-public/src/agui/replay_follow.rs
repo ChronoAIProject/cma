@@ -1,14 +1,20 @@
 use super::*;
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind};
-use layer2_core::sandbox::{AgentEventStreamHeader, AgentEventStreamSnapshot, AgentReadError};
+use layer2_core::{
+    account_deletion::OpeningAccountStanding,
+    sandbox::{AgentEventStreamHeader, AgentEventStreamSnapshot, AgentReadError},
+};
 use std::future::pending;
 
 impl Following {
-    async fn header(&self) -> Result<AgentEventStreamHeader, AgentReadError> {
+    async fn header(
+        &self,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamHeader, AgentReadError> {
         if let Some(authorization) = &self.authorization {
             self.state
                 .reads
-                .current_event_stream_header(authorization)
+                .current_event_stream_header_with_opening(authorization, opening)
                 .await
         } else {
             let agent = self.state.reads.read(&self.caller, &self.id).await?;
@@ -25,23 +31,51 @@ impl Following {
     async fn page(
         &mut self,
         through: Option<u64>,
+        opening: Option<&OpeningAccountStanding>,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         self.observed_at = tokio::time::Instant::now();
-        if let Some(authorization) = &self.authorization {
-            self.state
-                .reads
-                .event_stream_page(authorization, &mut self.cursor, through)
-                .await
+        // The response body can be polled outside the request's durable scope.
+        let durable = !self.follow && self.observation.is_none();
+        let read = self.read_page(through, opening);
+        if durable {
+            durable_read_scope(read).await
         } else {
-            self.state
-                .reads
-                .owner_event_stream_page(&self.caller, &self.id, &mut self.cursor, through)
-                .await
+            read.await
         }
     }
 
-    pub(super) async fn initialize(&mut self) -> Result<(), OpenError> {
-        let header = self.observe(true).await?;
+    fn read_page<'a>(
+        &'a mut self,
+        through: Option<u64>,
+        opening: Option<&'a OpeningAccountStanding>,
+    ) -> futures_util::future::BoxFuture<'a, Result<AgentEventStreamSnapshot, AgentReadError>> {
+        // Keep the page read out of the async scope's stack frame.
+        Box::pin(async move {
+            if let Some(authorization) = &self.authorization {
+                self.state
+                    .reads
+                    .event_stream_page_with_opening(
+                        authorization,
+                        &mut self.cursor,
+                        through,
+                        opening,
+                    )
+                    .await
+            } else {
+                self.state
+                    .reads
+                    .owner_event_stream_page(&self.caller, &self.id, &mut self.cursor, through)
+                    .await
+            }
+        })
+    }
+
+    pub(super) async fn initialize(
+        &mut self,
+        resume_turn: bool,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<(), OpenError> {
+        let header = self.observe(true, opening).await?;
         if self.after > header.head {
             self.header = Some(header);
             return Err(AgentReadError::InvalidPage.into());
@@ -53,15 +87,30 @@ impl Following {
         self.header = Some(header);
         let prefix = self.after.max(self.run.unwrap_or(0).saturating_sub(1));
         let mut found = false;
+        let mut terminal = None;
         // Seek using bounded pages. A page that has not reached the requested
         // run coordinate says nothing about whether that run exists.
         while self.cursor.sequence() < prefix {
-            let page = self.page(Some(prefix)).await?;
+            let page = self.page(Some(prefix), opening).await?;
             for entry in page.history {
                 if let Some(kind) = entry.kind {
                     if let AgentLogKind::TurnStarted { turn_sequence, .. } = kind {
                         self.turn = turn_sequence;
                         found |= self.run == Some(entry.seq) && entry.seq == turn_sequence;
+                    }
+                    if found && terminal.is_none() && self.run == Some(self.turn) {
+                        let closes_turn = match &kind {
+                            AgentLogKind::TurnCompleted { turn_sequence }
+                            | AgentLogKind::TurnFailed { turn_sequence, .. }
+                            | AgentLogKind::TurnInterrupted { turn_sequence } => {
+                                *turn_sequence == self.turn
+                            }
+                            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => true,
+                            _ => false,
+                        };
+                        if closes_turn {
+                            terminal = Some(entry.seq);
+                        }
                     }
                     if matches!(kind, AgentLogKind::AgentMessage { .. }) {
                         self.committed_message_seq = entry.seq;
@@ -79,8 +128,29 @@ impl Following {
             if self.after >= turn && !found {
                 return Err(OpenError::UnknownRun);
             }
+            if resume_turn {
+                if terminal.is_some_and(|last| self.after > last) {
+                    return Err(AgentReadError::InvalidPage.into());
+                }
+                if terminal == Some(self.after) {
+                    self.queue_replay_boundary(turn, "terminal");
+                    return Ok(());
+                }
+                if self.header.as_ref().is_some_and(|header| {
+                    header.head == self.after && header.active_turn == Some(turn)
+                }) && self
+                    .approvals
+                    .clone()
+                    .into_entries()
+                    .iter()
+                    .any(|entry| matches!(entry.kind, AgentLogKind::ApprovalRequested { .. }))
+                {
+                    self.queue_replay_boundary(turn, "pending_approval");
+                    return Ok(());
+                }
+            }
             self.turn = turn;
-            if self.after >= turn {
+            if self.after >= turn && !resume_turn {
                 self.pending.push_back(AguiEvent {
                     kind: "RUN_STARTED",
                     thread_id: self.id.to_string(),
@@ -94,11 +164,24 @@ impl Following {
                 self.after = prefix;
             }
         }
-        self.fill().await
+        self.fill(opening).await
     }
 
-    async fn fill(&mut self) -> Result<(), OpenError> {
-        let page = self.page(self.through).await?;
+    fn queue_replay_boundary(&mut self, turn: u64, reason: &'static str) {
+        self.pending.push_back(AguiEvent {
+            kind: "CMA_REPLAY_BOUNDARY",
+            thread_id: self.id.to_string(),
+            run_id: turn.to_string(),
+            body: serde_json::json!({"boundaryCursor": self.after, "reason": reason}),
+            timestamp: None,
+            seq: None,
+            live: false,
+        });
+        self.ended = true;
+    }
+
+    async fn fill(&mut self, opening: Option<&OpeningAccountStanding>) -> Result<(), OpenError> {
+        let page = self.page(self.through, opening).await?;
         if self
             .header
             .as_ref()
@@ -181,14 +264,14 @@ impl Following {
                 }
             }
         }
-        let current = self.observe(force).await?;
+        let current = self.observe(force, None).await?;
         if self.header.as_ref().is_some_and(|header| {
             header.created_at != current.created_at || current.head < header.head
         }) {
             return Err(AgentReadError::NotFound.into());
         }
         if self.header.as_ref() != Some(&current) || self.after < current.head {
-            return self.fill().await;
+            return self.fill(None).await;
         }
         if self.discarded_fragments > 0 {
             let frames = std::mem::take(&mut self.discarded_fragments);
@@ -207,14 +290,18 @@ impl Following {
         Ok(())
     }
 
-    async fn observe(&mut self, force: bool) -> Result<AgentEventStreamHeader, AgentReadError> {
+    async fn observe(
+        &mut self,
+        force: bool,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamHeader, AgentReadError> {
         let now = tokio::time::Instant::now();
         if !force && now.duration_since(self.observed_at) < Duration::from_secs(1) {
             if let Some(header) = &self.observed_header {
                 return Ok(header.clone());
             }
         }
-        let current = self.header().await?;
+        let current = self.header(opening).await?;
         self.observed_at = now;
         self.observed_header = Some(current.clone());
         Ok(current)
@@ -235,13 +322,13 @@ impl Following {
             {
                 return Err(AgentReadError::Forbidden);
             }
-            if self.observation.is_some() || !authorization.is_personal_owner() {
+            if !self.follow || self.observation.is_some() || !authorization.is_personal_owner() {
                 // The fresh release fence also observes the head, so a live
                 // batch cannot outlive durable output committed while blocked.
-                self.observe(true).await?;
+                self.observe(true, None).await?;
             }
         }
-        let current = self.observe(false).await?;
+        let current = self.observe(false, None).await?;
         if self
             .header
             .as_ref()
@@ -294,6 +381,19 @@ pub(super) fn response(open: Following) -> Response {
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
                         evidence.terminal_frame();
                     }
+                    if let (Some(turn), Some(sequence)) = (open.run, event.seq) {
+                        tracing::debug!(
+                            turn_id = turn,
+                            sequence,
+                            seq_no = sequence.saturating_sub(turn - 1),
+                            head_lag = open
+                                .header
+                                .as_ref()
+                                .map(|header| header.head.saturating_sub(sequence)),
+                            terminal = matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR"),
+                            "Delivered durable turn replay event"
+                        );
+                    }
                     return Some((Ok::<_, std::io::Error>(event.sse()), open));
                 }
                 if open.ended {
@@ -309,7 +409,7 @@ pub(super) fn response(open: Following) -> Response {
                     .as_ref()
                     .is_some_and(|header| open.after < header.head)
                 {
-                    open.fill().await
+                    open.fill(None).await
                 } else {
                     open.wait().await
                 };

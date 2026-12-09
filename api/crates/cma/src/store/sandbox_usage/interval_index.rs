@@ -14,6 +14,10 @@ fn keys() -> Document {
     doc! {"sandbox_id":1,"ended_at":1,"started_at":1,"revision":1}
 }
 
+pub(in crate::store) fn definition() -> Document {
+    doc! {"createIndexes":super::EVENTS,"indexes":[{"name":NAME,"key":keys()}]}
+}
+
 fn unavailable(reason: &str) -> StoreError {
     StoreError::Unavailable(format!("usage interval index: {reason}"))
 }
@@ -68,14 +72,17 @@ fn present(inventory: &[Document]) -> Result<bool, StoreError> {
     Ok(found)
 }
 
-async fn inspect(database: &Database) -> Result<bool, StoreError> {
+pub(in crate::store) async fn inspect(database: &Database) -> Result<bool, StoreError> {
     let response = database
         .run_command(doc! {
             "listIndexes":super::EVENTS,"includeBuildUUIDs":true,
             "cursor":{"batchSize":64},"maxTimeMS":INVENTORY_MS,
         })
         .await
-        .map_err(|_| unavailable("inventory unavailable"))?;
+        .map_err(|error| {
+            crate::startup::Dependency::observe_bounded_startup_io(&error, false);
+            unavailable("inventory unavailable")
+        })?;
     let cursor = response
         .get_document("cursor")
         .map_err(|_| unavailable("inventory malformed"))?;
@@ -108,22 +115,19 @@ async fn inspect(database: &Database) -> Result<bool, StoreError> {
     present(&inventory)
 }
 
-pub(super) async fn ensure(database: &Database) -> Result<(), StoreError> {
+pub(in crate::store) async fn ensure(database: &Database) -> Result<(), StoreError> {
     // Cancellation can leave an additive build in progress. A later startup
     // inspects the durable result and resumes the identical specification.
     tokio::time::timeout(Duration::from_secs(50), async {
         if inspect(database).await? {
             return Ok(());
         }
-        let result = database
-            .run_command(doc! {
-                "createIndexes":super::EVENTS,
-                "indexes":[{"name":NAME,"key":keys()}],
-                "maxTimeMS":BUILD_MS,
-                "writeConcern":{"w":"majority","wtimeout":5_000},
-            })
+        let mut command = definition();
+        command
+            .extend(doc! {"maxTimeMS":BUILD_MS,"writeConcern":{"w":"majority","wtimeout":5_000}});
+        let result = cma_service_migrations::command(database, command)
             .await
-            .map_err(|_| unavailable("build incomplete; inspect on next startup"))?;
+            .map_err(|_| unavailable("build incomplete; inspect before retrying"))?;
         if result.contains_key("writeConcernError") {
             return Err(unavailable("build acknowledgement unavailable"));
         }

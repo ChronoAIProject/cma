@@ -19,7 +19,6 @@ describe('navigation hierarchy loading', () => {
       lifecycle: {
         pause: { allowed: false, reason: 'checkpoint_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
-        checkpoint: { phase: 'capture', startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
       },
     };
     const readSandbox = vi
@@ -37,7 +36,9 @@ describe('navigation hierarchy loading', () => {
     await act(() => vi.advanceTimersByTimeAsync(15000));
     expect(result.current).toMatchObject({
       status: 'ready',
-      items: [{ sandbox: { lifecycle: { checkpoint: { phase: 'capture' } } } }],
+      items: [
+        { sandbox: { lifecycle: { pause: { allowed: false, reason: 'checkpoint_in_progress' } } } },
+      ],
     });
     await act(() => vi.advanceTimersByTimeAsync(15000));
     expect(result.current).toMatchObject({

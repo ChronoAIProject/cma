@@ -19,7 +19,6 @@ use super::store::{
 use super::{
     InitialServiceConnection, Sandbox, SandboxCredentialSource, SandboxCredentialState,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
-    SandboxWorkStep,
 };
 
 struct ResolvedProfile {
@@ -129,12 +128,9 @@ impl SandboxService {
             }
             return Ok(sandbox);
         }
-        let policy = self
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(policy_error)?;
-        let profile = self.read_profile(&caller.subject, &request, true).await?;
+        let (policy, profile) = self
+            .read_policy_and_profile(&caller.subject, &request, true)
+            .await?;
         self.admit(
             caller,
             request,
@@ -170,12 +166,9 @@ impl SandboxService {
         if request.origin != SandboxOrigin::Manual {
             return Err(SandboxServiceError::InvalidOrigin);
         }
-        let policy = self
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(policy_error)?;
-        let profile = self.read_profile(&caller.subject, &request, false).await?;
+        let (policy, profile) = self
+            .read_policy_and_profile(&caller.subject, &request, false)
+            .await?;
         self.admit(
             caller,
             request,
@@ -213,12 +206,9 @@ impl SandboxService {
             return reconcile_launch_replay(caller, &request, exact_name.as_deref(), replay);
         }
 
-        let policy = self
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(policy_error)?;
-        let profile = self.read_profile(&caller.subject, &request, true).await?;
+        let (policy, profile) = self
+            .read_policy_and_profile(&caller.subject, &request, true)
+            .await?;
         let (limit, limit_class) = match authority {
             Capability::CreateSandbox => (policy.max_sandboxes_per_owner, SandboxLimitClass::Owner),
             Capability::LaunchTriggers => {
@@ -242,6 +232,21 @@ impl SandboxService {
         .await
     }
 
+    async fn read_policy_and_profile(
+        &self,
+        consumer: &SubjectId,
+        request: &CreateSandbox,
+        frozen: bool,
+    ) -> Result<(SandboxPolicy, ResolvedProfile), SandboxServiceError> {
+        let (policy, profile) = tokio::join!(
+            self.policy.current_sandbox_policy(),
+            self.read_profile(consumer, request, frozen),
+        );
+        let policy = policy.map_err(policy_error)?;
+        let profile = profile?;
+        Ok((policy, profile))
+    }
+
     async fn read_profile(
         &self,
         consumer: &SubjectId,
@@ -251,10 +256,12 @@ impl SandboxService {
         if request.profile.revision == 0 {
             return Err(SandboxServiceError::ProfileNotFound);
         }
-        let profile = self
-            .profiles
-            .sandbox_profile(&request.profile.id)
-            .await
+        let (profile, revision) = tokio::join!(
+            self.profiles.sandbox_profile(&request.profile.id),
+            self.profiles
+                .sandbox_profile_revision(&request.profile.id, request.profile.revision),
+        );
+        let profile = profile
             .map_err(profile_error)?
             .ok_or(SandboxServiceError::ProfileNotFound)?;
         validate_sandbox_profile(&request.profile, &profile).map_err(profile_error)?;
@@ -264,10 +271,7 @@ impl SandboxService {
         {
             return Err(SandboxServiceError::ProfileNotFound);
         }
-        let revision = self
-            .profiles
-            .sandbox_profile_revision(&request.profile.id, request.profile.revision)
-            .await
+        let revision = revision
             .map_err(profile_error)?
             .ok_or(SandboxServiceError::ProfileNotFound)?;
         validate_sandbox_revision(&request.profile, &revision).map_err(profile_error)?;
@@ -301,14 +305,17 @@ impl SandboxService {
         revision: &SandboxProfileRevision,
         confirmed_digest: Option<&str>,
     ) -> Result<(), SandboxServiceError> {
-        let nested_needs_trust = !foreign_workspace_setups(
-            self.workspace_profiles.as_ref(),
-            &revision.content.workspace_profiles,
-            consumer,
-        )
-        .await
-        .map_err(profile_error)?
-        .is_empty();
+        // Nested workspace profile revisions must still be validated fail-closed
+        // even when `confirmed_digest` matches `revision.digest`.
+        let nested_needs_trust = !revision.content.workspace_profiles.is_empty()
+            && !foreign_workspace_setups(
+                self.workspace_profiles.as_ref(),
+                &revision.content.workspace_profiles,
+                consumer,
+            )
+            .await
+            .map_err(profile_error)?
+            .is_empty();
         let outer_needs_trust = owner != consumer
             && (!revision.content.software_install_commands.is_empty()
                 || !revision.content.environment_variables.is_empty());
@@ -407,7 +414,7 @@ impl SandboxService {
                 revoke_debt: Vec::new(),
                 sign_in,
             },
-            work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone()),
+            work: SandboxWorkState::settled(now.clone()),
             limits: SandboxLimits {
                 max_workspaces: profile.revision.content.max_workspaces,
                 max_agents_per_workspace: profile.revision.content.max_agents_per_workspace,

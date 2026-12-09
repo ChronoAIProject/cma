@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::{runtime_ledger_maintenance::valid_sha256, RuntimeStatusRequest};
+
 pub const LEDGER_RETIREMENT_SNAPSHOT_FORMAT: &str = "runtime-ledger-retirement-observation-v1";
 pub const MAX_LEDGER_RETIREMENT_RESOURCES: usize = 16_384;
 pub const MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -25,6 +27,27 @@ pub struct RuntimeLedgerRetirementSnapshot {
 }
 
 impl RuntimeLedgerRetirementSnapshot {
+    /// Verify a historical snapshot against independently recorded bytes and
+    /// runtime lineage. Provider finality requires its own live evidence.
+    pub fn decode_for(
+        bytes: &[u8],
+        expected_sha256: &str,
+        request: &RuntimeStatusRequest,
+    ) -> Option<Self> {
+        if bytes.len() > MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES
+            || request.validate().is_err()
+            || expected_sha256 != format!("{:x}", Sha256::digest(bytes))
+        {
+            return None;
+        }
+        let snapshot: Self = serde_json::from_slice(bytes).ok()?;
+        (snapshot.validate()
+            && snapshot.sandbox_id == request.sandbox_id
+            && snapshot.home_identity == request.home_identity
+            && snapshot.generation == request.generation)
+            .then_some(snapshot)
+    }
+
     pub fn validate(&self) -> bool {
         self.format == LEDGER_RETIREMENT_SNAPSHOT_FORMAT
             && !self.sandbox_id.is_empty()
@@ -41,7 +64,7 @@ impl RuntimeLedgerRetirementSnapshot {
                 &time::format_description::well_known::Rfc3339,
             )
             .is_ok()
-            && digest(&self.source_sha256)
+            && valid_sha256(&self.source_sha256)
             && self.agents_observed <= MAX_LEDGER_RETIREMENT_RESOURCES as u64
             && self.worktrees_observed <= MAX_LEDGER_RETIREMENT_RESOURCES as u64
             && self.deleted_agents.len() as u64 <= self.agents_observed
@@ -65,15 +88,8 @@ impl RuntimeLedgerRetirementSnapshot {
 
 fn ordered(values: &[String]) -> bool {
     values.len() <= MAX_LEDGER_RETIREMENT_RESOURCES
-        && values.iter().all(|value| digest(value))
+        && values.iter().all(|value| valid_sha256(value))
         && values.windows(2).all(|pair| pair[0] < pair[1])
-}
-
-fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Length-prefix every component; separators in names cannot alias another key.
@@ -109,7 +125,7 @@ mod tests {
             ledger_retired_worktree_key("a/b", "c"),
             ledger_retired_worktree_key("a", "b/c")
         );
-        assert!(digest(&ledger_retired_agent_key("fixture-agent")));
+        assert!(valid_sha256(&ledger_retired_agent_key("fixture-agent")));
     }
 
     #[test]
@@ -139,6 +155,35 @@ mod tests {
             removed_worktrees: vec![],
         };
         assert!(snapshot.validate());
+        let identity = RuntimeStatusRequest {
+            sandbox_id: snapshot.sandbox_id.clone(),
+            home_identity: snapshot.home_identity.clone(),
+            generation: snapshot.generation,
+        };
+        let bytes = serde_json::to_vec_pretty(&snapshot).unwrap();
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let decoded =
+            RuntimeLedgerRetirementSnapshot::decode_for(&bytes, &sha256, &identity).unwrap();
+        assert!(decoded.contains_agent("agent"));
+        assert_eq!(decoded.source_sha256, snapshot.source_sha256);
+        let mut different_lineage = identity.clone();
+        different_lineage.home_identity = "z".repeat(43);
+        assert!(
+            RuntimeLedgerRetirementSnapshot::decode_for(&bytes, &sha256, &different_lineage)
+                .is_none()
+        );
+        let mut reformatted = serde_json::to_vec(&snapshot).unwrap();
+        assert!(
+            RuntimeLedgerRetirementSnapshot::decode_for(&reformatted, &sha256, &identity).is_none()
+        );
+        reformatted.resize(MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES + 1, b' ');
+        let oversized_sha256 = format!("{:x}", Sha256::digest(&reformatted));
+        assert!(RuntimeLedgerRetirementSnapshot::decode_for(
+            &reformatted,
+            &oversized_sha256,
+            &identity
+        )
+        .is_none());
         for case in 0..7 {
             let mut invalid = snapshot.clone();
             match case {
@@ -151,6 +196,12 @@ mod tests {
                 _ => invalid.format = "future observation".into(),
             }
             assert!(!invalid.validate(), "case {case}");
+            let bytes = serde_json::to_vec(&invalid).unwrap();
+            let sha256 = format!("{:x}", Sha256::digest(&bytes));
+            assert!(
+                RuntimeLedgerRetirementSnapshot::decode_for(&bytes, &sha256, &identity).is_none(),
+                "case {case}"
+            );
         }
     }
 }

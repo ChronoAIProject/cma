@@ -15,6 +15,7 @@ tokio::task_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StartupFailure {
     Unavailable,
+    IdentityRefused,
     NativeHomeIdentity,
     AdmittedSandboxSpecDrift,
     NativePoolConfigurationDrift,
@@ -24,6 +25,9 @@ pub(super) enum StartupFailure {
 pub(super) fn provider_error(error: AdapterError) -> SandboxStoreError {
     let failure = match error {
         AdapterError::Unavailable(_) => Some(StartupFailure::Unavailable),
+        AdapterError::Rejected(_) | AdapterError::OperationIdentityConflict(_) => {
+            Some(StartupFailure::IdentityRefused)
+        }
         AdapterError::AdmittedSandboxSpecDrift => Some(StartupFailure::AdmittedSandboxSpecDrift),
         AdapterError::NativePoolConfigurationDrift => {
             Some(StartupFailure::NativePoolConfigurationDrift)

@@ -2,34 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
 
-/// One durable workspace lifecycle step. A claim executes at most one step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceWorkStep {
-    Prepare,
-    RecoverPrepare,
-    Setup,
-    Remove,
-    None,
-}
-
-impl WorkspaceWorkStep {
-    pub const fn is_pending(self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    pub const fn operation_name(self) -> &'static str {
-        match self {
-            Self::Prepare => "prepare",
-            Self::RecoverPrepare => "recover-prepare",
-            Self::Setup => "setup",
-            Self::Remove => "remove",
-            Self::None => "none",
-        }
-    }
-}
-
-/// Finite ownership of one workspace lifecycle step.
+/// Finite ownership of Workspace scheduling.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceWorkLease {
@@ -51,7 +24,8 @@ pub struct WorkspaceWorkState {
     pub prepare_observations: Option<Box<super::WorkspacePrepareObservations>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<super::ProvisioningExecution>,
-    pub step: WorkspaceWorkStep,
+    #[serde(skip)]
+    pub(super) op_lease: Option<super::lifecycle::ActiveOpLease>,
     pub ready_at: String,
     pub next_fence: u64,
     pub attempts: u32,
@@ -60,13 +34,18 @@ pub struct WorkspaceWorkState {
 }
 
 impl WorkspaceWorkState {
-    pub fn new(step: WorkspaceWorkStep, ready_at: String) -> Self {
+    /// Return the last allocated fence, including on a terminal Workspace.
+    pub fn last_fence(&self) -> Option<u64> {
+        self.next_fence.checked_sub(1).filter(|fence| *fence > 0)
+    }
+
+    pub fn new(ready_at: String) -> Self {
         Self {
             authority_protocol: None,
             prepare_recovery: None,
             prepare_observations: None,
             execution: None,
-            step,
+            op_lease: None,
             ready_at,
             next_fence: 1,
             attempts: 0,
@@ -74,22 +53,13 @@ impl WorkspaceWorkState {
         }
     }
 
-    pub fn is_due(&self, now: &str) -> bool {
-        self.step.is_pending()
-            && self.ready_at.as_str() <= now
-            && self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
-    }
-
-    pub fn claim(
+    pub(super) fn claim(
         &mut self,
         holder: String,
         now: &str,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        if holder.trim().is_empty() || expires_at.as_str() <= now || !self.is_due(now) {
+        if holder.trim().is_empty() || expires_at.as_str() <= now {
             return Err(SandboxModelError::invalid_value("workspace.work.lease"));
         }
         let fence = self.next_fence;
@@ -110,25 +80,12 @@ impl WorkspaceWorkState {
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
-    pub fn schedule(&mut self, step: WorkspaceWorkStep, ready_at: String) {
-        self.step = step;
+    /// Reset scheduling at a numbered operation's admission or settlement.
+    /// The Workspace status and persisted operation determine whether it is runnable.
+    pub fn reset_schedule(&mut self, ready_at: String) {
         self.ready_at = ready_at;
         self.attempts = 0;
         self.lease = None;
-    }
-
-    pub fn advance(
-        &mut self,
-        holder: &str,
-        fence: u64,
-        next: WorkspaceWorkStep,
-        ready_at: String,
-    ) -> Result<(), SandboxModelError> {
-        if !self.owns(holder, fence) {
-            return Err(SandboxModelError::invalid_value("workspace.work.fence"));
-        }
-        self.schedule(next, ready_at);
-        Ok(())
     }
 
     pub fn retry(

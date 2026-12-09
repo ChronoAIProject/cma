@@ -4,7 +4,10 @@ use rusqlite::{Connection, OptionalExtension};
 
 use super::{Auxiliary, Context, Kind, SourceRow};
 use crate::failure::Result;
-use crate::mutation_ledger::{budget, invalid, storage_error};
+use crate::mutation_ledger::{invalid, storage_error};
+
+// Historical snapshots encode reservation accounting in fixed-size units.
+pub(super) const HISTORICAL_OUTCOME_BYTES: i64 = 4 * (1024 * 1024 + 64 * 1024) + 64 * 4096;
 
 #[derive(Clone, Default)]
 pub(super) struct Audit {
@@ -103,7 +106,7 @@ impl Audit {
     pub(super) fn finish(&self, context: &Context) -> Result<()> {
         let reserved = self
             .reservations
-            .checked_mul(budget::OUTCOME)
+            .checked_mul(HISTORICAL_OUTCOME_BYTES)
             .ok_or_else(invalid)?;
         if self.scope.is_some()
             || context.accounting[1..] != [reserved, self.operations, self.authority, self.terminal]
@@ -122,4 +125,104 @@ fn add(total: &mut i64, value: i64) -> Result<()> {
     }
     *total = total.checked_add(value).ok_or_else(invalid)?;
     Ok(())
+}
+
+/// Reproduce the historical accounting only in explicitly created probe stores.
+pub(in crate::mutation_ledger) mod historical_sample {
+    use rusqlite::{params, Connection, OptionalExtension};
+
+    use super::{invalid, storage_error, Result, HISTORICAL_OUTCOME_BYTES as OUTCOME};
+    use crate::mutation_authority::{Disposition, ResourceKey};
+    use crate::mutation_journal::Operation;
+    use crate::mutation_ledger::authority;
+
+    pub(in crate::mutation_ledger) fn reserve(
+        db: &Connection,
+        scope: &[u8; 8],
+        operation: &Operation,
+    ) -> Result<bool> {
+        let (resource, disposition) = crate::mutation_authority::resource_operation(operation);
+        let key = authority::key(&resource)?;
+        let existing: Option<bool> = db
+            .query_row(
+                "SELECT available FROM cleanup_budget WHERE scope=? AND resource=?",
+                params![scope.as_slice(), key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| storage_error())?;
+        let covered = disposition == Disposition::Absent && existing == Some(true);
+        let mut reserved = OUTCOME;
+        if !matches!(resource, ResourceKey::AgentSkill { .. }) {
+            if existing.is_none() {
+                let available = disposition == Disposition::Present;
+                db.execute(
+                    "INSERT INTO cleanup_budget VALUES (?,?,?)",
+                    params![scope.as_slice(), key, available],
+                )
+                .map_err(|_| storage_error())?;
+                if available {
+                    reserved += OUTCOME;
+                }
+            } else if covered {
+                db.execute(
+                    "UPDATE cleanup_budget SET available=0 WHERE scope=? AND resource=?",
+                    params![scope.as_slice(), key],
+                )
+                .map_err(|_| storage_error())?;
+                reserved -= OUTCOME;
+            }
+        } else if let ResourceKey::AgentSkill { agent_id, .. } = resource {
+            // A skill may predate the home journal. Reserve its parent's removal too.
+            let parent = authority::key(&ResourceKey::AgentHome { agent_id })?;
+            let inserted = db
+                .execute(
+                    "INSERT INTO cleanup_budget VALUES (zeroblob(8),?,1) ON CONFLICT DO NOTHING",
+                    [parent],
+                )
+                .map_err(|_| storage_error())?;
+            reserved += inserted as i64 * OUTCOME;
+        }
+        db.execute(
+            "UPDATE accounting SET reserved=reserved+?,operations=operations+1 WHERE singleton=1",
+            [reserved],
+        )
+        .map_err(|_| storage_error())?;
+        if !covered {
+            db.execute("INSERT INTO scope_budget VALUES (?,1,0) ON CONFLICT(scope) DO UPDATE SET pending=pending+1", [scope.as_slice()]).map_err(|_| storage_error())?;
+        }
+        Ok(!covered)
+    }
+
+    pub(in crate::mutation_ledger) fn finish(
+        db: &Connection,
+        scope: &[u8; 8],
+        normal: bool,
+    ) -> Result<()> {
+        db.execute(
+            "UPDATE accounting SET reserved=reserved-?,terminal=terminal+1 WHERE singleton=1",
+            [OUTCOME],
+        )
+        .map_err(|_| storage_error())?;
+        if normal
+            && db
+                .execute(
+                    "UPDATE scope_budget SET pending=pending-1 WHERE scope=? AND pending>0",
+                    [scope.as_slice()],
+                )
+                .map_err(|_| storage_error())?
+                != 1
+        {
+            return Err(invalid());
+        }
+        // A missing scope row means zero in every admission/recovery reader. Keep
+        // the derived working set tied to pending work or logical processes, not
+        // the number of past generations. Receipts and authority stay retained.
+        db.execute(
+            "DELETE FROM scope_budget WHERE scope=? AND pending=0 AND processes=0",
+            [scope.as_slice()],
+        )
+        .map_err(|_| storage_error())?;
+        Ok(())
+    }
 }

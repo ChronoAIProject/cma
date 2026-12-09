@@ -174,9 +174,7 @@ async fn title_prefix_keeps_the_existing_snapshot_after_an_append() {
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
-            },
+            AgentLogKind::AvailableCommandsSet { commands: vec![] },
         )
         .await
         .unwrap();

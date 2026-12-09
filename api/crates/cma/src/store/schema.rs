@@ -13,7 +13,21 @@ pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;
 pub(super) use audit::audit_command;
 
-/// Create collections for unconverted stores, then verify startup floors.
+/// Register an index in the startup schema plan or create it for an explicit
+/// store provisioner.
+pub(crate) async fn startup_indexes<T: Send + Sync>(
+    collection: &mongodb::Collection<T>,
+    indexes: impl IntoIterator<Item = mongodb::IndexModel>,
+) -> mongodb::error::Result<()> {
+    let indexes: Vec<_> = indexes.into_iter().collect();
+    if super::migrations::startup_schema::record_indexes(collection.name(), &indexes) {
+        return Ok(());
+    }
+    collection.create_indexes(indexes).await.map(|_| ())
+}
+
+/// Provision collections for fixtures, then verify startup floors.
+#[cfg(test)]
 pub(super) async fn initialize_collections(
     database: &Database,
     collections: &[&str],
@@ -46,6 +60,9 @@ pub(super) async fn ensure_collections(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
+    if super::migrations::startup_schema::record_collections(collections) {
+        return Ok(());
+    }
     let existing: HashSet<_> = database
         .list_collection_names()
         .await
@@ -155,7 +172,7 @@ pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
     }
 }
 
-fn unknown_version_filter(collection: &str) -> Document {
+pub(super) fn unknown_version_filter(collection: &str) -> Document {
     let versions = if collection == "sandboxes" {
         super::work_schema::SANDBOX_VERSIONS.to_vec()
     } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {

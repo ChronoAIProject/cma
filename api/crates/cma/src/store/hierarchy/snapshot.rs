@@ -13,7 +13,8 @@ use mongodb::{
 use super::super::{
     agent_task_status,
     agents::read_agent,
-    sandbox_mongo::{is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS},
+    read_transaction::{self, ReadStart},
+    sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS},
     sandboxes::read_sandbox,
     snapshot_collection::collection,
     workspaces::read_workspace,
@@ -21,6 +22,7 @@ use super::super::{
 };
 
 mod agent_projection;
+mod batch_page;
 mod batched;
 mod sandbox;
 
@@ -89,9 +91,13 @@ pub(super) async fn read(
             .await
             .map_err(super::unavailable)?;
         if !snapshot_session {
-            start_transaction(&mut session)
+            match read_transaction::start(&mut session, "hierarchy")
                 .await
-                .map_err(super::unavailable)?;
+                .map_err(super::unavailable)?
+            {
+                ReadStart::Started => {}
+                ReadStart::Retry => continue,
+            }
         }
         let result = read_in_snapshot(store, &target, &mut session).await;
         // Snapshot sessions pin one atClusterTime across all reads without a
@@ -100,6 +106,76 @@ pub(super) async fn read(
             let _ = session.abort_guarded().await;
         }
         match result {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
+pub(super) async fn read_batch(
+    store: &MongoSandboxStore,
+    ids: &[SandboxId],
+) -> Result<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>, SandboxStoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if ids.len() > usize::from(layer2_core::sandbox::store::MAX_PAGE_SIZE) {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::read(store, ids, &mut session).await {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
+pub(super) async fn list_owner_details_page(
+    store: &MongoSandboxStore,
+    owner: &layer2_core::ids::SubjectId,
+    status: Option<layer2_core::sandbox::SandboxStatus>,
+    exclude_retired: bool,
+    page: &layer2_core::sandbox::store::PageRequest,
+) -> Result<
+    Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>,
+    SandboxStoreError,
+> {
+    if page.limit == 0 || page.limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::list_owner_details_once(
+            store,
+            owner,
+            status,
+            exclude_retired,
+            page,
+            &mut session,
+        )
+        .await
+        {
             Ok(value) => return Ok(value),
             Err(Error::Domain(error)) => return Err(error),
             Err(Error::Driver(error)) if is_transient(&error) => continue,

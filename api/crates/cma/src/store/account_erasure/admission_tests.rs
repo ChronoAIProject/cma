@@ -27,6 +27,7 @@ async fn catalogue_sandbox_pins_require_unfenced_root_and_inherited_profiles() {
             .await
             .unwrap(),
     );
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let service = SandboxService::new(
         store,
         seed.profiles.clone(),
@@ -234,11 +235,9 @@ async fn profile_and_trigger_publication_cannot_add_fenced_child_pins() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_workspace_survives()
 {
-    use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
     use layer2_core::sandbox::{
         AgentOrigin, AgentService, CreateAgent, CreateInlineWorkspace, CreateWorkspace,
-        InlineWorkspaceSource, WorkspaceService, WorkspaceStatus, WorkspaceWorkState,
-        WorkspaceWorkStep,
+        InlineWorkspaceSource, WorkspaceService,
     };
     let seed = seeded("erasure_workspace_agent_pins").await;
     let db = seed.client.database(&seed.database);
@@ -251,7 +250,7 @@ async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_
         "sbx_pin_parent",
     );
     parent.owner = SubjectId::new("visitor");
-    store.create_sandbox(parent.clone()).await.unwrap();
+    super::tests::seed_active_workspace_parent(&store, &mut parent).await;
     let caller = Caller::new(
         parent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
@@ -294,20 +293,12 @@ async fn catalogue_workspace_and_agent_admissions_reject_fenced_pins_but_inline_
             .await
             .unwrap();
     }
-    let mut workspace = workspaces
+    let workspace = workspaces
         .create(&caller, &parent.id, request)
         .await
         .unwrap();
-    let expected = workspace.revision;
-    workspace.revision += 1;
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-    store
-        .save_workspace(expected, workspace.clone())
-        .await
-        .unwrap();
+    let workspace =
+        super::tests::publish_fixture_workspace_ready(&store, &parent, &workspace.id).await;
     let agents = AgentService::new(
         store.clone(),
         seed.profiles.clone(),
@@ -391,4 +382,111 @@ impl layer2_core::sandbox::AgentRuntimeRegistry for NoRuntime {
     ) -> Result<(), layer2_core::sandbox::AgentRuntimeError> {
         Ok(())
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn d5_erasure_refuses_partial_native_retirement_on_historical_path() {
+    use super::{
+        tests::{database, once, sandbox},
+        ErasureInventory,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let db = database().await;
+    let owner = SubjectId::new("acct:historical");
+    let id = "sbx_historical";
+    sandbox(&db, owner.as_str(), id).await;
+    let parents = db.collection::<Document>("sandboxes");
+    let filter = doc! {"_id": id};
+    let foreign = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    for (field, value) in [
+        (
+            "owner_slot_released",
+            mongodb::bson::Bson::String("true".into()),
+        ),
+        ("owner_slot_released", mongodb::bson::Bson::Null),
+        (
+            "op_lease",
+            mongodb::bson::serialize_to_bson(&foreign).unwrap(),
+        ),
+        (
+            "retirement_no_effect_proofs",
+            mongodb::bson::Bson::Array(Vec::new()),
+        ),
+        (
+            "retirement_preemption",
+            mongodb::bson::Bson::Document(Document::new()),
+        ),
+    ] {
+        parents
+            .update_one(filter.clone(), doc! {"$set": {field: value}})
+            .await
+            .unwrap();
+        assert!(
+            once(&db, &owner, &ErasureInventory::default(), NOW)
+                .await
+                .is_err(),
+            "accepted {field} in preflight"
+        );
+        assert!(
+            super::sandbox_claims::erase_sandbox_page(&db, filter.clone())
+                .await
+                .is_err(),
+            "deleted a parent with {field}"
+        );
+        assert!(parents.find_one(filter.clone()).await.unwrap().is_some());
+        parents
+            .update_one(filter.clone(), doc! {"$unset": {field: ""}})
+            .await
+            .unwrap();
+    }
+    let mut inventory = ErasureInventory::default();
+    let batch = once(&db, &owner, &inventory, NOW).await.unwrap();
+    assert!(batch.waiting);
+    super::progress::acknowledge(&mut inventory, &batch, owner.as_str());
+    assert_eq!(inventory.sandboxes, [id]);
+    let batch = once(&db, &owner, &inventory, NOW).await.unwrap();
+    assert!(!batch.waiting);
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_slot_released": true,
+                "record.work.next_fence": 8_i64,
+                "owner_slot_release_origin": {"op_id": null, "op_fence": 8_i64},
+                "quota_release_acknowledgement": {"op_id": null, "origin_fence": 8_i64},
+            }},
+        )
+        .await
+        .unwrap();
+    assert!(!matches!(
+        super::sandbox_claims::erase_sandbox_page(&db, filter.clone()).await,
+        Ok(1)
+    ));
+    assert!(parents.find_one(filter.clone()).await.unwrap().is_some());
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_slot_release_origin.op_fence": 7_i64,
+                "quota_release_acknowledgement.origin_fence": 7_i64,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        super::sandbox_claims::erase_sandbox_page(&db, filter)
+            .await
+            .unwrap(),
+        1
+    );
+    db.drop().await.unwrap();
 }

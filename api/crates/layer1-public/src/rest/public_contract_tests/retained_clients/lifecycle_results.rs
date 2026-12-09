@@ -78,19 +78,50 @@ pub(super) fn apply(release: &str, file: &str, corpus: &mut Corpus) -> usize {
         }
         assert_eq!(case.response.body["lifecycle"], expected);
         if id == "sandbox-delete" {
+            const RETIRE_OP_ID: &str =
+                "e2abb02a513e17257a01f5fb22e4ab37a70484e5e752c6ed3c0da127164c539d";
             assert_eq!(case.response.body["status"], "retiring");
+            case.response.body["lifecycle"]["operation"] = json!({
+                "op_id": RETIRE_OP_ID,
+                "op_kind": "retire_sandbox",
+                "phase": "executing"
+            });
             case.response.body["lifecycle"]["result"] = json!({
                 "state": "in_progress",
+                "operation_id": RETIRE_OP_ID,
+                "started_at": "2026-09-05T00:00:00Z",
+                "result_due_at": "2026-09-05T00:01:30Z",
                 "continuing": true,
-                "owner_slot_released": false,
+                "owner_slot_released": true,
                 "actions": ["observe"],
                 "retry_after_seconds": 5
             });
+            assert!(case
+                .captures
+                .insert(
+                    "retire_due".into(),
+                    "/lifecycle/result/result_due_at".into()
+                )
+                .is_none());
+            assert!(case
+                .captures
+                .insert(
+                    "retire_operation_id".into(),
+                    "/lifecycle/result/operation_id".into()
+                )
+                .is_none());
             continue;
+        }
+        if id == "sandbox-pause" {
+            case.response.body["lifecycle"]["operation"] = json!({
+                "op_id": "sbx_route:revision:1",
+                "op_kind": "pause_sandbox",
+                "phase": "executing"
+            });
         }
         case.response.body["lifecycle"]["result"] = json!({
             "state": "in_progress",
-            "operation_id": if id == "sandbox-create" { "$sandbox_id:create:$sandbox_created" } else { "sandbox-lifecycle-v1:sbx_route:1" },
+            "operation_id": if id == "sandbox-create" { "$sandbox_id:create:$sandbox_created" } else { "sbx_route:revision:1" },
             "started_at": "2026-09-05T00:00:00Z",
             "result_due_at": "2026-09-05T00:01:30Z",
             "continuing": true, "actions": ["observe"], "retry_after_seconds": 5
@@ -127,12 +158,19 @@ fn retained_addition_preserves_all_frozen_fields_and_refuses_changed_lifecycle()
                 case.id.as_str(),
                 "sandbox-create" | "sandbox-pause" | "sandbox-delete"
             ) {
-                case.response.body["lifecycle"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("result")
-                    .unwrap();
-                if case.id != "sandbox-delete" {
+                let lifecycle = case.response.body["lifecycle"].as_object_mut().unwrap();
+                lifecycle.remove("result").unwrap();
+                if case.id == "sandbox-delete" {
+                    lifecycle.remove("operation").unwrap();
+                    case.captures.remove("retire_due").unwrap();
+                    case.captures.remove("retire_operation_id").unwrap();
+                } else {
+                    if case.id == "sandbox-pause" {
+                        lifecycle.insert(
+                            "operation".into(),
+                            json!({"purpose": "pause", "phase": "capture_and_publish_checkpoint", "started_at": "2026-09-05T00:00:00Z"}),
+                        );
+                    }
                     case.captures.remove("lifecycle_due").unwrap();
                 }
             }

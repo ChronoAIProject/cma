@@ -27,7 +27,7 @@ async fn native_prepared_ready_retry_checks_both_stages_and_redacts_adapter_deta
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
-    for (stage, expected_reconnects) in [("verify_runtime", 1), ("verify_session", 2)] {
+    for (stage, expected_session_checks) in [("verify_runtime", 1), ("verify_session", 2)] {
         let (adapter, probe) = coherent(&harness, pools.clone(), Observation::Exact);
         let faults = if stage == "verify_runtime" {
             &probe.runtime_faults
@@ -53,7 +53,11 @@ async fn native_prepared_ready_retry_checks_both_stages_and_redacts_adapter_deta
         assert_eq!(result, prepared);
         assert_eq!(start.elapsed(), Duration::from_secs(5));
         assert_eq!(probe.inspections.load(Ordering::SeqCst), 2);
-        assert_eq!(probe.reconnects.load(Ordering::SeqCst), expected_reconnects);
+        assert_eq!(
+            probe.session_checks.load(Ordering::SeqCst),
+            expected_session_checks
+        );
+        assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
         let logs = logs.text();
         let diagnostic = logs
             .lines()
@@ -95,7 +99,8 @@ async fn native_prepared_ready_retry_uses_one_deadline_for_runtime_and_session()
         .await;
     assert_eq!(start.elapsed(), Duration::from_secs(15));
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 2);
-    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     let logs = logs.text();
     assert!(logs.lines().any(|line| {
         line.contains("stage=\"verify_session\"")
@@ -146,6 +151,7 @@ async fn native_prepared_ready_retry_retires_on_second_inconclusive_or_first_ref
             (expected_attempts as u64 - 1) * 5
         );
         assert_eq!(probe.inspections.load(Ordering::SeqCst), expected_attempts);
+        assert_eq!(probe.session_checks.load(Ordering::SeqCst), 0);
         assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
         let (next, _, delay) = crate::sandbox::native_prepared::complete_step(
             &prepared,

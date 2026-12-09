@@ -1,7 +1,8 @@
 //! Atomic Mongo persistence for runtime conversation updates.
 
 use crate::store::agent_log_telemetry::ScanCaller;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
@@ -13,12 +14,10 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
-use mongodb::error::{ErrorKind, WriteFailure};
 use sha2::{Digest, Sha256};
 
-use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{
-    ensure_append_batch_size, prepare_append, trusted_summary, AppendCapacity, TransactionLogError,
+    ensure_append_batch_size, prepare_append, AppendCapacity, TransactionLogError,
 };
 use super::agents::{agent_replacement_fields, read_agent};
 use super::contention;
@@ -36,9 +35,28 @@ mod admission_tests;
 pub(in crate::store) mod capacity_prefix;
 pub(in crate::store) mod checkpoint;
 #[cfg(test)]
+mod checkpoint_authority_tests;
+#[cfg(test)]
 mod checkpoint_tests;
 mod cleanup_admission;
 mod implementation;
+pub(super) use implementation::validate_mutation;
+#[cfg(test)]
+mod mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn c6_log_duplicate_after_unknown_commit_one_row() {
+        super::implementation::mongo_cases::unknown_commit().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c6_replay_five_reconnects_handoff_exact_bytes() {
+        for segmented in [false, true] {
+            super::implementation::mongo_cases::reconnect(segmented).await;
+        }
+    }
+}
 pub(in crate::store) mod publication;
 mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
@@ -124,88 +142,113 @@ async fn commit_conversation_inner(
     store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
     let _platform = store.conversation_platform_guard(&mutation).await;
-    let adoption = Box::pin(scoped::adoption::prepare(store, &mutation, None)).await?;
+    let adoption = scoped::adoption::prepare_boxed(store, &mutation, None).await?;
+    let member = store.admitted_owner_member(&mutation.agent.id);
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         contention::backoff(attempt).await;
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
+        let (mut session, admission) = match store
+            .open_admitted_session(member.as_deref(), store_deadline(), "agent_conversation")
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ))
+            }
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let mut scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => {
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let applied = Box::pin(scoped::apply(
-            scoped::PublicationSource::Conversation,
-            store,
-            &mutation,
-            None,
-            None,
-            adoption.as_ref(),
-            &mut scope,
-        ))
-        .await;
-        scope.release();
-        let receipt = match applied {
-            Ok(receipt) => receipt,
-            Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                let write_conflict = match error.kind.as_ref() {
-                    ErrorKind::Command(error) => error.code == 112,
-                    ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
-                    _ => false,
-                };
-                if write_conflict {
-                    let operation = match mutation.agent_logs.as_slice() {
-                        [AgentLogKind::TitleSet { source, .. }] if source == "owner_override" => {
-                            Some("rename")
-                        }
-                        [AgentLogKind::SkillInstallationChanged {
-                            status: AgentSkillInstallStatus::Pending,
-                            ..
-                        }] => Some("skill_install"),
-                        [AgentLogKind::OperationDeliveryChanged {
-                            operation: AgentOperationKind::UpdateSettings,
-                            state: AgentOperationDelivery::DispatchFenced,
-                            ..
-                        }] => Some("settings"),
-                        _ => None,
-                    };
-                    if let Some(operation) = operation {
-                        tracing::debug!(
-                            target: "cma::agent_manager::writer_publication",
-                            parent: None,
-                            agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
-                            operation,
-                            failure = "known_aborted_cas",
-                            "Agent writer publication transaction aborted before retry"
-                        );
-                    }
-                }
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
+            Err(AdmittedOpenError::Driver(error)) => {
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
-        admission::require_current(&mutation, &mut session).await?;
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {
+        let step = run_admitted(admission, || async {
+            let mut scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    return Ok(None);
+                }
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            };
+            let applied = scoped::adoption::apply_boxed(
+                scoped::PublicationSource::Conversation,
+                store,
+                &mutation,
+                None,
+                None,
+                adoption.as_ref(),
+                &mut scope,
+            )
+            .await;
+            scope.release();
+            let receipt = match applied {
+                Ok(receipt) => receipt,
+                Err(ApplyError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    if crate::store::driver_code(&error) == Some(112) {
+                        let operation = match mutation.agent_logs.as_slice() {
+                            [AgentLogKind::TitleSet { source, .. }]
+                                if source == "owner_override" =>
+                            {
+                                Some("rename")
+                            }
+                            [AgentLogKind::SkillInstallationChanged {
+                                status: AgentSkillInstallStatus::Pending,
+                                ..
+                            }] => Some("skill_install"),
+                            [AgentLogKind::OperationDeliveryChanged {
+                                operation: AgentOperationKind::UpdateSettings,
+                                state: AgentOperationDelivery::DispatchFenced,
+                                ..
+                            }] => Some("settings"),
+                            _ => None,
+                        };
+                        if let Some(operation) = operation {
+                            tracing::debug!(
+                                target: "cma::agent_manager::writer_publication",
+                                parent: None,
+                                agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
+                                operation,
+                                failure = "known_aborted_cas",
+                                "Agent writer publication transaction aborted before retry"
+                            );
+                        }
+                    }
+                    last_transient = Some(error.to_string());
+                    return Ok(None);
+                }
+                Err(ApplyError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            admission::require_current(&mutation, &mut session).await?;
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(Ok(receipt))),
+                CommitOutcome::Retry(error) => {
+                    last_transient = Some(error.to_string());
+                    Ok(None)
+                }
+                CommitOutcome::Unknown(error) => {
+                    Ok(Some(Err((receipt, session.operation_time(), error))))
+                }
+                CommitOutcome::Failed(error) => {
+                    Err(SandboxStoreError::Unavailable(error.to_string()))
+                }
+            }
+        })
+        .await?;
+        match step {
+            None => continue,
+            Some(Ok(receipt)) => {
                 crate::telemetry::work::admission_writer_committed(
                     &receipt.agent,
                     previous_revision,
@@ -216,112 +259,25 @@ async fn commit_conversation_inner(
                 publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
-            CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-            CommitOutcome::Unknown(error) => {
-                let snapshot_time = session.operation_time().ok_or_else(|| {
+            Some(Err((receipt, op_time, error))) => {
+                let snapshot_time = op_time.ok_or_else(|| {
                     SandboxStoreError::Unavailable(format!(
                         "agent conversation commit remained unknown without an operation time: {error}"
                     ))
                 })?;
-                let commit_error = error.to_string();
-                let unresolved_error = commit_error.clone();
-                let store = store.clone();
-                return wait_for_reconciliation("agent conversation commit", async move {
-                    if Box::pin(reconcile_conversation_after_commit(
-                        &store,
-                        &receipt,
-                        snapshot_time,
-                    ))
-                    .await?
-                    {
-                        crate::telemetry::work::admission_writer_committed(
-                            &receipt.agent,
-                            previous_revision,
-                            &receipt.logs,
-                            writer,
-                            "reconciled",
-                        );
-                        publish_work(&store, &receipt.logs, "reconciled");
-                        Ok(receipt.logs)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "agent conversation commit remained unknown: {unresolved_error}"
-                        )))
-                    }
-                })
-                .await
-                .map_err(|deadline| {
-                    SandboxStoreError::Unavailable(format!(
-                        "{deadline}; ambiguous commit: {commit_error}"
-                    ))
-                })?;
-            }
-            CommitOutcome::Failed(error) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
+                return publication::reconcile_unknown_commit_boxed(
+                    store.clone(),
+                    receipt,
+                    previous_revision,
+                    writer,
+                    snapshot_time,
+                    error,
+                )
+                .await;
             }
         }
     }
     Err(contention::exhausted(last_transient))
-}
-
-pub(super) fn validate_mutation(
-    current: &Agent,
-    actual_last_seq: u64,
-    mutation: &AgentConversationMutation,
-) -> Result<(), SandboxStoreError> {
-    let count = u64::try_from(mutation.agent_logs.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?;
-    let next_revision = mutation
-        .expected_agent_revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let next_last_seq = mutation
-        .expected_last_seq
-        .checked_add(count)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-
-    if seconds_from_rfc3339(&mutation.appended_at).is_none()
-        || mutation.runtime_generation == 0
-        || mutation.agent_logs.is_empty()
-        || !current.status.is_live()
-        || !mutation.agent.status.is_live()
-        || current.revision != mutation.expected_agent_revision
-        || mutation.agent.revision != next_revision
-        || current.conversation.last_seq != mutation.expected_last_seq
-        || actual_last_seq != mutation.expected_last_seq
-        || mutation.agent.conversation.last_seq != next_last_seq
-        || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
-        || current.conversation.runtime_generation != Some(mutation.runtime_generation)
-        || mutation.agent.conversation.runtime_generation != Some(mutation.runtime_generation)
-        || immutable_fields_changed(current, &mutation.agent)
-        || mutation.agent.validate_conversation().is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
-
-fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {
-    current.id != next.id
-        || current.worktree_id != next.worktree_id
-        || current.workspace_id != next.workspace_id
-        || current.sandbox_id != next.sandbox_id
-        || current.owner != next.owner
-        || current.creation_key != next.creation_key
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.profile != next.profile
-        || current.capabilities != next.capabilities
-        || (current.work != next.work
-            && !layer2_core::sandbox::agent_live_skills::is_install_admission(current, next))
-        || current.failure != next.failure
-        || current.title != next.title
-        || current.created_at != next.created_at
-        || current.ready_at != next.ready_at
-        || current.stopped_at != next.stopped_at
-        || current.requested_stop_reason != next.requested_stop_reason
-        || current.stop_reason != next.stop_reason
-        || current.deleted_at != next.deleted_at
-        || current.origin != next.origin
 }
 
 pub(super) fn conversation_logs(
@@ -375,6 +331,13 @@ async fn replace_agent(
     let expected_last_seq = signed(mutation.expected_last_seq, "agent log sequence")
         .map_err(SandboxStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
+    let operation_lease = row
+        .get("op_lease")
+        .cloned()
+        .unwrap_or_else(|| doc! {"$exists":false}.into());
+    let generation = signed(mutation.runtime_generation, "Agent output generation")
+        .map_err(SandboxStoreError::Corrupt)
+        .map_err(ApplyError::Domain)?;
     let advanced = store
         .agents
         .update_one(
@@ -384,6 +347,10 @@ async fn replace_agent(
                 "revision": expected_revision,
                 "last_seq": expected_last_seq,
                 "record.conversation.last_seq": expected_last_seq,
+                "record.conversation.runtime_generation": generation,
+                "record.conversation.conversation_id": &current.conversation.conversation_id,
+                "op_lease": operation_lease,
+                "status": current.status.name(),
                 "channel_history_seal": { "$exists": false },
             },
             doc! { "$set": fields },

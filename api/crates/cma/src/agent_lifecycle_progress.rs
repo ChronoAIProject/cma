@@ -1,8 +1,6 @@
 //! Report observed provisioning gates without waiting for the whole Agent.
 use super::*;
-use layer2_core::sandbox::{
-    store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep,
-};
+use layer2_core::sandbox::{store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 
 #[path = "agent_lifecycle_readiness.rs"]
 mod readiness;
@@ -227,13 +225,10 @@ fn preparation_diagnostic(
     entry: &AgentLogEntry,
     operation_updated_ms: i64,
 ) -> Option<String> {
-    let AgentLogKind::WorkStepFailed { step, failure } = &entry.kind else {
-        return None;
-    };
+    let failure = agent.failure.as_ref()?;
     let occurred = layer2_core::seconds_from_rfc3339(&entry.appended_at)?;
     if agent.status != AgentStatus::Failed
         || agent.ready_at.is_some()
-        || agent.failure.as_ref() != Some(failure)
         || agent.id != entry.agent_id
         || agent.conversation.last_seq != entry.seq
         || entry.seq == 0
@@ -242,25 +237,41 @@ fn preparation_diagnostic(
     {
         return None;
     }
-    let action = match step {
-        AgentWorkStep::WaitForWorkspace => "waiting for the Workspace",
-        AgentWorkStep::AddWorktree => "adding the Worktree",
-        AgentWorkStep::MaterializeHome => "preparing the Agent home",
-        AgentWorkStep::InstallSkill => "installing an Agent skill",
-        AgentWorkStep::OpenConversation => "opening the Agent conversation",
-        AgentWorkStep::PublishReady => "publishing Agent readiness",
+    if let Some((stage, recorded_failure)) = entry.kind.initial_preparation_failure() {
+        if failure != recorded_failure {
+            return None;
+        }
+        let category = match failure.class.as_str() {
+            "agent_runtime_rejected" => "agent_runtime_rejected",
+            "agent_runtime_unsupported" => "agent_runtime_unsupported",
+            "agent_runtime_unavailable" => "agent_runtime_unavailable",
+            "agent_runtime_contract_mismatch" => "agent_runtime_contract_mismatch",
+            _ => "agent_preparation_failed",
+        };
+        return Some(format!(
+            "{category}: Agent preparation failed while {}.",
+            stage.action()
+        ));
+    }
+    if !matches!(
+        entry.kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Failed,
+        }
+    ) {
+        return None;
+    }
+    let diagnostic = match failure.class.as_str() {
+        "agent_startup_deadline" => {
+            "agent_startup_deadline: The admitted Agent startup deadline elapsed."
+        }
+        "agent_startup_refused" => {
+            "agent_startup_refused: The receiver refused the admitted Agent startup."
+        }
         _ => return None,
     };
-    let category = match failure.class.as_str() {
-        "agent_runtime_rejected" => "agent_runtime_rejected",
-        "agent_runtime_unsupported" => "agent_runtime_unsupported",
-        "agent_runtime_unavailable" => "agent_runtime_unavailable",
-        "agent_runtime_contract_mismatch" => "agent_runtime_contract_mismatch",
-        _ => "agent_preparation_failed",
-    };
-    Some(format!(
-        "{category}: Agent preparation failed while {action}."
-    ))
+    Some(diagnostic.to_owned())
 }
 
 #[cfg(test)]
@@ -289,5 +300,79 @@ pub(super) async fn callback_url(
             );
             None
         }
+    }
+}
+
+use axum::http::StatusCode;
+use layer1_public::rest::AgentLifecycleFailure;
+use layer2_core::StoreError;
+use mongodb::bson::{spec::BinarySubtype, Binary, Bson};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct TerminalReceipt {
+    status: i32,
+    body: Binary,
+}
+
+impl TerminalReceipt {
+    pub(crate) fn from_outcome(
+        id: &str,
+        agent_id: Option<&str>,
+        error: Option<&str>,
+        failure: Option<&AgentLifecycleFailure>,
+        status_override: Option<StatusCode>,
+    ) -> Result<Self, StoreError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            id: &'a str,
+            status: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            agent_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            failure: Option<&'a AgentLifecycleFailure>,
+        }
+        let (state, status) = match (error, failure, agent_id) {
+            (_, Some(AgentLifecycleFailure::SandboxLimitReached { .. }), _) => {
+                ("failed", StatusCode::TOO_MANY_REQUESTS)
+            }
+            (Some(_), _, _) => ("failed", StatusCode::CONFLICT),
+            (None, None, Some(_)) => ("ready", StatusCode::OK),
+            (None, None, None) => {
+                return Err(StoreError::Malformed(
+                    "creation outcome is incomplete".into(),
+                ));
+            }
+        };
+        let bytes = serde_json::to_vec(&Body {
+            id,
+            status: state,
+            agent_id,
+            error,
+            failure,
+        })
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        Ok(Self {
+            status: i32::from(status_override.unwrap_or(status).as_u16()),
+            body: Binary {
+                subtype: BinarySubtype::Generic,
+                bytes,
+            },
+        })
+    }
+
+    pub(crate) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
+        let status = u16::try_from(self.status)
+            .ok()
+            .and_then(|code| StatusCode::from_u16(code).ok())
+            .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
+        Ok((status.as_u16(), self.body.bytes))
+    }
+
+    pub(crate) fn into_bson(self) -> Result<Bson, StoreError> {
+        mongodb::bson::serialize_to_bson(&self)
+            .map_err(|error| StoreError::Malformed(error.to_string()))
     }
 }

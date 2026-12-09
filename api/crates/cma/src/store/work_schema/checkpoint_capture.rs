@@ -1,0 +1,125 @@
+//! Translate checkpoint authority stored by the predecessor at the database read boundary.
+
+use mongodb::bson::{Bson, Document};
+
+pub(super) fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    let sandbox_id = record.get_str("id").map(str::to_owned);
+    let Ok(lifecycle) = record.get_document_mut("lifecycle") else {
+        return Ok(());
+    };
+    let next_authority = lifecycle.get("next_authority").and_then(checkpoint_number);
+    let Ok(capture) = lifecycle.get_document_mut("checkpoint_capture") else {
+        return Ok(());
+    };
+    let Some(authority) = capture.remove("authority") else {
+        return Ok(());
+    };
+    let invalid = || "invalid historical checkpoint capture authority".to_owned();
+    if capture.contains_key("capture_id") || capture.contains_key("started_at") {
+        return Err(invalid());
+    }
+    let authority = authority.as_document().ok_or_else(invalid)?;
+    if !authority.keys().all(|field| {
+        matches!(
+            field.as_str(),
+            "operation_id"
+                | "generation"
+                | "requested_at"
+                | "writer_resume_token"
+                | "writer_resume_generation"
+        )
+    }) {
+        return Err(invalid());
+    }
+    let sandbox_id = sandbox_id.map_err(|_| invalid())?;
+    let operation_id = authority.get_str("operation_id").map_err(|_| invalid())?;
+    let generation = authority
+        .get("generation")
+        .and_then(checkpoint_number)
+        .filter(|generation| {
+            *generation > 0 && next_authority.is_some_and(|next| *generation < next)
+        })
+        .ok_or_else(invalid)?;
+    if operation_id != format!("sandbox-lifecycle-v1:{sandbox_id}:{generation}") {
+        return Err(invalid());
+    }
+    let resume_generation = authority
+        .get("writer_resume_generation")
+        .map_or(Some(0), checkpoint_number)
+        .ok_or_else(invalid)?;
+    let identity = if resume_generation == 0 {
+        operation_id.to_owned()
+    } else {
+        format!("{operation_id}:writer-hold:{resume_generation}")
+    };
+    let capture_id = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    if authority
+        .get_str("writer_resume_token")
+        .map_err(|_| invalid())?
+        != capture_id
+    {
+        return Err(invalid());
+    }
+    let started_at = authority.get_str("requested_at").map_err(|_| invalid())?;
+    capture.insert("capture_id", capture_id);
+    capture.insert("started_at", started_at);
+    Ok(())
+}
+
+fn checkpoint_number(value: &Bson) -> Option<u64> {
+    match value {
+        Bson::Int32(value) => u64::try_from(*value).ok(),
+        Bson::Int64(value) => u64::try_from(*value).ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::bson::doc;
+
+    #[test]
+    fn historical_checkpoint_capture_preserves_the_verified_writer_release_identity() {
+        use sha2::{Digest, Sha256};
+        let operation_id = "sandbox-lifecycle-v1:sbx_capture:3";
+        let token = format!("{:x}", Sha256::digest(operation_id.as_bytes()));
+        let mut record = doc! {"id": "sbx_capture"};
+        record.insert(
+            "lifecycle",
+            doc! {
+                "next_authority": 4_i64,
+                "checkpoint_capture": { "authority": {
+                    "operation_id": operation_id,
+                    "generation": 3_i64,
+                    "requested_at": "2026-09-05T00:30:00Z",
+                    "writer_resume_token": &token,
+                } }
+            },
+        );
+        let mut translated = record.clone();
+        normalize_checkpoint_capture(&mut translated).unwrap();
+        let capture = translated
+            .get_document("lifecycle")
+            .unwrap()
+            .get_document("checkpoint_capture")
+            .unwrap();
+        assert_eq!(capture.get_str("capture_id").unwrap(), token);
+        assert_eq!(
+            capture.get_str("started_at").unwrap(),
+            "2026-09-05T00:30:00Z"
+        );
+        assert!(!capture.contains_key("authority"));
+        record
+            .get_document_mut("lifecycle")
+            .unwrap()
+            .get_document_mut("checkpoint_capture")
+            .unwrap()
+            .get_document_mut("authority")
+            .unwrap()
+            .insert("writer_resume_token", "forged");
+        assert!(normalize_checkpoint_capture(&mut record).is_err());
+    }
+}

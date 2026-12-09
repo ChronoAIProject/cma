@@ -8,9 +8,12 @@ use uuid::Uuid;
 
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
+pub(in crate::store) mod create_publication;
 mod page;
+mod retired_agent;
+mod retirement;
 
-pub(in crate::store) struct TransactionScope<'session> {
+pub(crate) struct TransactionScope<'session> {
     session: &'session mut ClientSession,
     identity: TransactionIdentity,
 }
@@ -24,6 +27,17 @@ pub(super) struct TransactionIdentity {
 }
 
 impl<'session> TransactionScope<'session> {
+    pub(in crate::store) async fn start_agent_control(
+        session: &'session mut ClientSession,
+    ) -> Result<Self, crate::store::sandbox_mongo::TransactionStartError> {
+        use crate::store::sandbox_mongo::{start_transaction_with_phase, WorkFenceAbort};
+        start_transaction_with_phase(session, WorkFenceAbort::ConfirmWriteConflict).await?;
+        Ok(Self {
+            identity: TransactionIdentity::new(session.id().clone()),
+            session,
+        })
+    }
+
     /// Own a fresh snapshot/majority transaction, borrowing the caller session
     /// exclusively until release. There is deliberately no adopt constructor.
     pub(in crate::store) async fn start(
@@ -34,6 +48,119 @@ impl<'session> TransactionScope<'session> {
             identity: TransactionIdentity::new(session.id().clone()),
             session,
         })
+    }
+
+    /// Start settlement against a freshly observed offline parent.
+    pub(in crate::store) async fn start_workspace_offline_removal(
+        session: &'session mut ClientSession,
+    ) -> Result<Self, mongodb::error::Error> {
+        crate::store::workspace_admission::commit::start_paused_settlement(session).await?;
+        Ok(Self {
+            identity: TransactionIdentity::new(session.id().clone()),
+            session,
+        })
+    }
+
+    pub(in crate::store) async fn prepare_workspace_removal(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        id: &layer2_core::WorkspaceId,
+        owner: &layer2_core::SubjectId,
+        at: &str,
+        claimed: Option<&layer2_core::sandbox::Workspace>,
+    ) -> Result<
+        crate::store::workspace_removal::PreparedWorkspaceRemoval,
+        crate::store::workspace_admission::ApplyError,
+    > {
+        crate::store::workspace_removal::prepare_removal(
+            store,
+            id,
+            owner,
+            at,
+            claimed,
+            self.session,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn check_lifecycle_fence(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+        fence: u64,
+    ) -> Result<
+        cma_am_mongo_primitives::guarded::FenceCheck,
+        cma_am_mongo_primitives::guarded::GuardedWriteError,
+    > {
+        cma_am_mongo_primitives::guarded::check_fence(collection, self.session, id, fence).await
+    }
+
+    pub(in crate::store) async fn publish_sandbox_terminal(
+        &mut self,
+        phases: &crate::store::sandbox_transactions::MongoSandboxPhases<'_>,
+        write: &crate::store::sandbox_transactions::SandboxTerminalWrite,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        phases
+            .publish_terminal_in_session(write, self.session)
+            .await
+    }
+
+    /// Allocate the companion record before the staged reopen polls it.
+    pub(in crate::store) fn record_image_update_reopen_companions<'a>(
+        &'a mut self,
+        store: &'a crate::store::MongoSandboxStore,
+        input: crate::store::sandbox_transactions::atomic_update::pause_handoff::ImageUpdateReopenCompanions<'a>,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<(), crate::store::sandbox_transactions::ApplyError>,
+    > {
+        Box::pin(input.record(store, self.session))
+    }
+
+    pub(in crate::store) async fn stage_active_image_update(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        expected: &layer2_core::sandbox::Sandbox,
+        request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+        evidence: Option<&layer2_core::sandbox::Sandbox>,
+    ) -> Result<
+        (
+            layer2_core::sandbox::Sandbox,
+            layer2_core::sandbox::lifecycle::ActiveOpLease,
+            crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget,
+        ),
+        crate::store::sandbox_transactions::ApplyError,
+    > {
+        store
+            .stage_active_image_update(self.session, expected, request, evidence)
+            .await
+    }
+
+    pub(in crate::store) async fn stage_retained_runtime_transition(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        current: &layer2_core::sandbox::Sandbox,
+        next: &layer2_core::sandbox::Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        owner_epoch: u64,
+    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+        store
+            .stage_retained_runtime_transition(self.session, current, next, lease, owner_epoch)
+            .await
+    }
+
+    pub(in crate::store) async fn prepare_sandbox_maintenance(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        input: crate::store::sandbox_maintenance::transaction::MaintenancePreparation<'_>,
+    ) -> Result<
+        crate::store::sandbox_maintenance::transaction::MaintenancePlan,
+        crate::store::sandbox_maintenance::transaction::ApplyError,
+    > {
+        input.prepare(store, self.session).await
     }
 
     pub(in crate::store) async fn fence_ordinary_work(
@@ -135,9 +262,84 @@ impl<'session> TransactionScope<'session> {
             })
     }
 
+    pub(in crate::store) async fn record_legacy_agent_control(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        row: &Document,
+        input: super::writer_commit::PublicationInput<'_>,
+        update: super::writer_commit::AggregateUpdate,
+    ) -> Result<
+        Option<crate::store::agent_control_transaction::restart_publication::RecordedRestart>,
+        crate::store::agent_control_transaction::restart_publication::PublicationError,
+    > {
+        crate::store::agent_control_transaction::restart_publication::record_legacy(
+            store,
+            self.session,
+            row,
+            input,
+            update,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn finish_agent_delete(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        tombstones: Option<(u64, Vec<crate::store::workspace_removal::IncarnationPath>)>,
+        at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        crate::store::agent_control_transaction::delete::settle_delete_companions(
+            store,
+            self.session,
+            snapshot,
+            lease,
+            tombstones,
+            at,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn settle_agent_control_admission(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        current: &crate::store::agent_control_lineage::ControlSnapshot,
+        next: &layer2_core::sandbox::Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+        admitted_at: i64,
+    ) -> Result<(), crate::store::agent_control_transaction::ApplyError> {
+        crate::store::agent_control_transaction::stop::settle_control_admission(
+            store,
+            self.session,
+            current,
+            next,
+            lease,
+            at,
+            admitted_at,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn stage_agent_control_claim(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
+        member_instance_id: &str,
+        now: std::time::SystemTime,
+    ) -> Result<
+        Option<crate::store::agent_control_store::StagedAgentControl>,
+        crate::store::agent_control_store::StageControlError,
+    > {
+        store
+            .stage_scoped_agent_control(self.session, candidate, member_instance_id, now)
+            .await
+    }
+
     /// Release consumes the scope. The caller may commit/abort and do normal
     /// outcome reconciliation; a later transaction requires a new scope/stamp.
-    pub(in crate::store) fn release(self) -> &'session mut ClientSession {
+    pub(crate) fn release(self) -> &'session mut ClientSession {
         self.session
     }
 
@@ -213,7 +415,7 @@ impl<'session> TransactionScope<'session> {
         &mut self,
         collection: &Collection<Document>,
         filter: Document,
-        update: Document,
+        update: impl Into<mongodb::options::UpdateModifications>,
     ) -> Result<mongodb::results::UpdateResult, mongodb::error::Error> {
         collection
             .update_one(
@@ -236,8 +438,8 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
-    // Restricted to the audited segment implementation. Those modules must
-    // never call transaction lifecycle APIs; caller code cannot borrow this.
+    // The segment implementation uses this only for operations in the
+    // current transaction. Release consumes the scope before commit or abort.
     pub(super) fn session(&mut self) -> &mut ClientSession {
         self.session
     }

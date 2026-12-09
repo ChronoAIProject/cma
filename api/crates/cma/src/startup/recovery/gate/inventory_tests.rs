@@ -221,7 +221,7 @@ async fn deadline_wins_at_eight_seconds_even_when_handler_is_ready() {
         fixture.dependency.checked(Instant::now(), true);
         advance(Duration::from_secs(4)).await;
         tokio::task::yield_now().await;
-        assert_eq!(fixture.gate.inventory.available_permits(), 16);
+        assert_eq!(fixture.gate.inventory.available_permits(), 64);
         assert_unavailable_for(&method, response.await, "deadline").await;
         assert_eq!(started.elapsed(), Duration::from_secs(8));
     }
@@ -249,8 +249,8 @@ async fn stalled_inventory_keeps_both_slots_and_generation_custody_after_timeout
         fixture.dependency.checked(Instant::now(), true);
         assert_unavailable(response.await, "deadline").await;
         assert_eq!(started.elapsed(), Duration::from_secs(8));
-        assert_eq!(fixture.gate.inventory.available_permits(), 15);
-        assert_eq!(fixture.gate.bounded.available_permits(), 63);
+        assert_eq!(fixture.gate.inventory.available_permits(), 63);
+        assert_eq!(fixture.gate.bounded.available_permits(), 127);
         fixture.gate.withdraw();
         assert!(fixture.generation.join(Instant::now()).await.is_err());
         complete.notify_one();
@@ -259,8 +259,8 @@ async fn stalled_inventory_keeps_both_slots_and_generation_custody_after_timeout
             .join(Instant::now() + Duration::from_millis(10))
             .await
             .unwrap();
-        assert_eq!(fixture.gate.inventory.available_permits(), 16);
-        assert_eq!(fixture.gate.bounded.available_permits(), 64);
+        assert_eq!(fixture.gate.inventory.available_permits(), 64);
+        assert_eq!(fixture.gate.bounded.available_permits(), 128);
     }
 }
 
@@ -359,7 +359,7 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
         .forget();
     drop(responses);
     assert_eq!(fixture.gate.inventory.available_permits(), 0);
-    assert_eq!(fixture.gate.bounded.available_permits(), 48);
+    assert_eq!(fixture.gate.bounded.available_permits(), 64);
     for (method, path) in [
         (Method::GET, AGENTS_PAGE),
         (Method::HEAD, AGENTS_PATH),
@@ -387,8 +387,8 @@ async fn mixed_inventory_saturation_and_disconnect_leave_shared_capacity_for_oth
         .join(Instant::now() + Duration::from_millis(10))
         .await
         .unwrap();
-    assert_eq!(fixture.gate.inventory.available_permits(), 16);
-    assert_eq!(fixture.gate.bounded.available_permits(), 64);
+    assert_eq!(fixture.gate.inventory.available_permits(), 64);
+    assert_eq!(fixture.gate.bounded.available_permits(), 128);
 }
 
 #[tokio::test(start_paused = true)]
@@ -407,7 +407,7 @@ async fn shared_capacity_refusal_returns_the_partially_acquired_inventory_slot()
         "capacity",
     )
     .await;
-    assert_eq!(fixture.gate.inventory.available_permits(), 16);
+    assert_eq!(fixture.gate.inventory.available_permits(), 64);
     drop(all_shared);
     assert_eq!(
         fixture.request(Method::GET, PROVENANCE_PAGE).await.status(),
@@ -419,4 +419,90 @@ async fn shared_capacity_refusal_returns_the_partially_acquired_inventory_slot()
         "startup",
     )
     .await;
+}
+
+#[tokio::test]
+async fn quarantine_router_keeps_its_own_discovery_and_readiness_responses() {
+    let gate = Gate::new();
+    let app = gate.router();
+    let generation = Generation::new(
+        Router::new()
+            .route("/api/v1/conformance", get(|| async { "discovery" }))
+            .route("/ready", get(|| async { StatusCode::SERVICE_UNAVAILABLE })),
+        None,
+        None,
+        None,
+    );
+    assert!(gate.publish(generation));
+    assert_eq!(
+        app.clone()
+            .oneshot(
+                Request::get("/api/v1/conformance")
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.oneshot(Request::get("/ready").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[test]
+fn withdrawing_or_closing_a_generation_drains_its_standalone_router() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use layer2_core::agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipError, PROTOCOL_VERSION,
+    };
+
+    for stop_process in [false, true] {
+        let now = Instant::now();
+        let member = Member {
+            instance_id: "local".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://example.invalid".into(),
+            expires_at_ms: 10_000,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 1,
+        };
+        let (router, routing) = DispatchRouting::standalone(member.instance_id.clone());
+        let mut sample = ConfirmedMembership {
+            sequence: 1,
+            routing_generation: 1,
+            membership: Membership {
+                now_ms: 1,
+                members: vec![member],
+            },
+            sample_started_at: now,
+            valid_until: now + Duration::from_secs(8),
+        };
+        router
+            .replace_membership(&MembershipUpdate::Confirmed(sample.clone()), now)
+            .unwrap();
+        let gate = Gate::new();
+        let service = Generation::new(Router::new(), None, None, None)
+            .with_execution((1, std::time::Instant::now()), router.clone());
+        assert!(gate.publish(service));
+        assert!(routing.snapshot(now).is_some());
+        if stop_process {
+            gate.close();
+        } else {
+            gate.withdraw();
+        }
+        assert!(routing.snapshot(now).is_none());
+        sample.sequence += 1;
+        assert!(matches!(
+            router.replace_membership(&MembershipUpdate::Confirmed(sample), now),
+            Err(OwnershipError::Stale)
+        ));
+        assert_eq!(gate.stopping(), stop_process);
+    }
 }

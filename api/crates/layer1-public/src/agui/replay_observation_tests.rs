@@ -251,3 +251,121 @@ async fn capacity_control_fallback_replays_durable_history_with_fresh_authority(
     let text = std::str::from_utf8(&body).unwrap();
     assert!(!text.contains("retained output") && !text.contains("RUN_ERROR"));
 }
+
+#[derive(Default)]
+struct UnavailableLiveSource(std::sync::atomic::AtomicUsize);
+
+impl layer2_core::sandbox::AgentLiveSource for UnavailableLiveSource {
+    fn subscribe(&self, _: &AgentId) -> Option<AgentLiveSubscription> {
+        None
+    }
+
+    fn try_subscribe(
+        &self,
+        _: &AgentId,
+    ) -> Result<Option<AgentLiveSubscription>, layer2_core::sandbox::AgentLiveError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(layer2_core::sandbox::AgentLiveError::Unavailable)
+    }
+}
+
+#[tokio::test]
+async fn finite_public_replay_uses_durable_pages_without_live_admission() {
+    use axum::{body::Body, http::Request};
+    use layer2_core::{Authorization, Capability, SubjectId};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let (peer, store) = authorized_conversation_fixture().await;
+    let agent = seeded_agent("agt_finite_peer", AgentStatus::Ready, 205, None);
+    let mut history = vec![
+        AgentLogKind::TurnStarted {
+            model: None,
+            turn_sequence: 3,
+            origin_key: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "first input".into(),
+        },
+    ];
+    history.resize(
+        202,
+        AgentLogKind::AgentMessage {
+            content: "durable output".into(),
+        },
+    );
+    history.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+    insert_agent(&store, agent.clone(), history).await;
+
+    let (reads, facts) = attach(&peer.reads, store.clone());
+    facts.unavailable.store(true, Ordering::SeqCst);
+    let live = Arc::new(UnavailableLiveSource::default());
+    let recorder = layer2_core::sandbox::DurableAgentUpdateRecorder::new(store);
+    recorder.install_live_source(live.clone());
+    let mut peer = peer.with_bounded_replay(true).with_updates(recorder);
+    peer.reads = reads;
+    let peer = crate::agui::router(peer);
+    let request = |caller: SubjectId, coordinates: &str| {
+        peer.clone().oneshot(
+            Request::get(format!(
+                "/api/v1/agui/events?thread_id={}&{coordinates}",
+                agent.id
+            ))
+            .extension(crate::AuthenticatedSubject(caller))
+            .extension(Authorization::new([Capability::UseOwnSandboxes]))
+            .body(Body::empty())
+            .unwrap(),
+        )
+    };
+
+    let response = request(agent.owner.clone(), "starting_after=0&follow=false")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let body = tokio::time::timeout(
+        Duration::from_secs(10),
+        axum::body::to_bytes(response.into_body(), 1024 * 1024),
+    )
+    .await
+    .expect("finite replay must reach EOF")
+    .unwrap();
+    let wire = std::str::from_utf8(&body).unwrap();
+    let ids: Vec<u64> = wire
+        .lines()
+        .filter_map(|line| line.strip_prefix("id: "))
+        .map(|value| value.parse().unwrap())
+        .collect();
+    assert_eq!(wire.matches("\"type\":\"RUN_STARTED\"").count(), 1);
+    assert_eq!(wire.matches("\"type\":\"RUN_FINISHED\"").count(), 1);
+    assert_eq!(ids.last(), Some(&205));
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        request(SubjectId::new("foreign"), "starting_after=0&follow=false")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = request(agent.owner.clone(), "starting_after=206&follow=false")
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "cursor_beyond_end");
+    assert_eq!(live.0.load(Ordering::SeqCst), 0);
+
+    for coordinates in ["starting_after=0", "starting_after=0&follow=true"] {
+        assert_eq!(
+            request(agent.owner.clone(), coordinates)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    assert_eq!(live.0.load(Ordering::SeqCst), 2);
+}

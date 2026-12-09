@@ -201,9 +201,9 @@ impl LifecycleHarness {
             bound_at: now.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = 1;
-        sandbox
-            .transition(SandboxStatus::Installing, now.clone(), None)
-            .unwrap();
+        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+        sandbox.revision = previous.checked_add(1).unwrap();
+        sandbox.updated_at.clone_from(&now);
         self.store
             .save_sandbox(previous, sandbox.clone())
             .await

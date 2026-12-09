@@ -8,7 +8,8 @@
     const target = {_id: sandboxId, owner, origin_operation_id: operationId};
     const sandbox = await snapshot.sandboxes.findOne(target, {
       status: 1, revision: 1, purge_after: 1, work_ready_at: 1, work_lease_expires_at: 1,
-      last_seq: 1, 'record.runtime': 1, 'record.work': 1,
+      last_seq: 1, owner_slot_released: 1, op_lease: 1, 'retirement_seal.receipt': 1,
+      'record.runtime': 1, 'record.work': 1,
     });
     const children = await snapshot.agents.find({sandbox_id: sandboxId}, {
       status: 1, owner: 1, 'record.origin.operation_id': 1,
@@ -53,11 +54,24 @@
       }});
       if (update.modifiedCount !== 1) throw new Error('retirement_purge_title_window_changed');
     }
+    const operation = sandbox?.op_lease;
+    const seal = sandbox?.retirement_seal?.receipt;
+    const admittedFence = operation?.admitted_fence ?? operation?.op_fence;
+    const fence = Number(operation?.op_fence), originFence = Number(admittedFence);
+    const exactRetirement = sandbox?.owner_slot_released === true
+      && operation?.op_kind === 'retire_sandbox'
+      && typeof operation.op_id === 'string' && operation.op_id.length > 0
+      && seal?.sandbox_id === sandboxId && seal.owner === owner && seal.op_id === operation.op_id
+      && Number.isSafeInteger(fence) && Number.isSafeInteger(originFence)
+      && originFence > 0 && originFence <= fence && Number(seal.op_fence) === originFence;
+    const retirementCustody = {
+      owner_slot_released: true, op_lease: operation, 'retirement_seal.receipt': seal,
+    };
     if (advanceTitle) {
       const lease = sandbox?.record.work?.lease;
       if (!sandbox || !exactChildren || !event || !agentEvent || !workspace || !worktree
           || sandbox.status !== 'retired' || sandbox.record.runtime != null
-          || sandbox.record.work?.step?.kind !== 'purge' || Date.parse(sandbox.purge_after) > now
+          || !exactRetirement || Date.parse(sandbox.purge_after) > now
           || !Number.isFinite(Date.parse(sandbox.purge_after))
           || typeof lease?.holder !== 'string' || !lease.holder || !Number.isSafeInteger(Number(lease.fence))
           || Number(lease.fence) < 1 || lease.expires_at !== sandbox.work_lease_expires_at
@@ -72,7 +86,8 @@
       // exact expiry so the regular scheduler can claim the next attempt.
       const elapsedLease = new Date(now - 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
       const update = await snapshot.sandboxes.updateOne({...target, status: 'retired',
-        revision: sandbox.revision, 'record.work.step.kind': 'purge', work_lease_expires_at: lease.expires_at,
+        revision: sandbox.revision, ...retirementCustody, purge_after: sandbox.purge_after,
+        work_lease_expires_at: lease.expires_at,
         'record.work.lease.expires_at': lease.expires_at, 'record.work.lease.holder': lease.holder,
         'record.work.lease.fence': lease.fence}, {$set: {work_lease_expires_at: elapsedLease,
         'record.work.lease.expires_at': elapsedLease}});
@@ -96,9 +111,9 @@
 
     const initial = sandbox?.purge_after;
     if (sandbox?.status !== 'retired' || sandbox.record.runtime != null
-        || sandbox.record.work?.step?.kind !== 'wait_for_purge' || sandbox.work_lease_expires_at != null
+        || !exactRetirement || sandbox.work_lease_expires_at != null || sandbox.record.work?.lease != null
         || typeof initial !== 'string' || Date.parse(initial) <= now || !Number.isFinite(Date.parse(initial))
-        || sandbox.work_ready_at !== initial || !event || !agentEvent || !workspace || !worktree
+        || !Number.isFinite(Date.parse(sandbox.work_ready_at)) || !event || !agentEvent || !workspace || !worktree
         || !exactChildren) {
       throw new Error('retirement_purge_terminal_lineage_required');
     }
@@ -107,8 +122,9 @@
     if (titleDigest) await moveTitleWindow(now);
     const elapsed = new Date(now + 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
     const update = await snapshot.sandboxes.updateOne({...target, status: 'retired', revision: sandbox.revision,
-      last_seq: sandbox.last_seq, 'record.work.step.kind': 'wait_for_purge',
-      purge_after: initial, work_ready_at: initial, work_lease_expires_at: null},
+      last_seq: sandbox.last_seq, ...retirementCustody,
+      purge_after: initial, work_ready_at: sandbox.work_ready_at, work_lease_expires_at: null,
+      'record.work.lease': null},
     {$set: {purge_after: elapsed, work_ready_at: elapsed, 'record.purge_after': elapsed, 'record.work.ready_at': elapsed}});
     if (update.modifiedCount !== 1) throw new Error('retirement_purge_schedule_not_advanced');
     await session.commitTransaction();

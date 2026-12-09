@@ -1,11 +1,10 @@
-use serde::{Deserialize, Serialize};
-
 use crate::ids::{AgentCommandId, AgentId, AgentResponseId, LaunchId};
 use crate::profiles::content_digest;
 use crate::resource_access::{ResourceOwner, ResourcePolicyFence};
 use crate::sandbox::store::{AgentAdmission, SandboxMutationGuard};
 use crate::sandbox::{Agent, AgentOrigin, FirstMessageDelivery, FirstMessagePurpose, Sandbox};
 use crate::trigger_domain::{Launch, LaunchInputProtocol};
+use serde::{Deserialize, Serialize};
 
 use super::super::*;
 
@@ -21,8 +20,7 @@ struct Onboarding {
     desktop: bool,
 }
 
-/// Permanent execution identity, stored outside the legacy Agent wire record.
-/// Integrity alone is not execution authority; the store proves this receipt.
+/// Permanent execution identity the store verifies against the accepted command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerFirstMessageBinding {
@@ -31,6 +29,8 @@ pub struct TriggerFirstMessageBinding {
     launch_id: Option<LaunchId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protocol: Option<LaunchInputProtocol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_trigger_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     onboarding: Option<Onboarding>,
     creation_key: String,
@@ -58,21 +58,60 @@ impl TriggerFirstMessageBinding {
         parent: &Sandbox,
         policy: ResourcePolicyFence,
         owner: ResourceOwner,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
-        let protocol = launch
-            .input_protocol
-            .clone()
-            .ok_or(CommandLedgerError::Invalid)?;
-        protocol
-            .require_launch(launch)
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        launch
-            .initiation
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?
-            .require_agent_admission(admission)
-            .map_err(|_| CommandLedgerError::NotAdmissible)?;
-        if launch.owner != agent.owner {
+        let (mut binding, request) =
+            Self::prepare_trigger(admission, agent, parent, policy, owner, ids)?;
+        if launch.owner != agent.owner
+            || binding.launch_id() != Some(&launch.id)
+            || binding.legacy_trigger_id.as_deref() != Some(launch.trigger_id.as_str())
+            || launch.resolution.sandbox.id() != Some(&agent.sandbox_id)
+            || launch.resolution.workspace.id() != Some(&agent.workspace_id)
+            || launch
+                .resolution
+                .agent
+                .id()
+                .is_some_and(|id| id != &agent.id)
+        {
+            return Err(CommandLedgerError::NotAdmissible);
+        }
+        if let Some(protocol) = &launch.input_protocol {
+            protocol
+                .require_launch(launch)
+                .map_err(|_| CommandLedgerError::Corrupt)?;
+            launch
+                .initiation
+                .as_ref()
+                .ok_or(CommandLedgerError::Corrupt)?
+                .require_agent_admission(admission)
+                .map_err(|_| CommandLedgerError::NotAdmissible)?;
+            binding.protocol = Some(protocol.clone());
+            binding.legacy_trigger_id = None;
+        }
+        Ok((binding, request))
+    }
+
+    pub(in crate::sandbox) fn prepare_trigger(
+        admission: &AgentAdmission,
+        agent: &Agent,
+        parent: &Sandbox,
+        policy: ResourcePolicyFence,
+        owner: ResourceOwner,
+        ids: (AgentCommandId, AgentResponseId),
+    ) -> Result<(Self, CommandReservation), CommandLedgerError> {
+        let AgentOrigin::Trigger {
+            trigger_id,
+            launch_id,
+        } = &admission.origin
+        else {
+            return Err(CommandLedgerError::Invalid);
+        };
+        let launch_id = LaunchId(launch_id.clone());
+        let actor = AgentActor::Trigger {
+            subject: agent.owner.clone(),
+            launch_id: launch_id.clone(),
+        };
+        if trigger_id.is_empty() || admission.created_by.as_ref() != Some(&actor) {
             return Err(CommandLedgerError::NotAdmissible);
         }
         let (mut binding, request) = Self::prepare_common(
@@ -81,18 +120,16 @@ impl TriggerFirstMessageBinding {
             parent,
             policy,
             owner,
-            AgentActor::Trigger {
-                subject: launch.owner.clone(),
-                launch_id: launch.id.clone(),
-            },
+            actor,
             AgentCommandSource {
                 kind: AgentSourceKind::Trigger,
-                reference: launch.id.to_string(),
+                reference: launch_id.to_string(),
             },
-            format!("trigger-first:{}", launch.id),
+            format!("trigger-first:{launch_id}"),
+            ids,
         )?;
-        binding.launch_id = Some(launch.id.clone());
-        binding.protocol = Some(protocol);
+        binding.launch_id = Some(launch_id);
+        binding.legacy_trigger_id = Some(trigger_id.clone());
         binding.require_agent(agent)?;
         Ok((binding, request))
     }
@@ -103,6 +140,7 @@ impl TriggerFirstMessageBinding {
         parent: &Sandbox,
         policy: ResourcePolicyFence,
         owner: ResourceOwner,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
         let AgentOrigin::Lifecycle { operation_id } = &admission.origin else {
             return Err(CommandLedgerError::Invalid);
@@ -128,6 +166,7 @@ impl TriggerFirstMessageBinding {
                 reference: operation_id.clone(),
             },
             format!("onboarding-first:{}", agent.creation_key),
+            ids,
         )?;
         binding_and_request.0.onboarding = Some(Onboarding {
             operation_id: operation_id.clone(),
@@ -148,6 +187,7 @@ impl TriggerFirstMessageBinding {
         actor: AgentActor,
         source: AgentCommandSource,
         authority_id: String,
+        ids: (AgentCommandId, AgentResponseId),
     ) -> Result<(Self, CommandReservation), CommandLedgerError> {
         let first = agent
             .conversation
@@ -204,7 +244,7 @@ impl TriggerFirstMessageBinding {
             envelope: AgentCommandEnvelope {
                 continuation: None,
                 schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: AgentCommandId::generate(),
+                command_id: ids.0,
                 agent_id: agent.id.clone(),
                 owner,
                 actor,
@@ -222,7 +262,7 @@ impl TriggerFirstMessageBinding {
                 command,
             },
             key_sha256: command_key_digest(&binding_key)?,
-            response_id: Some(AgentResponseId::generate()),
+            response_id: Some(ids.1),
             admitted_at: admission.event_at.clone(),
             queue_deadline,
             queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
@@ -237,6 +277,7 @@ impl TriggerFirstMessageBinding {
             schema_version: 1,
             launch_id: None,
             protocol: None,
+            legacy_trigger_id: None,
             onboarding: None,
             creation_key: admission.creation_key.clone(),
             creation_fingerprint: admission
@@ -304,12 +345,17 @@ impl TriggerFirstMessageBinding {
         &self.sandbox_id
     }
     pub fn require_launch(&self, launch: &Launch) -> Result<(), CommandLedgerError> {
-        self.protocol
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?
-            .require_launch(launch)
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        if launch.input_binding_sha256.as_ref() != Some(&self.digest()?)
+        let source_matches = match (&self.protocol, &self.legacy_trigger_id) {
+            (Some(protocol), None) => {
+                protocol.require_launch(launch).is_ok()
+                    && launch.input_binding_sha256.as_ref() == Some(&self.digest()?)
+            }
+            (None, Some(trigger_id)) => {
+                trigger_id == launch.trigger_id.as_str() && launch.input_binding_sha256.is_none()
+            }
+            _ => false,
+        };
+        if !source_matches
             || self.onboarding.is_some()
             || self.launch_id.as_ref() != Some(&launch.id)
             || launch.input_protocol != self.protocol
@@ -351,9 +397,10 @@ impl TriggerFirstMessageBinding {
             .as_ref()
             .ok_or(CommandLedgerError::Corrupt)?;
         let envelope = &self.receipt.envelope;
-        let valid_source = match (&self.launch_id, &self.protocol, &self.onboarding) {
-            (Some(launch_id), Some(_), None) => {
-                envelope.source.kind == AgentSourceKind::Trigger
+        let valid_source = match (&self.launch_id, &self.onboarding) {
+            (Some(launch_id), None) => {
+                self.protocol.is_some() != self.legacy_trigger_id.is_some()
+                    && envelope.source.kind == AgentSourceKind::Trigger
                     && envelope.source.reference == launch_id.as_str()
                     && envelope.actor
                         == (AgentActor::Trigger {
@@ -361,8 +408,10 @@ impl TriggerFirstMessageBinding {
                             launch_id: launch_id.clone(),
                         })
             }
-            (None, None, Some(onboarding)) => {
-                envelope.source.kind == AgentSourceKind::Onboarding
+            (None, Some(onboarding)) => {
+                self.protocol.is_none()
+                    && self.legacy_trigger_id.is_none()
+                    && envelope.source.kind == AgentSourceKind::Onboarding
                     && envelope.source.reference == onboarding.operation_id
                     && envelope.actor.ordinary_subject() == Some(&agent.owner)
                     && agent.origin

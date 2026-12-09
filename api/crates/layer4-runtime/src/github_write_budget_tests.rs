@@ -2,7 +2,7 @@ use super::*;
 use crate::upstream::CredentialHolder;
 use crate::upstream_target::TargetBase;
 use axum::{extract::Request, http::Method, routing::any, Json, Router};
-use layer3_adapter::CredentialFrame;
+use layer3_adapter::wire::v4::CredentialPlan;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tower::ServiceExt as _;
@@ -89,8 +89,7 @@ async fn github_write_budget_prevents_invalid_or_slow_writes_before_dispatch() {
     });
     let holder = CredentialHolder::new();
     holder
-        .install(&CredentialFrame {
-            operation_id: "fixture-operation".into(),
+        .install(&CredentialPlan {
             value: "scoped-fixture".into(),
             custody_generation: Some(7),
             github_route: None,

@@ -46,8 +46,7 @@ pub(super) async fn exhausted(store: &MongoSandboxStore) -> (Agent, Caller, Reco
                 fingerprint: [17; 32],
                 appended_at: NOW.into(),
             },
-            AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::PublishConnection,
+            AgentLogKind::LifecycleCapacityExhausted {
                 failure: agent.failure.clone().unwrap(),
             },
         )

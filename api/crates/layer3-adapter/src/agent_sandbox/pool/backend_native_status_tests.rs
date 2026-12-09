@@ -210,8 +210,6 @@ async fn serve(
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: request.sandbox_id,
@@ -222,6 +220,7 @@ async fn serve(
             credential_ready: true,
             restore_pending: false,
             agent_processes: 0,
+            owner_watermark: None,
         }))
         .unwrap();
         if socket
@@ -274,7 +273,7 @@ async fn native_status_reuses_only_call_local_proof_and_keeps_post_status_home_r
                 .unwrap();
             assert_eq!(result.observation.handle, fixture.bound.runtime);
             assert!(result.status.unwrap().credential_ready);
-            assert_eq!(reads(&fixture), if explicit_policy { 15 } else { 11 });
+            assert_eq!(reads(&fixture), if explicit_policy { 12 } else { 8 });
             assert_eq!(
                 fixture.stream.requests.load(Ordering::SeqCst),
                 expected_calls
@@ -292,7 +291,7 @@ async fn native_status_separate_client_keeps_original_dispatch_authority_reads()
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(reads(&fixture), 13);
+    assert_eq!(reads(&fixture), 8);
     assert_eq!(fixture.stream.requests.load(Ordering::SeqCst), 1);
 }
 

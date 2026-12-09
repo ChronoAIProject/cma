@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSeccomp } from './desktop-seccomp.mjs';
 import { runtimeToolVersions } from './runtime-image-probe.mjs';
+import { validateImage } from './runtime-image-evidence.mjs';
 
 const [imageRef, revision, destination] = process.argv.slice(2);
 assert(imageRef && /^[0-9a-f]{40}$/.test(revision) && destination);
@@ -32,7 +33,7 @@ async function waitReady() {
 }
 try {
   const inspected = JSON.parse(docker(['image', 'inspect', imageRef]))[0];
-  assert.equal(inspected.Config.Labels['org.opencontainers.image.revision'], revision);
+  validateImage(inspected, revision);
   assert.equal(inspected.Config.Labels['dev.chrono.cma.runtime-desktop'], '1');
   assert.equal(inspected.Config.User, '10001:10001');
   result.image = inspected.Id;

@@ -182,28 +182,6 @@ impl RuntimeRegistry {
         Ok(Self { http, token })
     }
 
-    /// Read display metadata for one exact, built-in Runtime image.
-    pub(crate) async fn version(&self, image: &str) -> Option<String> {
-        let (host, reference) = image.split_once('/')?;
-        let (repository, digest) = reference.split_once('@')?;
-        if host != HOST || !matches!(repository, AGENT | MACHINE) || !valid_digest(digest) {
-            return None;
-        }
-        let token = self.registry_token(repository).await.ok()?;
-        let (_, root, _) = self.manifest(repository, digest, &token).await.ok()?;
-        let config = self
-            .platform_config(repository, root, &token)
-            .await
-            .ok()?
-            .ok()?;
-        let version = config
-            .config
-            .labels
-            .get("org.opencontainers.image.version")?;
-        semver::Version::parse(version).ok()?;
-        Some(version.clone())
-    }
-
     async fn registry_token(&self, repository: &str) -> Result<String, PointerUnavailable> {
         let scope = format!("repository:{repository}:pull");
         let request = self

@@ -1,100 +1,322 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+pub(super) async fn claim_fixture_operation(
+    store: &MongoSandboxStore,
+    agent: &mut Agent,
+    kind: MajorOpKind,
+    holder: &str,
+    expires_at: &str,
+) -> ActiveOpLease {
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let previous = row.get_document("op_lease").ok().map(|lease| {
+        mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).unwrap()
+    });
+    let mut lease = ActiveOpLease::successor(
+        previous.as_ref(),
+        format!("fixture-{}-{}", holder, agent.id),
+        kind,
+        holder.into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    lease.lease_until_ms = mongodb::bson::DateTime::parse_rfc3339_str(expires_at)
+        .unwrap()
+        .timestamp_millis();
+    lease.deadline_at_ms = lease.lease_until_ms;
+    agent.hydrate_operation_lease(Some(lease.clone()));
+    let mut fields = agent_replacement_fields(agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    assert_eq!(
+        store
+            .agents
+            .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().as_ref(),
+        Some(&*agent)
+    );
+    lease
+}
+
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
+
+pub(super) async fn startup_ready_case(
+    label: &str,
+    conversation: &str,
+) -> (
+    Client,
+    String,
+    MongoSandboxStore,
+    AgentStartupClaim,
+    AgentStartupReady,
+    String,
+) {
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+    let (client, name, store, admission, command_id) = c3b_startup_fixture(label).await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    ensure_startup_runtime(&store, &mut parent).await;
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "fixture-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let holds = Default::default();
+    let discovery = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let page = store.due_in(&scope, now, None, 1, discovery).await.unwrap();
+    let [candidate] = page.candidates.as_slice() else {
+        panic!("expected the admitted Startup");
+    };
+    assert_eq!(candidate.id, agent.id);
+    let claim = store
+        .claim_in(&scope, candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        claim.first_command.as_ref().unwrap().envelope.command_id,
+        command_id
+    );
+    let proof = prepare_startup_ready(&store, &claim, conversation).await;
+    (
+        client,
+        name,
+        store,
+        claim,
+        proof,
+        layer2_core::rfc3339_at(now),
+    )
+}
+
+pub(super) async fn ensure_startup_runtime(store: &MongoSandboxStore, parent: &mut Sandbox) {
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    let previous = parent.revision;
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.boot_id = Some("c".repeat(32));
+    if parent.lifecycle.home.is_none() {
+        let mut home = SandboxHome::reserve(
+            &parent.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 1,
+                template_name: "fixture-template".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "fixture-volume-generation".into(),
+        })
+        .unwrap();
+        parent.lifecycle.home = Some(Box::new(home));
+    }
+    parent.revision += 1;
+    store.save_sandbox(previous, parent.clone()).await.unwrap();
+}
+
+pub(super) async fn prepare_startup_ready(
+    store: &MongoSandboxStore,
+    claim: &AgentStartupClaim,
+    conversation: &str,
+) -> AgentStartupReady {
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+        RuntimeIdentity, WorktreeTarget,
+    };
+
+    let agent = &claim.agent;
+    let effect_key = claim
+        .lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let base = claim.workspace.resolved_commit.clone().unwrap();
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.to_string(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.name.clone(),
+                name: claim.worktree.name.clone(),
+            },
+            base: base.clone(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let sandbox = &claim.sandbox;
+    let runtime = sandbox.runtime.as_ref().unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: claim.lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: sandbox.id.to_string(),
+            generation: runtime.provision_generation.unwrap(),
+            home_identity: sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+        },
+        workspace_id: Some(claim.workspace.id.to_string()),
+    };
+    let written = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "op_lease.op_id": &claim.lease.op_id},
+            doc! {"$set": {
+                "startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap(),
+                "startup_open_provenance": mongodb::bson::serialize_to_document(&provenance).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.matched_count, 1);
+    AgentStartupReady {
+        agent_id: agent.id.clone(),
+        effect_key: effect_key.to_string(),
+        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+        authority_fence: claim.lease.op_fence,
+        runtime_generation: provenance.runtime.generation,
+        conversation_id: conversation.into(),
+        worktree_path: claim.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+        worktree_base_commit: base,
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_work_publication_atomically_saves_agent_worktree_logs_and_event() {
-    let (client, name) = database("agent_work_publication").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, mut worktree, claimed) = claimed_agent_work_fixture(&store, "publish").await;
-    let claimed = ready_publication_claim(claimed, "conversation-1");
-    replace_agent_fixture(&store, &claimed).await;
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut next = claimed.clone();
-    next.work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
-    next.transition(AgentStatus::Ready, NOW.into(), None)
-        .unwrap();
-    let expected_worktree_revision = worktree.revision;
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    let log_kinds = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id: "conversation-1".into(),
-            runtime_generation: 1,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    next.conversation.last_seq += u64::try_from(log_kinds.len()).unwrap();
-
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "worker".into(),
-            fence,
-            agent: next.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree: worktree.clone(),
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: next.id.clone(),
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }),
-            agent_logs: log_kinds.clone(),
-        })
+    let (client, name, store, claim, proof, at) =
+        startup_ready_case("publish", "conversation-1").await;
+    let log_head = claim.agent.conversation.last_seq;
+    let previous_events = store
+        .sandbox_events(&claim.sandbox.id, 0, 100)
         .await
         .unwrap();
-
-    assert_eq!(store.get_agent(&next.id).await.unwrap(), Some(next.clone()));
     assert_eq!(
-        store.get_worktree(&worktree.id).await.unwrap(),
-        Some(worktree)
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
     );
-    let logs = store.agent_log(&next.id, 0, 10).await.unwrap();
+    let agent = store.get_agent(&claim.agent.id).await.unwrap().unwrap();
+    assert_eq!(agent.revision, claim.agent.revision + 1);
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert_eq!(agent.operation_fence(), claim.lease.op_fence);
+    assert_eq!(
+        agent.conversation.conversation_id.as_deref(),
+        Some("conversation-1")
+    );
+    assert_eq!(
+        agent.conversation.runtime_generation,
+        Some(proof.runtime_generation)
+    );
+    let tree = store
+        .get_worktree(&claim.worktree.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Ready);
+    assert_eq!(tree.revision, claim.worktree.revision + 1);
+    assert_eq!(tree.branch, proof.worktree_branch);
+    assert_eq!(tree.base_commit, proof.worktree_base_commit);
+    let logs = store.agent_log(&agent.id, log_head, 10).await.unwrap();
     assert_eq!(logs.len(), 2);
     assert_eq!(
         logs.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
-        [1, 2]
+        [log_head + 1, log_head + 2]
     );
     assert_eq!(
         logs.iter()
             .map(|entry| entry.kind.clone())
             .collect::<Vec<_>>(),
-        log_kinds
+        [
+            AgentLogKind::ConversationOpened {
+                conversation_id: proof.conversation_id,
+                runtime_generation: proof.runtime_generation,
+            },
+            AgentLogKind::StatusChanged {
+                from: AgentStatus::Starting,
+                to: AgentStatus::Ready,
+            },
+        ]
     );
-    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
-    assert_eq!(events.len(), 1);
+    let events = store
+        .sandbox_events(&claim.sandbox.id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(&events[..previous_events.len()], previous_events.as_slice());
+    assert_eq!(events.len(), previous_events.len() + 1);
     assert_eq!(
-        events[0].kind,
+        events.last().unwrap().kind,
         SandboxEventKind::AgentStatusChanged {
-            agent_id: next.id,
+            agent_id: agent.id.clone(),
             from: AgentStatus::Starting,
             to: AgentStatus::Ready,
         }
     );
-    let agent_row = store
+    let row = store
         .agents
-        .find_one(doc! { "_id": logs[0].agent_id.as_str() })
+        .find_one(doc! {"_id": agent.id.as_str()})
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(agent_row.get_i64("last_seq").unwrap(), 2);
-    assert!(agent_row.get_bool("work_pending").unwrap());
     assert_eq!(
-        agent_row.get("work_lease_holder"),
-        Some(&mongodb::bson::Bson::Null)
+        row.get_i64("last_seq").unwrap(),
+        i64::try_from(log_head + 2).unwrap()
     );
-
+    assert!(row.contains_key("startup_ready_receipt"));
+    assert!(agent.work.lease.is_none());
+    let command_id = &claim.first_command.as_ref().unwrap().envelope.command_id;
+    let command = store
+        .agent_commands
+        .find_one(doc! {"_id": command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        command.get_i64("startup_release_fence").unwrap(),
+        i64::try_from(claim.lease.op_fence).unwrap()
+    );
     client.database(&name).drop().await.unwrap();
 }
 
@@ -111,7 +333,7 @@ async fn agent_work_rejects_an_incorrect_agent_log_high_water_mark() {
             .commit_agent_work(AgentWorkMutation {
                 expected_agent_revision: claimed.revision,
                 holder: "worker".into(),
-                fence: claimed.work.lease.as_ref().unwrap().fence,
+                fence: claimed.operation_fence(),
                 agent: next,
                 worktree: None,
                 appended_at: NOW.into(),
@@ -142,18 +364,19 @@ async fn agent_work_consumes_only_the_exact_durable_stop_intent() {
         .save_agent(initial_claimed.revision, scheduled.clone())
         .await
         .unwrap();
-    let claimed = store
-        .claim_agent_work(&scheduled.id, "worker", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    let mut claimed = scheduled;
+    let lease = claim_fixture_operation(
+        &store,
+        &mut claimed,
+        MajorOpKind::StopAgent,
+        "worker",
+        MINUTE,
+    )
+    .await;
+    let fence = lease.op_fence;
 
     let mut cleared = claimed.clone();
-    cleared
-        .work
-        .advance("worker", fence, AgentWorkStep::CloseProcess, NOW.into())
-        .unwrap();
+    cleared.updated_at = NOW.into();
     cleared.requested_stop_reason = None;
     cleared.revision += 1;
     assert_eq!(
@@ -176,19 +399,12 @@ async fn agent_work_consumes_only_the_exact_durable_stop_intent() {
         Some(claimed.clone())
     );
 
-    let mut claimed = claimed;
-    claimed.work.step = AgentWorkStep::PublishStopped;
-    claimed.work.cleanup_not_before = None;
-    replace_agent_fixture(&store, &claimed).await;
     let mut stopped = claimed.clone();
-    stopped
-        .work
-        .advance("worker", fence, AgentWorkStep::None, MINUTE.into())
-        .unwrap();
+    stopped.work.settle(NOW.into());
     stopped
         .transition(
             AgentStatus::Stopped,
-            MINUTE.into(),
+            NOW.into(),
             Some(AgentStopReason::Owner),
         )
         .unwrap();
@@ -205,10 +421,10 @@ async fn agent_work_consumes_only_the_exact_durable_stop_intent() {
                 expected_revision: expected_worktree_revision,
                 worktree,
             }),
-            appended_at: MINUTE.into(),
+            appended_at: NOW.into(),
             sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
                 agent_id: stopped.id.clone(),
-                from: AgentStatus::Starting,
+                from: claimed.status,
                 to: AgentStatus::Stopped,
             }),
             agent_logs: vec![AgentLogKind::Stopped {

@@ -131,7 +131,7 @@ it.each([
       ...sandboxFixture('active'),
       lifecycle: {
         ...sandboxFixture('active').lifecycle!,
-        checkpoint: { phase: 'capture' as const, startedAt: '2026-09-06T00:05:00Z', epoch: 1 },
+        pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
       },
     },
     workspaceFixture(),
@@ -145,9 +145,9 @@ it.each([
       lifecycle: {
         ...sandboxFixture('paused').lifecycle!,
         operation: {
-          purpose: 'revive' as const,
-          phase: 'provision',
-          startedAt: '2026-09-06T00:05:00Z',
+          opId: 'revive-observed',
+          opKind: 'revive_sandbox',
+          phase: 'executing',
         },
       },
     },

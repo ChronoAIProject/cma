@@ -32,8 +32,8 @@ fn binding(kind: BindingKind) -> Binding {
         runtime_container_id: Some("container-fixture".into()),
         restart_count: Some(0),
         runtime_generation: Some(1),
-        pvc_name: "home-fixture".into(),
-        pvc_uid: "home-uid-fixture".into(),
+        volume_name: "home-fixture".into(),
+        volume_uid: "home-uid-fixture".into(),
         kind,
         cpu_limit_cores: Some(2.0),
         memory_limit_bytes: Some(1024.0),
@@ -48,7 +48,7 @@ fn binding(kind: BindingKind) -> Binding {
 fn series(metric: SourceMetric, values: &[(f64, f64)]) -> PhysicalSeries {
     PhysicalSeries {
         metric,
-        name: if metric.is_pvc() {
+        name: if metric.is_volume() {
             "home-fixture"
         } else {
             "pod-fixture"
@@ -159,13 +159,13 @@ fn identical_home_observations_deduplicate_but_contradictions_are_refused() {
     let value = freeze_measured(
         expected(),
         vec![home.clone(), home.clone()],
-        vec![series(SourceMetric::PvcUsed, &[(0.0, 100.0)])],
+        vec![series(SourceMetric::VolumeUsed, &[(0.0, 100.0)])],
         true,
     )
     .unwrap();
     assert_eq!(value.fact().metrics[2].quantity.as_deref(), Some("6000000"));
     let mut different = home.clone();
-    different.pvc_uid = "different-home".into();
+    different.volume_uid = "different-home".into();
     assert_eq!(
         freeze_measured(expected(), vec![home, different], vec![], true),
         Err(MeasuredError::Attribution)
@@ -232,7 +232,7 @@ fn incomplete_source_response_cannot_be_reported_as_observed() {
     let value = freeze_measured(
         expected(),
         vec![binding(BindingKind::Home)],
-        vec![series(SourceMetric::PvcUsed, &[(0.0, 100.0)])],
+        vec![series(SourceMetric::VolumeUsed, &[(0.0, 100.0)])],
         false,
     )
     .unwrap();

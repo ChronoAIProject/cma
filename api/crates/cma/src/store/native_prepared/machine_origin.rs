@@ -44,15 +44,8 @@ pub(in crate::store) async fn verify_machine_origin(
                                 && old.storage_generation == current.storage_generation
                         })
                     && original
-                        .native_pool
-                        .as_ref()
-                        .and_then(|pool| pool.claim.as_ref())
-                        .zip(
-                            retained
-                                .native_pool
-                                .as_ref()
-                                .and_then(|pool| pool.claim.as_ref()),
-                        )
+                        .retained_native_claim()
+                        .zip(retained.retained_native_claim())
                         .is_some_and(|(old, current)| {
                             old.uid == current.uid && old.request == current.request
                         })

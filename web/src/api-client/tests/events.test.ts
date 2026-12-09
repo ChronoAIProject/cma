@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { proof, receipt } from '../../test/runtimeRecovery';
 import { ProtocolError, type AgentEventKind, type SandboxEventKind } from '../index.js';
 import { agentEventKind } from '../agents/events.js';
-import { sandboxEventKind, sandboxWorkStep } from '../instances/events.js';
+import { sandboxEventKind } from '../instances/events.js';
 import { dictionary, integer, object, optional, text } from '../schema.js';
 
 const failure = { class: 'runtime', detail: 'Unavailable' };
@@ -20,8 +20,6 @@ const agentEvents = {
     previous_generation: 1,
     runtime_generation: 2,
   },
-  work_step_completed: { type: 'work_step_completed', step: 'publish_ready' },
-  work_step_failed: { type: 'work_step_failed', step: 'open_conversation', failure },
   skill_installation_changed: {
     type: 'skill_installation_changed',
     skill_id: 'skill-1',
@@ -125,11 +123,6 @@ const agentEvents = {
 
 const sandboxEvents = {
   created: { type: 'created' },
-  work_step_completed: {
-    type: 'work_step_completed',
-    step: { kind: 'create_profile_workspace', index: 0 },
-  },
-  work_step_failed: { type: 'work_step_failed', step: { kind: 'run_install' }, failure },
   status_changed: { type: 'status_changed', from: 'provisioning', to: 'active' },
   workspace_created: { type: 'workspace_created', workspace_id: 'workspace-1' },
   workspace_ready: {
@@ -182,7 +175,6 @@ const sandboxEvents = {
       credential_generation_floor: 4,
     },
   },
-  checkpoint_sealed: { type: 'checkpoint_sealed', object_reference: 'checkpoint-1' },
   runtime_recovery_admitted: {
     type: 'runtime_recovery_admitted',
     previous_status: 'failed',
@@ -245,8 +237,25 @@ describe('closed public event projections', () => {
     expect(() => agentEventKind({ type: 'plan_set', entries: [{ title: 'Review' }] })).toThrow(
       /entries: status/,
     );
-    expect(() => sandboxWorkStep({ kind: 'create_profile_workspace' })).toThrow(/index/);
-    expect(() => sandboxWorkStep({ kind: 'future_step' })).toThrow(ProtocolError);
+    expect(() => sandboxEventKind({ type: 'workspace_created' })).toThrow(/workspace_id/);
+    expect(() => sandboxEventKind({ type: 'future_event' })).toThrow(ProtocolError);
+  });
+
+  it('rejects retired Agent and Sandbox step events at the public boundary', () => {
+    for (const type of ['work_step_completed', 'work_step_failed']) {
+      expect(() => agentEventKind({ type, step: 'publish_ready', failure })).toThrow(
+        /unknown type discriminator/,
+      );
+      expect(() =>
+        sandboxEventKind({ type, step: { kind: 'create_profile_workspace', index: 0 }, failure }),
+      ).toThrow(/unknown type discriminator/);
+    }
+  });
+
+  it('rejects the retired online checkpoint event at the public boundary', () => {
+    expect(() =>
+      sandboxEventKind({ type: 'checkpoint_sealed', object_reference: 'checkpoint-1' }),
+    ).toThrow(/unknown type discriminator/);
   });
 
   it('parses optional fields without prototype pollution or swallowing parser bugs', () => {

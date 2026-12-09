@@ -19,25 +19,6 @@ import {
 } from '../schema.js';
 import { firstMessageDelivery, agentRuntimeMetadata } from './types.js';
 
-export const agentWorkStep = enumeration(
-  'wait_for_workspace',
-  'add_worktree',
-  'materialize_home',
-  'open_conversation',
-  'publish_ready',
-  'publish_connection',
-  'dispatch_first_message',
-  'install_skill',
-  'fence_interaction',
-  'close_process',
-  'publish_stopped',
-  'ensure_process_closed',
-  'remove_home',
-  'remove_worktree',
-  'publish_deleted',
-  'none',
-);
-export type AgentWorkStep = Output<typeof agentWorkStep>;
 export const agentOperationKind = enumeration(
   'send_message',
   'steer',
@@ -67,8 +48,6 @@ export const agentEventKind = tagged({
     previous_generation: integer,
     runtime_generation: integer,
   }),
-  work_step_completed: variant('work_step_completed', { step: agentWorkStep }),
-  work_step_failed: variant('work_step_failed', { step: agentWorkStep, failure }),
   skill_installation_changed: variant('skill_installation_changed', {
     skill_id: text,
     status: enumeration('pending', 'installed', 'failed'),

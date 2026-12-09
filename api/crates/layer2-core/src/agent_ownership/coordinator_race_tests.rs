@@ -1,5 +1,6 @@
 use super::test_support::MemoryOwnershipStore;
 use super::*;
+use crate::agent_ownership::HeartbeatError;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -23,6 +24,14 @@ impl OwnershipStore for PausedRenew {
     async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
         self.inner.heartbeat(id, draining).await
     }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.inner.heartbeat_until(id, until).await
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }

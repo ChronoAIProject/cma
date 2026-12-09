@@ -1,113 +1,52 @@
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, SandboxEventKind, Worktree,
-};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentStatus};
+use crate::seconds_from_rfc3339;
+use layer3_adapter::wire::v4::RestartAgentResponse;
 
-use super::{AgentWorkMutation, SandboxStoreError};
+use super::SandboxStoreError;
 
-/// Build the terminal publication once the worker has proved replacement attachment.
+/// Build Ready after the receiver reopens the admitted Agent on its original
+/// conversation. The store must also verify the pinned request, fence the
+/// parents, and commit the receipt in the same transaction.
 pub fn owner_restart_ready(
     agent: &Agent,
-    holder: &str,
-    fence: u64,
+    lease: &ActiveOpLease,
+    response: &RestartAgentResponse,
     at: String,
-) -> Result<AgentWorkMutation, SandboxStoreError> {
-    let [open] = agent.work.cleanup_debt.as_slice() else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    if agent.status != AgentStatus::Starting
-        || agent.work.step != AgentWorkStep::RestartConversation
-        || open.step != AgentWorkStep::OpenConversation
+) -> Result<Agent, SandboxStoreError> {
+    let appended = seconds_from_rfc3339(&at).ok_or(SandboxStoreError::Conflict)?;
+    let reopened = &response.receipt.reopened;
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("restart_agent");
+    if agent.status != AgentStatus::Restarting
+        || agent.operation_lease() != Some(lease)
+        || agent.operation_fence() != lease.op_fence
+        || lease.op_kind != MajorOpKind::RestartAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_fence == 0
+        || response.authority_fence != lease.op_fence
+        || response.receipt.rt_op_id != effect.as_str()
+        || reopened.agent_id.as_str() != agent.id.as_str()
+        || agent.conversation.conversation_id.as_deref()
+            != Some(reopened.conversation_id.0.as_ref())
+        || agent
+            .conversation
+            .runtime_generation
+            .is_none_or(|generation| generation == 0)
         || agent.conversation.active_turn.is_some()
         || agent.requested_stop_reason.is_some()
-        || agent.work.receipts.iter().any(|receipt| {
-            matches!(
-                receipt.step,
-                AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
-            )
-        })
-        || agent.work.receipts.len() >= super::MAX_AGENT_WORK_RECEIPTS
+        || seconds_from_rfc3339(&agent.updated_at).is_none_or(|updated| appended < updated)
     {
         return Err(SandboxStoreError::Conflict);
     }
-    let generation = agent
-        .conversation
-        .runtime_generation
-        .and_then(|generation| generation.checked_add(1))
-        .ok_or(SandboxStoreError::Conflict)?;
-    let mut next = agent.clone();
-    next.conversation.runtime_generation = Some(generation);
-    next.work.cleanup_debt.clear();
-    next.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id.clone(),
-        request_sha256: open.request_sha256.clone(),
-        completed_at: at.clone(),
-    });
-    next.work
-        .advance(holder, fence, AgentWorkStep::None, at.clone())
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    next.transition(AgentStatus::Ready, at.clone(), None)
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    let agent_logs = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id: agent
-                .conversation
-                .conversation_id
-                .clone()
-                .ok_or(SandboxStoreError::Conflict)?,
-            runtime_generation: generation,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    next.conversation.last_seq = next
-        .conversation
-        .last_seq
-        .checked_add(2)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    Ok(AgentWorkMutation {
-        expected_agent_revision: agent.revision,
-        holder: holder.into(),
-        fence,
-        agent: next,
-        worktree: None,
-        appended_at: at,
-        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: agent.id.clone(),
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        }),
-        agent_logs,
-    })
-}
 
-pub(super) fn validate(
-    current: &Agent,
-    worktree: &Worktree,
-    proposed: &AgentWorkMutation,
-) -> Result<(), SandboxStoreError> {
-    current
-        .validate_prerequisites(worktree)
+    let mut ready = agent.clone();
+    ready
+        .transition(AgentStatus::Ready, at.clone(), None)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    let expected = owner_restart_ready(
-        current,
-        &proposed.holder,
-        proposed.fence,
-        proposed.appended_at.clone(),
-    )?;
-    super::agent_work_evidence_validation::validate_histories(
-        current,
-        &expected.agent,
-        &proposed.appended_at,
-    )?;
-    if proposed.agent != expected.agent
-        || proposed.worktree.is_some()
-        || proposed.sandbox_event != expected.sandbox_event
-        || proposed.agent_logs != expected.agent_logs
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+    ready.ready_at = Some(at.clone());
+    ready.work.cleanup_debt.clear();
+    ready.work.settle(at);
+    Ok(ready)
 }

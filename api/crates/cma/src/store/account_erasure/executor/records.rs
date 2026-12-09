@@ -1,0 +1,207 @@
+//! EraseRecords: one bounded record batch per run, under a freshly verified
+//! operator qualification and a fresh pre-purge provider gate.
+use super::super::{erase_records_with_options, progress, qualification_record, Batch};
+use super::checkpoint::{Checkpoint, Qualification};
+use super::*;
+
+pub(super) async fn run(
+    executor: &ErasureExecutor,
+    deletion: &AccountDeletion,
+    subject: &SubjectId,
+    mut checkpoint: Checkpoint,
+) -> Result<StepOutcome, ErasureFailure> {
+    // Fresh provider proof before any page can purge Sandbox metadata. Every
+    // identity a Sandbox still records is retained first, so the later steps
+    // can prove its absence after the row is gone.
+    let mut inventory = deletion.inventory.clone();
+    let retained_before = (checkpoint.homes.len(), checkpoint.mint_operations.len());
+    let sandboxes = owner_sandboxes(executor, subject).await?;
+    let mut released = true;
+    for sandbox in &sandboxes {
+        if &sandbox.owner != subject {
+            continue;
+        }
+        retain(&mut inventory, &mut checkpoint, executor, sandbox).await?;
+        if !super::sandboxes::retired(executor, sandbox).await? {
+            released = false;
+            continue;
+        }
+        let known = known_from(&inventory, &checkpoint);
+        released &= super::homes::sandbox_released(executor, subject, sandbox, &known).await?;
+    }
+    // One complete native census for every Sandbox the receipt knows.
+    let scope = inventory.sandboxes.iter().cloned().collect();
+    if !released
+        || !super::homes::native_census(executor, &scope)
+            .await?
+            .is_empty()
+    {
+        return Ok(pending(inventory, &checkpoint));
+    }
+    if inventory != deletion.inventory
+        || (checkpoint.homes.len(), checkpoint.mint_operations.len()) != retained_before
+    {
+        // Newly retained identities become durable before any page can erase
+        // the rows that recorded them.
+        return Ok(StepOutcome::Progressed {
+            inventory,
+            retry_after: Duration::ZERO,
+            checkpoint: Some(checkpoint.encode()),
+        });
+    }
+    let (qualification, identity) = qualify(executor).await?;
+    if checkpoint.qualification.as_ref() != Some(&identity) {
+        // A window opened under other evidence or another bound does not count.
+        checkpoint.cursor.restart_drain();
+        checkpoint.qualification = Some(identity);
+    }
+    let claims = BTreeMap::from([(subject.as_str().to_owned(), deletion.id.clone())]);
+    let mut options = executor.options;
+    options.drain_qualification = Some(qualification);
+    if options.sandbox_claims {
+        options.sandbox_claim_operations = Some(&claims);
+    }
+    let target_inventory = inventory.clone();
+    let result = erase_records_with_options(
+        &executor.db,
+        &[target(subject, &target_inventory)],
+        &mut checkpoint.cursor,
+        &layer2_core::now_rfc3339(),
+        options,
+    )
+    .await;
+    let batch = match result {
+        Ok(batch) => batch,
+        Err(Error::Interrupted { error, batch }) if progressed(&batch) => {
+            // Keep the partial progress with the error's own disposition: a
+            // permanent refusal blocks, anything else resumes from here.
+            acknowledge(&mut inventory, &mut checkpoint, &batch, subject);
+            return Ok(match record_failure(*error) {
+                ErasureFailure::Blocked { reason } => StepOutcome::Refused {
+                    inventory,
+                    reason,
+                    checkpoint: Some(checkpoint.encode()),
+                },
+                ErasureFailure::Transient { .. } => pending(inventory, &checkpoint),
+            });
+        }
+        Err(error) => return Err(record_failure(error)),
+    };
+    acknowledge(&mut inventory, &mut checkpoint, &batch, subject);
+    if batch.waiting {
+        return Ok(pending(inventory, &checkpoint));
+    }
+    if batch.has_more {
+        // Run an immediately available page without a polling delay.
+        return Ok(StepOutcome::Progressed {
+            inventory,
+            retry_after: Duration::ZERO,
+            checkpoint: Some(checkpoint.encode()),
+        });
+    }
+    // The catalog pass is complete; its drain must have governed it.
+    checkpoint.drain = Some(checkpoint.cursor.drain_receipt().ok_or_else(unavailable)?);
+    let counts = checkpoint.counts.clone();
+    Ok(done(inventory, counts, &checkpoint))
+}
+
+/// Union a Sandbox's recorded identities into the receipt before any page.
+pub(super) async fn retain(
+    inventory: &mut ErasureInventory,
+    checkpoint: &mut Checkpoint,
+    executor: &ErasureExecutor,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> Result<(), ErasureFailure> {
+    let id = sandbox.id.as_str().to_owned();
+    if !inventory.sandboxes.contains(&id) {
+        inventory.sandboxes.push(id);
+    }
+    for volume in super::homes::home_volumes(sandbox) {
+        if !inventory.homes.iter().any(|known| known == volume) {
+            inventory.homes.push(volume.to_owned());
+        }
+    }
+    super::homes::retain(&mut checkpoint.homes, super::homes::attachments(sandbox));
+    let retained = providers::retained_issuances(&executor.db, sandbox).await?;
+    for key in retained.keys {
+        if !inventory.pending_key_ids.contains(&key) {
+            inventory.pending_key_ids.push(key);
+        }
+    }
+    for operation in retained.operations {
+        if !checkpoint.mint_operations.contains(&operation) {
+            checkpoint.mint_operations.push(operation);
+        }
+    }
+    Ok(())
+}
+
+/// The identities a receipt and its checkpoint hold.
+pub(super) fn known_from(
+    inventory: &ErasureInventory,
+    checkpoint: &Checkpoint,
+) -> providers::Retained {
+    providers::Retained {
+        keys: inventory.pending_key_ids.iter().cloned().collect(),
+        operations: checkpoint.mint_operations.iter().cloned().collect(),
+        missing_proof: false,
+    }
+}
+
+fn progressed(batch: &Batch) -> bool {
+    !batch.deleted.is_empty()
+        || !batch.redacted.is_empty()
+        || !batch.discovered.is_empty()
+        || !batch.pending_key_ids.is_empty()
+}
+
+/// Union the batch's discoveries and key obligations into the durable
+/// inventory and its confirmed counts into the checkpoint.
+fn acknowledge(
+    inventory: &mut ErasureInventory,
+    checkpoint: &mut Checkpoint,
+    batch: &Batch,
+    subject: &SubjectId,
+) {
+    progress::acknowledge(inventory, batch, subject.as_str());
+    if let Some(keys) = batch.pending_key_ids.get(subject.as_str()) {
+        for key in keys {
+            if !inventory.pending_key_ids.contains(key) {
+                inventory.pending_key_ids.push(key.clone());
+            }
+        }
+    }
+    for (collection, count) in batch.deleted.iter().chain(&batch.redacted) {
+        *checkpoint.counts.entry(collection.clone()).or_default() += count;
+    }
+}
+
+/// The operator qualification, bound to this deployment, database and writer
+/// cohort, checked against a successful live read of the server's
+/// transaction lifetime. Any failure blocks before destructive work.
+pub(super) async fn qualify(
+    executor: &ErasureExecutor,
+) -> Result<(super::super::TransactionDrainQualification, Qualification), ErasureFailure> {
+    let (qualification, record) =
+        qualification_record::current(&executor.db, &executor.deployment_id)
+            .await
+            .map_err(record_failure)?;
+    let blocked = |reason: &str| ErasureFailure::Blocked {
+        reason: ErasureBlock::CohortInterventionRequired {
+            reason: reason.into(),
+        },
+    };
+    let live = qualification_record::live_lifetime(&executor.db)
+        .await
+        .map_err(|_| blocked("transaction_lifetime_unobservable"))?;
+    let bound = qualification
+        .seconds(Some(live), executor.options.transaction_drain_minimum_secs)
+        .map_err(|_| blocked("transaction_lifetime_exceeds_qualification"))?;
+    Ok((
+        qualification,
+        Qualification {
+            record: Some(record),
+            effective_bound_secs: bound,
+        },
+    ))
+}

@@ -16,7 +16,7 @@ use mongodb::{
 
 use super::{command_requires_review, reconcile_park, records, MongoSandboxStore};
 
-pub(in crate::store) const INDEX: &str = "agent_command_owner_review";
+pub(in crate::store) const INDEX: &str = "agent_command_dispatched_owner_review";
 const OWNER: &str = "record.receipt.envelope.owner.subject";
 
 pub(in crate::store) fn index() -> Document {
@@ -47,7 +47,7 @@ fn candidates() -> Document {
     let marker = reconcile_park::FIELD;
     doc! {
         "record.receipt.envelope.owner.kind": "person",
-        "status": {"$in": ["in_progress", "waiting_action"]},
+        "status": records::dispatched_status_filter(),
         "response_id": {"$type": "string"},
         format!("{marker}.version"): 1,
         format!("{marker}.parked"): true,

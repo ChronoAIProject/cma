@@ -10,7 +10,6 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, RuntimeMigrationAuthorityEntry, RuntimeMigrationIdentity, Sandbox,
-    SandboxLifecycleOperation,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -59,7 +58,9 @@ pub(super) async fn schedule_rotation(
         .get_sandbox(&request.sandbox_id)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    if matches!(&current.lifecycle.operation, Some(SandboxLifecycleOperation::ImageRotation { target_runtime_version, .. }) if target_runtime_version == &request.expected_runtime_version)
+    if store
+        .matches_open_image_update(&current, &request.expected_runtime_version)
+        .await?
     {
         return Ok(SandboxMaintenanceOutcome::AlreadyScheduled);
     }

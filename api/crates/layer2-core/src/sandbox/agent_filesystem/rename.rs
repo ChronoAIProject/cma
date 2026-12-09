@@ -62,6 +62,8 @@ impl AgentFileService {
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
             .await?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let response = self
             .adapter
             .rename_agent_file(

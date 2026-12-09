@@ -7,7 +7,7 @@ use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, Sandbox
 use crate::sandbox::store::{SandboxStore, SandboxStoreError};
 use crate::sandbox::{
     InMemorySandboxStore, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use crate::{SandboxId, SandboxProfileId, SubjectId};
 
@@ -123,7 +123,7 @@ fn sandbox(id: &str, owner: &str, created_at: &str, status: SandboxStatus) -> Sa
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -148,7 +148,7 @@ fn sandbox(id: &str, owner: &str, created_at: &str, status: SandboxStatus) -> Sa
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, created_at.into()),
+        work: SandboxWorkState::settled(created_at.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

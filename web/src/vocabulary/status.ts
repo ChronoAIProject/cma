@@ -3,12 +3,12 @@ import { defineVocabulary } from './catalog';
 
 export const resourceStatusWords = {
   provisioning: 'Provisioning',
-  installing: 'Installing',
+
   active: 'Live',
   pausing: 'Pausing',
   paused: 'Paused',
   reviving: 'Resuming',
-  credential_rotating: 'Updating access',
+
   rotating: 'Updating runtime',
   failed: 'Needs attention',
   retiring: 'Deleting',
@@ -21,7 +21,10 @@ export const resourceStatusWords = {
   starting: 'Starting',
   working: 'Working',
   waiting_approval: 'Needs approval',
+  stopping: 'Stopping',
   stopped: 'Stopped',
+  restarting: 'Restarting',
+  deleting: 'Deleting',
   deleted: 'Deleted',
 } as const satisfies Record<AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus, string>;
 
@@ -46,12 +49,12 @@ export type StatusTone = 'active' | 'neutral' | 'warning' | 'error' | 'muted';
 
 const tones = {
   provisioning: 'active',
-  installing: 'active',
+
   active: 'neutral',
   pausing: 'active',
   paused: 'muted',
   reviving: 'active',
-  credential_rotating: 'active',
+
   rotating: 'active',
   failed: 'error',
   retiring: 'active',
@@ -64,7 +67,10 @@ const tones = {
   starting: 'active',
   working: 'active',
   waiting_approval: 'warning',
+  stopping: 'active',
   stopped: 'muted',
+  restarting: 'active',
+  deleting: 'active',
   deleted: 'muted',
 } as const satisfies Record<keyof typeof resourceStatusWords, StatusTone>;
 
@@ -77,8 +83,6 @@ export const statusLabelFromWire = resourceStatuses.fromWire;
 
 const events: Readonly<Record<string, string>> = {
   created: 'Sandbox created',
-  work_step_completed: 'Preparation step completed',
-  work_step_failed: 'Preparation needs attention',
   status_changed: 'Sandbox status changed',
   workspace_created: 'Workspace created',
   workspace_ready: 'Workspace ready',
@@ -90,7 +94,6 @@ const events: Readonly<Record<string, string>> = {
   agent_status_changed: 'Agent status changed',
   agent_deleted: 'Agent deleted',
   credential_changed: 'Account access updated',
-  checkpoint_sealed: 'Progress saved',
   runtime_recovery_admitted: 'Runtime recovery requested',
   runtime_recovery_quiesced: 'Runtime recovery prepared',
   revived: 'Sandbox resumed',

@@ -1,4 +1,5 @@
 use super::*;
+use super::{startup_lease, write_open_fence};
 
 async fn claim(f: &Fixture, fence: u64) {
     let mut agent = f
@@ -8,17 +9,19 @@ async fn claim(f: &Fixture, fence: u64) {
         .unwrap()
         .unwrap();
     let revision = agent.revision;
-    agent.work.step = AgentWorkStep::PublishConnection;
-    agent.work.next_fence = fence + 1;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: "relay-reconnect".into(),
-        fence,
-        expires_at: layer2_core::rfc3339_at(
-            std::time::SystemTime::now() + std::time::Duration::from_secs(300),
-        ),
-    });
+    let mut lease = startup_lease(&agent, "relay-initial");
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    for generation in 2..=fence {
+        lease = lease
+            .take_over(format!("relay-reconnect-{generation}"), now)
+            .unwrap();
+    }
+    assert_eq!(lease.op_fence, fence);
+    agent.status = AgentStatus::Starting;
+    agent.hydrate_operation_lease(Some(lease));
     agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
+    f.store.save_agent(revision, agent.clone()).await.unwrap();
+    write_open_fence(&f.store, &agent).await;
 }
 
 async fn reopen(f: &Fixture, fence: u64) -> HostedProviderToolBinding {
@@ -46,17 +49,12 @@ async fn release(f: &Fixture, fence: u64) {
         .unwrap()
         .unwrap();
     let revision = agent.revision;
-    agent
-        .work
-        .advance(
-            "relay-reconnect",
-            fence,
-            AgentWorkStep::None,
-            layer2_core::now_rfc3339(),
-        )
-        .unwrap();
+    assert_eq!(agent.operation_lease().unwrap().op_fence, fence);
+    agent.status = AgentStatus::Ready;
+    agent.hydrate_operation_lease(None);
     agent.revision += 1;
-    f.store.save_agent(revision, agent).await.unwrap();
+    f.store.save_agent(revision, agent.clone()).await.unwrap();
+    write_open_fence(&f.store, &agent).await;
 }
 
 #[tokio::test]
@@ -88,6 +86,12 @@ async fn mongo_provider_relay_reconnect_replays_pending_installation_without_cla
         .confirm_transport(&prepared, NATIVE, 1)
         .await
         .is_err());
+    assert!(f
+        .source
+        .prepare_transport(&recovered, ORIGIN, NATIVE, 1)
+        .await
+        .is_err());
+    release(&f, 2).await;
     let replay = f
         .source
         .prepare_transport(&recovered, ORIGIN, NATIVE, 1)
@@ -98,7 +102,6 @@ async fn mongo_provider_relay_reconnect_replays_pending_installation_without_cla
         .confirm_transport(&replay, NATIVE, 1)
         .await
         .unwrap();
-    release(&f, 2).await;
     claim(&f, 3).await;
     let installed = reopen(&f, 3).await;
     release(&f, 3).await;

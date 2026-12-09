@@ -21,26 +21,82 @@ pub trait ReceiverRevocation: Send + Sync {
         None
     }
     async fn revoke(&self) -> crate::Result<()>;
-    /// Compatibility can satisfy one cleanup obligation only when the owner
-    /// has closed confirmation admission and this receiver could not install it.
-    async fn settle(
-        &self,
-        _custody: ReceiverConfirmationCustody,
-    ) -> crate::Result<ReceiverCleanup> {
+    /// Attempt revocation of the exact receiver. The caller decides whether
+    /// negative receiver evidence can satisfy the cleanup obligation.
+    async fn settle(&self) -> crate::Result<ReceiverCleanup> {
         self.revoke().await?;
         Ok(ReceiverCleanup::Acknowledged)
     }
 
     async fn settle_typed(
         &self,
-        custody: ReceiverConfirmationCustody,
         outcome: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
-        self.settle(custody).await.map_err(|_| {
+        self.settle().await.map_err(|_| {
             outcome.record(ReceiverSettlementFailure::Unclassified);
             ReceiverSettlementFailure::Unclassified
         })
     }
+
+    /// Verify a stopped receiver using lifecycle readback supplied by process drain.
+    async fn settle_stopped_receiver(
+        &self,
+        _pauses: &dyn ReceiverPauseLookup,
+    ) -> Result<Option<ReceiverCleanup>, ReceiverSettlementFailure> {
+        Ok(None)
+    }
+}
+
+#[derive(Default)]
+pub struct CommittedReceiverStop {
+    pub paused: bool,
+    pub replacement: Option<ReceiverReplacement>,
+    pub retired: bool,
+}
+
+#[async_trait::async_trait]
+pub trait ReceiverPauseLookup: Send + Sync {
+    /// Read the generation of an applied Pause for the exact Sandbox and runtime.
+    async fn committed_pause_generation(
+        &self,
+        sandbox_id: &str,
+        runtime: &crate::RuntimeHandle,
+    ) -> Result<Option<u64>, ReceiverSettlementFailure>;
+
+    /// Read the successor installed by a committed replacement of this generation.
+    async fn committed_receiver_replacement(
+        &self,
+        sandbox_id: &str,
+        runtime: &crate::RuntimeHandle,
+        predecessor_generation: u64,
+    ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure>;
+
+    /// Single-RTT lookup for committed Pause, Revive/ImageUpdate, or Retirement.
+    async fn committed_receiver_stop(
+        &self,
+        sandbox_id: &str,
+        runtime: &crate::RuntimeHandle,
+        generation: u64,
+    ) -> Result<CommittedReceiverStop, ReceiverSettlementFailure> {
+        let paused =
+            self.committed_pause_generation(sandbox_id, runtime).await? == Some(generation);
+        let replacement = if paused {
+            None
+        } else {
+            self.committed_receiver_replacement(sandbox_id, runtime, generation)
+                .await?
+        };
+        Ok(CommittedReceiverStop {
+            paused,
+            replacement,
+            retired: false,
+        })
+    }
+}
+
+pub enum ReceiverReplacement {
+    Revive(crate::wire::v4::RuntimeIdentity),
+    ImageUpdate(crate::wire::v4::RuntimeIdentity),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +109,10 @@ pub enum ReceiverConfirmationCustody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverCleanup {
     Acknowledged,
+    StoppedAfterPause,
+    StoppedBeforeRevive,
+    StoppedBeforeImageUpdate,
+    StoppedAfterRetirement,
     NoReceiver,
 }
 
@@ -207,7 +267,12 @@ pub async fn scope<F: Future>(authority: Arc<dyn TransportAuthority>, operation:
 
 pub fn current_header() -> crate::Result<Option<String>> {
     current_authority()
-        .map(|authority| authority.owner().header())
+        .map(|authority| {
+            if !authority.is_current() {
+                return Err(crate::AdapterError::AccessRevoked);
+            }
+            authority.owner().header()
+        })
         .transpose()
 }
 
@@ -285,6 +350,137 @@ pub struct OwnerConfirmation {
 pub struct OwnerAcknowledgement {
     pub owner: TransportOwner,
     pub protocol: u32,
+}
+
+pub const SANDBOX_OWNER_HEADER: &str = "x-cma-sandbox-ownership";
+pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/challenge";
+pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
+pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/watermark";
+pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
+pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxTransportOwner {
+    pub protocol: u32,
+    pub runtime: crate::wire::v4::RuntimeIdentity,
+    pub instance_id: String,
+    pub epoch: u64,
+}
+
+impl SandboxTransportOwner {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.protocol != OWNER_PROTOCOL_VERSION
+            || self.epoch == 0
+            || self.runtime.generation == 0
+            || !crate::valid_home_identity(&self.runtime.home_identity)
+            || self.runtime.sandbox_id.trim().is_empty()
+            || self.runtime.sandbox_id.len() > 256
+            || self.runtime.boot_id.trim().is_empty()
+            || self.runtime.boot_id.len() > 128
+            || self.instance_id.trim().is_empty()
+            || self.instance_id.len() > 128
+            || [
+                &self.runtime.sandbox_id,
+                &self.runtime.boot_id,
+                &self.instance_id,
+            ]
+            .iter()
+            .any(|value| value.chars().any(char::is_control))
+        {
+            return Err(crate::AdapterError::Rejected(
+                "invalid Sandbox transport ownership token".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn header(&self) -> crate::Result<String> {
+        use base64::Engine;
+        self.validate()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| {
+            crate::AdapterError::Rejected("Sandbox ownership token encoding failed".into())
+        })?;
+        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn from_header(value: &str) -> crate::Result<Self> {
+        use base64::Engine;
+        let invalid = || crate::AdapterError::Rejected("invalid Sandbox ownership header".into());
+        if value.len() > 2_048 {
+            return Err(invalid());
+        }
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(value)
+            .map_err(|_| invalid())?;
+        let owner: Self = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        owner.validate()?;
+        Ok(owner)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerChallenge {
+    pub owner: SandboxTransportOwner,
+    pub nonce: String,
+    pub valid_for_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerConfirmation {
+    pub owner: SandboxTransportOwner,
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerAcknowledgement {
+    pub owner: SandboxTransportOwner,
+}
+
+/// The authenticated receiver identity and the durable owner found on its Home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerWatermark {
+    pub receiver: crate::wire::v4::RuntimeIdentity,
+    pub record: SandboxOwnerRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SandboxOwnerRecord {
+    Absent,
+    Present {
+        owner: SandboxTransportOwner,
+        retired: bool,
+    },
+}
+
+impl SandboxOwnerWatermark {
+    pub fn validate_receiver(
+        &self,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<()> {
+        let invalid = || {
+            crate::AdapterError::Rejected(
+                "Sandbox ownership watermark names another receiver or Home".into(),
+            )
+        };
+        if &self.receiver != receiver {
+            return Err(invalid());
+        }
+        if let SandboxOwnerRecord::Present { owner, .. } = &self.record {
+            owner.validate()?;
+            if owner.runtime.sandbox_id != receiver.sandbox_id
+                || owner.runtime.home_identity != receiver.home_identity
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

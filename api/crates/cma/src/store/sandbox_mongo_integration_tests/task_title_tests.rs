@@ -138,7 +138,7 @@ async fn task_titles_authorized_reads_restore_task_source_and_manual_name_after_
     let (worktree, mut agent) = worktree_and_agent(&parent.id);
     agent.status = AgentStatus::Ready;
     agent.ready_at = Some(NOW.into());
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.conversation.conversation_id = Some("task-title-thread".into());
     agent.conversation.runtime_generation = Some(1);
     store.create_worktree(worktree).await.unwrap();

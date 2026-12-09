@@ -98,7 +98,7 @@ pub(in crate::store::sandbox_maintenance) async fn prepare_next(
 
 fn can_prepare(agent: &Agent) -> bool {
     matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
-        && !agent.work.step.is_pending()
+        && agent.work.is_settled()
         && agent.work.lease.is_none()
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()

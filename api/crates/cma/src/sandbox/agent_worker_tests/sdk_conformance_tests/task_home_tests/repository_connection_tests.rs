@@ -88,8 +88,9 @@ pub(super) async fn retain_another_workspace(
     sibling.name = "retained-workspace".into();
     sibling.path = "/home/cma/retained-workspace".into();
     sibling.revision = 1;
-    sibling.work =
-        layer2_core::sandbox::WorkspaceWorkState::new(WorkspaceWorkStep::None, now.clone());
+    sibling.work.ready_at = now.clone();
+    sibling.work.attempts = 0;
+    sibling.work.lease = None;
     sibling.status = WorkspaceStatus::Ready;
     sibling.ready_at = Some(now);
     sibling.resolved_commit = Some("b".repeat(40));

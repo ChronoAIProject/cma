@@ -57,7 +57,7 @@ pub(in crate::rest) fn native_runtime_update_sandbox(
     });
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.validate().unwrap();
     sandbox
 }
@@ -165,7 +165,10 @@ async fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_di
             assert_eq!(view["current_version_confirmed"], true);
         } else {
             assert_eq!(view["can_update"], false);
-            assert_eq!(view["blocked_reason"], "This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.");
+            assert_eq!(
+                view["blocked_reason"],
+                "Managed runtime updates require a managed Sandbox image."
+            );
         }
     }
 }
@@ -253,10 +256,7 @@ async fn runtime_update_detail_projection_is_optional_without_feature_and_hides_
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        result["runtime_update"]["schedule"],
-        json!({"timezone":"Asia/Singapore","local_time":"02:00"})
-    );
+    assert!(result["runtime_update"].get("schedule").is_none());
     assert!(result["runtime_update"].get("requested_at").is_none());
     let unconfigured = update_fixture(false).await;
     let (_, result) = json_response(
@@ -298,7 +298,7 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
         )
         .unwrap();
     original.validate().unwrap();
-    assert!(original.lifecycle.operation.is_none());
+    assert!(original.operation_lease().is_none());
     assert!(original.runtime_update_request().is_none());
     f.store
         .save_sandbox(active_revision, original.clone())
@@ -344,10 +344,8 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
 fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
     for (status, description) in [
         (SandboxStatus::Provisioning, "provisioning"),
-        (SandboxStatus::Installing, "installing software"),
         (SandboxStatus::Pausing, "pausing"),
         (SandboxStatus::Reviving, "resuming"),
-        (SandboxStatus::CredentialRotating, "credential rotation"),
         (SandboxStatus::Rotating, "runtime rotation"),
         (SandboxStatus::Failed, "Sandbox failure"),
         (SandboxStatus::Retiring, "retiring"),

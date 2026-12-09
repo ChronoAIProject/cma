@@ -134,10 +134,11 @@ test('the failure snapshot binds parent progress to the exact admitted Agent and
     agent_lifecycle_operations: {_id: operationId, owner, sandbox_id: 'fixture-sandbox', agent_id: 'fixture-agent'},
     agents: {_id: 'fixture-agent', owner, sandbox_id: 'fixture-sandbox', workspace_id: 'fixture-workspace',
       worktree_id: 'fixture-worktree', status: 'starting',
-      record: {origin: {operation_id: operationId}, work: {step: 'wait_for_workspace', attempts: 2}}},
-    sandboxes: {_id: 'fixture-sandbox', owner, status: 'active', record: {work: {step: {kind: 'none'}, attempts: 0}}},
+      op_lease: {op_kind: 'start_agent', phase: 'executing', op_fence: 4},
+      record: {origin: {operation_id: operationId}, work: {attempts: 2}}},
+    sandboxes: {_id: 'fixture-sandbox', owner, status: 'active', record: {work: {attempts: 0}}},
     workspaces: {_id: 'fixture-workspace', owner, sandbox_id: 'fixture-sandbox', status: 'ready',
-      record: {resolved_commit: 'a'.repeat(64), work: {step: 'none', attempts: 0}}},
+      record: {resolved_commit: 'a'.repeat(64), work: {attempts: 0}}},
     worktrees: {_id: 'fixture-worktree', owner, workspace_id: 'fixture-workspace', sandbox_id: 'fixture-sandbox',
       status: 'creating', record: {base_commit: ''}},
   };
@@ -155,9 +156,9 @@ test('the failure snapshot binds parent progress to the exact admitted Agent and
   const read = async () => runInNewContext(source, {d, operationId, print: text => { result = JSON.parse(text); }});
   await read();
   assert.deepEqual(result, {
-    agent: {status: 'starting', step: 'wait_for_workspace', attempts: 2},
-    sandbox: {status: 'active', step: 'none', attempts: 0},
-    workspace: {status: 'ready', step: 'none', attempts: 0, commit_resolved: true},
+    agent: {status: 'starting', operation: {kind: 'start_agent', phase: 'executing', fence: 4}, attempts: 2},
+    sandbox: {status: 'active', operation: null, attempts: 0},
+    workspace: {status: 'ready', operation: null, attempts: 0, commit_resolved: true},
     worktree: {status: 'creating', base_bound: false},
   });
   records.workspaces.owner = 'foreign-fixture-owner';

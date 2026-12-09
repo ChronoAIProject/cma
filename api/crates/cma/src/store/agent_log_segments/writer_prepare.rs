@@ -148,7 +148,7 @@ pub(super) async fn assemble(
         }
     };
     certify_queued_sources(store, scope, captured, &before, input.logs).await?;
-    let batch = EncodedBatch::new(&before, input.logs)?;
+    let batch = EncodedBatch::for_turn(&before, input.logs, current.conversation.active_turn)?;
     let plan = writer_plan::plan(
         &before,
         captured.active_leaf_digests().clone(),

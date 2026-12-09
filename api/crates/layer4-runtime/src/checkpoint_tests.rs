@@ -2,8 +2,9 @@ use std::io::Write as _;
 
 use sha2::{Digest as _, Sha256};
 
-use super::*;
+use super::{extract, inspect, seal};
 use crate::command::hex;
+use crate::config::RuntimeConfig;
 
 fn config(name: &str) -> RuntimeConfig {
     let home = std::env::temp_dir().join(format!("cma-checkpoint-{}-{name}", std::process::id()));
@@ -105,8 +106,8 @@ fn restore_validation_refuses_runtime_workspace_transition_paths() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn excluded_executable_aliases_do_not_discard_agent_history_or_allow_other_escapes() {
+#[test]
+fn excluded_executable_aliases_do_not_discard_agent_history_or_allow_other_escapes() {
     let config = config("transient-aliases");
     let aliases = [".provider/tmp/aliases", ".cma/agents/a/home/tmp/aliases"];
     for path in aliases {
@@ -121,27 +122,21 @@ async fn excluded_executable_aliases_do_not_discard_agent_history_or_allow_other
     std::fs::write(&history, "preserved conversation\n").unwrap();
     let rejected = crate::checkpoint_manifest::collect(&config.home, &[]).unwrap_err();
     assert_eq!(rejected.code, "checkpoint_symlink_escape");
-    let store = CheckpointStore::new(&config);
-    let receipt = store
-        .capture(&CheckpointRequest {
-            epoch: 1,
-            exclusions: aliases.map(str::to_string).to_vec(),
-        })
-        .await
-        .unwrap();
-    store
-        .restore(&RestoreRequest {
-            object_reference: receipt.object_reference,
-            sha256: receipt.sha256,
-        })
-        .await
-        .unwrap();
+    let unpacked = config.checkpoint_root.join("unpacked");
+    let archive = seal(
+        &config.home,
+        &config.checkpoint_root,
+        &aliases.map(str::to_string),
+    )
+    .unwrap();
+    extract(&archive.path, &archive.sha256, &config.home, &unpacked).unwrap();
     assert_eq!(
-        std::fs::read_to_string(&history).unwrap(),
+        std::fs::read_to_string(unpacked.join(".cma/agents/a/home/transcript.jsonl")).unwrap(),
         "preserved conversation\n"
     );
     for path in aliases {
-        assert!(!config.home.join(path).exists());
+        assert!(!unpacked.join(path).exists());
+        assert!(config.home.join(path).is_dir());
     }
     std::os::unix::fs::symlink("/etc/passwd", config.home.join("outside")).unwrap();
     let rejected = crate::checkpoint_manifest::collect(&config.home, &aliases.map(str::to_string))
@@ -152,8 +147,8 @@ async fn excluded_executable_aliases_do_not_discard_agent_history_or_allow_other
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn codex_checkpoint_preserves_retained_home_across_generated_alias_layouts() {
+#[test]
+fn codex_checkpoint_preserves_retained_home_across_generated_alias_layouts() {
     let config = config("codex-versioned-aliases");
     let wire_exclusions =
         layer3_adapter::codex::checkpoint_exclusions(&[layer3_adapter::AgentSlot::new("a")])
@@ -186,26 +181,19 @@ async fn codex_checkpoint_preserves_retained_home_across_generated_alias_layouts
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "preserved fixture").unwrap();
     }
-    let store = CheckpointStore::new(&config);
-    let request = CheckpointRequest {
-        epoch: 1,
-        exclusions: wire_exclusions,
-    };
-    let receipt = store.capture(&request).await.unwrap();
-    assert_eq!(store.capture(&request).await.unwrap(), receipt);
-    store
-        .restore(&RestoreRequest {
-            object_reference: receipt.object_reference,
-            sha256: receipt.sha256,
-        })
-        .await
-        .unwrap();
+    let archive = seal(&config.home, &config.checkpoint_root, &wire_exclusions).unwrap();
+    let repeat = seal(&config.home, &config.checkpoint_root, &wire_exclusions).unwrap();
+    assert_eq!(repeat.reference, archive.reference);
+    assert_eq!(repeat.sha256, archive.sha256);
+    let unpacked = config.checkpoint_root.join("unpacked");
+    extract(&archive.path, &archive.sha256, &config.home, &unpacked).unwrap();
     for path in alias_roots {
-        assert!(!config.home.join(path).exists());
+        assert!(!unpacked.join(path).exists());
+        assert!(config.home.join(path).is_dir());
     }
     for path in retained {
         assert_eq!(
-            std::fs::read_to_string(config.home.join(path)).unwrap(),
+            std::fs::read_to_string(unpacked.join(path)).unwrap(),
             "preserved fixture"
         );
     }
@@ -215,44 +203,64 @@ async fn codex_checkpoint_preserves_retained_home_across_generated_alias_layouts
     )
     .unwrap();
     assert_eq!(
-        store.capture(&request).await.unwrap_err().code,
+        seal(&config.home, &config.checkpoint_root, &wire_exclusions)
+            .err()
+            .unwrap()
+            .code,
         "checkpoint_symlink_escape"
     );
     std::fs::remove_dir_all(config.home).unwrap();
     std::fs::remove_dir_all(config.checkpoint_root).unwrap();
 }
 
-#[tokio::test]
-async fn whole_home_round_trips_files_modes_links_and_worktree_dependencies() {
+#[test]
+fn whole_home_round_trips_files_modes_links_and_worktree_dependencies() {
     let config = config("round-trip");
     fixture(&config);
-    let store = CheckpointStore::new(&config);
-    let receipt = store
-        .capture(&CheckpointRequest {
-            epoch: 7,
-            exclusions: vec![".cache".into()],
-        })
-        .await
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            config.home.join("project/README.md"),
+            std::fs::Permissions::from_mode(0o640),
+        )
         .unwrap();
+    }
+    let archive = seal(&config.home, &config.checkpoint_root, &[".cache".into()]).unwrap();
     std::fs::write(config.home.join("project/README.md"), "changed\n").unwrap();
-    std::fs::write(config.home.join("new"), "remove me").unwrap();
-    store
-        .restore(&RestoreRequest {
-            object_reference: receipt.object_reference,
-            sha256: receipt.sha256,
-        })
-        .await
-        .unwrap();
+    std::fs::write(config.home.join("new"), "keep in source").unwrap();
+    let unpacked = config.checkpoint_root.join("unpacked");
+    extract(&archive.path, &archive.sha256, &config.home, &unpacked).unwrap();
     assert_eq!(
-        std::fs::read_to_string(config.home.join("project/README.md")).unwrap(),
+        std::fs::read_to_string(unpacked.join("project/README.md")).unwrap(),
         "hello\n"
     );
-    assert!(config
-        .home
+    assert!(unpacked
         .join("project/.worktrees/a/node_modules/pkg/index.js")
         .is_file());
-    assert!(!config.home.join("new").exists());
-    assert!(!config.home.join(".cache").exists());
+    assert!(!unpacked.join("new").exists());
+    assert!(!unpacked.join(".cache").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(unpacked.join("project/README.md"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
+        assert_eq!(
+            std::fs::read_link(unpacked.join("project/readme-link")).unwrap(),
+            std::path::Path::new("README.md")
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(config.home.join("project/README.md")).unwrap(),
+        "changed\n"
+    );
+    assert!(config.home.join("new").exists());
     std::fs::remove_dir_all(config.home).unwrap();
     std::fs::remove_dir_all(config.checkpoint_root).unwrap();
 }
@@ -297,7 +305,7 @@ fn archive_metadata_budget_covers_large_homes_but_remains_bounded() {
     }
     assert_eq!(
         crate::checkpoint_archive::MAX_ARCHIVE_BYTES,
-        layer3_adapter::hosted::MAX_CHECKPOINT_ARCHIVE_BYTES
+        24 + 128 * 1024 * 1024 + crate::checkpoint_manifest::MAX_PAYLOAD_BYTES
     );
     std::fs::remove_dir_all(config.home).unwrap();
     std::fs::remove_dir_all(config.checkpoint_root).unwrap();
@@ -305,69 +313,49 @@ fn archive_metadata_budget_covers_large_homes_but_remains_bounded() {
 
 #[cfg(unix)]
 #[test]
-fn checkpoint_download_refuses_a_symlinked_object() {
+fn offline_archive_inspection_refuses_a_symlinked_object() {
     let config = config("symlink-object");
-    let store = CheckpointStore::new(&config);
     std::fs::create_dir_all(&config.checkpoint_root).unwrap();
     let outside = config.home.join("outside");
-    std::fs::write(&outside, "must not be served").unwrap();
-    let reference = format!("home-{}.cma", "0".repeat(64));
-    std::os::unix::fs::symlink(&outside, config.checkpoint_root.join(&reference)).unwrap();
-    let error = store.download_path(&reference).unwrap_err();
-    assert_eq!(error.code, "checkpoint_object_invalid");
+    let bytes = b"must not be read as an archive";
+    std::fs::write(&outside, bytes).unwrap();
+    let digest = hex(&Sha256::digest(bytes));
+    let object = config.checkpoint_root.join(format!("home-{digest}.cma"));
+    std::os::unix::fs::symlink(&outside, &object).unwrap();
+    let error = inspect(&object, &digest, &config.home).unwrap_err();
+    assert_eq!(error.code, "checkpoint_invalid");
+    assert!(error.detail.contains("not a regular file"));
+    assert_eq!(std::fs::read(&outside).unwrap(), bytes);
     std::fs::remove_dir_all(config.home).unwrap();
     std::fs::remove_dir_all(config.checkpoint_root).unwrap();
 }
 
-#[tokio::test]
-async fn finished_transfer_removal_is_exact_idempotent_and_refuses_redirects() {
-    let config = config("finished-transfer");
-    let store = CheckpointStore::new(&config);
-    std::fs::write(config.home.join("work"), b"first snapshot").unwrap();
-    let first = store
-        .capture(&CheckpointRequest {
-            epoch: 1,
-            exclusions: Vec::new(),
-        })
-        .await
+#[cfg(unix)]
+#[test]
+fn offline_archive_publication_refuses_redirects_and_preserves_other_captures() {
+    let config = config("capture-collision");
+    let source = config.home.join("work");
+    std::fs::write(&source, b"first snapshot").unwrap();
+    let first = seal(&config.home, &config.checkpoint_root, &[]).unwrap();
+    std::fs::write(&source, b"newer snapshot").unwrap();
+    let second = seal(&config.home, &config.checkpoint_root, &[]).unwrap();
+    assert_ne!(first.reference, second.reference);
+
+    std::fs::remove_file(&second.path).unwrap();
+    std::os::unix::fs::symlink(&source, &second.path).unwrap();
+    let error = seal(&config.home, &config.checkpoint_root, &[])
+        .err()
         .unwrap();
-    std::fs::write(config.home.join("work"), b"newer snapshot").unwrap();
-    let second = store
-        .capture(&CheckpointRequest {
-            epoch: 2,
-            exclusions: Vec::new(),
-        })
-        .await
-        .unwrap();
-    let first_path = store.download_path(&first.object_reference).unwrap();
-    let second_path = store.download_path(&second.object_reference).unwrap();
-    store.discard(&first.object_reference).await.unwrap();
-    store.discard(&first.object_reference).await.unwrap();
-    assert!(!first_path.exists());
+    assert_eq!(error.code, "checkpoint_collision");
+    assert_eq!(std::fs::read_link(&second.path).unwrap(), source);
     assert_eq!(
-        crate::checkpoint_manifest::sha256_file(&second_path).unwrap(),
-        second.sha256
+        crate::checkpoint_manifest::sha256_file(&first.path).unwrap(),
+        first.sha256
     );
-    assert!(store.discard("../work").await.is_err());
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(config.home.join("work"), &first_path).unwrap();
-        assert_eq!(
-            store
-                .discard(&first.object_reference)
-                .await
-                .unwrap_err()
-                .code,
-            "checkpoint_object_invalid"
-        );
-        assert!(std::fs::symlink_metadata(&first_path)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-    }
+    assert_eq!(std::fs::read(&source).unwrap(), b"newer snapshot");
     assert_eq!(
-        std::fs::read(config.home.join("work")).unwrap(),
-        b"newer snapshot"
+        std::fs::read_dir(&config.checkpoint_root).unwrap().count(),
+        2
     );
     std::fs::remove_dir_all(config.home).unwrap();
     std::fs::remove_dir_all(config.checkpoint_root).unwrap();

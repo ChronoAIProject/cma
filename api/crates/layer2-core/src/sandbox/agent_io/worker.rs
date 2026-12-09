@@ -19,8 +19,8 @@ mod pacing;
 mod renew;
 
 use pacing::{
-    api_message_recheck_delay, is_channel_message, scope_recheck_delay, unclaimed_cooldown,
-    unclaimed_recheck_delay,
+    api_message_recheck_delay, bounded, is_channel_message, prepare_recheck_delay,
+    scope_recheck_delay, unclaimed_cooldown, unclaimed_recheck_delay,
 };
 
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
@@ -40,6 +40,7 @@ pub enum CommandAttempt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandReadiness {
     Ready,
+    NeedsPreparation,
     Retry,
     WaitingForActiveTurn,
     WaitingForAttachment,
@@ -68,11 +69,24 @@ pub enum CommandPreparationError {
 pub trait AgentCommandExecution: Send + Sync {
     /// Fresh authority and target checks, with no lifecycle or runtime effects.
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness;
+    async fn check_queued_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> (CommandReadiness, Option<CommandExecutionAuthorization>) {
+        (self.check_queued(command).await, None)
+    }
     async fn prepare_queued(
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<(), CommandPreparationError>;
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt;
+    async fn execute_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+        _authority: Option<CommandExecutionAuthorization>,
+    ) -> CommandAttempt {
+        self.execute(command).await
+    }
 }
 
 #[derive(Clone)]
@@ -167,10 +181,11 @@ impl AgentCommandWorker {
     pub async fn run_scheduled(&self, id: &AgentCommandId) -> Result<Duration, CommandLedgerError> {
         let Some(candidate) = bounded(self.store.get_command(id)).await? else {
             // An unconfirmed admission may still be visible in funding discovery.
-            return Ok(self
+            let delay = self
                 .model_funding
                 .as_ref()
-                .map_or(Duration::ZERO, |_| UNCLAIMED_RECHECK_DELAY));
+                .map_or(Duration::ZERO, |_| UNCLAIMED_RECHECK_DELAY);
+            return Ok(delay);
         };
         candidate.validate()?;
         if &candidate.receipt.envelope.command_id != id {
@@ -195,17 +210,26 @@ impl AgentCommandWorker {
         }
         let checked_at = tokio::time::Instant::now();
         let mut readiness_timed_out = false;
-        let readiness = if candidate.queue_expired(&now_rfc3339()) {
-            CommandReadiness::Reject(CommandFailureCode::QueueTimeout)
+        let (readiness, authority) = if candidate.queue_expired(&now_rfc3339()) {
+            (
+                CommandReadiness::Reject(CommandFailureCode::QueueTimeout),
+                None,
+            )
         } else {
-            tokio::time::timeout(IO_BOUND, self.execution.check_queued(&candidate))
-                .await
-                .unwrap_or_else(|_| {
-                    readiness_timed_out = true;
-                    CommandReadiness::Retry
-                })
+            tokio::time::timeout(
+                IO_BOUND,
+                self.execution.check_queued_with_authority(&candidate),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                readiness_timed_out = true;
+                (CommandReadiness::Retry, None)
+            })
         };
-        if readiness != CommandReadiness::Ready {
+        if !matches!(
+            readiness,
+            CommandReadiness::Ready | CommandReadiness::NeedsPreparation
+        ) {
             tracing::warn!(
                 event = "command_readiness",
                 command_id = %id,
@@ -216,7 +240,7 @@ impl AgentCommandWorker {
             );
         }
         match readiness {
-            CommandReadiness::Ready => {}
+            CommandReadiness::Ready | CommandReadiness::NeedsPreparation => {}
             CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
                 let delay = api_message_recheck_delay(
                     &candidate.receipt.envelope,
@@ -252,7 +276,12 @@ impl AgentCommandWorker {
                 scope_recheck_delay(&candidate),
             ));
         };
-        scope.run(self.claim_and_drive(id, candidate)).await
+        if readiness == CommandReadiness::NeedsPreparation {
+            return scope.run(self.prepare_unclaimed(id, candidate)).await;
+        }
+        scope
+            .run(self.claim_and_drive(id, candidate, authority))
+            .await
     }
 
     // Preparation, native execution and settlement share this attempt's
@@ -261,6 +290,7 @@ impl AgentCommandWorker {
         &self,
         id: &AgentCommandId,
         candidate: AdmittedAgentCommand,
+        authority: Option<CommandExecutionAuthorization>,
     ) -> Result<Duration, CommandLedgerError> {
         let claim_started_at = tokio::time::Instant::now();
         let now = SystemTime::now();
@@ -282,51 +312,10 @@ impl AgentCommandWorker {
                 .await?
                 .ok_or(CommandLedgerError::NotFound)?;
             current.validate()?;
-            if current != candidate
-                || !current.awaiting_claim(&now_rfc3339())
-                || current.queue_expired(&now_rfc3339())
-            {
+            if current != candidate {
                 return Ok(Duration::ZERO);
             }
-            let preparation =
-                tokio::time::timeout(IO_BOUND, self.execution.prepare_queued(&current))
-                    .await
-                    .unwrap_or(Err(CommandPreparationError::TimedOut));
-            if let Err(error) = preparation {
-                tracing::warn!(event = "command_preparation", command_id = %id,
-                    agent_id = %current.receipt.envelope.agent_id,
-                    boundary = "prepare_queued", error_kind = ?error,
-                    "Queued command preparation failed");
-                if let CommandPreparationError::Rejected(code) = error {
-                    // The revision CAS refuses stale rejection after another
-                    // worker claims, dispatches, edits or cancels this command.
-                    return bounded(self.store.reject_unclaimed_command(
-                        id,
-                        current.revision,
-                        code,
-                        now_rfc3339(),
-                    ))
-                    .await
-                    .map(|()| Duration::ZERO);
-                }
-            }
-            // Channel preparation or an explicit interruption may have just
-            // cancelled the active turn. Revisit its replacement promptly,
-            // still reacquiring authority and the lane on the next attempt.
-            let delay = if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
-                && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
-                || current.queue_priority().0 == 0
-            {
-                Duration::from_millis(250)
-            } else {
-                api_message_recheck_delay(
-                    &current.receipt.envelope,
-                    &current.receipt.admitted_at,
-                    &current.queue_deadline,
-                    &now_rfc3339(),
-                )
-            };
-            return Ok(unclaimed_cooldown(&current, delay));
+            return self.prepare_unclaimed(id, current).await;
         };
         command.validate()?;
         let claim = command
@@ -360,8 +349,49 @@ impl AgentCommandWorker {
                 )
                 .await;
         }
-        let attempt = self.drive(&command, &claim, claim_started_at).await;
+        let attempt = self
+            .drive(&command, &claim, claim_started_at, authority)
+            .await;
         self.settle(&command, &claim, attempt).await
+    }
+
+    async fn prepare_unclaimed(
+        &self,
+        id: &AgentCommandId,
+        current: AdmittedAgentCommand,
+    ) -> Result<Duration, CommandLedgerError> {
+        let now = now_rfc3339();
+        if !current.awaiting_claim(&now) || current.queue_expired(&now) {
+            return Ok(Duration::ZERO);
+        }
+        let preparation = tokio::time::timeout(IO_BOUND, self.execution.prepare_queued(&current))
+            .await
+            .unwrap_or(Err(CommandPreparationError::TimedOut));
+        if let Err(error) = preparation {
+            tracing::warn!(event = "command_preparation", command_id = %id,
+                agent_id = %current.receipt.envelope.agent_id,
+                boundary = "prepare_queued", error_kind = ?error,
+                "Queued command preparation failed");
+            if let CommandPreparationError::Rejected(code) = error {
+                // The revision CAS refuses stale rejection after another
+                // worker claims, dispatches, edits or cancels this command.
+                return bounded(self.store.reject_unclaimed_command(
+                    id,
+                    current.revision,
+                    code,
+                    now_rfc3339(),
+                ))
+                .await
+                .map(|()| Duration::ZERO);
+            }
+        }
+        // Channel preparation or an explicit interruption may have just
+        // cancelled the active turn. Revisit its replacement promptly,
+        // still reacquiring authority and the lane on the next attempt.
+        Ok(unclaimed_cooldown(
+            &current,
+            prepare_recheck_delay(&current),
+        ))
     }
 
     async fn drive(
@@ -369,6 +399,7 @@ impl AgentCommandWorker {
         command: &AdmittedAgentCommand,
         claim: &CommandClaim,
         claim_started_at: tokio::time::Instant,
+        authority: Option<CommandExecutionAuthorization>,
     ) -> CommandAttempt {
         if tokio::time::Instant::now() >= renew::abort_deadline(claim_started_at) {
             renew::log_abort_before_execute(claim);
@@ -382,7 +413,7 @@ impl AgentCommandWorker {
         tokio::select! {
             biased;
             () = renew => CommandAttempt::Retry,
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute(command)) => result.unwrap_or(CommandAttempt::Retry),
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => result.unwrap_or(CommandAttempt::Retry),
         }
     }
 
@@ -453,11 +484,3 @@ impl AgentCommandWorker {
 #[cfg(test)]
 #[path = "worker_pacing_tests.rs"]
 mod pacing_tests;
-
-async fn bounded<T>(
-    work: impl std::future::Future<Output = Result<T, CommandLedgerError>>,
-) -> Result<T, CommandLedgerError> {
-    tokio::time::timeout(IO_BOUND, work)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?
-}

@@ -47,7 +47,8 @@ with archive.open('rb') as source:
 subprocess.run(['docker', 'load', '-i', str(archive)], check=True)
 image = json.loads(subprocess.check_output(['docker', 'inspect', meta['imageId']]))[0]
 assert image['Config']['Labels']['org.opencontainers.image.revision'] == meta['sourceRevision']
-assert image['Config']['Labels']['dev.chrono.cma.runtime-contract'] == '3'
+# This retained image supplies tools. The current recipe replaces its supervisor.
+assert image['Config']['Labels']['dev.chrono.cma.runtime-contract'] == meta['runtimeContract']
 assert image['Os'] == 'linux' and image['Architecture'] == 'amd64'
 subprocess.run(['docker', 'tag', meta['imageId'], 'cma-omarchy-base:verified'], check=True)
 evidence = Path('/tmp/omarchy-evidence')

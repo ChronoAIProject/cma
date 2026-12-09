@@ -67,6 +67,10 @@ impl<'a> RouteKey<'a> {
         doc! {"_id": &self.id}
     }
 
+    pub(super) fn into_id(self) -> String {
+        self.id
+    }
+
     pub(super) fn insert_fields(&self, backend: Backend) -> layer3_adapter::Result<Document> {
         let generation = i64::try_from(self.generation)
             .map_err(|_| AdapterError::Rejected("runtime generation is out of range".into()))?;

@@ -418,6 +418,29 @@
         }
       },
       "response": {
+        "status": 202,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "state-agent-stop-paused",
+      "operation": "POST /api/v1/agents/{id}/stop",
+      "scenario": "agents_paused",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agents/agt_contract/stop",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "state-agent-stop-paused"
+        },
+        "body": {
+          "reason": "owner"
+        }
+      },
+      "response": {
         "status": 409,
         "headers": {
           "content-type": "application/problem+json"
@@ -772,8 +795,11 @@
           "lifecycle": {
             "result": {
               "state": "in_progress",
+              "operation_id": "f8275f4df8306e8de8c2f128cebf0101ecb14fac8f264735b19b5c651b9a6eaf",
+              "started_at": "2026-09-05T00:00:00Z",
+              "result_due_at": "2026-09-05T00:01:30Z",
               "continuing": true,
-              "owner_slot_released": false,
+              "owner_slot_released": true,
               "actions": [
                 "observe"
               ],
@@ -786,6 +812,11 @@
             "revive": {
               "allowed": false,
               "reason": "not_paused"
+            },
+            "operation": {
+              "op_id": "f8275f4df8306e8de8c2f128cebf0101ecb14fac8f264735b19b5c651b9a6eaf",
+              "op_kind": "retire_sandbox",
+              "phase": "executing"
             }
           },
           "runtime_version": "sha256:runtime",
@@ -797,6 +828,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "retire_due": "/lifecycle/result/result_due_at",
         "sandbox_deleted_updated": "/updated_at"
       }
     },

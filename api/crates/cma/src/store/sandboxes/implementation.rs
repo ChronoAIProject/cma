@@ -131,10 +131,6 @@ impl SandboxStore for MongoSandboxStore {
             && crate::agent_lifecycle::valid_immutable_image(target)
     }
 
-    fn managed_runtime_target_is_held(&self, target: &str) -> bool {
-        self.default_pool_holds.image(target)
-    }
-
     async fn qualify_retained_machine(
         &self,
         sandbox: &Sandbox,
@@ -250,6 +246,18 @@ impl SandboxStore for MongoSandboxStore {
     ) -> Result<(), SandboxStoreError> {
         self.save_sandbox_inner(expected_revision, sandbox, None, Some((release, lane)))
             .await
+    }
+
+    fn notify_runtime_update_queued(&self, id: &SandboxId) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.reconciliation_committed(id);
+        }
+    }
+
+    fn notify_runtime_update_request(&self, sandbox: &Sandbox) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.runtime_update_committed(sandbox);
+        }
     }
 
     async fn list_sandboxes(

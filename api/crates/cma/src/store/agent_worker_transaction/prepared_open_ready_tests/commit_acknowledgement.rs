@@ -30,6 +30,7 @@ async fn prepared_open_ready_recovers_a_lost_commit_acknowledgement_without_repu
     let store = MongoSandboxStore::open(&client, &app).await.unwrap();
     let (agent, sandbox, workspace, worktree) = hierarchy(&store).await;
     let done = completion(&agent, &worktree);
+    let open_proof = proof(&agent, &worktree);
     let observed = PreparedAgentOpenContext {
         sandbox,
         workspace,
@@ -48,7 +49,7 @@ async fn prepared_open_ready_recovers_a_lost_commit_acknowledgement_without_repu
         .await
         .unwrap();
     let result = store
-        .commit_prepared_agent_open_ready(done.clone(), observed.clone())
+        .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
         .await;
     let disarmed = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
@@ -97,7 +98,7 @@ async fn prepared_open_ready_recovers_a_lost_commit_acknowledgement_without_repu
         assert_eq!(row.get_i64("agent_prepared_open_ready_fence").unwrap(), 1);
     }
     assert!(!store
-        .commit_prepared_agent_open_ready(done, observed)
+        .commit_prepared_agent_open_ready(done, observed, &open_proof)
         .await
         .unwrap());
     client.database(&app).drop().await.unwrap();

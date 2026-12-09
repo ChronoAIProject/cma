@@ -7,8 +7,9 @@ use layer1_public::{
     rest::{agent_router, AgentRoutesState},
 };
 use layer2_core::sandbox::{
+    lifecycle::{MajorOpKind, OpExecPhase},
     store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore},
-    Agent, AgentOperationService, AgentReadService, AgentService, AgentStatus, AgentWorkStep,
+    Agent, AgentOperationService, AgentReadService, AgentService, AgentStatus,
 };
 
 async fn seed_agent(store: &InMemorySandboxStore, status: AgentStatus) -> Agent {
@@ -85,8 +86,10 @@ async fn agent_delete_admission_and_refusal_appear_in_activity_summary() {
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     let scheduled = resources.get_agent(&stopped.id).await.unwrap().unwrap();
     // A successful request schedules cleanup. The worker owns the terminal state.
-    assert_eq!(scheduled.status, AgentStatus::Stopped);
-    assert_eq!(scheduled.work.step, AgentWorkStep::EnsureProcessClosed);
+    assert_eq!(scheduled.status, AgentStatus::Deleting);
+    let lease = scheduled.operation_lease().expect("Delete Agent custody");
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     assert_eq!(
         resources.get_agent(&ready.id).await.unwrap(),
         Some(ready.clone())

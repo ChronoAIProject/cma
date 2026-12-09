@@ -1,6 +1,8 @@
 //! Direct, ownership-confined integration with the infra-owned agent-sandbox API.
 //! The controller creates Pods; CMA submits and observes only its own resources.
 
+mod allocation_dispatch;
+mod allocation_rollback;
 mod assignment;
 mod connection;
 pub(crate) mod funding;
@@ -25,9 +27,8 @@ mod readiness_observation;
 mod retirement;
 pub use claim_guard::with_initial_native_home_readiness_recheck;
 pub use readiness_observation::NativeReadinessObservation;
-mod receiver_incarnation;
-pub(crate) use receiver_incarnation::ReceiverIncarnation;
 mod native_runtime_proof;
+mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
 mod network_policy;
@@ -43,9 +44,12 @@ mod runtime_recovery;
 mod runtime_stream;
 mod startup_termination;
 mod suspension;
+mod target_startup;
 mod termination;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
+pub(crate) use target_startup::TargetStartupExpectation;
 mod upgrade;
+mod watch_ready;
 pub use crate::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
 
 use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
@@ -59,26 +63,29 @@ pub use connection::{
     resolve_kubernetes_connection, NativeKubernetesConnection, RemoteKubernetesAuth,
     RemoteKubernetesConfig,
 };
-pub(crate) use model::{handle, parse_handle};
+pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
+pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
-    verify_native_pool_dispatch_result, ColdPoolAuditEvidence, ColdPoolAuditProof, ColdPoolHold,
-    ColdPoolMutation, ColdPoolMutationGuard, ColdPoolOperation, ColdPoolResponse,
-    NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode, NativePoolAuditRequest,
-    NativePoolConfiguration, NativePoolControl, NativePoolDispatchMarker, NativePoolDrain,
-    NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget, DISPATCH_MARKER_ANNOTATION,
+    isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
+    v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, CachedPoolView, CachedStaticNetPol,
+    DetachedHomeAuthority, MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault,
+    NativePoolControlV2, PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache,
+    PoolReflectorHandle, PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt,
+    V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
 pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
     NativePoolStatus,
 };
-pub use pool::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
+pub use pool::{NativePoolConfiguration, NativePoolControl};
+pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
@@ -89,7 +96,8 @@ const RUNTIME_LABEL: &str = "cma/runtime-name";
 const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
 pub(crate) enum WaitReadyOutcome {
-    Ready(PodBinding),
+    Ready((DynamicObject, Pod, PodBinding)),
+    TargetStartupExited(crate::RuntimeTargetStartupExit),
     WaitingBlocked {
         reason: &'static str,
         boot: Option<String>,
@@ -99,6 +107,7 @@ pub(crate) enum WaitReadyOutcome {
 
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    client: Client,
     resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
@@ -109,9 +118,12 @@ pub struct AgentSandboxClient {
     native_home_scope: HomeVolumeScope,
     legacy_home_scope: HomeVolumeScope,
     staging_startup_failure: Option<crate::runtime_bootstrap::StagingStartupFailure>,
+    suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
     runtime_requests: std::sync::Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
 }
 
 impl AgentSandboxClient {
@@ -171,10 +183,14 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            client: client.clone(),
             resume_attachments: config
                 .native_resume_placement_enabled
                 .then(|| resume_placement::AttachmentReader::new(client.clone())),
-            pools: std::sync::Arc::new(AgentSandboxPools::new(client.clone(), config.clone())),
+            pools: std::sync::Arc::new(
+                AgentSandboxPools::new(client.clone(), config.clone())
+                    .with_create_scope(scope.clone()),
+            ),
             sandboxes: Api::namespaced_with(client.clone(), &config.namespace, &resource),
             pods: Api::namespaced(client.clone(), &config.namespace),
             claims: Api::namespaced(client, &config.namespace),
@@ -184,10 +200,13 @@ impl AgentSandboxClient {
             )?,
             native_home_scope,
             staging_startup_failure: None,
+            suspend_handoff: std::sync::Arc::default(),
             scope,
             config,
             #[cfg(test)]
             runtime_requests: runtime_capacity.requests.clone(),
+            #[cfg(test)]
+            stream_teardown_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
             runtime_capacity,
         })
     }
@@ -200,12 +219,25 @@ impl AgentSandboxClient {
         &self.pools
     }
 
-    pub fn with_native_pool_admission(
+    pub fn with_warm_pool_v2_reflector(
         mut self,
-        admission: std::sync::Arc<dyn NativePoolAdmissionFence>,
+        reflector: std::sync::Arc<PoolReflectorCache>,
     ) -> Self {
-        std::sync::Arc::make_mut(&mut self.pools).set_admission(admission);
+        std::sync::Arc::make_mut(&mut self.pools).set_reflector_cache(reflector);
         self
+    }
+
+    pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
+        std::sync::Arc::make_mut(&mut self.pools).set_zero_list_mode(enabled);
+        self
+    }
+
+    pub fn zero_list_enabled(&self) -> bool {
+        self.pools.zero_list_enabled()
+    }
+
+    pub fn has_reflector(&self) -> bool {
+        self.pools.has_reflector()
     }
 
     fn selector(&self) -> String {
@@ -241,7 +273,42 @@ impl AgentSandboxClient {
         Ok(Some(object))
     }
 
+    async fn resolve_actual(
+        &self,
+        runtime: &RuntimeHandle,
+        prefetched: Option<DynamicObject>,
+        absent: &str,
+    ) -> Result<DynamicObject> {
+        let (_, uid) = parse_handle(runtime)?;
+        if let Some(object) = prefetched.filter(|object| object.uid().as_deref() == Some(uid)) {
+            self.owned(&object)?;
+            return Ok(object);
+        }
+        self.get(runtime).await?.ok_or_else(|| unavailable(absent))
+    }
+
+    fn suspended_initial(
+        &self,
+        uid: &str,
+        prefetched: Option<DynamicObject>,
+    ) -> Option<DynamicObject> {
+        prefetched.filter(|object| {
+            object.uid().as_deref() == Some(uid)
+                && object
+                    .data
+                    .pointer("/spec/operatingMode")
+                    .and_then(|value| value.as_str())
+                    == Some("Suspended")
+                && self.owned(object).is_ok()
+        })
+    }
+
     pub async fn inventory(&self) -> Result<Vec<DynamicObject>> {
+        if self.zero_list_enabled() {
+            return Err(unavailable(
+                "Sandbox fleet LIST is disabled under Warm Pool v2 zero-LIST mode",
+            ));
+        }
         let mut parameters = ListParams::default().labels(&self.selector()).limit(200);
         let mut result = Vec::new();
         let mut cursors = BTreeSet::new();
@@ -271,120 +338,49 @@ impl AgentSandboxClient {
 
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
-        model::pod_binding(&object, &pod)
-    }
-
-    pub(super) async fn poll_ready_binding(
-        &self,
-        runtime: &RuntimeHandle,
-    ) -> Result<Option<WaitReadyOutcome>> {
-        let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
-        let Some(object) = object? else {
-            return Ok(None);
-        };
-        if object.metadata.deletion_timestamp.is_some() {
-            return Ok(None);
-        }
-        let page = if object.name_any() == name {
-            page
-        } else {
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
-        };
-        let owned_pod = page
-            .map_err(api_error)
-            .and_then(|page| self.owned_pod_from_page(&object, page));
-        if let Ok(pod) = &owned_pod {
-            if let Some(reason) = claim_guard::terminal_waiting_reason(pod) {
-                return Ok(Some(WaitReadyOutcome::WaitingBlocked {
-                    reason,
-                    boot: pod.uid().filter(|uid| !uid.is_empty()),
-                    termination: startup_termination::termination(pod),
-                }));
-            }
-        }
-        if !model::ready(&object) {
-            return Ok(None);
-        }
-        let pod = match owned_pod {
-            Ok(pod) => pod,
-            Err(AdapterError::Unavailable(_)) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        match model::pod_binding(&object, &pod) {
-            Ok(binding) => Ok(Some(WaitReadyOutcome::Ready(binding))),
-            Err(AdapterError::Unavailable(_)) => Ok(None),
-            Err(error) => Err(error),
-        }
+        model::runtime_pod_binding(&object, &pod)
     }
 
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        // The handle already supplies the selector. Both reads remain fresh;
-        // consume Sandbox authority and readiness before any Pod result.
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        // The handle already supplies the Pod name (1:1 with Sandbox name).
+        // Both reads remain fresh; consume Sandbox authority and readiness before any Pod result.
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
-        if object.metadata.deletion_timestamp.is_some() || !model::ready(&object) {
+        let allow_started = model::is_resumed_native_vct_running(&object);
+        if object.metadata.deletion_timestamp.is_some()
+            || (!allow_started && !model::ready(&object))
+        {
             return Err(unavailable("Sandbox is not ready"));
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
             // Preserve discovery from the returned object's name even for a
-            // misaddressed API response; a speculative selector is not proof.
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            // misaddressed API response; a speculative name is not proof.
+            self.pods.get_opt(&object.name_any()).await
         }
         .map_err(api_error)?;
-        let pod = self.owned_pod_from_page(&object, page)?;
+        let pod = self.owned_pod_from_opt(&object, pod)?;
         Ok((object, pod))
     }
 
-    fn pod_binding_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<PodBinding> {
-        if object.metadata.deletion_timestamp.is_some() || !model::ready(object) {
+    fn pod_binding_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<PodBinding> {
+        let allow_started = model::is_resumed_native_vct_running(object);
+        if object.metadata.deletion_timestamp.is_some() || (!allow_started && !model::ready(object))
+        {
             return Err(unavailable("Sandbox is not ready"));
         }
-        model::pod_binding(object, &self.owned_pod_from_page(object, page)?)
+        model::runtime_pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
     }
 
-    fn owned_pod_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<Pod> {
+    fn owned_pod_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<Pod> {
         let name = object.name_any();
         let uid = object.uid().ok_or_else(|| rejected("Sandbox has no UID"))?;
-        if page.metadata.continue_.is_some_and(|s| !s.is_empty()) {
-            return Err(unavailable("Sandbox Pod inventory is incomplete"));
+        match pod {
+            Some(pod) if model::owned_pod(&pod, &self.config, &name, &uid) => Ok(pod),
+            _ => Err(unavailable("Sandbox has no owned Pod")),
         }
-        let mut owned = page
-            .items
-            .into_iter()
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &uid));
-        let pod = owned
-            .next()
-            .ok_or_else(|| unavailable("Sandbox has no owned Pod"))?;
-        if owned.next().is_some() {
-            return Err(unavailable("Sandbox has multiple owned Pods"));
-        }
-        Ok(pod)
     }
 
     pub(crate) fn control_token(&self, runtime_name: &str) -> String {

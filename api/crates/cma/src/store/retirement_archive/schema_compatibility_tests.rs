@@ -372,3 +372,94 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
         .is_err());
     store.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replaying_it() {
+    let ((_temp, store, request, bytes), blobs) =
+        super::census_tests::prepare_document_source().await;
+
+    store.admit(&request, &bytes).await.unwrap();
+    let custody = Custody::default();
+    let receipt = export::publish(&store, &request, &bytes, &custody, Some(blobs.as_ref()))
+        .await
+        .unwrap();
+    let historical = verify::load(&custody, &receipt, &request, &bytes)
+        .await
+        .unwrap();
+    assert!(historical
+        .database
+        .iter()
+        .any(|row| !row.objects.is_empty()));
+    assert_eq!(historical.external.len(), 1);
+    assert_eq!(
+        custody.read(&historical.external[0].object).await.unwrap(),
+        b"# Retained source bytes"
+    );
+    let before = custody.0.lock().unwrap().clone();
+    let debts = store
+        .database
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
+    let held = store.inspect(&request.sandbox_id).await.unwrap();
+    let scalar_cases = [
+        "guard_pending",
+        "pending",
+        "dead_letter",
+        "unknown",
+        "settled",
+    ]
+    .into_iter()
+    .map(|status| {
+        (
+            doc! {"_id":status, "sandbox_id":&request.sandbox_id, "status":status},
+            status == "settled",
+        )
+    });
+    let other_cases = [
+        (
+            doc! {"_id":"status-array","sandbox_id":&request.sandbox_id,"status":["pending","settled"]},
+            false,
+        ),
+        (
+            doc! {"_id":"parent-array","sandbox_id":["sbx_other"],"status":"pending"},
+            false,
+        ),
+        (
+            doc! {"_id":"settled-parent-array","sandbox_id":["sbx_other"],"status":"settled"},
+            false,
+        ),
+        (doc! {"_id":"missing-parent","status":"pending"}, false),
+        (
+            doc! {"_id":"unrelated","sandbox_id":"sbx_other","status":"pending"},
+            true,
+        ),
+    ];
+    for (debt, allow_readback) in scalar_cases.chain(other_cases) {
+        let id = debt.get_str("_id").unwrap();
+        debts.insert_one(&debt).await.unwrap();
+        let readback = super::super::export::read_census(
+            &store,
+            &request,
+            &bytes,
+            &custody,
+            Some(blobs.as_ref()),
+            &historical,
+        )
+        .await;
+        if allow_readback {
+            let (rows, external) = readback.unwrap();
+            assert_eq!(rows, historical.database);
+            assert_eq!(external, historical.external);
+        } else {
+            assert!(readback.is_err(), "refuse debt case {id}");
+        }
+        assert_eq!(
+            debts.find_one(doc! {"_id":id}).await.unwrap(),
+            Some(debt.clone())
+        );
+        assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), held);
+        debts.delete_one(doc! {"_id":id}).await.unwrap();
+    }
+    assert_eq!(*custody.0.lock().unwrap(), before);
+    store.database.drop().await.unwrap();
+}

@@ -3,34 +3,10 @@ use super::*;
 #[tokio::test]
 async fn enabled_transport_cannot_be_downgraded_by_renderer_settings() {
     let handle = RuntimeHandle::new("runtime-policy");
-    let launch = AgentLaunch {
-        operation_id: "agent:agent-policy:open:v1".into(),
-        request_sha256: "b".repeat(64),
-        agent_id: AgentSlot::new("agent-policy"),
-        cwd: "/workspace".into(),
-        home: "/agent-home".into(),
-        program: "codex-acp".into(),
-        args: Vec::new(),
-        env: BTreeMap::new(),
-    };
-    let response = ResponseFrame::OpenAgent(FencedReceipt::new(
-        9,
-        AgentOpenReceipt {
-            operation_id: launch.operation_id.clone(),
-            request_sha256: launch.request_sha256.clone(),
-            agent_id: launch.agent_id.clone(),
-            cwd: launch.cwd.clone(),
-            home: launch.home.clone(),
-            conversation_id: None,
-        },
-    ));
+    let slot = AgentSlot::new("agent-policy");
     let runtime = listener().await;
     let runtime_address = runtime.local_addr().unwrap();
     let runtime_task = tokio::spawn(async move {
-        let (mut control, _) = runtime.accept().await.unwrap();
-        read_request(&mut control).await;
-        control.write_all(&json_response(&response)).await.unwrap();
-        control.shutdown().await.unwrap();
         let (stream, _) = runtime.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         socket
@@ -41,7 +17,7 @@ async fn enabled_transport_cannot_be_downgraded_by_renderer_settings() {
             ))
             .await
             .unwrap();
-        // The legacy runtime cannot see initialize or a prompt before refusal.
+        // The runtime cannot see initialize or a prompt before refusal.
         let next = tokio::time::timeout(Duration::from_secs(2), socket.next())
             .await
             .expect("refused attachment closes");
@@ -64,10 +40,12 @@ async fn enabled_transport_cannot_be_downgraded_by_renderer_settings() {
     .with_output_json_budget(true);
     let (updates, mut received) = tokio::sync::mpsc::channel(4);
     let result = transport
-        .open_agent(
+        .attach_agent(
             &handle,
-            FencedRequest::new(9, launch),
-            None,
+            &slot,
+            9,
+            "conversation-1",
+            "/workspace",
             HostedAgentOpenSettings {
                 coordinated_ingress: false,
                 retained_json: false,

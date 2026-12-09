@@ -107,7 +107,7 @@ async fn browser_receipt_and_exact_retry_reconcile_across_renewal_rotation_and_r
         "agent_command_authority_revoked"
     );
 
-    // Changed input under the same idempotency key is still rejected.
+    // The Responses message-key contract returns 422 for different input (#4945).
     let (status, conflict) = h
         .json(
             Method::POST,
@@ -116,7 +116,7 @@ async fn browser_receipt_and_exact_retry_reconcile_across_renewal_rotation_and_r
             Some(json!({"stream": true, "input": "Different input"})),
         )
         .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(conflict["error"]["code"], "agent_command_key_conflict");
 
     // Revoked session is refused for admission and receipt lookup.

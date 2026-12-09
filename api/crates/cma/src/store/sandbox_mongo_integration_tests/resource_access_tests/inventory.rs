@@ -475,4 +475,5 @@ async fn revoked_and_corrupt_grant_indexes_cannot_supply_inventory_rows() {
     client.database(&name).drop().await.unwrap();
 }
 
+#[path = "shared_inventory_tests.rs"]
 mod shared_inventory_tests;

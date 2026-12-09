@@ -11,8 +11,6 @@ export const sandboxRuntimeUpdate = object({
   update_available: boolean,
   state: enumeration('up_to_date', 'available', 'queued', 'updating', 'failed'),
   can_update: boolean,
-  automatic_update_eligible: optional(boolean),
-  automatic_update_blocked_reason: optional(text),
   blocked_reason: optional(text),
   target_version: optional(text),
   retry_target_version: optional(text),
@@ -20,7 +18,6 @@ export const sandboxRuntimeUpdate = object({
   started_at: optional(text),
   completed_at: optional(text),
   failure: optional(object({ code: text, message: text })),
-  schedule: object({ timezone: enumeration('Asia/Singapore'), local_time: enumeration('02:00') }),
   preserves_home: boolean,
 });
 export type SandboxRuntimeUpdate = Output<typeof sandboxRuntimeUpdate>;

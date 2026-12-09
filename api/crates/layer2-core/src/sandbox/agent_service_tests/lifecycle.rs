@@ -1,5 +1,7 @@
 use super::*;
 use crate::resource_access::ResourceActor;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::AgentProvenanceStore;
 
 #[tokio::test]
@@ -112,9 +114,12 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
         SubjectId::new("owner"),
         crate::Authorization::new([Capability::UseOwnSandboxes]),
     );
+    let actor = ResourceActor::Human {
+        subject: owner.subject.clone(),
+    };
     let workspace_id = workspace(WorkspaceStatus::Ready).id;
     let (selected, parent) = service
-        .authorize_lifecycle_workspace(&owner, None, &workspace_id)
+        .authorize_lifecycle_workspace(&owner, Some(&actor), &workspace_id)
         .await
         .unwrap();
     let input = request(
@@ -124,14 +129,14 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
         },
     );
     let created = service
-        .create_for_lifecycle(&owner, None, &workspace_id, input.clone())
+        .create_for_lifecycle(&owner, Some(&actor), &workspace_id, input.clone())
         .await
         .unwrap();
     assert_eq!(created.workspace_id, selected.id);
     assert_eq!(created.sandbox_id, parent.id);
     assert_eq!(
         service
-            .create_for_lifecycle(&owner, None, &workspace_id, input)
+            .create_for_lifecycle(&owner, Some(&actor), &workspace_id, input)
             .await
             .unwrap()
             .id,
@@ -168,7 +173,14 @@ async fn existing_workspace_lifecycle_requires_owner_use_without_new_sandbox_cap
     ));
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let revision = parent.revision;
-    parent.begin_retirement(crate::now_rfc3339()).unwrap();
+    let at = crate::now_rfc3339();
+    let custody = lease(
+        parent.operation_lease(),
+        "retire-agent-service-parent",
+        MajorOpKind::RetireSandbox,
+        &at,
+    );
+    parent.begin_retirement(at, custody).unwrap();
     store.save_sandbox(revision, parent).await.unwrap();
     assert!(matches!(
         service

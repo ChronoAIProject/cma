@@ -16,12 +16,12 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentRuntimeError,
-    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason, AgentWorkStep,
+    AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason,
     DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, InMemorySandboxStore,
     ResolvedAgentSkill, RuntimeBinding, Sandbox, SandboxCredentialAuthority,
     SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus,
-    SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep, WorktreeStatus,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, WorktreeStatus,
 };
 use layer2_core::{
     rfc3339_at, AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId,
@@ -29,12 +29,15 @@ use layer2_core::{
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
+    MutationProvenance, RuntimeIdentity, WorkspacePlan,
+};
 use layer3_adapter::wire::WireOperation;
 use layer3_adapter::{
     AdapterError, AgentSkill, AgentSlot, ConversationInput, ConversationInputSender,
-    ConversationUpdate, CredentialFrame, InstallRequest, RuntimeCredential, RuntimeHandle,
-    SandboxAdapter, SandboxCapacity, SandboxSpec, WorkspaceRequest,
-    WorkspaceSource as AdapterWorkspaceSource,
+    ConversationUpdate, RuntimeCredential, RuntimeHandle, SandboxAdapter, SandboxCapacity,
+    SandboxSpec, WorkspaceSource as AdapterWorkspaceSource,
 };
 use tokio::sync::mpsc;
 
@@ -54,7 +57,7 @@ mod cleanup_scheduling_tests;
 mod connection_contention_tests;
 mod connection_failure_tests;
 mod create_completion_tests;
-mod first_message_contention_tests;
+pub(in crate::sandbox) mod first_message_contention_tests;
 mod first_message_publication_tests;
 mod ledger_hold_tests;
 mod lifecycle_connection_tests;
@@ -66,6 +69,9 @@ mod retired_runtime_tests;
 mod runtime_attachment_tests;
 mod sdk_conformance_tests;
 mod settings_replay_tests;
+
+mod lifecycle_mongo;
+
 mod sign_in_tests;
 mod skill_home;
 mod skill_material_tests;
@@ -73,6 +79,7 @@ mod skill_publication_contention_tests;
 mod staged_connection_tests;
 mod startup_failure_tests;
 mod startup_hold_tests;
+mod startup_inspection_epoch_tests;
 mod startup_publication_tests;
 mod startup_scheduling_tests;
 mod warm_handoff_tests;
@@ -106,6 +113,40 @@ impl Harness {
             true,
         )
         .await
+    }
+
+    async fn with_scoped_startup(
+        skills: Arc<dyn AgentSkillResolver>,
+    ) -> (
+        Self,
+        Arc<layer2_core::agent_ownership::test_support::MemoryOwnershipStore>,
+        Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+    ) {
+        let mut harness = Self::with_upgrade_support(skills.clone()).await;
+        let (ownership, coordinator) = lifecycle_failure_tests::owner().await;
+        harness.registry.install_ownership(coordinator.clone());
+        harness.now = SystemTime::now();
+        let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
+            .with_ownership(Some(coordinator.clone()));
+        config.lease_duration = Duration::from_secs(30);
+        config.retry_delay = Duration::from_secs(1);
+        config.open_timeout = Duration::from_secs(2);
+        harness.worker = AgentWorker::new(
+            AgentWorkerDependencies {
+                store: harness.store.clone(),
+                adapter: harness.adapter.clone(),
+                skills,
+                registry: harness.registry.clone(),
+                updates: harness.updates.clone(),
+                operations: AgentOperationService::new(
+                    harness.store.clone(),
+                    harness.registry.clone(),
+                ),
+            },
+            config,
+        );
+        startup_scheduling_tests::install_memory_startup(&harness.worker, harness.store.clone());
+        (harness, ownership, coordinator)
     }
 
     async fn with_generation(skills: Arc<dyn AgentSkillResolver>, generation: u64) -> Self {
@@ -142,78 +183,161 @@ impl<S: FixtureStore> Harness<S> {
         services: Option<Vec<ServiceId>>,
         persistent_home: bool,
     ) -> Self {
+        Self::with_store_services_home_and_workspace(
+            store,
+            skills,
+            generation,
+            services,
+            persistent_home,
+            |_| WorkspaceId::generate(),
+        )
+        .await
+    }
+
+    /// A persistent-Home harness whose retained Home carries an exact
+    /// native-pool claim, as a numbered retained Pause of the parent requires.
+    pub(super) async fn with_store_native_pool_home(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+    ) -> Self {
+        Self::with_store_home(
+            store,
+            skills,
+            generation,
+            None,
+            true,
+            |_| WorkspaceId::generate(),
+            true,
+        )
+        .await
+    }
+
+    async fn with_store_services_home_and_workspace(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+        services: Option<Vec<ServiceId>>,
+        persistent_home: bool,
+        workspace_id_for_sandbox: impl FnOnce(&SandboxId) -> WorkspaceId,
+    ) -> Self {
+        Self::with_store_home(
+            store,
+            skills,
+            generation,
+            services,
+            persistent_home,
+            workspace_id_for_sandbox,
+            false,
+        )
+        .await
+    }
+
+    async fn with_store_home(
+        store: Arc<S>,
+        skills: Arc<dyn AgentSkillResolver>,
+        generation: u64,
+        services: Option<Vec<ServiceId>>,
+        persistent_home: bool,
+        workspace_id_for_sandbox: impl FnOnce(&SandboxId) -> WorkspaceId,
+        native_pool_home: bool,
+    ) -> Self {
+        assert!(persistent_home || !native_pool_home);
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_788_537_600);
         let stamp = rfc3339_at(now);
         let owner = SubjectId::new("owner");
         let sandbox_id = SandboxId::generate();
+        let workspace_id = workspace_id_for_sandbox(&sandbox_id);
         let mut sandbox = sandbox(&sandbox_id, owner.clone(), &stamp);
         if let Some(mut services) = services {
             services.sort();
             sandbox.credential.reaches = services.clone();
-            sandbox.profile.content.nyxid_services = services;
+            sandbox.profile.content.service_scopes = services;
             sandbox.profile.digest =
                 layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
         }
         let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-        let adapter = if persistent_home {
-            skill_home::attach(adapter, &mut sandbox)
+        let adapter = Arc::new(if native_pool_home {
+            skill_home::attach_native_pool(adapter, &mut sandbox)
         } else {
-            adapter
-        };
-        let adapter = Arc::new(adapter);
+            skill_home::attach(adapter, &mut sandbox)
+        });
+        // A pooled Home runs the pool's digest-pinned image, which its bound
+        // runtime records; inspection renders that exact image again.
+        let pooled_image = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.native_pool.as_ref())
+            .map(|native| native.request.pool.spec.image.uri.clone());
+        let mut spec = sandbox_spec(&sandbox);
+        spec.runtime_image.clone_from(&pooled_image);
         let runtime = adapter
             .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
-                generation,
-                sandbox_spec(&sandbox),
+                generation, spec,
             ))
             .await
             .unwrap();
-        adapter
-            .run_install(
+        let status = adapter.runtime_status(&runtime).await.unwrap();
+        let rt_op_id =
+            layer2_core::DeterministicKeyTree::new(sandbox_id.as_str(), "fixture-bootstrap", 1)
+                .supervisor_operation_key("bootstrap_runtime");
+        let receipt = adapter
+            .bootstrap_runtime(
                 &runtime,
-                &InstallRequest::new("sandbox-install-v1:lifecycle", Vec::new()),
+                &BootstrapRuntimeRequest::new_v4(
+                    1,
+                    BootstrapRuntimePayload {
+                        rt_op_id: rt_op_id.to_string(),
+                        credential: CredentialPlan {
+                            value: RuntimeCredential::new("opaque-sandbox-key"),
+                            custody_generation: Some(3),
+                            github_route: None,
+                        },
+                        install: CommandPlan {
+                            commands: Vec::new(),
+                            timeout_seconds: 10,
+                            total_timeout_seconds: 10,
+                            output_limit_bytes: 1024,
+                        },
+                        default_workspace: WorkspacePlan {
+                            workspace_id: workspace_id.to_string(),
+                            name: "project".into(),
+                            source: AdapterWorkspaceSource::Init,
+                            clone_depth: 1,
+                            repository_connection_id: None,
+                        },
+                    },
+                    MutationProvenance {
+                        originating_fence: 1,
+                        runtime: RuntimeIdentity {
+                            sandbox_id: status.sandbox_id,
+                            generation: status.generation,
+                            home_identity: status.home_identity,
+                            boot_id: status.boot_id.clone(),
+                        },
+                        workspace_id: None,
+                    },
+                ),
             )
             .await
-            .unwrap();
-        adapter
-            .deliver_credential(
-                &runtime,
-                CredentialFrame {
-                    operation_id: "credential-1".into(),
-                    value: RuntimeCredential::new("opaque-sandbox-key"),
-                    custody_generation: Some(3),
-                    github_route: None,
-                },
-            )
-            .await
-            .unwrap();
+            .unwrap()
+            .receipt
+            .default_workspace;
+        if !persistent_home {
+            sandbox.lifecycle.home = None;
+        }
         sandbox.runtime = Some(RuntimeBinding {
-            boot_id: if persistent_home {
-                Some(adapter.runtime_status(&runtime).await.unwrap().boot_id)
-            } else {
-                None
-            },
+            boot_id: persistent_home.then_some(status.boot_id),
             provision_generation: Some(generation),
             runtime_id: runtime.0.clone(),
-            runtime_version: CodexSandboxSpec::default().deployment.image.uri,
+            runtime_version: pooled_image
+                .unwrap_or_else(|| CodexSandboxSpec::default().deployment.image.uri),
             bound_at: stamp.clone(),
         });
         sandbox.lifecycle.runtime_generation_high_water = generation;
         store.create_sandbox(sandbox).await.unwrap();
 
-        let workspace_id = WorkspaceId::generate();
-        let receipt = adapter
-            .prepare_workspace(
-                &runtime,
-                &WorkspaceRequest::new(
-                    "workspace:project:prepare:v1",
-                    workspace_id.to_string(),
-                    "project",
-                    AdapterWorkspaceSource::Init,
-                ),
-            )
-            .await
-            .unwrap();
         let workspace = workspace(
             workspace_id,
             sandbox_id,
@@ -306,10 +430,10 @@ impl<S: FixtureStore> Harness<S> {
             if attempt == 250 {
                 let agent = self.stored(id).await;
                 panic!(
-                    "agent {id:?} did no work: step={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
-                    agent.work.step,
+                    "agent {id:?} did no work: status={:?} ready_at={:?} lease={:?} now={now:?} elapsed={:?} attempts={attempt}",
+                    agent.status,
                     agent.work.ready_at,
-                    agent.work.lease,
+                    agent.operation_lease(),
                     started.elapsed()
                 );
             }
@@ -319,12 +443,10 @@ impl<S: FixtureStore> Harness<S> {
     }
 
     async fn drive_ready(&self, id: &AgentId) -> Agent {
-        for _ in 0..5 {
-            self.run(id, self.now).await;
-        }
+        self.run(id, self.now).await;
         let agent = self.stored(id).await;
         assert_eq!(agent.status, AgentStatus::Ready);
-        assert_eq!(agent.work.step, AgentWorkStep::None);
+        assert!(agent.operation_lease().is_none());
         agent
     }
 
@@ -364,87 +486,6 @@ impl Harness {
             .unwrap();
         self.registry.publish_and_activate(&attachment).unwrap();
         updates
-    }
-}
-
-#[derive(Default)]
-struct ScriptedSkills {
-    results: Mutex<VecDeque<Result<Vec<AgentSkill>, AgentSkillResolutionError>>>,
-    locators: Mutex<VecDeque<Vec<String>>>,
-    calls: AtomicUsize,
-}
-
-impl ScriptedSkills {
-    fn new(
-        results: impl IntoIterator<Item = Result<Vec<AgentSkill>, AgentSkillResolutionError>>,
-    ) -> Arc<Self> {
-        let results: VecDeque<_> = results.into_iter().collect();
-        let locators = results
-            .iter()
-            .filter_map(|result| result.as_ref().ok())
-            .map(|skills| {
-                skills
-                    .iter()
-                    .map(|skill| skill.source_url.clone())
-                    .collect()
-            })
-            .collect();
-        Arc::new(Self {
-            results: Mutex::new(results),
-            locators: Mutex::new(locators),
-            calls: AtomicUsize::new(0),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentSkillResolver for ScriptedSkills {
-    async fn resolve(
-        &self,
-        _sandbox: &Sandbox,
-        _references: &[SkillRef],
-    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        self.results
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop_front()
-            .expect("scripted skill result")
-            .map(|skills| {
-                skills
-                    .into_iter()
-                    .map(|skill| ResolvedAgentSkill {
-                        source: SkillSource::Ornn,
-                        id: SkillId::new(skill.id),
-                        name: skill.name,
-                        version: skill.version.expect("resolved literal"),
-                        archive_sha256: skill.archive_sha256,
-                    })
-                    .collect()
-            })
-    }
-
-    fn runtime_skills(
-        &self,
-        material: &[ResolvedAgentSkill],
-    ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError> {
-        let locators = self
-            .locators
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("scripted runtime locators");
-        Ok(material
-            .iter()
-            .zip(locators)
-            .map(|(skill, source_url)| AgentSkill {
-                id: skill.id.as_str().to_owned(),
-                name: skill.name.clone(),
-                version: Some(skill.version.clone()),
-                archive_sha256: skill.archive_sha256.clone(),
-                source_url,
-            })
-            .collect())
     }
 }
 
@@ -496,7 +537,35 @@ mod cleanup_cases;
 mod connection_recovery_cases;
 mod first_message_cases;
 mod fixture_models;
+use fixture_models::ScriptedSkills;
 mod registry_cases;
 mod skill_resolution_cases;
 mod startup_cases;
 use fixture_models::{agent_profile, sandbox, sandbox_spec, workspace, DEPLOYMENT_ID};
+
+#[tokio::test]
+async fn scoped_memory_startup_attaches_the_published_conversation() {
+    let (harness, ownership, coordinator) =
+        Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
+    let admitted = harness.admit("scoped-memory-startup", Vec::new()).await;
+    ownership.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
+    let ready = harness.drive_ready(&admitted.id).await;
+    let target = Harness::target(&ready);
+    let recording = harness.registry.published_attachment(&target).unwrap();
+    assert_eq!(
+        recording.identity().runtime_generation,
+        target.runtime_generation
+    );
+    assert!(recording.identity().authority_fence > 0);
+    let owner = coordinator
+        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
+            agent_id: ready.id,
+            sandbox_id: ready.sandbox_id,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(harness
+        .registry
+        .owned_target_is_recording(&target, &owner.token));
+}

@@ -1,5 +1,8 @@
+use super::sandbox_lifecycle_tests::{
+    active_pause_fixture, assert_parked_cohort, ready_offline_publication, stage_pause,
+};
 use super::*;
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use layer2_core::sandbox_usage::{timestamp, UsageTotals};
 use layer2_core::sandbox_usage_service::SandboxUsageStore;
 
@@ -328,7 +331,13 @@ async fn sandbox_usage_raw_attachment_save_is_metered_atomically() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_interval() {
-    let (client, name, store, mut parent) = fixture("usage_metadata").await;
+    let (client, name) = database("usage_metadata").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (mut parent, _) = active_pause_fixture(&store, "usage_metadata").await;
+    store
+        .append_sandbox_event(&parent.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
     // Lease/activity updates do not change allocation, but still advance revision.
     parent.revision += 1;
     parent.updated_at = MINUTE.into();
@@ -339,22 +348,21 @@ async fn sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_inte
     assert_eq!(saved.source_revision, parent.revision);
     assert_eq!(saved.totals.uptime_seconds, 60);
 
-    let expected_revision = parent.revision;
-    parent.begin_pause(TWO_MINUTES.into(), None).unwrap();
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision,
-            sandbox: Box::new(parent.clone()),
-            event_at: TWO_MINUTES.into(),
-            event: SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Active,
-                to: SandboxStatus::Pausing,
-            },
-        })
-        .await
-        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    let (session, pausing, _) = stage_pause(
+        &store,
+        &mut session,
+        &parent,
+        "usage-metadata-pause",
+        TWO_MINUTES,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
     let paused = store.usage(&parent.id).await.unwrap().unwrap();
     assert!(paused.complete_lifecycle);
     assert_eq!(paused.totals.uptime_seconds, 120);
@@ -366,52 +374,61 @@ async fn sandbox_usage_metadata_revision_then_pause_keeps_the_entire_active_inte
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_usage_checkpoint_and_multi_event_phase_preserve_watermarks() {
-    use super::sandbox_lifecycle_tests::{
-        checkpoint_for_agents, checkpoint_mutation, claimed_pause_fixture, pause_agents_mutation,
-    };
     use layer2_core::sandbox::store::SandboxLifecycleExecutionStore;
     use layer2_core::sandbox_usage::UsageEventKind;
+
     let (client, name) = database("usage_lifecycle_phase").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (claimed, agents) = claimed_pause_fixture(&store, "usage_phase").await;
+    let (parent, agents) = active_pause_fixture(&store, "usage_phase").await;
+    store
+        .append_sandbox_event(&parent.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
     assert!(
         store
-            .usage(&claimed.id)
+            .usage(&parent.id)
             .await
             .unwrap()
             .unwrap()
             .complete_lifecycle
     );
+    let (_, publication) = ready_offline_publication(&store, &parent, &agents, NOW).await;
+    let checkpointed = publication.sandbox.clone();
+    store.publish_sandbox_checkpoint(publication).await.unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    let (session, pausing, lease) = stage_pause(
+        &store,
+        &mut session,
+        &checkpointed,
+        "usage-cohort-pause",
+        MINUTE,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    assert_parked_cohort(&store, &agents, &lease).await;
+    assert_eq!(
+        pausing.lifecycle.checkpoints,
+        checkpointed.lifecycle.checkpoints
+    );
+
     store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for_agents(&agents, 1),
-        ))
+        .checkpoint_usage_one(parent.id.as_str(), TWO_MINUTES)
         .await
         .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", MINUTE.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
-    store
-        .commit_sandbox_lifecycle(pause_agents_mutation(&claimed, &agents))
-        .await
-        .unwrap();
-    store
-        .checkpoint_usage_one(claimed.id.as_str(), TWO_MINUTES)
-        .await
-        .unwrap();
-    let current = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
-    let usage = store.usage(&claimed.id).await.unwrap().unwrap();
+    let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let usage = store.usage(&parent.id).await.unwrap().unwrap();
     assert!(usage.complete_lifecycle);
     assert_eq!(usage.source_revision, current.revision);
     assert_eq!(usage.totals.uptime_seconds, 120);
     assert_eq!(usage.totals.cpu_millis_seconds, 120_000);
     assert_eq!(usage.totals.memory_mib_seconds, 120 * 2_048);
     let events = store
-        .usage_events(&claimed.id, &PageRequest::default())
+        .usage_events(&parent.id, &PageRequest::default())
         .await
         .unwrap();
     assert!(events

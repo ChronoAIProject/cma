@@ -1,10 +1,7 @@
-//! Shared deployment runtime authority for pool admission and owner updates.
+//! Shared deployment runtime authority for released runtimes and owner updates.
 use std::sync::Arc;
 
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
-use crate::{
-    agent_lifecycle::guidance, config::Config, store::MongoStores, warm_pools::NativeWarmPools,
-};
+use crate::{agent_lifecycle::guidance, config::Config, store::MongoStores};
 
 pub(super) fn configure_inline_lifecycle(
     config: &Config,
@@ -37,7 +34,6 @@ pub(super) fn worker_observations(
 
 pub(crate) struct RuntimeServices {
     pub migrations: Arc<layer2_core::sandbox::SandboxCustomRuntimeMigrationService>,
-    pub warm_pools: Arc<NativeWarmPools>,
     pub pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub updates: Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>,
     pub recovery: Arc<layer2_core::sandbox::RetainedRecoveryService>,
@@ -62,8 +58,6 @@ impl RuntimeServices {
         config: &Config,
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-        sandbox_policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
-        admission: Option<Arc<MongoNativePoolAdmission>>,
     ) -> Result<Self, String> {
         let inspector = Arc::new(
             crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(
@@ -71,51 +65,7 @@ impl RuntimeServices {
                 config.deployment_id.clone(),
             ),
         );
-        let pointer_backed = stores.runtime_pointer.is_some();
-        let cold_pool_scope = admission
-            .as_deref()
-            .filter(|_| pointer_backed)
-            .map(MongoNativePoolAdmission::cold_pool_scope);
-        let targets = stores.native_warm_pools.clone().with_admission(admission);
-        let warm_pools = NativeWarmPools::new(
-            targets.clone(),
-            adapter.clone(),
-            config.runtime.sandbox_image.clone(),
-            config.runtime.agent_sandbox_home_policy.clone(),
-            config.agent_manager_sandbox_capacity,
-            config.runtime.native_warm_pool_target,
-            config
-                .runtime
-                .machine_sandbox_image
-                .clone()
-                .map(|image| (image, config.runtime.native_machine_warm_pool_target)),
-        )
-        .with_fixed_pool_prewarm(
-            config.runtime.pool_rollout.fixed_prewarm.clone(),
-            config.runtime.pool_rollout.fixed_prewarm_generation,
-        )
-        .with_unbound_retirement_fencing(config.runtime.pool_rollout.pool_create_cutover_epoch)
-        .with_runtime_versions()
-        .with_target_fencing(config.agent_manager_replicas.is_some())
-        .with_default_pool_holds(stores.sandbox_model.default_pool_holds.clone())
-        .with_empty_pool_startup(config.features.am_empty_warm_pool_startup)
-        .with_released_runtime(stores.released_runtime.clone());
-        let warm_pools = if pointer_backed || config.features.fixed_pin_cold_pool_discovery {
-            warm_pools.with_cold_pool_discovery(
-                targets.cold_pool_retirements(),
-                config.runtime.runtime_canary_releases.clone(),
-                cold_pool_scope,
-                (!pointer_backed).then(|| stores.released_runtime.snapshot()),
-            )
-        } else {
-            warm_pools
-        };
-        let pointer = crate::runtime_pointer::RuntimePointerController::compose(
-            config,
-            stores,
-            warm_pools.clone(),
-            targets,
-        )?;
+        let pointer = crate::runtime_pointer::RuntimePointerController::compose(config, stores)?;
         let mut migrations = layer2_core::sandbox::SandboxCustomRuntimeMigrationService::new(
             stores.sandbox_model.clone(),
             stores.sandbox_model.clone(),
@@ -138,14 +88,12 @@ impl RuntimeServices {
                 stores.sandbox_model.clone(),
                 inspector,
             )),
-            warm_pools,
             pointer,
             updates: Arc::new(
                 layer2_core::sandbox::SandboxRuntimeUpdateService::with_released(
                     stores.sandbox_model.clone(),
                     stores.released_runtime.clone(),
                 )
-                .with_automatic_policy(sandbox_policy)
                 .with_unpublished_recovery(Arc::new(
                     crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                         adapter,
@@ -185,8 +133,6 @@ pub(super) fn lifecycle_config(
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,
         runtime_loss_bounded_proof_enabled: config.features.runtime_loss_bounded_proof_enabled,
-        native_retirement_finality_enabled: config.features.native_retirement_finality_enabled,
-        native_retirement_capture_enabled: config.features.native_retirement_capture_enabled,
         parent_not_ready_pacing_enabled: config.features.parent_not_ready_pacing_enabled,
         inspection_refusal: config.runtime.inspection_refusal.clone(),
         startup_sibling_hold_enabled: config.features.startup_sibling_hold_enabled,
@@ -196,16 +142,10 @@ pub(super) fn lifecycle_config(
         native_home_readiness_recheck_enabled: config
             .features
             .native_home_readiness_recheck_enabled,
-        native_install_fallback_enabled: config.features.native_install_fallback_enabled,
-        native_publisher_reopen_fallback_enabled: config
-            .features
-            .native_publisher_reopen_fallback_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
-        log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
-        confirmed_open_close_enabled: config.features.confirmed_open_close_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,
@@ -214,7 +154,6 @@ pub(super) fn lifecycle_config(
         managed_documents_enabled: config.document_storage.is_some(),
         event_driven_reconciliation: config.features.event_driven_reconciliation,
         pace_idle_agent_reconciliation: config.features.pace_idle_agent_reconciliation,
-        pace_idle_agent_discovery: config.features.pace_idle_agent_discovery,
         resume_agent_reconciliation: config.features.resume_agent_reconciliation,
         stale_turn_reconciliation: config.features.stale_turn_reconciliation,
         stale_turn_terminal: config.features.stale_turn_terminal,

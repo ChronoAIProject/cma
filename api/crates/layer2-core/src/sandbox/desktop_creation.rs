@@ -6,7 +6,7 @@ use layer3_adapter::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, Sandbox, SandboxStatus};
+use super::{Agent, Sandbox};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,7 +32,7 @@ impl DesktopCapability {
         Self {
             state: DesktopAvailability::Unsupported,
             reason: reason.into(),
-            runtime_contract: 3,
+            runtime_contract: 4,
             min_memory_mib: 2048,
             min_cpu_millis: 1000,
             runtime_image: None,
@@ -48,6 +48,7 @@ pub struct DesktopCreationService {
     adapter: Arc<dyn SandboxAdapter>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     verified_image: Option<String>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
 }
 
 impl DesktopCreationService {
@@ -72,6 +73,15 @@ impl DesktopCreationService {
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
+        Self::with_runtime_hydrator(adapter, released, verified_image, None)
+    }
+
+    pub fn with_runtime_hydrator(
+        adapter: Arc<dyn SandboxAdapter>,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+        verified_image: Option<String>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Result<Arc<Self>, &'static str> {
         if verified_image.as_ref().is_some_and(|image| {
             image.rsplit_once("@sha256:").is_none_or(|(name, digest)| {
                 name.is_empty()
@@ -87,6 +97,7 @@ impl DesktopCreationService {
             adapter,
             released,
             verified_image,
+            runtime_hydrator,
         }))
     }
 
@@ -163,19 +174,24 @@ impl DesktopCreationService {
             return result;
         }
         if let Some(sandbox) = parent {
-            if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+            if !sandbox.status.accepts_work() {
                 result.reason = "The selected Sandbox must already be active. Desktop creation will not restart it.".into();
                 return result;
             }
             let Some(binding) = &sandbox.runtime else {
                 return result;
             };
-            match self
-                .adapter
-                .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
-                .await
-            {
-                Ok(status)
+            let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                if let Some(hydrator) = &self.runtime_hydrator {
+                    hydrator.hydrate(sandbox, binding).await?;
+                }
+                self.adapter
+                    .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
+                    .await
+            })
+            .await;
+            match status {
+                Ok(Ok(status))
                     if status.sandbox_id == sandbox.id.as_str()
                         && Some(status.generation) == binding.provision_generation
                         && Some(status.boot_id.as_str()) == binding.boot_id.as_deref()
@@ -216,10 +232,7 @@ pub async fn prepare_desktop(
     }
     let unavailable =
         "Desktop preparation is unavailable. The original Agent and task are retained for retry.";
-    if sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
-        || agent.sandbox_id != sandbox.id
-    {
+    if !sandbox.status.accepts_work() || agent.sandbox_id != sandbox.id {
         return Err(unavailable);
     }
     let binding = sandbox.runtime.as_ref().ok_or(unavailable)?;

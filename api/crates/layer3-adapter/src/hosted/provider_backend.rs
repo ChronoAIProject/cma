@@ -19,10 +19,10 @@ use super::{
 use crate::provider::{
     ProviderDeleteTarget, ProviderSandbox, ProviderSandboxRequest, SandboxClient,
 };
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    RuntimeLifecycle, RuntimeObservation,
+    AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeLifecycle,
+    RuntimeObservation,
 };
 
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -131,6 +131,34 @@ impl ProviderHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for ProviderHostedBackend {
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.transport
+            .read_sandbox_owner_watermark(handle, receiver)
+            .await
+    }
+
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.transport.challenge_sandbox_owner(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.transport
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+    }
+
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -234,6 +262,14 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(handle)
     }
 
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> crate::Result<bool> {
+        Ok(self
+            .inventory()
+            .await?
+            .iter()
+            .any(|runtime| runtime.sandbox_id == sandbox_id))
+    }
+
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         self.scoped_inventory().await
     }
@@ -275,6 +311,22 @@ impl HostedBackend for ProviderHostedBackend {
         Ok(())
     }
 
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.transport.read_open_agent_notice(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        self.transport.exchange_mutation(handle, request).await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -298,24 +350,27 @@ impl HostedBackend for ProviderHostedBackend {
         self.transport.exchange_admitted(handle, request, policy)
     }
 
-    async fn verify_checkpoint_hold(
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        self.transport.verify_checkpoint_hold(handle, request).await
-    }
-
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &crate::AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+    ) -> crate::Result<ConversationChannel> {
         self.transport
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation_id,
+                cwd,
+                settings,
+                updates,
+            )
             .await
     }
 
@@ -337,6 +392,10 @@ impl HostedBackend for ProviderHostedBackend {
             self.client.delete_captured(target).await?;
         }
         Ok(())
+    }
+
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.transport.release_idle_transport(handle).await;
     }
 }
 

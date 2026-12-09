@@ -1,7 +1,7 @@
 use super::{AgentWorkMutation, SandboxMutationGuard, SandboxStoreError};
 use crate::sandbox::{
-    Agent, AgentSkillInstallStatus, AgentStatus, AgentWorkStep, Sandbox, SandboxHome,
-    SandboxStatus, Workspace, WorkspaceStatus, Worktree, WorktreeStatus,
+    Agent, AgentSkillInstallStatus, AgentSkillInstallation, AgentStatus, AgentWorkLease, Sandbox,
+    SandboxHome, SandboxStatus, Workspace, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use crate::AgentId;
 
@@ -10,7 +10,9 @@ use crate::AgentId;
 #[derive(Debug, Clone)]
 pub struct AgentSkillResultGuard {
     agent_id: AgentId,
-    runtime_generation: Option<u64>,
+    installation: AgentSkillInstallation,
+    lease: AgentWorkLease,
+    conversation_generation: Option<u64>,
     sandbox: SandboxMutationGuard,
     home: Option<Box<SandboxHome>>,
     workspace: Workspace,
@@ -18,6 +20,24 @@ pub struct AgentSkillResultGuard {
 }
 
 impl AgentSkillResultGuard {
+    /// Accept the stored branch for either a historical or an atomic Agent open.
+    /// The open publication checks the exact effect key when it first binds the branch.
+    pub fn matches_worktree_branch(name: &str, branch: &str) -> bool {
+        let legacy = format!("cma/{name}");
+        if branch == legacy {
+            return true;
+        }
+        branch
+            .strip_prefix(&legacy)
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .is_some_and(|operation| {
+                operation.len() == 64
+                    && operation
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            })
+    }
+
     pub fn capture(
         agent: &Agent,
         sandbox: &Sandbox,
@@ -25,9 +45,26 @@ impl AgentSkillResultGuard {
         worktree: &Worktree,
     ) -> Result<Self, SandboxStoreError> {
         eligible(agent, sandbox, workspace, worktree)?;
+        let installation = agent
+            .work
+            .pending_skill()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let lease = agent
+            .work
+            .lease
+            .as_ref()
+            .filter(|lease| {
+                installation.origin.as_ref().is_some_and(|origin| {
+                    !origin.operation_id.is_empty()
+                        && (1..=lease.fence).contains(&origin.originating_fence)
+                })
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
         Ok(Self {
             agent_id: agent.id.clone(),
-            runtime_generation: agent.conversation.runtime_generation,
+            installation: installation.clone(),
+            lease: lease.clone(),
+            conversation_generation: agent.conversation.runtime_generation,
             sandbox: SandboxMutationGuard::capture(sandbox),
             home: sandbox.lifecycle.home.clone(),
             workspace: workspace.clone(),
@@ -44,7 +81,9 @@ impl AgentSkillResultGuard {
     ) -> Result<(), SandboxStoreError> {
         eligible(current, sandbox, workspace, worktree)?;
         if current.id != self.agent_id
-            || current.conversation.runtime_generation != self.runtime_generation
+            || current.work.pending_skill() != Some(&self.installation)
+            || current.work.lease.as_ref() != Some(&self.lease)
+            || current.conversation.runtime_generation != self.conversation_generation
             || sandbox.revision < self.sandbox.expected_revision
             || workspace.revision < self.workspace.revision
             || workspace.next_worktree_number < self.workspace.next_worktree_number
@@ -71,9 +110,8 @@ impl AgentSkillResultGuard {
 /// covers the ordinary result of the pending skill operation only.
 pub fn requires_agent_skill_result_guard(current: &Agent, mutation: &AgentWorkMutation) -> bool {
     current.status == AgentStatus::Ready
-        && current.work.step == AgentWorkStep::InstallSkill
+        && current.work.pending_skill().is_some()
         && mutation.agent.status == AgentStatus::Ready
-        && mutation.agent.work.step == AgentWorkStep::None
         && mutation.agent.work.live_skills.last().is_some_and(|skill| {
             matches!(
                 skill.status,
@@ -89,26 +127,24 @@ fn eligible(
     worktree: &Worktree,
 ) -> Result<(), SandboxStoreError> {
     let valid = agent.status == AgentStatus::Ready
-        && agent.work.step == AgentWorkStep::InstallSkill
         && agent.requested_stop_reason.is_none()
         && agent.deleted_at.is_none()
-        && agent
-            .work
-            .live_skills
-            .last()
-            .is_some_and(|skill| skill.status == AgentSkillInstallStatus::Pending)
+        && agent.operation_lease().is_none()
         && sandbox.id == agent.sandbox_id
         && sandbox.owner == agent.owner
-        && (matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::CredentialRotating
-        ) || sandbox.restored_connection_is_ready(agent))
+        && (sandbox.status == SandboxStatus::Active || sandbox.restored_connection_is_ready(agent))
         && sandbox.lifecycle.checkpoint_capture.is_none()
         && sandbox.credential.delivered
+        // A numbered parent requires conversation lineage. The guard captures
+        // the parent binding and the Agent's conversation generation separately.
         && sandbox.runtime.as_ref().is_some_and(|runtime| {
-            runtime
-                .provision_generation
-                .is_none_or(|generation| agent.conversation.runtime_generation == Some(generation))
+            runtime.provision_generation.is_none_or(|generation| {
+                generation > 0
+                    && agent
+                        .conversation
+                        .runtime_generation
+                        .is_some_and(|conversation_generation| conversation_generation > 0)
+            })
         })
         && workspace.id == agent.workspace_id
         && workspace.sandbox_id == sandbox.id
@@ -121,11 +157,144 @@ fn eligible(
         && worktree.status == WorktreeStatus::Ready
         && worktree.agent_id.as_ref() == Some(&agent.id)
         && worktree.path == format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        && worktree.branch == format!("cma/{}", worktree.name)
+        && AgentSkillResultGuard::matches_worktree_branch(&worktree.name, &worktree.branch)
         && workspace.resolved_commit.as_ref() == Some(&worktree.base_commit);
     if valid {
         Ok(())
     } else {
         Err(SandboxStoreError::Conflict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentSkillResultGuard;
+    use crate::operation_keys::DeterministicKeyTree;
+    use crate::sandbox::agent_live_skills::AgentSkillAdmissionOrigin;
+    use crate::sandbox::tests::{agent, sandbox, workspace, worktree};
+    use crate::sandbox::{AgentSkillInstallation, AgentStatus, AgentWorkLease, RuntimeBinding};
+
+    #[test]
+    fn skill_result_accepts_a_historical_or_atomic_worktree_branch() {
+        let mut agent = agent();
+        agent.status = AgentStatus::Ready;
+        agent.conversation.runtime_generation = Some(1);
+        let mut installation = AgentSkillInstallation::new(
+            serde_json::from_value(serde_json::json!({
+                "source": "ornn",
+                "id": "skill-fixture",
+                "version": "1"
+            }))
+            .unwrap(),
+        );
+        installation.origin = Some(AgentSkillAdmissionOrigin {
+            operation_id: "install-skill:1".into(),
+            originating_fence: 1,
+        });
+        agent.work.live_skills.push(installation);
+        agent.work.lease = Some(AgentWorkLease {
+            holder: "skill-worker".into(),
+            fence: 2,
+            expires_at: "2030-01-01T00:00:00Z".into(),
+        });
+        let mut sandbox = sandbox();
+        sandbox.runtime = Some(RuntimeBinding {
+            boot_id: Some("boot-fixture".into()),
+            runtime_id: "runtime-fixture".into(),
+            runtime_version: "test".into(),
+            provision_generation: Some(2),
+            bound_at: sandbox.created_at.clone(),
+        });
+        let workspace = workspace();
+        let mut worktree = worktree();
+        worktree.base_commit = workspace.resolved_commit.clone().unwrap();
+        let historical =
+            AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).unwrap();
+        let key = DeterministicKeyTree::new(agent.id.as_str(), "open-fixture", 1)
+            .supervisor_operation_key("open_agent_complete");
+        worktree.branch = format!("cma/wt-1-{key}");
+        let atomic =
+            AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).unwrap();
+        assert!(atomic
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .is_ok());
+        assert!(historical
+            .validate(&agent, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut successor_sandbox = sandbox.clone();
+        successor_sandbox
+            .runtime
+            .as_mut()
+            .unwrap()
+            .provision_generation = Some(3);
+        assert!(atomic
+            .validate(&agent, &successor_sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut reattached = agent.clone();
+        reattached.conversation.runtime_generation = Some(2);
+        assert!(atomic
+            .validate(&reattached, &sandbox, &workspace, &worktree)
+            .is_err());
+        reattached.conversation.runtime_generation = None;
+        assert!(
+            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
+        );
+
+        reattached.conversation.runtime_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&reattached, &sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&reattached, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut zero_sandbox = sandbox.clone();
+        zero_sandbox.runtime.as_mut().unwrap().provision_generation = Some(0);
+        assert!(
+            AgentSkillResultGuard::capture(&agent, &zero_sandbox, &workspace, &worktree).is_err()
+        );
+        assert!(atomic
+            .validate(&agent, &zero_sandbox, &workspace, &worktree)
+            .is_err());
+
+        let mut unnumbered = sandbox.clone();
+        unnumbered.runtime.as_mut().unwrap().provision_generation = None;
+        reattached.conversation.runtime_generation = None;
+        let historical =
+            AgentSkillResultGuard::capture(&reattached, &unnumbered, &workspace, &worktree)
+                .unwrap();
+        assert!(historical
+            .validate(&reattached, &unnumbered, &workspace, &worktree)
+            .is_ok());
+
+        let mut successor = agent.clone();
+        successor.work.lease.as_mut().unwrap().fence += 1;
+        assert!(atomic
+            .validate(&successor, &sandbox, &workspace, &worktree)
+            .is_err());
+        successor.work.lease.clone_from(&agent.work.lease);
+        successor.work.live_skills[0]
+            .origin
+            .as_mut()
+            .unwrap()
+            .originating_fence += 1;
+        assert!(atomic
+            .validate(&successor, &sandbox, &workspace, &worktree)
+            .is_err());
+
+        for branch in [
+            format!("cma/wt-10-{key}"),
+            format!("cma/wt-1-{}", &key.as_str()[..63]),
+            format!("cma/wt-1-{}g", &key.as_str()[..63]),
+            format!("cma/wt-1-{}", key.as_str().to_ascii_uppercase()),
+            format!("cma/wt-1-{key}/nested"),
+        ] {
+            worktree.branch = branch;
+            assert!(
+                AgentSkillResultGuard::capture(&agent, &sandbox, &workspace, &worktree).is_err()
+            );
+        }
     }
 }

@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use super::SandboxStoreError;
-use crate::sandbox::{SandboxWorkState, SandboxWorkStep};
+use crate::sandbox::SandboxWorkState;
 
 /// A retained reader/writer floor, independent of deployment feature switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -55,10 +55,7 @@ impl SandboxWorkState {
         now: &str,
         requested_until: String,
     ) -> Result<String, SandboxStoreError> {
-        if renewable
-            || self.authority_protocol.is_some()
-            || self.step == SandboxWorkStep::ProvisionRuntime
-        {
+        if renewable || self.authority_protocol.is_some() {
             self.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
             renewal_deadline(now, &requested_until)
         } else {

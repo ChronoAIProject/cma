@@ -24,6 +24,7 @@ pub(crate) struct MetricsWorkers {
     native: Option<AgentSandboxClient>,
     cluster: String,
     enabled: bool,
+    zero_list_mode: bool,
     measured: Option<crate::store::sandbox_usage_export::CaptureStore>,
 }
 impl MetricsWorkers {
@@ -34,7 +35,7 @@ impl MetricsWorkers {
         let key = config
             .auth_encryption_key
             .metrics_cursor_key(&config.deployment_id);
-        let store = ReportingStore::connect_with_budgets(
+        let store = ReportingStore::open_with_budgets(
             &config.mongodb_uri,
             &config.mongodb_database,
             &key,
@@ -46,10 +47,6 @@ impl MetricsWorkers {
         let store = store.with_view_policy(config.usage_metrics.views.clone());
         store
             .require_projection_schema()
-            .await
-            .map_err(|e| e.to_string())?;
-        store
-            .initialize_allocation_buckets(store.view_policy.allocation_rollups_enabled)
             .await
             .map_err(|e| e.to_string())?;
         let enabled = config.usage_metrics.enabled;
@@ -107,8 +104,27 @@ impl MetricsWorkers {
             native,
             cluster: config.usage_metrics.cluster.clone(),
             enabled,
-        })
+            zero_list_mode: false,
+        }
+        .with_zero_list_mode(config.runtime.warm_pool_v2_enabled()))
     }
+
+    pub(crate) fn with_zero_list_mode(mut self, enabled: bool) -> Self {
+        self.zero_list_mode = enabled;
+        self
+    }
+
+    pub(crate) fn with_measured_member(mut self, member: Option<&str>) -> Self {
+        self.measured = self
+            .measured
+            .map(|capture| capture.with_measured_member(member));
+        self
+    }
+
+    fn diagnostics_enabled(&self) -> bool {
+        self.enabled && self.native.is_some() && !self.zero_list_mode
+    }
+
     pub(crate) fn router(&self) -> axum::Router {
         layer1_public::rest::sandbox_metrics_router(MetricsService::new(self.store.clone()))
     }
@@ -156,14 +172,12 @@ impl MetricsWorkers {
                 tokio::select! { _ = crate::shutdown::signalled(signal) => {}, _ = worker.measured_evidence() => {} }
             }));
         }
-        if self.enabled {
-            for task in ["observer", "rollups", "replay", "diagnostics"] {
-                let worker = self.clone();
-                let signal = shutdown.subscribe();
-                shutdown.push(task, tokio::spawn(async move {
-                    tokio::select!{_ = crate::shutdown::signalled(signal)=>{},_ = layer2_core::diagnostic_context::DiagnosticContext::background("metrics").with_phase(task).scope(worker.background(task))=>{}}
-                }));
-            }
+        for &task in background_tasks(self.enabled, self.diagnostics_enabled()) {
+            let worker = self.clone();
+            let signal = shutdown.subscribe();
+            shutdown.push(task, tokio::spawn(async move {
+                tokio::select!{_ = crate::shutdown::signalled(signal)=>{},_ = layer2_core::diagnostic_context::DiagnosticContext::background("metrics").with_phase(task).scope(worker.background(task))=>{}}
+            }));
         }
     }
     async fn background(&self, task: &str) {
@@ -187,7 +201,8 @@ impl MetricsWorkers {
                     "observer" => self.observe(&holder).await,
                     "rollups" => self.collect(&holder, false).await,
                     "replay" => self.collect(&holder, true).await,
-                    _ => self.diagnostics(&holder).await,
+                    "diagnostics" if self.diagnostics_enabled() => self.diagnostics(&holder).await,
+                    _ => Err(MetricsError::Unavailable),
                 }
             })
             .await
@@ -217,6 +232,7 @@ pub(crate) async fn reports_fixture(store: Arc<ReportingStore>) {
         measured: None,
         cluster: "fixture".into(),
         enabled: false,
+        zero_list_mode: false,
     }
     .reports(0)
     .await;
@@ -243,6 +259,7 @@ pub(crate) async fn generate_fixture_with_collection(
         measured: None,
         cluster: "fixture".into(),
         enabled,
+        zero_list_mode: false,
     };
     tokio::time::timeout(Duration::from_secs(60), worker.generate(lease))
         .await
@@ -256,3 +273,30 @@ pub(crate) use warmer::warm_fixture;
 
 #[cfg(test)]
 pub(crate) use measured::measured_fixture;
+
+fn background_tasks(enabled: bool, diagnostics_enabled: bool) -> &'static [&'static str] {
+    match (enabled, diagnostics_enabled) {
+        (true, true) => &["observer", "rollups", "replay", "diagnostics"],
+        (true, false) => &["observer", "rollups", "replay"],
+        (false, _) => &[],
+    }
+}
+
+#[cfg(test)]
+mod zero_list_tests {
+    use super::background_tasks;
+
+    #[test]
+    fn wpv2_zero_list_mode_disables_pod_list_diagnostics_ticker() {
+        assert_eq!(
+            background_tasks(true, false),
+            &["observer", "rollups", "replay"]
+        );
+        assert_eq!(
+            background_tasks(true, true),
+            &["observer", "rollups", "replay", "diagnostics"]
+        );
+        assert!(background_tasks(false, true).is_empty());
+        assert!(background_tasks(false, false).is_empty());
+    }
+}

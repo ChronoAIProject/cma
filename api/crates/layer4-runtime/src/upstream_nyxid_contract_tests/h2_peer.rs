@@ -143,8 +143,7 @@ async fn serve(
 pub(super) async fn credential() -> CredentialHolder {
     let credential = CredentialHolder::new();
     credential
-        .install(&CredentialFrame {
-            operation_id: "h2-contract-install".into(),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new("h2-scoped-fixture"),
             custody_generation: Some(1),
             github_route: None,

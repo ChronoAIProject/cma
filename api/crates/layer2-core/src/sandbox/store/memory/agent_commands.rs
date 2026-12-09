@@ -2,10 +2,115 @@ use async_trait::async_trait;
 
 use crate::ids::AgentCommandId;
 use crate::sandbox::agent_io::{
-    validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentResponseStatus,
-    CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentOwner,
+    AgentResponseStatus, CommandLedgerError, CommandReservation, CommandReservationResult,
 };
-use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::store::{InMemorySandboxStore, SandboxStoreError};
+use crate::sandbox::{Agent, AgentStatus};
+
+use super::State;
+
+#[cfg(test)]
+mod workspace_delete_tests;
+
+/// Interrupt commands under the Workspace removal candidate's executing Delete
+/// lease and sealed conversation head, before publishing the Agent tombstone.
+pub(super) fn settle_workspace_delete_commands(
+    state: &mut State,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    let current = state
+        .agents
+        .get(&agent.id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    let cutoff = agent.conversation.last_seq;
+    if crate::seconds_from_rfc3339(at).is_none()
+        || lease.op_kind != MajorOpKind::DeleteAgent
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_id.is_empty()
+        || lease.op_fence == 0
+        || current.operation_lease() != Some(lease)
+        || agent.operation_lease() != Some(lease)
+        || current.operation_fence() != lease.op_fence
+        || agent.operation_fence() != lease.op_fence
+        || current.status != AgentStatus::Deleting
+        || agent.status != AgentStatus::Deleting
+        || current.owner != agent.owner
+        || current.sandbox_id != agent.sandbox_id
+        || current.workspace_id != agent.workspace_id
+        || current.worktree_id != agent.worktree_id
+        || current.creation_key != agent.creation_key
+        || current.created_at != agent.created_at
+        || agent.conversation.active_turn.is_some()
+        || !agent.conversation.queued_messages.is_empty()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let tail = state.agent_logs.get(&agent.id).and_then(|log| log.last());
+    if tail.map_or(0, |entry| entry.seq) != cutoff
+        || tail.is_some_and(|entry| entry.agent_id != agent.id)
+        || cutoff < current.conversation.last_seq
+        || (current.conversation.active_turn.is_some() && cutoff == current.conversation.last_seq)
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+
+    let lane = state.agent_command_orders.get(&agent.id);
+    let mut settled = Vec::new();
+    for (id, command) in &state.agent_commands {
+        let envelope = &command.receipt.envelope;
+        if envelope.agent_id != agent.id || command.status.is_terminal() {
+            continue;
+        }
+        let owner = match &envelope.owner {
+            AgentOwner::Person { subject } | AgentOwner::Organization { subject } => subject,
+        };
+        if owner != &agent.owner
+            || id != &envelope.command_id
+            || lane.is_none_or(|lane| command.receipt.agent_order > lane.last_order)
+        {
+            return Err(SandboxStoreError::Corrupt(
+                "Workspace Delete command lineage is inconsistent".into(),
+            ));
+        }
+        if command.receipt.event_cursor > cutoff
+            || command
+                .work
+                .dispatch
+                .as_ref()
+                .is_some_and(|dispatch| dispatch.operation_sequence > cutoff)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        command
+            .validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut interrupted = command.clone();
+        interrupted.revision = command
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SandboxStoreError::Corrupt("command revision overflow".into()))?;
+        interrupted.status = AgentResponseStatus::Cancelled;
+        interrupted.work.lease = None;
+        interrupted.work.failure = None;
+        settled.push((id.clone(), interrupted));
+    }
+
+    if let Some(lane) = state.agent_command_orders.get_mut(&agent.id) {
+        if lane
+            .lease
+            .as_ref()
+            .is_some_and(|lease| settled.iter().any(|(id, _)| id == &lease.claim.command_id))
+        {
+            lane.lease = None;
+        }
+    }
+    state.agent_commands.extend(settled);
+    Ok(())
+}
 
 #[async_trait]
 impl AgentCommandStore for InMemorySandboxStore {

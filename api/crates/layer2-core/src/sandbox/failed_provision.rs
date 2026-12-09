@@ -1,10 +1,10 @@
 //! Retain failed allocation evidence without keeping a failed operation runnable.
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
-    RuntimeBinding, Sandbox, SandboxHomeRecovery, SandboxLifecycleOperation, SandboxModelError,
-    SandboxReviveCause, SandboxRevivePhase, SandboxRuntimeProvisionReservation, SandboxStatus,
-    SandboxWorkStep,
+    RuntimeBinding, Sandbox, SandboxHomeRecovery, SandboxModelError,
+    SandboxRuntimeProvisionReservation, SandboxStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,7 +12,7 @@ use super::{
 pub struct SandboxFailedRuntimeProvision {
     pub owner: crate::SubjectId,
     pub reservation: SandboxRuntimeProvisionReservation,
-    pub operation: SandboxLifecycleOperation,
+    pub operation: ActiveOpLease,
     pub source: RuntimeBinding,
     pub home: SandboxHomeRecovery,
 }
@@ -20,20 +20,13 @@ pub struct SandboxFailedRuntimeProvision {
 impl Sandbox {
     /// This is custody of an exact prior attempt, never authority to replay it.
     pub(super) fn failed_provision_evidence(&self) -> Option<Box<SandboxFailedRuntimeProvision>> {
-        let operation = self.lifecycle.operation.as_ref()?;
+        let operation = self.in_flight_operation()?;
         let reservation = self.lifecycle.runtime_provision.as_ref()?;
         let source = self.lifecycle.suspended_runtime.as_deref()?;
         let home = self.retained_home_recovery()?;
         if self.runtime.is_some()
-            || !matches!(
-                operation,
-                SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::RuntimeProvisioning,
-                    cause: SandboxReviveCause::RuntimeLost,
-                    ..
-                }
-            )
-            || reservation.operation_id != operation.authority().operation_id
+            || !runtime_loss_allocation(self, operation)
+            || reservation.operation_id != operation.op_id
             || reservation.generation != self.lifecycle.runtime_generation_high_water
             || source.provision_generation != Some(home.source_generation)
             || home.source_generation >= reservation.generation
@@ -101,7 +94,6 @@ impl Sandbox {
 impl SandboxFailedRuntimeProvision {
     pub(super) fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.home.validate_for(sandbox)?;
-        let authority = self.operation.authority();
         if sandbox.status != SandboxStatus::Failed
             || self.owner != sandbox.owner
             || sandbox
@@ -109,8 +101,7 @@ impl SandboxFailedRuntimeProvision {
                 .as_ref()
                 .is_none_or(|failure| failure.class != "provisioning_failed")
             || sandbox.runtime.is_some()
-            || sandbox.work.step != SandboxWorkStep::None
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox.work.lease.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.home_recovery.is_some()
             || sandbox.lifecycle.suspended_runtime.as_deref() != Some(&self.source)
@@ -121,25 +112,9 @@ impl SandboxFailedRuntimeProvision {
                 .is_none_or(|home| home.released)
             || sandbox.lifecycle.unpublished_recovery.is_some()
             || sandbox.lifecycle.unpublished_recovery_attempted
-            || !matches!(
-                self.operation,
-                SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::RuntimeProvisioning,
-                    cause: SandboxReviveCause::RuntimeLost,
-                    ..
-                }
-            )
-            || self.reservation.operation_id != authority.operation_id
-            || authority.generation == 0
-            || crate::seconds_from_rfc3339(&authority.requested_at).is_none()
-            || authority.writer_resume_token.is_some()
-            || authority.writer_resume_generation != 0
-            || authority.operation_id
-                != format!(
-                    "sandbox-lifecycle-v1:{}:{}",
-                    sandbox.id, authority.generation
-                )
-            || authority.generation.checked_add(1) != Some(sandbox.lifecycle.next_authority)
+            || !runtime_loss_allocation(sandbox, &self.operation)
+            || sandbox.operation_lease() != Some(&self.operation)
+            || self.reservation.operation_id != self.operation.op_id
             || self.reservation.generation != sandbox.lifecycle.runtime_generation_high_water
             || self.source.provision_generation != Some(self.home.source_generation)
             || self.home.source_generation >= self.reservation.generation
@@ -148,6 +123,22 @@ impl SandboxFailedRuntimeProvision {
         }
         Ok(())
     }
+}
+
+fn runtime_loss_allocation(sandbox: &Sandbox, operation: &ActiveOpLease) -> bool {
+    operation.op_kind == MajorOpKind::ReviveSandbox
+        && operation.phase == OpExecPhase::Executing
+        && operation.originating_fence() > 0
+        && sandbox
+            .lifecycle
+            .interruption
+            .as_ref()
+            .and_then(|interruption| crate::seconds_from_rfc3339(&interruption.detected_at))
+            .and_then(|seconds| i64::try_from(seconds).ok()?.checked_mul(1000))
+            .and_then(|at| {
+                at.checked_add(i64::try_from(operation.op_kind.hard_deadline().as_millis()).ok()?)
+            })
+            == Some(operation.deadline_at_ms)
 }
 
 pub(super) fn invalid() -> SandboxModelError {

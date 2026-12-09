@@ -13,7 +13,7 @@ async fn retirement_inventory_query_failures_preserve_database_and_reserve_after
         "logical_processes",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         tests::finish(&ledger, 0).await;
         let digest = tests::inventory(&ledger).await.2;
         ledger
@@ -57,7 +57,7 @@ async fn retirement_inventory_query_failures_preserve_database_and_reserve_after
             .unwrap();
         assert_eq!(tests::inventory(&ledger).await.2, digest);
         ledger.close().await.unwrap();
-        let ledger = fixture.open(false).await;
+        let ledger = fixture.open_historical(false).await;
         crate::ledger_storage::reserve::require(&fixture.database()).unwrap();
         assert_eq!(std::fs::read(&reserve).unwrap(), reserve_before);
         assert_eq!(std::fs::read(&database).unwrap(), before);
