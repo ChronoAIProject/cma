@@ -44,9 +44,12 @@ async fn retirement_snapshot_failure_preserves_the_original_error_and_never_wake
         .await
         .unwrap();
     let mut wakes = 0;
-    let result = store
-        .seal_retirement_with_wake(&request, |_, _| wakes += 1)
-        .await;
+    // Scoped retirement opens a snapshot barrier before applying its work fence.
+    let result = crate::store::work_publication::scope(
+        &store,
+        store.seal_retirement_with_wake(&request, |_, _| wakes += 1),
+    )
+    .await;
     admin
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
@@ -65,10 +68,12 @@ async fn retirement_snapshot_failure_preserves_the_original_error_and_never_wake
         events
     );
     assert!(matches!(
-        store
-            .seal_retirement_with_wake(&request, |_, _| wakes += 1)
-            .await
-            .unwrap(),
+        crate::store::work_publication::scope(
+            &store,
+            store.seal_retirement_with_wake(&request, |_, _| wakes += 1)
+        )
+        .await
+        .unwrap(),
         RetirementOutcome::Sealed(_)
     ));
     assert_eq!(wakes, 1);
