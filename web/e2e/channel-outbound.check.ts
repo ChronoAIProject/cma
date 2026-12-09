@@ -287,6 +287,14 @@ for (const width of [390, 1600]) {
       });
       await composer.getByRole('button', { name: 'New message', exact: true }).click();
       await composer.getByLabel('Message text').fill('Synthetic expiring message');
+      if (theme === 'dark') {
+        await addAttachment.click();
+        await composer.getByRole('button', { name: 'Media type 1' }).click();
+        await page.getByRole('option', { name: 'Audio', exact: true }).click();
+        await composer
+          .getByLabel('HTTPS URL 1', { exact: true })
+          .fill('https://media.example/preview.mp3');
+      }
       await composer.getByRole('button', { name: 'Review message', exact: true }).click();
       await composer.getByRole('button', { name: 'Send message', exact: true }).click();
       const expired = composer.getByRole('status').filter({ hasText: 'can no longer be sent' });
@@ -344,6 +352,32 @@ for (const width of [390, 1600]) {
       await expect(composer.getByText('Synthetic expiring message')).toBeVisible();
       await expect(previous).toContainText('Synthetic original message');
       expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${base}/expired-delivery` });
+      expect(calls).toHaveLength(10);
+      await page
+        .getByRole('dialog', { name: 'Telegram' })
+        .getByRole('button', { name: 'Close' })
+        .click();
+      await map.getByRole('button', { name: 'Activity', exact: true }).click();
+      const channelSettings = page.getByRole('dialog', { name: 'Channel settings' });
+      await channelSettings
+        .getByRole('navigation', { name: 'Configuration sections' })
+        .getByRole('button', { name: 'Send message', exact: true })
+        .click();
+      const newMessage = composer.getByRole('button', { name: 'New message', exact: true });
+      await newMessage.press('Enter');
+      const producerDialog = page.getByRole('dialog', { name: 'Telegram', exact: true });
+      await expect(
+        producerDialog.getByRole('region', { name: 'Send message', exact: true }),
+      ).toBeFocused();
+      await expect(composer.getByLabel('Message text')).toBeEditable();
+      await expect(composer.getByLabel('Message text')).toHaveValue('');
+      await expect(composer.getByRole('button', { name: 'Saved destination' })).toHaveText(
+        'telegram-team-route',
+      );
+      await expect(composer.getByText('Cancelled before sending.')).toHaveCount(0);
+      await expect(composer.getByRole('group', { name: 'Attachment 1', exact: true })).toHaveCount(
+        0,
+      );
       expect(calls).toHaveLength(10);
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);

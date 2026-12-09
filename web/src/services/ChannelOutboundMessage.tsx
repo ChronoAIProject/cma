@@ -33,18 +33,36 @@ interface Props {
   readonly selection: ChannelSelection;
   readonly denied: Denied;
   readonly onAvailability?: (available: boolean) => void;
+  readonly onOpenProducer?: (index: number) => void;
 }
 /** Account/channel changes reset visible state without erasing uncertain operations. */
 export function ChannelOutboundMessage(props: Props) {
   return <Composer key={JSON.stringify([props.owner, props.channel.record_id])} {...props} />;
 }
-function Composer({ owner, channel, selection, denied, onAvailability, writable = true }: Props) {
+function Composer({
+  owner,
+  channel,
+  selection,
+  denied,
+  onAvailability,
+  onOpenProducer,
+  writable = true,
+}: Props) {
   const canWrite = useChannelWriteGuard(writable);
   const configureRoutes = useContext(OpenProducerConfiguration);
   const capabilities = useRelayCapabilities();
   const journal = useOutboundJournal(owner, channel.record_id);
-  const source =
-    selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : {};
+  const producerIndex =
+    selection.kind === 'producer'
+      ? selection.index
+      : channel.definition.sources.findIndex((value) => {
+          const candidate = object(value);
+          return (
+            candidate.type === 'nyxid_relay' &&
+            `relay_${text(candidate.platform)}` === journal.intent?.draft.body.source_id
+          );
+        });
+  const source = object(channel.definition.sources[producerIndex]);
   const relay = source.type === 'nyxid_relay';
   const sourceId = `relay_${text(source.platform)}`;
   // The channel view also recovers deliveries after their producer is removed.
@@ -82,8 +100,11 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
   const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
   const base = outboundPath(channel.channel_id);
   const enabled = capabilities.authoring?.outbound_messages_writes_enabled === true;
-  const canStart = enabled && relay && (!journal.intent || Boolean(intent));
+  const canStart =
+    enabled && selection.kind === 'producer' && relay && (!journal.intent || Boolean(intent));
   const canCompose = canStart && routes.length > 0;
+  const openComposer =
+    selection.kind === 'channel' && writable && enabled && routes.length > 0 && onOpenProducer;
   const mediaEnabled =
     capabilities.authoring?.native_media_writes_enabled === true &&
     ['telegram', 'lark', 'feishu', 'discord', 'whatsapp'].includes(
@@ -321,10 +342,12 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
           <Button
             disabled={!!journal.error}
             onClick={() => {
-              if (journal.retain()) resetComposer();
+              if (!journal.retain()) return;
+              resetComposer();
+              if (openComposer) openComposer(producerIndex);
             }}
           >
-            New message
+            {canCompose || openComposer ? 'New message' : 'Dismiss receipt'}
           </Button>
         ) : null}
       </div>
