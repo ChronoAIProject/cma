@@ -133,6 +133,18 @@ impl OutboxDebtStore {
         payload: &PoolClaimCleanupPayload,
         now_ms: i64,
     ) -> Result<(String, InsertOutcome), WriterError> {
+        self.insert_pool_claim_guard_with_creator(tx, origin, payload, None, now_ms)
+            .await
+    }
+
+    pub(crate) async fn insert_pool_claim_guard_with_creator(
+        &self,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        payload: &PoolClaimCleanupPayload,
+        creator: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(String, InsertOutcome), WriterError> {
         origin.validate()?;
         payload.validate(origin)?;
         let mut envelope = origin.envelope(CompensationDebtKind::PoolClaimCleanup)?;
@@ -143,6 +155,9 @@ impl OutboxDebtStore {
                 return Err(WriterError::DuplicateConflict);
             }
             return Ok((debt_key, InsertOutcome::Existing(status(&existing)?)));
+        }
+        if let Some(creator) = creator {
+            envelope.insert("refill_creator", creator);
         }
         envelope.extend(doc! {
             "status": GUARD.as_str(),
@@ -266,6 +281,31 @@ impl OutboxDebtStore {
                 Ok(GuardOutcome::Existing(PENDING))
             }
             other => Ok(GuardOutcome::Existing(other)),
+        }
+    }
+
+    pub(super) async fn activate_abandoned_refill(
+        &self,
+        debt_key: &str,
+        now_ms: i64,
+    ) -> Result<(), WriterError> {
+        let mut session = self.rows.client().start_session().await?;
+        start_transaction(&mut session).await?;
+        match self
+            .activate_pool_claim_guard_on_abort(&mut session, debt_key, None, now_ms)
+            .await
+        {
+            Ok(GuardOutcome::Applied(_)) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(()),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(error.into()),
+            },
+            Ok(_) => Ok(session.abort_guarded().await?),
+            Err(error) => {
+                let _ = session.abort_guarded().await;
+                Err(error)
+            }
         }
     }
 

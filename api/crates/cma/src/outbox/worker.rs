@@ -28,6 +28,9 @@ use crate::{
     worker_supervision::{self, Activity},
 };
 
+mod pass;
+pub(super) use pass::pass;
+
 const CLAIM_LIMIT: u16 = 32;
 const EXTERNAL_LIMIT: usize = 16;
 const CLAIM_DURATION: Duration = Duration::from_secs(30);
@@ -206,7 +209,11 @@ async fn run(
                 next_late_mint_patrol = now + LATE_MINT_PATROL_PERIOD;
             }
             let (deps, view, shutdown) = (Arc::clone(deps), Arc::clone(&view), shutdown.clone());
-            passes.spawn(async move { pass(&deps, &view, &shutdown, run_late_mint).await });
+            // The existing inventory shortens the poll when a guard appears.
+            let check_refills = !inv_idle && deps.pool_claim_cleanup.is_some();
+            passes.spawn(async move {
+                pass(&deps, &view, &shutdown, run_late_mint, check_refills).await
+            });
         }
         if scan && inventories.is_empty() {
             let (sampled_at_ms, store) = (now_ms(), deps.store.clone());
@@ -220,62 +227,6 @@ async fn run(
             });
         }
     }
-}
-
-async fn pass(
-    deps: &OutboxDependencies,
-    view: &ShardView,
-    shutdown: &watch::Receiver<bool>,
-    run_late_mint: bool,
-) -> Result<bool, WriterError> {
-    let Some(scope) = view.work_scope() else {
-        return Ok(false);
-    };
-    let bucket_is_current = |bucket| {
-        !*shutdown.borrow()
-            && shutdown.has_changed().is_ok()
-            && deps
-                .routing
-                .snapshot(Instant::now())
-                .is_some_and(|current| {
-                    current.placement_revision() == scope.placement_revision
-                        && current.my_assigned_buckets().binary_search(&bucket).is_ok()
-                })
-    };
-    let had_due = run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
-        let is_current = || bucket_is_current(row.shard_id);
-        let result = attempt_with_outcome(
-            &deps.store,
-            &row,
-            scope.member_instance_id,
-            &is_current,
-            async |claim| {
-                let expires_at_ms = claim.expires_at_ms;
-                let claim_current = || is_current() && now_ms() < expires_at_ms;
-                dispatch(deps, &row, claim, &claim_current).await
-            },
-            now_ms,
-        )
-        .await;
-        match result {
-            Ok(Some(elapsed)) => {
-                metrics::settled(row.kind, elapsed);
-                deps.retirement_wake.notify_one();
-            }
-            Err(_) => tracing::warn!(
-                kind = row.kind.as_str(),
-                "Outbox claim write failed and remains recoverable"
-            ),
-            Ok(None) => {}
-        }
-    })
-    .await?;
-    if run_late_mint {
-        let member = scope.member_instance_id;
-        super::late_mint_patrol::run_pass(deps, scope.buckets, member, &bucket_is_current, now_ms)
-            .await?;
-    }
-    Ok(had_due)
 }
 
 async fn run_batch<F, R>(

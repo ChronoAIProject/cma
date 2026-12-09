@@ -8,16 +8,16 @@ use super::row_state::{
     decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
 };
 use super::settlement::{fence, verify_stored_identity};
+use candidate::candidate;
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
 mod candidate;
 mod custody;
+mod refill_recovery;
 // The operator resume writer has no Wave 2 production surface yet.
 #[cfg(test)]
 mod hold;
-
-use candidate::candidate;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ClaimedHome {

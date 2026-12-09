@@ -135,9 +135,13 @@ impl MongoWarmPoolV2Store {
     {
         let mut build =
             || -> Result<Option<(String, Vec<WriteModel>, bool, i64)>, WarmPoolV2StoreError> {
-                let Some((debt_key, debt_doc, lease_doc)) = build_fast_claim_docs(params) else {
+                let Some((debt_key, mut debt_doc, lease_doc)) = build_fast_claim_docs(params)
+                else {
                     return Ok(None);
                 };
+                if let Some(creator) = self.claim_guard_creator(params.is_prepared_refill) {
+                    debt_doc.insert("refill_creator", creator);
+                }
                 let sandbox = build_sandbox()?;
                 let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
                 let mut models = Vec::with_capacity(if sandbox.is_some() { 4 } else { 3 });

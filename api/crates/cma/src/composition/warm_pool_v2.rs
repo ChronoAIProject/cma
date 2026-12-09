@@ -158,10 +158,16 @@ pub(super) fn attach(
         None => unrestricted_isolation_profile_sha256(),
     };
 
-    let mongo_v2 = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(
-        &stores.sandbox_model,
-        &config.deployment_id,
-    ));
+    // Standalone routing has no durable membership from which to prove departure.
+    let registered_member = stores
+        .sandbox_model
+        .agent_ownership
+        .as_ref()
+        .map(|_| member_id);
+    let mongo_v2 = Arc::new(
+        MongoWarmPoolV2Store::for_sandbox_store(&stores.sandbox_model, &config.deployment_id)
+            .with_refill_creator(registered_member),
+    );
     #[cfg(feature = "qualification-hooks")]
     let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
         mongo_v2.clone();

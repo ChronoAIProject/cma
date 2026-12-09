@@ -1,4 +1,4 @@
-//! Live-MongoDB account erasure of a user's in-flight Warm Pool v2 claim beside system leases.
+//! Live-MongoDB custody of foreground and prepared claims during account erasure and refill takeover.
 //!
 //! Account erasure never settles a `PoolClaimCleanup` debt itself. While the
 //! user's claim is in flight, erasure waits on the owner settlement gate and
@@ -476,5 +476,255 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
     assert_eq!(census(&db, OUTBOX_DEBTS).await, system_only);
     assert_eq!(census(&db, POOL_CLAIM_LEASES).await, system_only);
 
+    db.drop().await.unwrap();
+}
+
+/// The first refill's Claim reached the provider. The other creator stopped
+/// immediately after Txn-1. Hold the observed Claim until the test races adoption.
+struct RefillProvider {
+    posted: ClaimGuardReceipt,
+    unsent: ClaimGuardReceipt,
+    present: std::sync::atomic::AtomicBool,
+    checkpointed: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl super::PoolClaimCleanupPort for RefillProvider {
+    async fn delete_aborted_claim_and_confirm_absent(
+        &self,
+        name: &str,
+        key: &str,
+        checkpoint: &layer3_adapter::agent_sandbox::AbortedClaimCheckpoint,
+    ) -> layer3_adapter::Result<AbortedClaimAbsence> {
+        let absence = format!("k8s-claim-absent:{name}");
+        if key == self.unsent.claim_key {
+            assert_eq!(name, self.unsent.claim_name);
+            return Ok(AbortedClaimAbsence::ConfirmedAbsent {
+                evidence_id: absence,
+            });
+        }
+        assert_eq!(
+            (name, key),
+            (
+                self.posted.claim_name.as_str(),
+                self.posted.claim_key.as_str()
+            )
+        );
+        if checkpoint.claim_uid.is_none() {
+            return Ok(AbortedClaimAbsence::NeedsCheckpoint(
+                layer3_adapter::agent_sandbox::AbortedClaimCheckpoint {
+                    claim_uid: Some("fixture-claim-uid".into()),
+                    ..Default::default()
+                },
+            ));
+        }
+        assert_eq!(checkpoint.claim_uid.as_deref(), Some("fixture-claim-uid"));
+        self.checkpointed.notify_one();
+        self.release.notified().await;
+        assert!(self
+            .present
+            .swap(false, std::sync::atomic::Ordering::SeqCst));
+        Ok(AbortedClaimAbsence::ConfirmedAbsent {
+            evidence_id: format!("{absence}:uid:fixture-claim-uid"),
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn successor_recovers_prepared_refills_only_after_creator_expiry() {
+    use crate::{
+        outbox::{
+            authority::StoredHomeAuthority,
+            home::HomeRelease,
+            worker::{pass, OutboxDependencies},
+        },
+        sandbox::native_prepared::worker_v2::tests::test_routing,
+        worker_supervision::Workers,
+    };
+    use layer2_core::agent_ownership::PROTOCOL_VERSION;
+    use layer3_adapter::{
+        codex::{CodexAdapter, CodexSandboxSpec},
+        hosted::InMemoryHostedBackend,
+    };
+    use tokio::time::Instant;
+
+    let (db, base) = open_migrated_db("wp2_refill_custody").await;
+    let now = DateTime::now().timestamp_millis();
+    seed_active_pool(&db, POOL, now).await;
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    let c = uuid::Uuid::new_v4().to_string();
+    let members = db.collection::<Document>("cma_agent_manager_members");
+    for member in [&a, &b, &c] {
+        members.insert_one(doc! {
+            "_id": member, "document_schema_version": 1_i64, "protocol": i64::from(PROTOCOL_VERSION),
+            "draining": false, "relay_address": "http://fixture.invalid", "owned_agents": 0_i64,
+            "max_owned_agents": 1_i64, "expires_at": DateTime::from_millis(now + 300_000),
+        }).await.unwrap();
+    }
+    // Exercise Txn-1 on the real writer, including an untagged legacy guard.
+    let admit = async |creator: Option<&str>, sid: &str| {
+        base.clone()
+            .with_refill_creator(creator)
+            .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+                sandbox_id: SandboxId(sid.into()),
+                op_id: format!("prepared-refill:{sid}"),
+                op_fence: 1,
+                generation: 1,
+                pool_id: POOL.into(),
+                now_ms: now - 120_000,
+            })
+            .await
+            .unwrap()
+    };
+    let posted = admit(Some(&a), "prep-posted").await;
+    let unsent = admit(Some(&c), "prep-unsent").await;
+    let legacy = admit(None, "prep-legacy").await;
+    let store_a = base.clone().with_refill_creator(Some(&a));
+    let ctx = user_create(now);
+    db.collection::<Document>("sandboxes")
+        .insert_one(create_fence_row(&ctx))
+        .await
+        .unwrap();
+    let user = store_a
+        .tx_select_pool_and_guard_claim(&Op1BClaimGuardInput {
+            ctx,
+            owner_id: SubjectId::new(USER),
+            pool_id: POOL.into(),
+            allow_cold_fallback_activation: false,
+            now_ms: now,
+        })
+        .await
+        .unwrap();
+    let debts = db.collection::<Document>(OUTBOX_DEBTS);
+    let guards = majority_rows(&db, OUTBOX_DEBTS, doc! {}).await;
+    let leases = majority_rows(&db, POOL_CLAIM_LEASES, doc! {}).await;
+    assert_eq!(guards.len(), 4);
+    assert_eq!(leases.len(), 4);
+    let provider = Arc::new(RefillProvider {
+        posted,
+        unsent,
+        present: true.into(),
+        checkpointed: Default::default(),
+        release: Default::default(),
+    });
+    let (_router, routing, wake) = test_routing(&b);
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let deps = OutboxDependencies {
+        store: base.outbox().clone(),
+        routing,
+        wake: Default::default(),
+        retirement_wake: Default::default(),
+        activity: Workers::new().get("outbox"),
+        credentials: None,
+        channels: None,
+        home_release: HomeRelease::new(
+            Arc::new(CodexAdapter::with_backend(
+                InMemoryHostedBackend::default(),
+                CodexSandboxSpec::default(),
+            )),
+            Arc::new(StoredHomeAuthority::new(base.outbox().clone())),
+        ),
+        pool_claim_cleanup: Some(PoolClaimCleanupEffects {
+            adapter: provider.clone(),
+            wake,
+        }),
+    };
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let run = || pass(&deps, &view, &shutdown, false, true);
+    // Old guards remain byte-identical while A is live, draining, malformed or incompatible.
+    for change in [
+        doc! {"draining": false},
+        doc! {"draining": true},
+        doc! {"expires_at": DateTime::from_millis(now - 1), "relay_address": "bad relay"},
+        doc! {"relay_address": "http://fixture.invalid", "protocol": i64::from(PROTOCOL_VERSION) + 1},
+    ] {
+        members
+            .update_one(doc! {"_id": &a}, doc! {"$set": change})
+            .await
+            .unwrap();
+        assert!(!run().await.unwrap());
+        assert_eq!(majority_rows(&db, OUTBOX_DEBTS, doc! {}).await, guards);
+        assert_eq!(majority_rows(&db, POOL_CLAIM_LEASES, doc! {}).await, leases);
+    }
+    members
+        .update_one(
+            doc! {"_id": &a},
+            doc! {"$set": {"protocol": i64::from(PROTOCOL_VERSION)}},
+        )
+        .await
+        .unwrap();
+    let recovery = run();
+    tokio::pin!(recovery);
+    tokio::select! {
+        result = &mut recovery => panic!("successor never cleaned the expired creator's Claim: {result:?}"),
+        _ = provider.checkpointed.notified() => {}
+    }
+    for (receipt, creator) in [
+        (&provider.posted, Some(a.as_str())),
+        (&provider.unsent, Some(c.as_str())),
+        (&legacy, None),
+        (&user, None),
+    ] {
+        let row = guards
+            .iter()
+            .find(|r| r.get_str("_id").ok() == Some(receipt.debt_key.as_str()))
+            .unwrap();
+        assert_eq!(row.get_str("refill_creator").ok(), creator);
+    }
+    let claim = &provider.posted;
+    assert!(matches!(
+        store_a
+            .tx_commit_prepared_adoption(&claim.claim_key, &claim.debt_key, now)
+            .await,
+        Err(crate::store::warm_pools_v2::WarmPoolV2StoreError::Outbox(
+            crate::store::outbox_debts::WriterError::Superseded
+        ))
+    ));
+    provider.release.notify_one();
+    assert!(recovery.await.unwrap());
+    assert_eq!(active_claims(&base).await, 3);
+    // Recover the unsent Claim in its own pass. Both settlements decrement the same pool.
+    members.delete_one(doc! {"_id": &c}).await.unwrap();
+    assert!(run().await.unwrap());
+    assert!(!run().await.unwrap());
+    assert!(!provider.present.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(active_claims(&base).await, 2);
+    for (receipt, expected) in [
+        (&provider.posted, "settled"),
+        (&provider.unsent, "settled"),
+        (&legacy, "guard_pending"),
+        (&user, "guard_pending"),
+    ] {
+        let row = debts
+            .find_one(doc! {"_id": &receipt.debt_key})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_str("status").unwrap(), expected);
+        if expected == "guard_pending" {
+            assert!(guards.contains(&row));
+        } else {
+            let mut evidence = format!("k8s-claim-absent:{}", receipt.claim_name);
+            if receipt == &provider.posted {
+                evidence.push_str(":uid:fixture-claim-uid");
+            }
+            assert_eq!(
+                row.get_document("settlement")
+                    .unwrap()
+                    .get_str("evidence_id")
+                    .unwrap(),
+                evidence
+            );
+        }
+        let count = db
+            .collection::<Document>(POOL_CLAIM_LEASES)
+            .count_documents(doc! {"_id": &receipt.claim_key})
+            .await
+            .unwrap();
+        assert_eq!(count, u64::from(expected == "guard_pending"));
+    }
     db.drop().await.unwrap();
 }

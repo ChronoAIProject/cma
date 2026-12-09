@@ -62,6 +62,7 @@ pub(crate) struct MongoWarmPoolV2Store {
     outbox: OutboxDebtStore,
     operation_claims: Collection<Document>,
     deployment_id: String,
+    refill_creator: Option<String>,
     pool_txn_locks: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
@@ -76,6 +77,7 @@ impl MongoWarmPoolV2Store {
             outbox: OutboxDebtStore::new(database),
             operation_claims: majority_collection(database, OPERATIONS),
             deployment_id: deployment_id.into(),
+            refill_creator: None,
             pool_txn_locks: Arc::new(StdMutex::new(HashMap::new())),
         }
     }

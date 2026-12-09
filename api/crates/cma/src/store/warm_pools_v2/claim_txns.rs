@@ -34,6 +34,17 @@ use claim_custody::{cold_claim_fence, ClaimCustody};
 use claim_txns_fast::GuardClaimParams;
 
 impl MongoWarmPoolV2Store {
+    pub(crate) fn with_refill_creator(mut self, registered_member: Option<&str>) -> Self {
+        self.refill_creator = registered_member.map(str::to_owned);
+        self
+    }
+
+    fn claim_guard_creator(&self, is_prepared_refill: bool) -> Option<&str> {
+        self.refill_creator
+            .as_deref()
+            .filter(|_| is_prepared_refill)
+    }
+
     pub(super) async fn tx_select_pool_and_guard_claim_impl(
         &self,
         input: &Op1BClaimGuardInput,
@@ -202,7 +213,13 @@ impl MongoWarmPoolV2Store {
         // lease or target write; an aborted transaction discards a new guard.
         let (debt_key, guard) = self
             .outbox
-            .insert_pool_claim_guard(tx, params.origin, &payload, params.now_ms)
+            .insert_pool_claim_guard_with_creator(
+                tx,
+                params.origin,
+                &payload,
+                self.claim_guard_creator(params.is_prepared_refill),
+                params.now_ms,
+            )
             .await?;
         if self
             .claim_custody(tx, &debt_key, &guard, existing_raw.is_some())
