@@ -354,16 +354,20 @@ impl MongoCredFixture {
     }
 
     async fn make_debt_due(&self, debt_key: &str) -> i64 {
-        let now_ms = DateTime::now().timestamp_millis();
-        self.database
+        // Use the same Mongo clock as claim_in's deadline predicate.
+        let row = self
+            .database
             .collection::<Document>("outbox_debts")
-            .update_one(
-                doc! { "_id": debt_key },
-                doc! { "$set": { "next_attempt_at_ms": now_ms - 1 } },
+            .find_one_and_update(
+                doc! { "_id": debt_key, "status": OutboxStatus::Pending.as_str() },
+                vec![doc! { "$set": { "next_attempt_at_ms": { "$toLong": "$$NOW" } } }],
             )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .projection(doc! { "next_attempt_at_ms": 1 })
             .await
-            .unwrap();
-        now_ms
+            .unwrap()
+            .expect("pending credential debt to accelerate");
+        row.get_i64("next_attempt_at_ms").unwrap()
     }
 
     async fn publish(&self, receipt: &RetirementReceipt) -> RetirementPublication {
@@ -389,14 +393,17 @@ impl MongoCredFixture {
         grants: &dyn OwnerTokenSource,
         dead_letter_on_failure: bool,
     ) -> WriteDisposition {
-        let now_ms = DateTime::now().timestamp_millis();
         let writer = self.store.outbox_debts();
+        let now_ms = writer.server_time_ms().await.unwrap();
         let ClaimOutcome::Claimed(claim) = writer
             .claim_in(debt, "fixture-outbox-worker", now_ms, now_ms + 30_000)
             .await
             .unwrap()
         else {
-            panic!("expected due credential debt claim");
+            panic!(
+                "expected due credential debt claim at {now_ms}, scanned deadline {}, attempts {}",
+                debt.next_attempt_at_ms, debt.attempts
+            );
         };
         let DebtPayload::Credentials(targets) = &debt.payload else {
             panic!("expected credential debt payload");
@@ -423,7 +430,7 @@ impl MongoCredFixture {
                 }
             }
         }
-        let finished_ms = DateTime::now().timestamp_millis();
+        let finished_ms = writer.server_time_ms().await.unwrap();
         let attempt_result = match outcome {
             Ok(receipts) => AttemptResult::Settled {
                 evidence_id: layer3_adapter::provider_request_digest(&receipts).unwrap(),
@@ -700,18 +707,15 @@ async fn permanent_revocation_outage_finishes_retry_budget_and_retains_custody()
         .collection::<Document>("outbox_debts")
         .update_one(
             doc! { "_id": &debt_key },
-            doc! { "$set": {
+            vec![doc! { "$set": {
                 "status": OutboxStatus::Pending.as_str(),
-                "next_attempt_at_ms": DateTime::now().timestamp_millis() - 1,
-            } },
+                "next_attempt_at_ms": { "$toLong": "$$NOW" },
+            } }],
         )
         .await
         .unwrap();
-    let [due] = f
-        .due_credential_debts(DateTime::now().timestamp_millis())
-        .await
-        .try_into()
-        .unwrap();
+    let now_ms = f.store.outbox_debts().server_time_ms().await.unwrap();
+    let [due] = f.due_credential_debts(now_ms).await.try_into().unwrap();
     assert_eq!(
         f.attempt_credential_debt(&due, tokens.as_ref(), false)
             .await,
