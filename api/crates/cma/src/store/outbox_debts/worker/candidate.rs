@@ -18,8 +18,8 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         _ => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
     };
     let reauthorization_parked = match (kind, row.get("last_error")) {
-        (CREDENTIAL, Some(stored_error @ Bson::String(_))) => {
-            mongodb::bson::deserialize_from_bson::<AttemptError>(stored_error.clone())
+        (CREDENTIAL, Some(raw @ Bson::String(_))) => {
+            mongodb::bson::deserialize_from_bson::<AttemptError>(raw.clone())
                 .ok()
                 .map(|error| error == AttemptError::ReauthorizationRequired)
         }
