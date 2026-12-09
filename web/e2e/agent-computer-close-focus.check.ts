@@ -3,7 +3,7 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { files } from './agent-files-sharing.fixture';
 
-for (const activation of ['click', 'Enter'] as const) {
+for (const activation of ['click', 'Enter', 'click without native button focus'] as const) {
   test(`LOCAL Computer keeps focus when opened from Details with ${activation}`, async ({
     page,
     baseURL,
@@ -26,8 +26,13 @@ for (const activation of ['click', 'Enter'] as const) {
 
     await showDetails.press('Enter');
     await expect(details.getByRole('heading', { name: 'Details', exact: true })).toBeFocused();
-    if (activation === 'click') await showComputer.click();
-    else await showComputer.press('Enter');
+    if (activation === 'click without native button focus') {
+      await showComputer.evaluate((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault(), { once: true });
+      });
+    }
+    if (activation === 'Enter') await showComputer.press('Enter');
+    else await showComputer.click();
 
     await expect(details).toBeHidden();
     await expect(computer).toBeVisible();

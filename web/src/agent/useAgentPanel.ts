@@ -19,9 +19,10 @@ export function useAgentPanel(
   });
   if (selection.scope !== scope) setSelection({ scope, panel: undefined });
   const panel = selection.scope === scope ? selection.panel : undefined;
-  const returnComputerFocus = useRef<
+  const computerFocus = useRef<
     | {
         scope: string;
+        panel?: 'browser';
         computerOpener?: WeakRef<HTMLButtonElement>;
       }
     | undefined
@@ -66,28 +67,28 @@ export function useAgentPanel(
   );
   const closePanel = () => {
     if (panel !== undefined && panel !== 'details')
-      returnComputerFocus.current = { scope, computerOpener: selection.computerOpener };
+      computerFocus.current = { scope, computerOpener: selection.computerOpener };
     setPanel(undefined);
   };
   useEffect(() => {
-    const closing = returnComputerFocus.current;
-    returnComputerFocus.current = undefined;
-    if (closing?.scope !== scope || panel !== undefined) return;
+    const request = computerFocus.current;
+    computerFocus.current = undefined;
+    if (request?.scope !== scope || request.panel !== panel) return;
     const main = conversation?.current;
+    // The compact drawer owns focus while the conversation is inert.
     if (!main || main.closest('[hidden], [inert]')) return;
-    // Wait for the compact drawer to release the conversation from inert.
-    const toolbar = main.querySelector<HTMLElement>('.agent-toolbar');
-    const controls = toolbar ? focusable(toolbar) : [];
-    const opener = controls.find(
-      (element) => element.getAttribute('aria-controls') === 'agent-files-panel',
-    );
-    const more = controls.find((element) => element.getAttribute('aria-haspopup') === 'menu');
-    const command = closing.computerOpener?.deref();
-    const returnTarget =
-      command && main.contains(command) && isFocusAvailable(command)
-        ? command
-        : (opener ?? more ?? main);
-    recoverFocus(returnTarget);
+    let target: HTMLElement | undefined = request.computerOpener?.deref();
+    if (!target || !main.contains(target) || !isFocusAvailable(target)) {
+      if (panel !== undefined) return;
+      const toolbar = main.querySelector<HTMLElement>('.agent-toolbar');
+      const controls = toolbar ? focusable(toolbar) : [];
+      const opener = controls.find(
+        (element) => element.getAttribute('aria-controls') === 'agent-files-panel',
+      );
+      const more = controls.find((element) => element.getAttribute('aria-haspopup') === 'menu');
+      target = opener ?? more ?? main;
+    }
+    recoverFocus(target);
   }, [scope, panel, conversation]);
   const dismissDetails = () => {
     if (computerExpanded) setComputerExpanded(false);
@@ -98,8 +99,13 @@ export function useAgentPanel(
     setPanel,
     openOperations,
     openFiles: (opener: HTMLButtonElement) => openComputerView('files', opener),
-    setScreenOpen: (open: boolean, opener: HTMLButtonElement) =>
-      open ? openComputerView('browser', opener) : setPanel(undefined),
+    setScreenOpen: (open: boolean, opener: HTMLButtonElement) => {
+      if (!open) return setPanel(undefined);
+      if (panel === 'details') {
+        computerFocus.current = { scope, panel: 'browser', computerOpener: new WeakRef(opener) };
+      }
+      openComputerView('browser', opener);
+    },
     computerExpanded,
     setComputerExpanded,
     closePanel,

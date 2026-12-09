@@ -1,5 +1,4 @@
 import { focusLostToDocument, focusTarget } from '../ui/focus';
-import { focusElement } from '../ui/focus/focusElement';
 import { Resources } from './Resources';
 import type { SandboxResourceAvailability } from './sandboxInput';
 import { useEffect, useRef } from 'react';
@@ -48,9 +47,10 @@ export function AgentDetails({
     return () => {
       if (
         previous instanceof HTMLElement &&
+        previous.isConnected &&
         (focusLostToDocument() || panel?.contains(document.activeElement))
       ) {
-        focusElement(previous);
+        focusTarget(previous);
       }
     };
   }, [open]);

@@ -6,7 +6,6 @@ import { agentVisual } from '../brand/agentVisual';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
-import { focusElement } from '../ui/focus/focusElement';
 import { Badge, toneDot } from '../ui/Badge';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
@@ -246,10 +245,7 @@ export function AgentHeader({
             title={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             aria-expanded={filesOpen}
             aria-controls="agent-files-panel"
-            onClick={(event) => {
-              if (detailsOpen) focusElement(event.currentTarget);
-              onFilesOpenChange(!filesOpen, event.currentTarget);
-            }}
+            onClick={(event) => onFilesOpenChange(!filesOpen, event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Desktop</span>
           </Button>
