@@ -5,6 +5,7 @@ import type {
   EntityKey,
   EntityPaths,
   FieldRef,
+  IssueCode,
   PreparedSubmission,
   StudioIssue,
 } from './types';
@@ -226,12 +227,18 @@ export function studioIssue(
   error: string,
   entities: EntityPaths,
   managedAdmission = false,
+  code: IssueCode = 'server-refusal',
 ): StudioIssue {
   const { path, message } = fieldError(error);
   const pointer = managedAdmission
     ? path?.replace(/^\/sources\/0\/admission(?=\/|$)/, '/connection_admission')
     : path;
-  return { message, field: pointer ? fieldRef(pointer, entities) : undefined };
+  return {
+    code,
+    severity: 'error',
+    message,
+    field: pointer ? fieldRef(pointer, entities) : undefined,
+  };
 }
 
 export function submissionIssue(
