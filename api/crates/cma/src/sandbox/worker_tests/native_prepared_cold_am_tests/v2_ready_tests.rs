@@ -688,7 +688,7 @@ impl NativePoolControlV2Port for FixturePool {
         let authority = self
             .controller
             .claim_and_adopt_once(&ProviderClaim {
-                wait_for_member_ready: req.wait_for_member_ready,
+                wait_for_member_ready: request.wait_for_member_ready,
                 claim: layer3_adapter::agent_sandbox::NativePoolClaimRequest {
                     pool: self.binding.clone(),
                     home: request.home_volume_request.clone(),
