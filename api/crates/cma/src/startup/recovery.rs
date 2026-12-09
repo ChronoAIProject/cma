@@ -39,6 +39,9 @@ pub(super) async fn serve(
 }
 
 #[cfg(test)]
+pub(crate) use tests::prepare_generation_schema;
+
+#[cfg(test)]
 pub(crate) async fn supervise_fixture(
     config: &Config,
     listener: TcpListener,
