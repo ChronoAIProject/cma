@@ -326,6 +326,24 @@ it('only checks receipts after the explicitly retried admission becomes uncertai
   expect(onAccepted).not.toHaveBeenCalled();
 });
 
+it('keeps the submitted key and input pending when Responses reports a key conflict', async () => {
+  const code = 'agent_command_key_conflict';
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(admissionConflict(code, 422));
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  journal.select(true);
+  const onAccepted = vi.fn();
+  await expect(
+    withRequestRecovery(undefined, { enabled: true, delay: () => 0 }, (recovery) =>
+      submitAgentInput(createClient({ fetch }), journal, 'changed input', { recovery, onAccepted }),
+    ),
+  ).rejects.toMatchObject({ status: 422, code });
+  expect(onAccepted).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledOnce();
+  const key = new Headers(fetch.mock.calls[0]![1]?.headers).get('idempotency-key');
+  expect(key).toBeTruthy();
+  expect(journal.read()).toMatchObject({ state: 'pending', key, input: 'changed input' });
+});
+
 it('does not automatically retry a different conflict or a failure after a receipt', async () => {
   for (const response of [admissionConflict('agent_command_key_conflict'), acceptedResponse()]) {
     sessionStorage.clear();
