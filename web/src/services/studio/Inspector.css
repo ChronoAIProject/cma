@@ -193,8 +193,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.channel-form-section > button,
-.channel-node-editor > form > button {
+.channel-form-section > button {
   justify-self: start;
 }
 
@@ -208,10 +207,6 @@
 .channel-advanced > summary:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-}
-
-.channel-connection-summary {
-  overflow-wrap: anywhere;
 }
 
 .channel-field-error {
