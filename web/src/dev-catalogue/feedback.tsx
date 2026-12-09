@@ -8,6 +8,7 @@ import { Presence } from '../ui/Presence';
 import { ShellLoading, Skeleton, SkeletonRows } from '../ui/Skeleton';
 import { StateDot, type StateDotState } from '../ui/StateDot';
 import { Table, TableActions, TableCell, TableNote } from '../ui/Table';
+import { ServiceBrandIcon } from '../ui/icons/brands/ServiceBrandIcon';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 import type { StatusTone } from '../vocabulary/status';
 import { Sample, type Example } from './example';
@@ -163,6 +164,23 @@ export const feedbackExamples: readonly Example[] = [
             {state}
           </span>
         ))}
+      </Sample>
+    ),
+  },
+  {
+    name: 'ServiceBrandIcon',
+    render: () => (
+      <Sample state="Known, renamed, and unmapped services">
+        <span className="catalogue-row">
+          <ServiceBrandIcon serviceId="api-github" label="GitHub" /> GitHub
+        </span>
+        <span className="catalogue-row">
+          <ServiceBrandIcon serviceId="api-github" label="Engineering repositories" /> Engineering
+          repositories
+        </span>
+        <span className="catalogue-row">
+          <ServiceBrandIcon serviceId="custom-analytics" label="Acme Insights" /> Acme Insights
+        </span>
       </Sample>
     ),
   },
