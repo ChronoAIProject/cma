@@ -26,7 +26,7 @@ pub(super) async fn fence(
         generation,
         doc! {
             "record.id":parent.id.as_str(),
-            "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+            "document_schema_version":crate::store::work_schema::versions(),
             "owner":work.owner.as_str(), "record.owner":work.owner.as_str(),
             "status":"active", "record.status":"active",
             "revision":revision, "record.revision":revision,

@@ -10,6 +10,7 @@ use layer2_core::sandbox::binding::{
     BindingPreparationIntent, BindingPreparationReceipt, ProvidedCredential,
 };
 use layer2_core::CoreError;
+use mongodb::bson::Bson;
 use mongodb::ClientSession;
 
 mod children;
@@ -165,19 +166,25 @@ impl MongoBindingCredentials {
         )?;
         // Exact parent writes serialize child admission and out-of-record
         // cleanup reservations. Original aggregates remain byte-identical.
-        for (collection, id, revision) in [
-            (&self.store.sandboxes, sandbox.id.as_str(), sandbox.revision),
+        for (collection, id, revision, version) in [
+            (
+                &self.store.sandboxes,
+                sandbox.id.as_str(),
+                sandbox.revision,
+                Bson::Document(crate::store::work_schema::versions()),
+            ),
             (
                 &self.store.workspaces,
                 workspace.id.as_str(),
                 workspace.revision,
+                Bson::Int64(DOCUMENT_SCHEMA_VERSION),
             ),
         ] {
             let changed = collection
                 .update_one(
                     doc! {
                         "_id":id, "revision":integer(revision).map_err(unavailable)?,
-                        "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                        "document_schema_version":version,
                         "channel_reuse_cleanup_execution":{"$exists":false},
                         "owned_workspace_cleanup_admission_v1":{"$exists":false},
                     },
