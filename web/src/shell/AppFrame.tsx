@@ -427,56 +427,56 @@ export function AppFrame({
         {details}
       </div>
 
-      {/*
-        The handles are children of the frame rather than of the columns they
-        move: a column clips its own overflow, so a strip straddling its border
-        would be cut in half by the thing it is there to resize.
-      */}
-      {sidebarLocked || phone ? null : (
-        <DragHandle
-          side="sidebar"
-          at={columns.sidebar}
-          label="Resize navigation"
-          value={columns.sidebar}
-          min={SIDEBAR_MIN}
-          max={SIDEBAR_MAX}
-          onResize={onSidebarDrag}
-          onDrag={(dx) => {
-            onSidebarDrag(sidebarDragStart.current + dx);
-          }}
-          onDraggingChange={(active) => {
-            if (active) {
-              sidebarDragStart.current = columns.sidebar;
-            }
-            setDragging(active);
-          }}
-        />
-      )}
-      {columns.details === 0 ? null : (
-        <DragHandle
-          side="details"
-          at={columns.sidebar + columns.center}
-          label="Resize the details column"
-          value={columns.details}
-          min={workspaceDetails ? 360 : DETAILS_MIN}
-          max={
-            workspaceDetails
-              ? viewport - columns.sidebar - 360
-              : Math.min(DETAILS_MAX, viewport - columns.sidebar - CENTER_MIN)
-          }
-          onResize={onDetailsDrag}
-          onDrag={(dx) => {
-            // Dragging left widens: the column grows from its leading edge.
-            onDetailsDrag(detailsDragStart.current - dx);
-          }}
-          onDraggingChange={(active) => {
-            if (active) {
-              detailsDragStart.current = columns.details;
-            }
-            setDragging(active);
-          }}
-        />
-      )}
+      {/* Keep the handles outside the clipping columns so they can straddle their borders. */}
+      {(!sidebarLocked && !phone) || columns.details > 0 ? (
+        <section className="frame__resize-controls" aria-label="Panel resizing">
+          {sidebarLocked || phone ? null : (
+            <DragHandle
+              side="sidebar"
+              at={columns.sidebar}
+              label="Resize navigation"
+              value={columns.sidebar}
+              min={SIDEBAR_MIN}
+              max={SIDEBAR_MAX}
+              onResize={onSidebarDrag}
+              onDrag={(dx) => {
+                onSidebarDrag(sidebarDragStart.current + dx);
+              }}
+              onDraggingChange={(active) => {
+                if (active) {
+                  sidebarDragStart.current = columns.sidebar;
+                }
+                setDragging(active);
+              }}
+            />
+          )}
+          {columns.details === 0 ? null : (
+            <DragHandle
+              side="details"
+              at={columns.sidebar + columns.center}
+              label="Resize the details column"
+              value={columns.details}
+              min={workspaceDetails ? 360 : DETAILS_MIN}
+              max={
+                workspaceDetails
+                  ? viewport - columns.sidebar - 360
+                  : Math.min(DETAILS_MAX, viewport - columns.sidebar - CENTER_MIN)
+              }
+              onResize={onDetailsDrag}
+              onDrag={(dx) => {
+                // Dragging left widens: the column grows from its leading edge.
+                onDetailsDrag(detailsDragStart.current - dx);
+              }}
+              onDraggingChange={(active) => {
+                if (active) {
+                  detailsDragStart.current = columns.details;
+                }
+                setDragging(active);
+              }}
+            />
+          )}
+        </section>
+      ) : null}
 
       <div className="frame__overlay">{overlay}</div>
       {sidebarOverlay || detailsModal ? null : narrowToggle}
