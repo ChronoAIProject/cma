@@ -1,5 +1,5 @@
 import type { AgentDetail, SandboxDetail } from '../api/types';
-import { sandboxLifecycle as decodeLifecycle } from '@cma/client';
+import { sandboxLifecycle as decodeLifecycle } from '../api-client/instances/lifecycle';
 import { sandboxLifecycle } from '../api/rest/hierarchy';
 import observations from '../../../api/crates/layer1-public/tests/fixtures/sandbox-lifecycle-observations.json';
 import { AGENT_DETAIL } from './agent';
