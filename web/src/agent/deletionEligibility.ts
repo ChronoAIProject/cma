@@ -1,5 +1,5 @@
 import type { AgentStatus, SandboxStatus, SandboxSummary } from '../api/types';
-import { sandboxChildrenAvailable } from '../sandbox/lifecycle';
+import { sandboxCheckpointCaptureHeld, sandboxChildrenAvailable } from '../sandbox/lifecycle';
 
 export interface AgentDeletionPermissions {
   readonly stopAgent: boolean;
@@ -21,11 +21,11 @@ export function agentDeletionReason(
 ): string | undefined {
   if (!permissions.deleteAgent) return 'Your account cannot delete this Agent.';
   if (!sandboxChildrenAvailable(sandbox))
-    return sandbox.lifecycle?.operation?.purpose === 'revive'
+    return sandbox.lifecycle?.operation?.opKind === 'revive_sandbox'
       ? 'Wait for the Sandbox to finish resuming.'
       : (pausedAgentDeletionGuidance(sandbox.status) ??
           'Open the parent environment to review its availability before deleting this Agent.');
-  if (sandbox.lifecycle?.checkpoint !== undefined) return 'Wait for the Sandbox to finish saving.';
+  if (sandboxCheckpointCaptureHeld(sandbox)) return 'Wait for the Sandbox to finish saving.';
   if (!stopBeforeDelete && (status === 'stopped' || status === 'failed')) return undefined;
   if (status === 'deleted') return 'This Agent has been deleted.';
   if (!permissions.stopAgent) return 'Your account cannot stop this Agent before deletion.';

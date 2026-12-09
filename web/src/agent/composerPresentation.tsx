@@ -64,16 +64,9 @@ export function ComposerStatusNotice({
 }) {
   return (
     <Presence>
-      {notice === undefined && savingStartedAt === undefined ? null : (
+      {notice === undefined ? null : (
         <AsyncStatus as="p" id={id} className="agent-composer__notice" live="polite">
           {notice}
-          {savingStartedAt === undefined ? null : (
-            <>
-              {' '}
-              Saving started{' '}
-              <time dateTime={savingStartedAt}>{new Date(savingStartedAt).toLocaleString()}</time>.
-            </>
-          )}
         </AsyncStatus>
       )}
     </Presence>
