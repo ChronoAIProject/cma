@@ -193,7 +193,7 @@ it('exposes the current retirement deadline in the persistent deletion footer', 
     />
   );
   const view = render(draw());
-  await user.click(screen.getByText('1 deletions need checking'));
+  await user.click(screen.getByText('1 deletion needs checking'));
   expect(screen.getByText('Cleanup taking longer')).toBeVisible();
   expect(screen.getByText(/expected deletion time has passed/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'View status for Atlas' })).toBeVisible();
