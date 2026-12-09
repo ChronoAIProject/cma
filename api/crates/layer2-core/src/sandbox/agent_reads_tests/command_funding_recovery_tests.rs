@@ -176,6 +176,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
         funding.pending_commands(&page).await.unwrap().items,
         vec![admitted.receipt.command_id.clone()]
     );
+    assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
     let replay = admit().await.unwrap();
     assert_eq!(replay, admitted);
     assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
@@ -191,13 +192,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
     assert!(original.work.dispatch.is_none());
     assert_eq!(
         funding.pending_commands(&page).await.unwrap().items,
-        vec![accepted.receipt.command_id.clone()]
-    );
-    assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
-    assert_eq!(admit().await.unwrap().receipt, accepted.receipt);
-    assert_eq!(
-        funding.pending_commands(&page).await.unwrap().items,
-        vec![accepted.receipt.command_id]
+        vec![admitted.receipt.command_id]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 }

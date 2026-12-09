@@ -170,7 +170,7 @@
     {
       "id": "command-reviews-v2-unavailable",
       "operation": "GET /api/v2/agents/{agent_id}/command-reviews",
-      "scenario": "response_controls_v2_owner",
+      "scenario": "response_controls_v2_review_unavailable",
       "request": {
         "method": "GET",
         "path": "/api/v2/agents/agt_fixture/command-reviews",
