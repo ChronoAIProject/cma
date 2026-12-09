@@ -7,32 +7,36 @@ import {
 } from '@cma/client';
 import type { Channel } from '../channelTypes';
 import { segment } from '../client';
-import type { RelayDiscovery } from '../RelayCapabilities';
+import type { RelayDiscovery } from './contracts/capabilities';
 import {
   agentId,
   agentIdError,
   channelNameError,
   providerSlugMessage,
-  validateConnectorFields,
+  connectorIssues,
   writeJson,
 } from './contracts/fields';
-import { validateProfile } from './contracts/profile';
-import { validateReplyFields } from './contracts/replies';
-import { validateRelayAuthoring } from './contracts/sourceValidation';
-import { validateAuthoringRules } from './contracts/grouping';
-import { nodeCredentials, validateHmacCredentials } from './contracts/credentials';
+import { profileIssues } from './contracts/profile';
+import { replyFieldIssues } from './contracts/replies';
+import { relayAuthoringIssues } from './contracts/sourceValidation';
+import { authoringIssues } from './contracts/grouping';
+import { hmacIssues, nodeCredentials } from './contracts/credentials';
 import {
   defaultReplyIssue,
   initialRouting,
   routingIssues,
   routingRequest,
 } from './contracts/routing';
-import { automaticRepliesRequired, customExecutionRequest } from '../channelForm/customExecution';
+import {
+  automaticRepliesRequired,
+  customExecutionIssue,
+  customExecutionSelected,
+} from '../channelForm/customExecution';
 import {
   channelDraft,
   channelCredentials,
-  channelRequest,
-  credentialsPatch,
+  projectChannelRequest,
+  projectCredentials,
   object,
   records,
   routingProjection,
@@ -42,9 +46,10 @@ import {
   type EditorSection,
   type Fields,
 } from '../channelForm/model';
-import { fieldPointer, reconcileEntities, studioIssue } from './fieldRegistry';
+import { fieldPointer, fieldRef, reconcileEntities } from './fieldRegistry';
 import { canonical } from './contracts/sources';
-import { studioSourceIssue, type StudioCapabilities } from './contracts/catalogue';
+import { studioSourceIssues, type StudioCapabilities } from './contracts/catalogue';
+import type { RuleIssue } from './contracts/issues';
 import type {
   ChannelFormValues,
   EntityPaths,
@@ -80,14 +85,24 @@ function projectChannel(
 ): Projection {
   const { draft, routing, credentials } = values;
   const issues: StudioIssue[] = [];
-  const add = (code: IssueCode, message: string) =>
-    issues.push(studioIssue(message, entities, false, code));
-  const check = (code: IssueCode, validate: () => unknown) => {
+  const add = (code: IssueCode, path: string | undefined, message?: string) => {
+    if (message)
+      issues.push({
+        code,
+        severity: 'error',
+        message,
+        field: path ? fieldRef(path, entities) : undefined,
+      });
+  };
+  const collect = (code: IssueCode, found: readonly RuleIssue[]) => {
+    for (const { path, message } of found) add(code, path, message);
+  };
+  const checkSchema = (path: string | undefined, validate: () => unknown) => {
     try {
       validate();
     } catch (cause) {
-      if (!(cause instanceof Error)) throw cause;
-      add(code, cause instanceof ProtocolError ? 'Review the channel fields.' : cause.message);
+      if (!(cause instanceof ProtocolError)) throw cause;
+      add('request-schema', path, 'Review the channel fields.');
     }
   };
   const previous = baseline ? channelDraft(baseline) : undefined;
@@ -104,38 +119,33 @@ function projectChannel(
     if (connect && (create || section.kind === 'channel')) {
       const name = text(projected.name).trim();
       const error = channelNameError(name);
-      if (error) add('channel-name', `/name: ${error}`);
+      add('channel-name', '/name', error);
       projected = { ...projected, name };
     }
     if (behavior && create && !validChannelModel(object(object(projected.profile).model).model))
-      add('agent-profile', '/profile/model/model: Enter a model (up to 512 bytes).');
+      add('agent-profile', '/profile/model/model', 'Enter a model (up to 512 bytes).');
   }
   if (kind === 'routing') {
-    for (const { path, message } of routingIssues(projectedRouting, section))
-      add('routing', `${path}: ${message}`);
+    collect('routing', routingIssues(projectedRouting, section));
     if (section.kind === 'channel') {
       const issue = defaultReplyIssue(projectedRouting, previous?.sources);
-      if (issue) add('routing', `/routing/default_reply/source_id: ${issue}`);
+      add('routing', '/routing/default_reply/source_id', issue);
     }
   }
-  let selectedCredentials: Fields = {};
-  if (kind === 'channel')
-    check('credentials', () => {
-      selectedCredentials = baseline
-        ? nodeCredentials(credentials, section, projected)
-        : channelCredentials(credentials, projected, true);
-    });
+  const selectedCredentials = baseline
+    ? nodeCredentials(credentials, section, projected)
+    : channelCredentials(credentials, projected, true);
   if (kind === 'channel') {
     const providerError =
       behavior && create && providerSlugMessage(object(projected.provider).slug);
-    if (providerError) add('agent-provider', `/provider/slug: ${providerError}`);
+    if (providerError) add('agent-provider', '/provider/slug', providerError);
     if (behavior && (create || (section.kind === 'consumer' && section.id === 'default'))) {
-      check('agent-profile', () => validateProfile(projected, create));
+      collect('agent-profile', profileIssues(projected, create));
       const provider = object(projected.provider);
       const target = object(provider.target);
       if (target.type === 'existing_agent') {
         const error = agentIdError(target.agent_id);
-        if (error) add('agent-target', `/provider/target/agent_id: ${error}`);
+        if (error) add('agent-target', '/provider/target/agent_id', error);
         else
           projected = {
             ...projected,
@@ -150,15 +160,14 @@ function projectChannel(
       object(projected.reply).auto_final !== true &&
       canonical(projected.reply) !== canonical(previous?.reply)
     )
-      add('replies', `/reply/auto_final: ${automaticRepliesRequired}`);
+      add('replies', '/reply/auto_final', automaticRepliesRequired);
     if (connect) {
-      if (capabilities) {
-        const sourceIssue = studioSourceIssue(projected, previous, capabilities);
-        if (sourceIssue) add('source-selection', sourceIssue);
-      }
-      check('source-fields', () => validateConnectorFields(projected));
-      check('source-capability', () =>
-        validateRelayAuthoring(
+      if (capabilities)
+        collect('source-selection', studioSourceIssues(projected, previous, capabilities));
+      collect('source-fields', connectorIssues(projected));
+      collect(
+        'source-capability',
+        relayAuthoringIssues(
           discovery,
           behavior ? projected : { ...projected, reply: undefined },
           previous,
@@ -166,50 +175,42 @@ function projectChannel(
         ),
       );
       if (step === 'connect') {
-        check('credentials', () => credentialsPatch(selectedCredentials, false));
-        check('credentials', () =>
-          validateHmacCredentials({ ...projected, reply: undefined }, selectedCredentials, true),
+        collect('credentials', projectCredentials(selectedCredentials, false).issues);
+        collect(
+          'credentials',
+          hmacIssues({ ...projected, reply: undefined }, selectedCredentials, true),
         );
-        check('source-fields', () =>
-          records(projected.sources).forEach((source) => SourceRequestSchema(source)),
-        );
+        if (!issues.length)
+          records(projected.sources).forEach((source, index) =>
+            checkSchema(`/sources/${index}`, () => SourceRequestSchema(source)),
+          );
       }
     }
     if (behavior) {
-      check('replies', () => validateReplyFields(projected, previous));
-      check('grouping', () => validateAuthoringRules(discovery, projected, previous));
+      collect('replies', replyFieldIssues(projected, previous));
+      collect('grouping', authoringIssues(discovery, projected, previous));
+      if (create) {
+        const issue = customExecutionIssue(discovery, projected);
+        if (issue) collect('replies', [issue]);
+      }
     }
   }
-  const [first, ...rest] = issues;
-  if (first) return { valid: false, issues: [first, ...rest] };
   let body: Fields = projected;
   if (step === 'agent') {
-    check('credentials', () => {
-      if (!text(selectedCredentials.agent_key))
-        throw new Error('/credentials/agent_key: Enter the provider agent key.');
-      validateHmacCredentials({ ...projected, sources: [] }, selectedCredentials, true);
-    });
-    check('replies', () => customExecutionRequest(discovery, projected));
-  }
-  if (!step) {
-    const execution =
-      kind === 'channel' && create
-        ? (() => {
-            let execution: Fields = {};
-            check('replies', () => {
-              execution = customExecutionRequest(discovery, projected);
-            });
-            return execution;
-          })()
-        : {};
-    check('request-schema', () => {
-      body =
-        kind === 'routing'
-          ? { expected_version: baseline?.version, routing: routingRequest(projectedRouting) }
-          : { ...channelRequest(projected, selectedCredentials, baseline), ...execution };
-      if (kind === 'channel') validateChannelBody(body, previous);
-      else RoutingUpdateRequestSchema(body);
-    });
+    if (!text(selectedCredentials.agent_key))
+      add('credentials', '/credentials/agent_key', 'Enter the provider agent key.');
+    collect('credentials', hmacIssues({ ...projected, sources: [] }, selectedCredentials, true));
+  } else if (!step && kind === 'channel') {
+    const request = projectChannelRequest(projected, selectedCredentials, baseline);
+    collect('credentials', request.issues);
+    body =
+      create && customExecutionSelected(discovery, projected)
+        ? { ...request.body, durable_custom_execution: true }
+        : request.body;
+    if (!issues.length) checkSchema(undefined, () => validateChannelBody(body, previous));
+  } else if (!step) {
+    body = { expected_version: baseline?.version, routing: routingRequest(projectedRouting) };
+    if (!issues.length) checkSchema(undefined, () => RoutingUpdateRequestSchema(body));
   }
   const [failure, ...others] = issues;
   return failure ? { valid: false, issues: [failure, ...others] } : { valid: true, body };
@@ -335,7 +336,7 @@ function studioInput(input: StudioInput, scope: ValidationScope): LegacyCompileI
             ? { type: 'existing_agent', agent_id: draft.target.agentId }
             : draft.target && { type: 'profile' },
       },
-      profile: draft.target?.type === 'profile' ? draft.target.profile : draft.definitions.profile,
+      profile: draft.profile,
       partition: draft.partition,
       reply: draft.reply,
       sources: manual,
@@ -392,21 +393,44 @@ function studioEntities(input: StudioInput): EntityPaths {
   return Object.freeze(entities);
 }
 
-function unavailableScope(entities: EntityPaths): Issues {
+function invalidStudioInput(
+  input: StudioInput,
+  code: IssueCode,
+  message: string,
+  path?: string,
+): Issues {
   return {
     valid: false,
     issues: [
-      studioIssue(
-        'Select a channel or an attached editor section.',
-        entities,
-        false,
-        'request-schema',
-      ),
+      {
+        code,
+        severity: 'error',
+        message,
+        field: (path && fieldRef(path, input.entities)) || undefined,
+      },
     ],
   };
 }
 
+function managedArrangementIssue(input: StudioInput): Issues | undefined {
+  const { sources } = input.draft;
+  if (sources.length > 1 && sources.some(({ kind }) => kind === 'managed_telegram'))
+    return invalidStudioInput(
+      input,
+      'source-selection',
+      'A managed connection must be the only source in its channel.',
+      '/sources',
+    );
+}
+
 export function validateChannel(input: StudioInput, scope: ValidationScope) {
+  const context = {
+    ...input.context,
+    record: input.baseline?.record_id,
+    baselineVersion: input.baseline?.version,
+  };
+  const arrangementIssue = managedArrangementIssue(input);
+  if (arrangementIssue) return { ...arrangementIssue, context };
   const entities = studioEntities(input);
   const compiled = studioInput({ ...input, entities }, scope);
   const result = compiled
@@ -416,12 +440,11 @@ export function validateChannel(input: StudioInput, scope: ValidationScope) {
         scope.kind === 'step' ? scope.step : undefined,
         input.capabilities,
       )
-    : unavailableScope(entities);
-  const context = {
-    ...input.context,
-    record: input.baseline?.record_id,
-    baselineVersion: input.baseline?.version,
-  };
+    : invalidStudioInput(
+        input,
+        'request-schema',
+        'Select a channel or an attached editor section.',
+      );
   if (!result.valid) return { ...result, context };
   return {
     valid: true as const,
@@ -436,9 +459,15 @@ export function prepareStudioSave(
   input: StudioInput,
   scope: Exclude<ValidationScope, { kind: 'step' }>,
 ): PreparedSave {
+  const arrangementIssue = managedArrangementIssue(input);
+  if (arrangementIssue) return arrangementIssue;
   const entities = studioEntities(input);
   const compiled = studioInput({ ...input, entities }, scope);
   return compiled
     ? prepareProjection(compiled, entities, input.capabilities, input.context)
-    : unavailableScope(entities);
+    : invalidStudioInput(
+        input,
+        'request-schema',
+        'Select a channel or an attached editor section.',
+      );
 }

@@ -1,3 +1,4 @@
+import { type RuleIssue } from './issues';
 import { SourceRequestSchema } from '@cma/client';
 import type { cmaeg } from '@cma/client';
 import { object, records, text, type Fields } from '../../channelForm/model';
@@ -8,7 +9,7 @@ import {
   nativeLarkUnavailable,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
-} from '../../RelayCapabilities';
+} from './capabilities';
 import { canonical, relayPlatforms, sourceLimit, duplicateSource, sourceDefaults } from './sources';
 import type { SourceDraft } from '../types';
 
@@ -55,7 +56,7 @@ export function createSourceDraft(
   return { kind: 'manual', entity, source: SourceRequestSchema({ ...defaults, ...choice }) };
 }
 
-function eligibleGitHubApps(capabilities: StudioCapabilities) {
+function verifiedGitHubApps(capabilities: StudioCapabilities) {
   return capabilities.github?.status === 'supported'
     ? capabilities.github.apps.filter(
         (app) => app.status === 'verified' && app.webhookCredentialPresent,
@@ -63,10 +64,17 @@ function eligibleGitHubApps(capabilities: StudioCapabilities) {
     : [];
 }
 
+function approvedInstallations(app: GitHubApp) {
+  return app.installations.filter(
+    ({ status, repositories }) =>
+      status === 'active' && repositories.some((id) => Number.isSafeInteger(id) && id > 0),
+  );
+}
+
 export const githubSigningHeader = 'X-Hub-Signature-256';
 
 export function githubWebhook(capabilities: StudioCapabilities, appRef: string) {
-  const app = eligibleGitHubApps(capabilities).find((candidate) => candidate.app_ref === appRef);
+  const app = verifiedGitHubApps(capabilities).find((candidate) => candidate.app_ref === appRef);
   if (app && /^https:\/\//.test(app.webhook_url))
     return { url: app.webhook_url, signatureHeader: githubSigningHeader };
 }
@@ -122,10 +130,16 @@ function unavailable(
     case 'github':
       if (
         gateway.authoring?.dynamic_sources_writes_enabled !== true ||
-        !eligibleGitHubApps(capabilities).length
+        !verifiedGitHubApps(capabilities).length
       )
         reason =
           'GitHub requires extended source writes and a verified App with a webhook credential.';
+      else if (!verifiedGitHubApps(capabilities).some((app) => approvedInstallations(app).length))
+        return {
+          state: 'unavailable',
+          reason: 'Provide an active GitHub installation binding with authorized repositories.',
+        };
+      break;
   }
   reason ??= others.some(({ type }) => type === 'managed_telegram')
     ? 'A managed connection owns this channel.'
@@ -176,21 +190,25 @@ export function sourceCatalogue(
   };
 }
 
-export function studioSourceIssue(
+export function studioSourceIssues(
   draft: Fields,
   previous: Fields | undefined,
   capabilities: StudioCapabilities,
-): string | undefined {
+): RuleIssue[] {
+  const issues: RuleIssue[] = [];
   const { gateway } = capabilities;
   const sources = records(draft.sources);
-  if (draft.connection_ref) {
-    if (draft.connection_ref === previous?.connection_ref) return;
+  if (draft.connection_ref !== undefined) {
+    if (draft.connection_ref === previous?.connection_ref) return issues;
     const blocked = unavailable({ type: 'managed_telegram' }, capabilities, sources, '');
     if (blocked || !capabilities.managedConnections?.includes(text(draft.connection_ref)))
-      return `/connection_ref: ${blocked?.reason ?? 'Choose a ready managed connection.'}`;
-    return;
+      issues.push({
+        path: '/connection_ref',
+        message: blocked?.reason ?? 'Choose a ready managed connection.',
+      });
+    return issues;
   }
-  if (!sources.length && !previous) return '/sources: Choose a source.';
+  if (!sources.length && !previous) return [{ path: '/sources', message: 'Choose a source.' }];
   const saved = records(previous?.sources);
   for (const [index, source] of sources.entries()) {
     if (saved.some((old) => canonical(old) === canonical(source))) continue;
@@ -200,66 +218,94 @@ export function studioSourceIssue(
         (option.type !== 'nyxid_relay' || option.platform === source.platform),
     );
     const path = `/sources/${index}`;
-    if (!choice) return `${path}: Choose a supported source.`;
+    if (!choice) {
+      issues.push({ path, message: 'Choose a supported source.' });
+      continue;
+    }
     const blocked = unavailable(
       choice,
       capabilities,
       sources.filter((_, i) => i !== index),
       text(object(draft.provider).slug),
     );
-    if (blocked) return `${path}: ${blocked.reason}`;
+    if (blocked) issues.push({ path, message: blocked.reason });
     if (source.type === 'nyxid_relay') {
       for (const key of ['issuer', 'key_id'] as const)
         if (!text(source[key]).trim())
-          return `${path}/${key}: Enter a relay ${key === 'issuer' ? 'issuer' : 'key ID'}.`;
+          issues.push({
+            path: `${path}/${key}`,
+            message: `Enter a relay ${key === 'issuer' ? 'issuer' : 'key ID'}.`,
+          });
     }
-    if (source.type !== 'github') continue;
-    const app = eligibleGitHubApps(capabilities).find(
-      (candidate) => candidate.app_ref === source.app_ref,
-    );
-    if (!app) return `${path}/app_ref: Choose a verified GitHub App.`;
-    const approved = new Set<number>();
-    for (const key of ['installation_ids', 'repository_ids', 'deny_repository_ids'] as const) {
-      const ids = source[key];
-      if (key === 'deny_repository_ids' && ids === undefined) continue;
-      if (!Array.isArray(ids) || (key !== 'deny_repository_ids' && ids.length === 0))
-        return `${path}/${key}: Select authorized GitHub IDs.`;
-      if (new Set(ids).size !== ids.length) return `${path}/${key}: Select unique IDs.`;
-      for (const [position, id] of ids.entries()) {
-        if (!Number.isSafeInteger(id) || id <= 0)
-          return `${path}/${key}/${position}: Enter a positive safe integer.`;
-        if (key === 'installation_ids') {
-          const binding = app.installations.find(
-            (item) => item.id === id && item.status === 'active',
-          );
-          if (!binding) return `${path}/${key}/${position}: Choose an approved installation.`;
-          for (const repository of binding.repositories) approved.add(repository);
-        } else if (!approved.has(id)) {
-          return `${path}/${key}/${position}: Choose a repository authorized for the selected installations.`;
-        }
-      }
-    }
-    if (
-      Array.isArray(source.deny_repository_ids) &&
-      Array.isArray(source.repository_ids) &&
-      source.deny_repository_ids.some((id) => (source.repository_ids as unknown[]).includes(id))
-    )
-      return `${path}/deny_repository_ids: An allowed repository cannot also be excluded.`;
-    for (const [key, max] of [
-      ['events', 32],
-      ['actions', 64],
-    ] as const) {
-      const filters = source[key];
-      if (
-        !Array.isArray(filters) ||
-        !filters.length ||
-        filters.length > max ||
-        new Set(filters).size !== filters.length ||
-        filters.some((item) => typeof item !== 'string' || !item.trim())
-      )
-        return `${path}/${key}: Enter 1–${max} unique filters.`;
-    }
+    if (source.type === 'github') issues.push(...githubSourceIssues(source, path, capabilities));
   }
   if (sources.length > sourceLimit(gateway) && canonical(sources) !== canonical(saved))
-    return `/sources: Channel source limit reached (${sourceLimit(gateway)}).`;
+    issues.push({
+      path: '/sources',
+      message: `Channel source limit reached (${sourceLimit(gateway)}).`,
+    });
+  return issues;
+}
+
+function githubSourceIssues(source: Fields, path: string, capabilities: StudioCapabilities) {
+  const issues: RuleIssue[] = [];
+  const add = (field: string, message: string) =>
+    issues.push({ path: `${path}/${field}`, message });
+  const app = verifiedGitHubApps(capabilities).find(
+    (candidate) => candidate.app_ref === source.app_ref,
+  );
+  if (!app) add('app_ref', 'Choose a verified GitHub App.');
+  const bindings = app ? approvedInstallations(app) : [];
+  const approved = new Set<number>();
+  const allowedRepositories = new Set(
+    Array.isArray(source.repository_ids) ? source.repository_ids : [],
+  );
+  for (const key of ['installation_ids', 'repository_ids', 'deny_repository_ids'] as const) {
+    const ids = source[key];
+    if (key === 'deny_repository_ids' && ids === undefined) continue;
+    if (!Array.isArray(ids) || (key !== 'deny_repository_ids' && ids.length === 0)) {
+      add(key, 'Select authorized GitHub IDs.');
+      continue;
+    }
+    if (new Set(ids).size !== ids.length) add(key, 'Select unique IDs.');
+    for (const [position, id] of ids.entries()) {
+      const entry = `${key}/${position}`;
+      if (!Number.isSafeInteger(id) || id <= 0) add(entry, 'Enter a positive safe integer.');
+      else if (key === 'installation_ids') {
+        const binding = bindings.find((item) => item.id === id);
+        if (!binding) add(entry, 'Choose an approved installation.');
+        else for (const repository of binding.repositories) approved.add(repository);
+      } else if (!approved.has(id))
+        add(entry, 'Choose a repository authorized for the selected installations.');
+      else if (key === 'deny_repository_ids' && allowedRepositories.has(id))
+        add(entry, 'An allowed repository cannot also be excluded.');
+    }
+  }
+  const encoder = new TextEncoder();
+  for (const [key, max] of [
+    ['events', 32],
+    ['actions', 64],
+  ] as const) {
+    const filters = source[key];
+    if (
+      !Array.isArray(filters) ||
+      !filters.length ||
+      filters.length > max ||
+      new Set(filters).size !== filters.length
+    ) {
+      add(key, `Enter 1–${max} unique filters.`);
+      continue;
+    }
+    filters.forEach((filter, index) => {
+      if (typeof filter !== 'string' || !filter.trim() || encoder.encode(filter).length > 512)
+        add(`${key}/${index}`, 'Enter a filter of 1–512 UTF-8 bytes.');
+    });
+  }
+  if (
+    source.prompt_template != null &&
+    (typeof source.prompt_template !== 'string' ||
+      encoder.encode(source.prompt_template).length > 8192)
+  )
+    add('prompt_template', 'Use at most 8,192 UTF-8 bytes.');
+  return issues;
 }

@@ -5,7 +5,7 @@ import {
   nativeLarkUnavailable,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
-} from '../../RelayCapabilities';
+} from './capabilities';
 import { object, records, strings, text, type Fields } from '../../channelForm/model';
 
 export function telegramMemberJoinGroupIds(source: Fields): string[] {

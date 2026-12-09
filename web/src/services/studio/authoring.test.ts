@@ -48,10 +48,8 @@ const input = (source: SourceDraft = github) => ({
   draft: {
     name: '  Example  ',
     provider: 'cma_codex',
-    target: {
-      type: 'profile' as const,
-      profile: EventWorkerProfileSchema(fixtureProfile('fixture')),
-    },
+    target: { type: 'profile' as const },
+    profile: EventWorkerProfileSchema(fixtureProfile('fixture')),
     sources: [source],
     partition: { version: 1, key: 'fixed' as const },
     reply: { auto_final: false, ack_after_ms: 0, sinks: [] },
@@ -204,4 +202,144 @@ it('maps a managed admission alias to its typed source identity', () => {
   expect(issueMessage(issue, prepared.request.entities)).toBe(
     '/connection_admission/sender_ids/0: Check sender.',
   );
+});
+
+it.each(['managed', 'manual'] as const)(
+  'rejects a managed connection mixed with a %s row',
+  (kind) => {
+    const managed = {
+      kind: 'managed_telegram' as const,
+      entity: producer,
+      connectionRef: 'connection-a',
+    };
+    const second =
+      kind === 'managed'
+        ? { ...managed, entity: 'second' as EntityKey, connectionRef: 'connection-b' }
+        : { ...github, entity: 'second' as EntityKey };
+    const request = input(managed);
+    const mixed = { ...request, draft: { ...request.draft, sources: [managed, second] } };
+    for (const result of [validateChannel(mixed, create), prepareStudioSave(mixed, create)])
+      expect(result).toMatchObject({
+        valid: false,
+        issues: [{ code: 'source-selection', field: { entity: channel, field: '/sources' } }],
+      });
+  },
+);
+
+it('keeps the transport profile typed when the user selects an existing Agent', () => {
+  const request = input();
+  const next = {
+    ...request,
+    draft: {
+      ...request.draft,
+      target: { type: 'existing_agent' as const, agentId: '  fixture-agent  ' },
+    },
+  };
+  expect(validateChannel(next, { kind: 'step', step: 'agent' }).valid).toBe(true);
+  expect(validateChannel(next, create)).toMatchObject({
+    valid: true,
+    review: { target: { agentId: 'fixture-agent' } },
+  });
+  const prepared = prepareStudioSave(next, create);
+  expect(prepared.valid).toBe(true);
+  if (prepared.valid)
+    expect(JSON.parse(prepared.request.body).profile).toEqual(request.draft.profile);
+});
+
+it.each(['pending', 'stale', 'active'])(
+  'requires a current GitHub binding and authorized repositories when binding status is %s',
+  (status) => {
+    if (capabilities.github?.status !== 'supported') throw new Error('Invalid test integration.');
+    const apps = capabilities.github.apps.map((app) => ({
+      ...app,
+      installations: [{ id: 7, status, repositories: [] }],
+    }));
+    const available = sourceCatalogue(
+      { ...capabilities, github: { status: 'supported', apps } },
+      [],
+      'cma_codex',
+    );
+    expect(available.choices.find(({ choice }) => choice.type === 'github')).toMatchObject({
+      state: 'unavailable',
+      reason: expect.stringContaining('installation binding'),
+    });
+  },
+);
+
+it.each([
+  ['events', 512],
+  ['actions', 512],
+  ['prompt_template', 8192],
+] as const)(
+  'shares the GitHub %s byte bound across Connect, review and submission',
+  (key, limit) => {
+    if (github.kind !== 'manual' || github.source.type !== 'github')
+      throw new Error('Invalid test source.');
+    const source = github.source;
+    const check = (value: string) => {
+      const request = input({
+        ...github,
+        source: { ...source, [key]: key === 'prompt_template' ? value : [value] },
+      });
+      return [
+        validateChannel(request, { kind: 'step', step: 'connect' }),
+        validateChannel(request, create),
+        prepareStudioSave(request, create),
+      ];
+    };
+    const maximum = 'é'.repeat(limit / 2);
+    expect(check(maximum).every(({ valid }) => valid)).toBe(true);
+    for (const result of check(maximum + 'a'))
+      expect(result).toMatchObject({
+        valid: false,
+        issues: [
+          {
+            code: 'source-selection',
+            field: {
+              entity: producer,
+              field: key === 'prompt_template' ? '/prompt_template' : `/${key}/0`,
+            },
+          },
+        ],
+      });
+  },
+);
+
+it('collects independent bot ID errors with stable fields for Connect and final save', () => {
+  const request = input({
+    kind: 'manual',
+    entity: producer,
+    source: { type: 'telegram', bot_id: '', admission: { type: 'all' } },
+  });
+  const discord = 'discord-source' as EntityKey;
+  const next = {
+    ...request,
+    draft: {
+      ...request.draft,
+      sources: [
+        ...request.draft.sources,
+        {
+          kind: 'manual' as const,
+          entity: discord,
+          source: {
+            type: 'discord' as const,
+            bot_id: '',
+            intents: 0,
+            admission: { type: 'all' as const },
+          },
+        },
+      ],
+    },
+  };
+  for (const result of [
+    validateChannel(next, { kind: 'step', step: 'connect' }),
+    prepareStudioSave(next, create),
+  ]) {
+    expect(result.valid).toBe(false);
+    if (!result.valid)
+      expect(result.issues.filter(({ field }) => field?.field === '/bot_id')).toMatchObject([
+        { code: 'source-fields', severity: 'error', field: { entity: producer, field: '/bot_id' } },
+        { code: 'source-fields', severity: 'error', field: { entity: discord, field: '/bot_id' } },
+      ]);
+  }
 });

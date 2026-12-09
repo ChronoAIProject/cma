@@ -59,8 +59,7 @@ export type SourceDraft = Readonly<{ entity: EntityKey }> &
   );
 
 export type Target =
-  | Readonly<{ type: 'existing_agent'; agentId: string }>
-  | Readonly<{ type: 'profile'; profile: cmaeg.EventWorkerProfile }>;
+  Readonly<{ type: 'existing_agent'; agentId: string }> | Readonly<{ type: 'profile' }>;
 
 export type SaveScope =
   | Readonly<{ kind: 'create' }>
@@ -79,6 +78,7 @@ export type StudioDraft = Readonly<{
   name: string;
   provider: string;
   target?: Target;
+  profile: cmaeg.EventWorkerProfile;
   sources: readonly SourceDraft[];
   partition: cmaeg.ChannelCreateRequest['partition'];
   reply: cmaeg.ReplyPolicy;

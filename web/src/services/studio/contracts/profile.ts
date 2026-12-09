@@ -1,3 +1,4 @@
+import { addIssue, throwFirst, type RuleIssue } from './issues';
 import { object, records, strings, type Fields } from '../../channelForm/model';
 
 export const maxMcpServerUrlBytes = 4096;
@@ -42,11 +43,12 @@ export function hasInvalidMcpServerUrl(profile: Fields): boolean {
   );
 }
 
-export function validateMcpServerUrls(draft: Fields): void {
-  records(object(object(draft.profile).context).mcp_servers).forEach((server, index) => {
-    const message = mcpServerUrlError(server.url);
-    if (message) throw new Error(`/profile/context/mcp_servers/${index}/url: ${message}`);
-  });
+function mcpServerIssues(draft: Fields) {
+  const issues: RuleIssue[] = [];
+  records(object(object(draft.profile).context).mcp_servers).forEach((server, index) =>
+    addIssue(issues, `/profile/context/mcp_servers/${index}/url`, mcpServerUrlError(server.url)),
+  );
+  return issues;
 }
 
 /**
@@ -171,51 +173,31 @@ export function modelNameError(value: unknown, allowEmpty = false): string | und
   });
 }
 
-export function hasInvalidProfileIdentifiers(profile: Fields, create = false): boolean {
-  const metadata = object(profile.metadata);
+function profileIdentifierIssues(profile: Fields, create: boolean) {
+  const issues: RuleIssue[] = [];
   const model = object(profile.model);
-  const permission = object(profile.permission);
   const context = object(profile.context);
-  if (profileNameError(metadata.name)) return true;
-  if (modelNameError(model.model, create)) return true;
-  if (modelServiceError(model.service)) return true;
-  if (strings(permission.service_scope).some((service) => Boolean(serviceScopeError(service))))
-    return true;
-  return records(context.skills).some(
-    (skill) => Boolean(skillIdError(skill.id)) || Boolean(skillVersionError(skill.version)),
+  addIssue(issues, '/profile/metadata/name', profileNameError(object(profile.metadata).name));
+  addIssue(issues, '/profile/model/model', modelNameError(model.model, create));
+  addIssue(issues, '/profile/model/service', modelServiceError(model.service));
+  strings(object(profile.permission).service_scope).forEach((service, index) =>
+    addIssue(issues, `/profile/permission/service_scope/${index}`, serviceScopeError(service)),
   );
-}
-
-export function validateProfileIdentifiers(draft: Fields, create = false): void {
-  const profile = object(draft.profile);
-  const nameMessage = profileNameError(object(profile.metadata).name);
-  if (nameMessage) throw new Error(`/profile/metadata/name: ${nameMessage}`);
-
-  const model = object(profile.model);
-  const modelMessage = modelNameError(model.model, create);
-  if (modelMessage) throw new Error(`/profile/model/model: ${modelMessage}`);
-  const serviceMessage = modelServiceError(model.service);
-  if (serviceMessage) throw new Error(`/profile/model/service: ${serviceMessage}`);
-
-  strings(object(profile.permission).service_scope).forEach((service, index) => {
-    const message = serviceScopeError(service);
-    if (message) throw new Error(`/profile/permission/service_scope/${index}: ${message}`);
+  records(context.skills).forEach((skill, index) => {
+    addIssue(issues, `/profile/context/skills/${index}/id`, skillIdError(skill.id));
+    addIssue(issues, `/profile/context/skills/${index}/version`, skillVersionError(skill.version));
   });
-
-  records(object(profile.context).skills).forEach((skill, index) => {
-    const idMessage = skillIdError(skill.id);
-    if (idMessage) throw new Error(`/profile/context/skills/${index}/id: ${idMessage}`);
-    const versionMessage = skillVersionError(skill.version);
-    if (versionMessage)
-      throw new Error(`/profile/context/skills/${index}/version: ${versionMessage}`);
-  });
+  return issues;
 }
 
 export function hasInvalidProfile(profile: Fields, create = false): boolean {
-  return hasInvalidProfileIdentifiers(profile, create) || hasInvalidMcpServerUrl(profile);
+  return profileIdentifierIssues(profile, create).length > 0 || hasInvalidMcpServerUrl(profile);
 }
 
 export function validateProfile(draft: Fields, create = false): void {
-  validateProfileIdentifiers(draft, create);
-  validateMcpServerUrls(draft);
+  throwFirst(profileIssues(draft, create));
+}
+
+export function profileIssues(draft: Fields, create: boolean) {
+  return [...profileIdentifierIssues(object(draft.profile), create), ...mcpServerIssues(draft)];
 }
