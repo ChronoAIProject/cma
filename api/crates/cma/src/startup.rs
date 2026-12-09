@@ -4,9 +4,9 @@ mod admission;
 mod early;
 mod recovery;
 pub(crate) use admission::Admission;
-#[cfg(test)]
-pub(crate) use recovery::supervise_fixture;
 pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
+#[cfg(test)]
+pub(crate) use recovery::{prepare_generation_schema, supervise_fixture};
 
 use std::{
     future::{Future, IntoFuture},
