@@ -9,6 +9,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::super::migrations::measured_index::MANIFESTS,
     super::super::migrations::measured_index::BATCHES,
     super::super::agent_log_segments::active_proof::COLLECTION,
+    crate::store::legacy_answer::COLLECTION,
     super::super::sandbox_usage_export::CAPTURES,
     super::super::sandbox_usage_export::EVIDENCE,
     super::super::sandbox_usage_export::OUTBOX,
