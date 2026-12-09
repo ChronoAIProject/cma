@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
 import { catalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
+import { FieldFrame } from '../../ui/forms/FormField';
 import { IconSearchOutline16 } from '../../ui/icons';
 import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
 import { ReferenceLink } from '../ReferenceLink';
@@ -71,25 +72,32 @@ export function ServicePicker({
       resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`;
   }
   return (
-    <div className="profile-field">
-      <p id={helpId} className="profile-field__help">
-        {help}
-      </p>
-      <label className="sr-only" htmlFor={searchId}>
-        Search services
-      </label>
+    <FieldFrame className="profile-field" id={searchId} label="Search services">
       <Input
         ref={searchInput}
         id={searchId}
         value={query}
         icon={<IconSearchOutline16 />}
-        aria-describedby={helpId}
+        aria-describedby={`${resultId} ${helpId}`}
         disabled={unavailable}
         readOnly={disabled}
         onChange={(event) => {
           if (!disabled && !unavailable) setQuery(event.target.value);
         }}
       />
+      <AsyncStatus
+        as="p"
+        id={resultId}
+        live="polite"
+        aria-atomic="true"
+        tabIndex={-1}
+        className={resultText ? 'profile-field__help' : 'sr-only'}
+      >
+        {resultText}
+      </AsyncStatus>
+      <p id={helpId} className="profile-field__help">
+        {help}
+      </p>
       <ul className="profile-service-list" aria-label="Services">
         {visibleEntries.map(({ entry, pinned, selected, matches }) => (
           <li key={entry.id}>
@@ -126,30 +134,18 @@ export function ServicePicker({
           </li>
         ))}
       </ul>
-      <>
-        <AsyncStatus
-          as="p"
-          id={resultId}
-          live="polite"
-          aria-atomic="true"
-          tabIndex={-1}
-          className={resultText ? 'profile-field__help' : 'sr-only'}
-        >
-          {resultText}
-        </AsyncStatus>
-        <Presence>
-          {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
-            <CatalogFailureNotice
-              failure={error}
-              disabled={disabled}
-              onRetry={() => {
-                focusElement(document.getElementById(resultId));
-                services.retry();
-              }}
-            />
-          ) : null}
-        </Presence>
-      </>
-    </div>
+      <Presence>
+        {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
+          <CatalogFailureNotice
+            failure={error}
+            disabled={disabled}
+            onRetry={() => {
+              focusElement(document.getElementById(resultId));
+              services.retry();
+            }}
+          />
+        ) : null}
+      </Presence>
+    </FieldFrame>
   );
 }

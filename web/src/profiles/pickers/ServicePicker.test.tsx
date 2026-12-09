@@ -169,6 +169,7 @@ it('shows optional matches after search and retains selected, required and reque
   await screen.findByText('Search to find services.');
   const search = screen.getByRole('textbox', { name: 'Search services' });
   const status = screen.getByRole('status');
+  expect(search).toHaveAccessibleDescription(/^Search to find services\./);
   expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
   await user.type(search, '   ');
   expect(status).toHaveTextContent('Search to find services.');
