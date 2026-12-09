@@ -8,3 +8,13 @@ export function focusLostToDocument(): boolean {
 export function focusTarget(target: HTMLElement | null | undefined, options?: FocusOptions) {
   target?.focus(options);
 }
+
+export function restoreOpenerFocus(target: HTMLElement | null | undefined) {
+  if (!target) return;
+  const options = { preventScroll: true };
+  // Move focus out of an inline iframe before it unmounts. A dialog releases its
+  // inert background during teardown, so retry once after that commit.
+  focusTarget(target, options);
+  if (target.ownerDocument.activeElement !== target)
+    requestAnimationFrame(() => focusTarget(target, options));
+}

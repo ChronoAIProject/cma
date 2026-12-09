@@ -1,15 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { previewBoundary, samples } from './deliverable-preview-fixtures';
+import { samples } from './deliverable-preview-fixtures';
+import { htmlPreviewHostCsp, openDelivery, setupHtmlPreview } from './html-preview-fixtures';
 import { emptyPreviewCases, svgCases } from './html-preview-svg.cases';
 
 const shell = '**/html-preview-renderer.html';
 const title = 'Static HTML preview of ';
 const notice =
   'Static preview · Scripts and external links are disabled. Download the original file for full interactivity.';
-const csp =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'";
 const pixel = `data:image/png;base64,${samples[5][1].toString('base64')}`;
 const source = `<!doctype html><style>@import url(/preview-probe/import); h1 { color: rgb(12, 34, 56); background-image:url(/preview-probe/css); }</style>
 <h1 onclick="window.pageHandlerRan = true">Static report</h1>
@@ -18,28 +17,6 @@ const source = `<!doctype html><style>@import url(/preview-probe/import); h1 { c
 <img src="${pixel}" alt="Embedded pixel"><img src="/preview-probe/image"><meta http-equiv="refresh" content="0;url=/preview-probe/meta">
 <form action="/preview-probe/form"><button>Submit</button></form>
 <script>window.pageScriptRan = true</script>`;
-
-async function setup(page: Page, baseURL: string) {
-  const fixture = await previewBoundary(page, baseURL);
-  await page.route(
-    (url) => url.pathname === '/agents/agt_contract',
-    async (route) =>
-      route.fulfill({
-        response: await route.fetch(),
-        headers: { 'content-security-policy': csp, 'content-type': 'text/html; charset=utf-8' },
-      }),
-  );
-  return fixture;
-}
-
-async function openDelivery(page: Page, name = 'unsafe.html') {
-  const back = page.getByRole('button', { name: 'Back to conversation' });
-  if (await back.isVisible()) await back.click();
-  await page.getByText('Verified deliveries.', { exact: true }).scrollIntoViewIfNeeded();
-  const card = page.getByRole('button', { name: `Preview ${name}`, exact: true });
-  await card.click();
-  return card;
-}
 
 for (const [theme, width] of [
   ['light', 1600],
@@ -50,7 +27,7 @@ for (const [theme, width] of [
   test.describe(`${theme} ${width}px`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: theme });
     test('deliverables render in the opaque shell and restore focus', async ({ page, baseURL }) => {
-      const { control } = await setup(page, baseURL!);
+      const { control } = await setupHtmlPreview(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const card = await openDelivery(page);
       const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
@@ -103,6 +80,12 @@ for (const [theme, width] of [
       await frame.locator('body').press('Escape');
       await expect(iframe).toHaveCount(0);
       await expect(card).toBeFocused();
+      await openDelivery(page);
+      await preview.getByRole('button', { name: 'Expand preview' }).click();
+      const expanded = page.getByRole('dialog', { name: 'unsafe.html' });
+      await expanded.getByRole('button', { name: 'Close preview' }).click();
+      await expect(preview).toHaveCount(0);
+      await expect(card).toBeFocused();
       await openDelivery(page, 'unsafe.svg');
       await expect(preview.getByRole('textbox')).toHaveValue(samples[3][1].toString());
       await expect(preview.locator('iframe')).toHaveCount(0);
@@ -119,7 +102,7 @@ for (const [theme, width] of [
       page,
       baseURL,
     }) => {
-      const { control } = await setup(page, baseURL!);
+      const { control } = await setupHtmlPreview(page, baseURL!);
       const bytes = Buffer.from(source);
       const name = 'synthetic-rendered-report-with-a-filename-long-enough-to-wrap.HTML';
       const entry = {
@@ -191,6 +174,18 @@ for (const [theme, width] of [
       expect(footer.y + footer.height).toBeLessThanOrEqual(width === 390 ? 844 : 900);
       const filename = preview.locator('.agent-files__file-header code');
       expect(await filename.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(preview.getByText('Some content was removed from this preview.')).toBeVisible();
+      if (width === 390) {
+        expect((await iframe.boundingBox())?.height).toBeGreaterThanOrEqual(96);
+        await expect(preview.getByText(notice)).toBeInViewport({ ratio: 1 });
+      }
+
+      await frame.getByRole('heading').click();
+      await expect(iframe).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(iframe).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await row.press('Enter');
 
       const expand = preview.getByRole('button', { name: 'Expand preview' });
       const dialog = page.getByRole('dialog', { name: entry.name });
@@ -270,7 +265,7 @@ for (const [theme, width] of [
 }
 
 test('hash mismatch fails closed and keeps the source available', async ({ page, baseURL }) => {
-  await setup(page, baseURL!);
+  await setupHtmlPreview(page, baseURL!);
   await page.route(shell, async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -313,7 +308,7 @@ async function mountRenderer(page: Page, host: string, source: string) {
   await page.route(host, (route) =>
     route.fulfill({
       body: '<!doctype html><title>SVG preview fixture</title>',
-      headers: { 'content-type': 'text/html', 'content-security-policy': csp },
+      headers: { 'content-type': 'text/html', 'content-security-policy': htmlPreviewHostCsp },
     }),
   );
   await page.goto(host);

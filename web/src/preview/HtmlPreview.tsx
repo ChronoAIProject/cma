@@ -190,7 +190,15 @@ export function HtmlPreview({
       {view}
     </Modal>
   ) : (
-    <div className="html-preview" data-html-preview>
+    <div
+      className="html-preview"
+      data-html-preview
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        onClose();
+      }}
+    >
       {view}
     </div>
   );

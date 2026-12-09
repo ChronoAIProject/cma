@@ -12,6 +12,7 @@ export function ChangedFiles({
   active,
   busy,
   onSelect,
+  restorePreviewOpener,
   onError,
 }: {
   readonly changes?: ReadonlyMap<string, FileChange>;
@@ -21,6 +22,7 @@ export function ChangedFiles({
   readonly active: boolean;
   readonly busy: boolean;
   readonly onSelect: (file: AgentFileEntry, opener: HTMLButtonElement) => void;
+  readonly restorePreviewOpener?: (element: HTMLButtonElement | null) => void;
   readonly onError: (cause: unknown) => void;
 }) {
   const request = useRef<object | undefined>(undefined);
@@ -59,6 +61,8 @@ export function ChangedFiles({
           <li key={change.path}>
             <button
               type="button"
+              ref={restorePreviewOpener}
+              data-file-preview-opener={`change:${change.path}`}
               className="changed-files__file"
               disabled={!active || busy || loading.size > 0}
               onClick={(event) => void open(change.path, event.currentTarget)}

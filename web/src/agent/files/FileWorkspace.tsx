@@ -1,7 +1,7 @@
 import { createRequestCancellation } from '@cma/client';
 import { useAgentFileCommand } from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
-import { focusTarget } from '../../ui/focus';
+import { restoreOpenerFocus } from '../../ui/focus';
 import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileExplorerProps } from './FileExplorer';
 import { useChangedDirectory } from './useChangedDirectory';
@@ -378,6 +378,7 @@ export function FileWorkspace({
         busy={busy}
         onError={failure}
         onSelect={selectFile}
+        restorePreviewOpener={navigationMemory?.restorePreviewOpener}
       />
       <FileExplorerControls
         toolbar={{
@@ -452,6 +453,7 @@ export function FileWorkspace({
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={selectFile}
+          restorePreviewOpener={navigationMemory?.restorePreviewOpener}
           onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
@@ -472,9 +474,11 @@ export function FileWorkspace({
               const opener = selection?.opener?.isConnected
                 ? selection.opener
                 : rename.railProps.selectedRowRef.current;
+              // Returning from the iframe can refresh access and rebuild the file row.
+              if (document.activeElement instanceof HTMLIFrameElement)
+                navigationMemory?.rememberPreviewOpener(opener);
+              restoreOpenerFocus(opener);
               selectPreview();
-              // The closing dialog releases the background before the next frame.
-              requestAnimationFrame(() => focusTarget(opener));
             })
           }
           onDownload={() => selected && download(selected)}
