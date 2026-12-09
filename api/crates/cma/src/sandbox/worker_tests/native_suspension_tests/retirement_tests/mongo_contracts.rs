@@ -243,6 +243,14 @@ async fn retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error
     assert!(parent.lifecycle.home_recovery.is_some());
     let predecessor = parent.in_flight_operation().unwrap().clone();
     store.create_sandbox(parent.clone()).await.unwrap();
+    database
+        .collection::<Document>("sandboxes")
+        .update_one(
+            doc! { "_id": parent.id.as_str() },
+            doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap() } },
+        )
+        .await
+        .unwrap();
     assert_eq!(
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(parent.clone())
