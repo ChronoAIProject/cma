@@ -8,7 +8,7 @@ import { Button } from '../ui/Button';
 import { useSandboxList } from '../data/resourceLists';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
-import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
+import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
 import { Tree } from '../ui/Tree';
 import '../shell/Tree.css';
 import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
