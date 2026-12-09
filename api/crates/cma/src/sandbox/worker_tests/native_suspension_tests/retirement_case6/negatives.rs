@@ -7,7 +7,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     };
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
     use crate::sandbox::worker_tests::native_suspension_tests::retirement_tests::{
-        retirement_fixture_lease, seed_retained_retirement_predecessor,
+        retirement_fixture_lease, seed_retained_retirement_predecessor_with_native_pair,
     };
     use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
     use crate::store::MongoSandboxStore;
@@ -50,7 +50,16 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
             | SandboxStatus::Paused
             | SandboxStatus::Reviving
             | SandboxStatus::Rotating => {
-                seed_retained_retirement_predecessor(&mut source, status, member, admitted_at_ms);
+                let (home, binding) =
+                    MongoSandboxStore::native_retained_home_and_runtime_fixture(source.id.as_str());
+                seed_retained_retirement_predecessor_with_native_pair(
+                    &mut source,
+                    status,
+                    member,
+                    admitted_at_ms,
+                    home,
+                    binding,
+                );
             }
             SandboxStatus::Provisioning => {
                 let lease =
@@ -84,24 +93,23 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         source.validate().unwrap();
         store.create_sandbox(source.clone()).await.unwrap();
         if let Some(lease) = &lease {
-            // Operation admission persists the numbered lease beside the aggregate.
+            // Admission keeps the lease and the rotation's rollback image beside the aggregate.
+            let mut fields = doc! { "op_lease": serialize_to_document(lease).unwrap() };
+            if let Some(image) = &source.lifecycle.rollback_image {
+                fields.insert("rollback_image", image.as_str());
+            }
             let update = database
                 .collection::<Document>("sandboxes")
                 .update_one(
                     doc! { "_id": source.id.as_str(), "revision": 1_i64, "op_lease": {"$exists": false} },
-                    doc! { "$set": { "op_lease": serialize_to_document(lease).unwrap() } },
+                    doc! { "$set": fields },
                 )
                 .await
                 .unwrap();
             assert_eq!(update.modified_count, 1);
         }
         let current = store.get_sandbox(&source.id).await.unwrap().unwrap();
-        assert_eq!(
-            current.operation_lease(),
-            lease.as_ref(),
-            "{status:?}/{kind:?}"
-        );
-        assert_eq!(current.status, status);
+        assert_eq!(current, source, "{status:?}/{kind:?}");
         let has_action = |parent: &Sandbox, owner| {
             let result = SandboxLifecycleResult::observe(parent, None, now, owner);
             (
