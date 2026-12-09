@@ -184,7 +184,7 @@ export function FilePreview({
               </div>
             </header>
           ) : null}
-          {!hideHeader ? <SelectedFilePath key={file.path} path={file.path} /> : null}
+          {!hideHeader ? <SelectedFilePath key={`path:${file.path}`} path={file.path} /> : null}
           {renameForm && !readOnly && onRename ? <FileCreateForm {...renameForm} /> : null}
           {loading ? (
             <AsyncStatus kind="loading" message="Opening file…" />

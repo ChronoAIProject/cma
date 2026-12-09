@@ -49,6 +49,32 @@ it('keeps a partly filtered document between its notice and footer', async () =>
   expect(frame.compareDocumentPosition(footer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+it('starts a new renderer after Retry in the restored Preview tab', async () => {
+  render(
+    <HtmlPreview
+      name={name}
+      source="<p>Report</p>"
+      editor={<textarea aria-label="HTML source" defaultValue="<p>Report</p>" />}
+      busy={false}
+      onDownload={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const preview = await screen.findByRole('tab', { name: 'Preview' });
+  tellRendererResult('failed');
+  fireEvent.click(screen.getByRole('tab', { name: 'Code' }));
+  expect(await screen.findByRole('textbox', { name: 'HTML source' })).toBeVisible();
+  fireEvent.click(preview);
+
+  const failedFrame = tellRendererResult('failed');
+  const panel = screen.getByRole('tabpanel', { name: 'Preview' });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Retry preview' }));
+  const recoveredFrame = tellRendererResult('rendered');
+  expect(recoveredFrame.src).not.toBe(failedFrame.src);
+  expect(panel).toContainElement(recoveredFrame);
+  expect(within(panel).queryByRole('button', { name: 'Retry preview' })).toBeNull();
+});
+
 it('takes one renderer Escape per layer and restores each opener', async () => {
   function Deliverable() {
     const [open, setOpen] = useState(true);

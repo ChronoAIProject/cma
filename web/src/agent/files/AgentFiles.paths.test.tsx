@@ -13,12 +13,46 @@ import {
   type AgentFilesClient,
 } from '../../api/agentFiles';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 const directory = 'cma/project/.worktrees/wt-fixture';
 const name = '笔记 with spaces.md';
 const path = `${directory}/${name}`;
 const encode = (text: string) => fileBase64(new TextEncoder().encode(text));
 const entry: AgentFileEntry = { path, name, kind: 'file', size_bytes: 0, hidden: false };
+
+it('shows and copies only the current path after switching HTML previews', async () => {
+  vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
+  const user = userEvent.setup();
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const files = filesFixture();
+  const entries = ['clean.html', 'empty.html', 'filtered.html'].map((name) => ({
+    ...entry,
+    name,
+    path: `${directory}/${name}`,
+  }));
+  vi.mocked(files.list).mockResolvedValue(entries);
+  render(
+    <FileExplorer
+      client={files}
+      agentId="agent-one"
+      initialDirectory={directory}
+      readOnly
+      onClose={vi.fn()}
+    />,
+  );
+
+  for (const { name, path } of entries) {
+    await user.click(await screen.findByRole('button', { name }));
+    await screen.findByTitle(`Static HTML preview of ${name}`);
+    expect(screen.getByLabelText('Selected file')).toHaveTextContent(`/home/${path}`);
+    await user.click(screen.getByRole('button', { name: 'Copy path' }));
+    expect(clipboard).toHaveBeenLastCalledWith(`/home/${path}`);
+  }
+});
+
 function filesFixture() {
   let content = '';
   let exists = false;
