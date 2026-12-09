@@ -188,7 +188,10 @@ export function DeletionStatusPanel({
             </a>
           ) : null}
         </p>
-      ) : target === 'Sandbox' && request.accepted && !complete ? (
+      ) : target === 'Sandbox' &&
+        request.accepted &&
+        !complete &&
+        !observation?.retirementFailed ? (
         <p>Check Environments for your current Sandbox capacity while deletion finishes.</p>
       ) : null}
       {!complete && !readError && observation?.retirementDelayed ? (
