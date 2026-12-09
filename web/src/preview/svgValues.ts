@@ -87,13 +87,8 @@ export function svgReference(name: string, value: string) {
 
 export function validSvgValue(name: string, value: string): boolean {
   if (!value || value.length > (name === 'd' ? 16384 : 4096)) return false;
-  // XML whitespace can separate numbers, but other control characters cannot.
-  if (
-    [...value].some(
-      (char) => (char.charCodeAt(0) < 32 && !'\t\n\r'.includes(char)) || char === '\x7f',
-    )
-  )
-    return false;
+  // eslint-disable-next-line no-control-regex -- Allow XML whitespace while rejecting the other control characters.
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) return false;
   if (name === 'id') return id.test(value);
   if (isSvgHref(name)) return !!svgReference(name, value);
   if (['fill', 'stroke', 'clip-path', 'mask'].includes(name)) {

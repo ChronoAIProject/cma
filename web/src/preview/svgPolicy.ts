@@ -170,10 +170,8 @@ export function sanitizePreview(source: string, htmlTags: string[], htmlAttrs: s
     }
     const namespace = node.getAttributeNode(event.attrName)?.namespaceURI;
     const allowedNamespace = !namespace || (name === 'xlink:href' && namespace === XLINK_NS);
-    event.attrValue = event.attrValue.trim();
     event.keepAttr &&=
       allowedNamespace &&
-      canonical.has(name) &&
       svgAttributes.get(tagOf(node))?.has(name) === true &&
       validSvgValue(name, event.attrValue);
   });
