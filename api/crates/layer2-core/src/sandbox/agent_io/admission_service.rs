@@ -417,19 +417,6 @@ impl AgentCommandService {
         result
     }
 
-    pub(super) async fn prepare(
-        &self,
-        context: &CallerContext,
-        credential: &str,
-        source: CommandSubmissionSource,
-        submission: CommandSubmission,
-    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
-        let (authorized, request) = self
-            .prepare(context, credential, source, submission)
-            .await?;
-        self.lookup_prepared(&authorized, &request).await
-    }
-
     /// Recover an already admitted exact request reusing the live authorization
     /// snapshot captured earlier in the same request.
     pub async fn lookup_admitted_authorized(
@@ -443,29 +430,10 @@ impl AgentCommandService {
         let (authorized, request) = self
             .prepare_authorized(authorized, context, credential, source, submission, false)
             .await?;
-        self.lookup_prepared(&authorized, &request).await
+        self.lookup_prepared(&authorized, &request, None).await
     }
 
-    async fn lookup_prepared(
-        &self,
-        authorized: &AuthorizedResource,
-        request: &CommandReservation,
-    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
-        let target = ResourceTarget::Agent {
-            agent_id: request.envelope.agent_id.clone(),
-        };
-        let capability = command_capability(&request.envelope.command);
-        let Some(record) = self
-            .read_admitted(authorized, &target, capability, request)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let CommandReservationResult::Existing(record) = request.replay(record)? else {
-            return Err(CommandLedgerError::Corrupt.into());
-        };
-        Ok(Some(CommandStatusView::from_record(&record)))
-    }
+
 }
 
 struct AdmitOptions {

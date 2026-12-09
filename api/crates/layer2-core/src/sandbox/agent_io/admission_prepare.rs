@@ -7,6 +7,7 @@ pub(super) const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 
 pub(super) struct ValidatedSubmission {
     pub(super) started_at: SystemTime,
+    source: CommandSubmissionSource,
     pub(super) command: AgentCommand,
     pub(super) key_sha256: String,
     pub(super) capability: ResourceCapability,
@@ -47,6 +48,7 @@ pub(super) fn validate_submission(
         agent_id: submission.agent_id.clone(),
     };
     Ok(ValidatedSubmission {
+        source,
         started_at,
         command,
         key_sha256,
@@ -63,6 +65,18 @@ impl AgentCommandService {
         credential: &str,
         source: CommandSubmissionSource,
         submission: CommandSubmission,
+    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
+        self.prepare_with_custody(context, credential, source, submission, CustodyUse::Admission)
+            .await
+    }
+
+    pub(super) async fn prepare_with_custody(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        custody: CustodyUse,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
         let validated = validate_submission(context, source, submission)?;
         let authorized = bounded(self.access.authorize(
@@ -81,7 +95,7 @@ impl AgentCommandService {
             validated,
             context,
             credential,
-            source,
+            custody,
             fence_after_authority_success,
         )
         .await
@@ -102,7 +116,7 @@ impl AgentCommandService {
             validated,
             context,
             credential,
-            source,
+            CustodyUse::Admission,
             fence_after_authority_success,
         )
         .await
@@ -114,10 +128,11 @@ impl AgentCommandService {
         validated: ValidatedSubmission,
         context: &CallerContext,
         credential: &str,
-        source: CommandSubmissionSource,
+        custody: CustodyUse,
         fence_after_authority_success: bool,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
         let ValidatedSubmission {
+            source,
             started_at,
             command,
             key_sha256,
@@ -134,8 +149,10 @@ impl AgentCommandService {
             .with_authority_bound(
                 &authorized,
                 capability,
-                self.authority
-                    .command_admission_authority(context, credential, &owner),
+                match custody {
+                    CustodyUse::Admission => self.authority.command_admission_authority(context, credential, &owner),
+                    CustodyUse::Receipt => self.authority.input_receipt_authority(context, credential, &owner),
+                },
             )
             .await;
         if fence_after_authority_success || !matches!(authority, Ok(Ok(_))) {
