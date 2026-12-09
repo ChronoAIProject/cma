@@ -179,10 +179,19 @@ for (const width of [1600, 1024, 390]) {
         );
         const message = page.getByRole('textbox', { name: 'Message', exact: true });
         const desktop = page.getByRole('region', { name: 'Machine desktop', exact: true });
+        const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+        const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+        const overlay = page.getByRole('dialog', { name: 'Agent panel', exact: true });
+        await expect(computer.or(opener).first()).toBeVisible();
+        if (await overlay.isVisible()) {
+          await overlay.getByRole('button', { name: 'Close computer', exact: true }).click();
+          await expect(overlay).toBeHidden();
+        }
         await expect(message).toBeEnabled();
         await message.fill('Open a terminal and run pwd where I can see it.');
         const field = await message.elementHandle();
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        if (!(await computer.isVisible())) await opener.click();
+        await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
         await expect(desktop.getByRole('status')).toContainText('Agent paused · Desktop is idle');
         await expect(
           desktop.getByRole('button', { name: 'Take control', exact: true }),
@@ -228,7 +237,7 @@ for (const width of [1600, 1024, 390]) {
         expect(await message.evaluate((node, original) => node === original, field)).toBe(true);
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
         await expect(desktop).toHaveCount(0);
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        await opener.click();
         await expect(desktop.getByRole('status')).toContainText('Agent paused · Desktop is idle');
         expect(await message.evaluate((node, original) => node === original, field)).toBe(true);
         await expect(message).toHaveValue('Open a terminal and run pwd where I can see it.');
@@ -254,7 +263,6 @@ for (const width of [1600, 1024, 390]) {
         fixture.append({ type: 'turn_completed', turn_sequence: 1 });
         await expect(desktop.getByRole('status')).toContainText('Agent paused · Desktop is idle');
         await expectPaintedDesktop();
-        const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         await expect(computer).toBeVisible();
         await computer.getByRole('tab', { name: 'Operations' }).click();
         await expect(desktop).toHaveCount(0);
@@ -463,11 +471,23 @@ for (const completion of ['before End', 'after End'] as const) {
         await expect(files).toBeFocused();
         await expect(files).toHaveAttribute('aria-selected', 'true');
       }
-      await expect(page.getByText('Loading conversation activity.', { exact: true })).toBeVisible();
-      resume();
-      await expect(page.getByText('Loading conversation activity.', { exact: true })).toHaveCount(
-        0,
+      const activityLoading = 'Loading conversation activity.';
+      const visibleLoading = page
+        .locator('.agent-surface')
+        .getByText(activityLoading, { exact: true });
+      await expect(visibleLoading).toBeVisible();
+      await expect(
+        page
+          .locator('[data-live-announcer] [aria-live="polite"]')
+          .getByText(activityLoading, { exact: true })
+          .last(),
+      ).toBeAttached();
+      const snapshot = page.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith('/events/snapshot'),
       );
+      resume();
+      expect((await snapshot).ok()).toBe(true);
+      await expect(visibleLoading).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
       await expect(completion === 'before End' ? screen : files).toBeFocused();
       if (completion === 'before End') await page.keyboard.press('End');

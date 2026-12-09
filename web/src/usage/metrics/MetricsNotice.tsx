@@ -5,7 +5,7 @@ import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import type { MetricsFailure } from './failure';
 import { UsageReportOwnerContext } from './reportOwner';
-import { retainUsageSelectionForSignIn } from './selection';
+import { retainUsageSelectionForSignIn } from '../../state/usageSelection';
 
 export function MetricsNotice({
   failure,

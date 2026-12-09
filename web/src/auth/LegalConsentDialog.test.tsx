@@ -252,10 +252,14 @@ describe('legal consent after sign-in', () => {
           </LegalConsentDialog>
         </>,
       );
-      const accept = await screen.findByRole('button', { name: 'Accept and continue' });
-      accept.focus();
+      const termsLink = await screen.findByRole('link', { name: 'Terms of Service' });
+      await waitFor(() => expect(termsLink).toHaveFocus());
+      const accept = screen.getByRole('button', { name: 'Accept and continue' });
+      await actor.tab({ shift: true });
+      expect(accept).toHaveFocus();
       await actor.keyboard('{Enter}');
-      expect(screen.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
+      expect(api.accept).toHaveBeenCalledExactlyOnceWith({ version: terms.version });
+      expect(await screen.findByRole('button', { name: 'Accepting…' })).toBeDisabled();
       expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
       for (const shift of [false, true]) {
         await actor.tab({ shift });

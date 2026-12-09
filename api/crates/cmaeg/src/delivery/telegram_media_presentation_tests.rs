@@ -2,14 +2,10 @@ use super::*;
 use cmaeg_core::message::NativeMediaKind;
 
 #[tokio::test]
-async fn presentation_issuance_gate_prevents_effects_and_never_grants_edit_or_reaction_references()
-{
+async fn voice_presentation_never_grants_edit_or_reaction_references() {
     let f = Fixture::new().await;
     let (mut sender, channel, mut event) = setup(&f);
-    sender.relay = sender
-        .relay
-        .with_telegram_effects(true)
-        .with_telegram_media_effects(true);
+    sender.relay = sender.relay.with_telegram_effects(true);
     event.activity_sha256 = Some("a".repeat(64));
     event.telegram_admission = Some(cmaeg_core::seal::TelegramAdmissionProof {
         actor_id: "42".into(),
@@ -24,17 +20,6 @@ async fn presentation_issuance_gate_prevents_effects_and_never_grants_edit_or_re
     message.native_attachments[0].source = cmaeg_core::message::NativeMediaSource::Base64 {
         data: STANDARD.encode(include_bytes!("../../tests/fixtures/media/voice.ogg")),
     };
-    let refused = send(
-        &sender,
-        &channel,
-        &event,
-        &message,
-        &RecordingGate::new(true),
-    )
-    .await;
-    assert!(matches!(refused.delivery, DeliveryOutcome::Unsupported));
-    assert!(f.calls().is_empty());
-    sender.relay = sender.relay.with_native_media_presentations(true);
     f.answer(Answer::json(
         reqwest::StatusCode::OK,
         json!({"ok":true,"result":{
@@ -52,24 +37,12 @@ async fn presentation_issuance_gate_prevents_effects_and_never_grants_edit_or_re
     assert!(matches!(sent.delivery, DeliveryOutcome::Confirmed { .. }));
     assert!(sent.message_ref.is_none() && sent.message_parts.is_empty());
     assert_eq!(f.calls().len(), 1);
-    sender.relay = sender.relay.with_native_media_presentations(false);
-    let refused = send(
-        &sender,
-        &channel,
-        &event,
-        &message,
-        &RecordingGate::new(true),
-    )
-    .await;
-    assert!(matches!(refused.delivery, DeliveryOutcome::Unsupported));
-    assert_eq!(f.calls().len(), 1);
 }
 
 #[tokio::test]
 async fn a_later_invalid_presentation_prevents_text_and_all_earlier_batch_effects() {
     let f = Fixture::new().await;
-    let (mut sender, channel, event) = setup(&f);
-    sender.relay = sender.relay.with_native_media_presentations(true);
+    let (sender, channel, event) = setup(&f);
     let mut message = message();
     message.text = Some("must not be sent".into());
     let mut invalid = message.native_attachments[0].clone();

@@ -10,6 +10,8 @@ pub mod fake_cma;
 pub mod fake_nyxid_reply;
 #[path = "fake_provider.rs"]
 pub mod fake_provider;
+#[path = "reply_targets/receipt_contract.rs"]
+mod receipt_contract;
 #[path = "../../cmaeg-core/tests/routing_policy/fixture.rs"]
 pub mod routing_fixture;
 #[path = "reply_targets/support.rs"]

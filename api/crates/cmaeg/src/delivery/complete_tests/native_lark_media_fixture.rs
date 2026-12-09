@@ -111,7 +111,6 @@ pub(super) fn sender(f: &Fixture) -> (Sender, Arc<Api>) {
             Arc::new(Store::new(f.server.records.clone(), sender.keys.clone())),
         )
         .with_native_lark_controls(true, true)
-        .with_native_lark_outbound_media(true)
         .with_native_lark_media_controls(true)
         .with_interactions(f.store.clone());
     (sender, api)

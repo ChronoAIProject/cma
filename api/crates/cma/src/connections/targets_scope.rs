@@ -1,15 +1,18 @@
 //! Resolve connection prerequisites for an exact owner selection without consent.
 use super::*;
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::store::AgentProvenanceStore;
+use layer2_core::{sandbox::store::AgentProvenanceStore, AgentId};
 
-pub(super) async fn services(
+#[path = "targets_github_binding.rs"]
+mod github_binding;
+
+pub(super) async fn resolve(
     store: &MongoSandboxStore,
     policy: &dyn SandboxPolicySource,
     caller: &Caller,
     id: &AgentId,
     services: &[String],
-) -> Result<Vec<ServiceId>, ConnectionError> {
+) -> Result<RepositoryTarget, ConnectionError> {
     if !caller.authorization.allows(Capability::UseOwnSandboxes) {
         return Err(ConnectionError::Forbidden);
     }
@@ -67,10 +70,13 @@ pub(super) async fn services(
     }
     // Resolving this target establishes only connection prerequisites;
     // it never records consent, issues a key or changes Sandbox scope.
-    Ok(sandbox
-        .profile
-        .content
-        .connection_services_for_grants(&selected))
+    Ok(RepositoryTarget {
+        services: sandbox
+            .profile
+            .content
+            .connection_services_for_grants(&selected),
+        binding: github_binding::binding(agent, sandbox),
+    })
 }
 
 #[cfg(test)]

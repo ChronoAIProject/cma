@@ -71,8 +71,13 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
 
   reads.length = 0;
   available = true;
-  await userEvent.setup().click(within(error).getByRole('button', { name: 'Try again' }));
+  const user = userEvent.setup();
+  within(error).getByRole('button', { name: 'Try again' }).focus();
+  await user.keyboard('{Enter}');
   await inventory.findByRole('link', { name: row.title });
+  expect(inventory.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+  await user.tab();
+  expect(inventory.getByRole('button', { name: 'Resource scope' })).toHaveFocus();
   await sidebar.findByRole('treeitem', { name: new RegExp(row.title) });
   expect(inventory.queryByRole('alert')).not.toBeInTheDocument();
   expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
@@ -81,6 +86,38 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
   expect(reads.map((query) => query.get('task_status'))).toEqual(
     expect.arrayContaining(['not_started', null]),
   );
+});
+
+it('uses one persistent polite status for successful filters and keeps focus on errors', async () => {
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/')) return Response.json(access);
+      if (url.pathname.endsWith('/organizations')) return Response.json({ items: [] });
+      if (url.searchParams.get('status') === 'starting') return Response.json({ items: [] });
+      if (url.searchParams.get('status') === 'failed')
+        return Response.json({ code: 'unavailable' }, { status: 503 });
+      return Response.json({ items: [row] });
+    },
+  });
+  render(<AgentInventory client={client} onNavigate={vi.fn()} />);
+  const user = userEvent.setup();
+  const status = await screen.findByText('Showing 1 Agent on this page.');
+  expect(status).toHaveAttribute('role', 'status');
+  expect(status).toHaveAttribute('aria-live', 'polite');
+  const filter = screen.getByRole('button', { name: 'Agent status' });
+
+  await chooseOption(user, 'Agent status', 'Starting');
+  expect(await screen.findByText('No Agents match this scope and these filters.')).toBe(status);
+  await waitFor(() => expect(filter).toHaveFocus());
+  await chooseOption(user, 'Agent status', 'Deleted');
+  expect(await screen.findByText('Showing 1 Agent on this page.')).toBe(status);
+  await waitFor(() => expect(filter).toHaveFocus());
+  await chooseOption(user, 'Agent status', 'Needs attention');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(status).toBeEmptyDOMElement();
+  await waitFor(() => expect(filter).toHaveFocus());
 });
 
 it('continues through an empty filtered page, preserves the filter, and opens a retained Agent', async () => {
@@ -110,7 +147,9 @@ it('continues through an empty filtered page, preserves the filter, and opens a 
   expect(queries.at(-1)?.get('channel_active')).toBe('true');
   expect(queries.at(-1)?.get('cursor')).toBe('agt_0');
   expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
-  expect(screen.getByText('Deleted')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('list', { name: 'Agents in this scope' })).getByText('Deleted'),
+  ).toBeInTheDocument();
   expect(screen.getByText('Linked to a channel')).toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: row.title }));
   expect(navigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
@@ -273,7 +312,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
     'aria-busy',
     'true',
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Checking Agent access…');
+  expect(screen.getByText('Checking Agent access…')).toHaveAttribute('role', 'status');
   expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
   expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
 

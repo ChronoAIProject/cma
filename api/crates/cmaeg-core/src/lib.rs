@@ -3,7 +3,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// Channel definitions and their validation rules.
 pub mod channel;
@@ -46,10 +45,12 @@ pub mod seal;
 pub mod ids;
 
 /// OpenAPI views of protocol serialization shapes.
+#[cfg(feature = "openapi")]
 pub mod schema;
 
 /// A first validation failure, expressed as a JSON pointer into the value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ValidationError {
     /// Pointer to the invalid value, such as `/profile/model`.

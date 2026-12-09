@@ -65,6 +65,7 @@ for (const width of [390, 1600]) {
       await expect(guarded).toBeFocused();
       await page.screenshot({ path: info.outputPath(`permission-mode-${width}-${theme}.png`) });
       await page.keyboard.press('Enter');
+      await expect(menu).toHaveCount(0);
       await expect(permission).toHaveText('Guarded');
       await expect(permission).toBeFocused();
       await expect(permission).toHaveAccessibleDescription(

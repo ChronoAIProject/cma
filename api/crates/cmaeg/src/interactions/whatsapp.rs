@@ -61,9 +61,7 @@ pub(crate) fn eligible(
         )
 }
 
-pub(super) fn numeric(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 32 && value.bytes().all(|b| b.is_ascii_digit())
-}
+pub(super) use cmaeg_execution::delivery::interactions::owner::numeric;
 
 pub(super) fn valid_record(card: &Card) -> bool {
     let Some(kind) = card.whatsapp else {

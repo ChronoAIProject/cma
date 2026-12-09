@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
+import { agentDisplayTitle } from '../agent/presentation';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -45,6 +46,7 @@ export function SandboxSections({
   createReason,
   runtime,
   selected,
+  activityTab,
   onSelect,
   onAction,
   onNavigate,
@@ -62,6 +64,7 @@ export function SandboxSections({
   readonly createReason?: string;
   readonly runtime?: ReactNode;
   readonly selected: SandboxTab;
+  readonly activityTab?: Ref<HTMLButtonElement>;
   readonly onSelect: (tab: SandboxTab) => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
@@ -72,6 +75,11 @@ export function SandboxSections({
     sandbox,
     readEnabled,
   });
+  const agentNames = new Map(
+    contents?.workspaces.flatMap(({ agents }) =>
+      agents.map((agent) => [agent.id, agentDisplayTitle(agent)] as const),
+    ),
+  );
   return (
     <SandboxTabs
       label="Sandbox sections"
@@ -127,6 +135,7 @@ export function SandboxSections({
         {
           id: 'activity',
           label: 'Activity',
+          buttonRef: activityTab,
           lazy: true,
           content: (
             <section className="sandbox-page__band" aria-label="Activity">
@@ -134,13 +143,18 @@ export function SandboxSections({
               {sandboxQuiet(sandbox) ? (
                 <>
                   <p>No Sandbox operation is in progress.</p>
-                  <p>{sandboxProgressCopy.savedHome}</p>
-                  <SandboxActivity client={client} sandboxId={sandbox.id} settled />
+                  <SandboxActivity
+                    client={client}
+                    sandboxId={sandbox.id}
+                    agentNames={agentNames}
+                    settled
+                  />
                 </>
               ) : (
                 <LifecycleProgress
                   client={client}
                   sandbox={sandbox}
+                  agentNames={agentNames}
                   observedAt={observedAt}
                   stale={stale}
                 />

@@ -3,6 +3,7 @@ import { transientReadFailure } from './loadAgent';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
+import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { currentAgentStatus } from './status';
@@ -14,6 +15,35 @@ import {
 
 export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
+
+function agentDetailReadMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 401)
+    return 'Your sign-in has expired. Reload the page to sign in again.';
+  if (error instanceof ApiError && error.status === 404)
+    return 'This Agent is no longer available. Return to Agents to select another.';
+  if (error instanceof ApiError && error.status === 403)
+    return 'You do not have access to this Agent.';
+  if (
+    error instanceof WorkspaceReadUnavailable ||
+    isIdentityChanged(error) ||
+    approvalBaselineMessage(error) !== undefined ||
+    (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError')
+  )
+    return errorMessage(error);
+  return 'CMA could not open this Agent. Try again or return to Agents.';
+}
+
+export function agentReadFailure(
+  error: unknown,
+  retryAt?: number,
+): Extract<AgentResourceState, { status: 'error' }> {
+  return {
+    status: 'error',
+    message: agentDetailReadMessage(error),
+    ...(error instanceof WorkspaceReadUnavailable ? { workspaceUnavailable: true } : {}),
+    ...(retryAt === undefined ? {} : { retryAt }),
+  };
+}
 
 export function agentHistoryIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
@@ -29,7 +59,8 @@ export function errorMessage(error: unknown): string {
   if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';
-  return readableError(error, 'The Agent operation did not complete.');
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  return limit ?? readableError(error, 'The Agent operation did not complete.');
 }
 
 export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
@@ -37,7 +68,8 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
     error instanceof ApiError &&
     ((error.status === 422 &&
       ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
-      (error.status === 409 && error.code === 'agent_not_ready'))
+      (error.status === 409 && error.code === 'agent_not_ready') ||
+      isModelBudgetRefusal(error))
   );
 }
 
@@ -57,7 +89,8 @@ export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean
           'response_control_not_admitted',
           'response_interrupt_not_admitted',
           'agent_command_not_admissible',
-        ].includes(error.code ?? '')))
+        ].includes(error.code ?? '')) ||
+      isModelBudgetRefusal(error))
   );
 }
 

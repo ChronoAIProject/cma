@@ -83,7 +83,6 @@ async fn native_whatsapp_group_callbacks_cannot_consume_private_controls() {
             verified.message.group_id = Some(GROUP.into());
             verified.body = body;
             let (state, _scheduler) = ingress(&f);
-            let state = state.with_whatsapp_groups(true);
             let writes = f.server.memory.writes.load(Ordering::SeqCst);
             assert!(matches!(
                 state.launch_whatsapp_verified(

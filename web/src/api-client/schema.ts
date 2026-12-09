@@ -78,6 +78,16 @@ export function enumeration<const Values extends readonly string[]>(
   };
 }
 
+/** Normalize future string values in display-oriented reads. Malformed values still fail. */
+export function enumerationOrUnknown<const Values extends readonly string[]>(
+  ...values: Values
+): Parser<Values[number] | 'unknown'> {
+  return (value) => {
+    const parsed = text(value);
+    return values.includes(parsed) ? parsed : 'unknown';
+  };
+}
+
 export function object<const Fields extends Shape>(fields: Fields): Parser<ObjectOutput<Fields>> {
   return (value) => {
     const source = record(value);

@@ -78,9 +78,10 @@ it.each([
   expect(result.templates).toBe('menu');
 });
 
-it('expands one catalog only for a fresh empty personal editable Home', () => {
+it('expands one catalog for a fresh personal editable Home', () => {
   const navigation: NavigationState = { status: 'ready', items: [] };
   expect(selectTaskHomePresentation({ navigation }).templates).toBe('expanded');
+  expect(selectTaskHomePresentation({ navigation: crew(['working']) }).templates).toBe('expanded');
   for (const change of [{ scope: 'shared' }, { contextual: true }, { templateSelected: true }])
     expect(selectTaskHomePresentation({ navigation, ...change }).templates).toBe('menu');
   expect(selectTaskHomePresentation({ navigation, submitted: true }).templates).toBe('hidden');

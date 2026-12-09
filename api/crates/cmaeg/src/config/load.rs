@@ -1,0 +1,130 @@
+use super::*;
+use crate::effective_config::{self as capture, registry};
+use cma_effective_config::Origin;
+
+impl Config {
+    /// Read configuration from the process environment.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        crate::telemetry::turn_trace::config::enabled()?;
+        let input = capture::unicode(&registry::CMAEG_LISTEN);
+        let source = capture::origin(&input);
+        let value = input.unwrap_or_else(|_| "0.0.0.0:8090".to_owned());
+        let listen = value.parse().map_err(|source| ConfigError::InvalidListen {
+            name: CMAEG_LISTEN,
+            value,
+            source,
+        })?;
+        capture::masked(&registry::CMAEG_LISTEN, source);
+        let input = capture::unicode(&registry::CMAEG_METRICS_LISTEN);
+        let source = capture::origin(&input);
+        let value = input.unwrap_or_else(|_| "0.0.0.0:9091".to_owned());
+        let metrics_listen = value.parse().map_err(|source| ConfigError::InvalidListen {
+            name: CMAEG_METRICS_LISTEN,
+            value,
+            source,
+        })?;
+        capture::masked(&registry::CMAEG_METRICS_LISTEN, source);
+        let input = capture::unicode(&registry::CMAEG_PROVIDERS);
+        let source = capture::origin(&input);
+        let providers_json = input.unwrap_or_else(|_| "[]".to_owned());
+        let providers = ProviderRegistry::parse(&providers_json)?;
+        capture::masked(&registry::CMAEG_PROVIDERS, source);
+        // Validated against the registry, so it can only follow it.
+        let media = media::config_from_env(&providers)?;
+        let routing = routing::config_from_env(&providers)?;
+        let stt = stt::config_from_env()?;
+        let transformer = transformer::config_from_env()?;
+        transformer.check(&media, &stt)?;
+        capture::resolved(
+            &registry::TRANSFORMER,
+            transformer.configured(&media),
+            Origin::Derived,
+        );
+        capture::resolved(
+            &registry::STT_ENABLED,
+            stt.endpoint.is_some(),
+            Origin::Derived,
+        );
+        let provider_connect_timeout = positive_duration(
+            &crate::effective_config::registry::CMAEG_PROVIDER_CONNECT_TIMEOUT_MS,
+            2_000,
+        )?;
+        let provider_request_timeout = positive_duration(
+            &crate::effective_config::registry::CMAEG_PROVIDER_REQUEST_TIMEOUT_MS,
+            30_000,
+        )?;
+        let input = capture::unicode(&registry::CMAEG_PROVIDER_MAX_INFLIGHT);
+        let source = capture::origin(&input);
+        let provider_max_inflight = input
+            .unwrap_or_else(|_| "256".to_owned())
+            .parse::<usize>()
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| ConfigError::InvalidMaxInflight {
+                value: capture::unicode(&registry::CMAEG_PROVIDER_MAX_INFLIGHT)
+                    .unwrap_or_else(|_| "256".to_owned()),
+            })?;
+        capture::resolved(
+            &registry::CMAEG_PROVIDER_MAX_INFLIGHT,
+            provider_max_inflight as u64,
+            source,
+        );
+        let management = ManagementConfig::from_env()?;
+        let turns = TurnConfig::from_env()?;
+        media.check_turn_timeout(turns.turn_timeout)?;
+        Ok(Self {
+            listen,
+            metrics_listen,
+            providers,
+            provider_connect_timeout,
+            provider_request_timeout,
+            provider_max_inflight,
+            management,
+            cma_service_account: ServiceAccountConfig::from_env()?,
+            channel_cache: ChannelCacheConfig::from_env()?,
+            profile_revisions_enabled: routing::write_flag(
+                "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
+            )?,
+            native_telegram_member_joins_enabled: routing::write_flag(
+                "CMAEG_NATIVE_TELEGRAM_MEMBER_JOINS_ENABLED",
+            )?,
+            relay_telegram_member_joins_enabled: routing::write_flag(
+                "CMAEG_RELAY_TELEGRAM_MEMBER_JOINS_ENABLED",
+            )?,
+            managed_telegram_setup_enabled: routing::write_flag(
+                "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
+            )?,
+            native_whatsapp_forms_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
+            )?,
+            native_discord_voice_enabled: routing::write_flag(
+                "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
+            )?,
+            native_whatsapp_structured_replies_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
+            )?,
+            native_whatsapp_interactions_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
+            )?,
+            native_whatsapp_reactions_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
+            )?,
+            native_whatsapp_media_enabled: routing::write_flag(
+                "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
+            )?,
+            outbound_messages_writes_enabled: routing::write_flag(
+                "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+            )?,
+            event_side_messages_enabled: routing::write_flag("CMAEG_EVENT_SIDE_MESSAGES_ENABLED")?,
+            ingress: IngressConfig::from_env()?,
+            turns,
+            delivery: DeliveryConfig::from_env()?,
+            media,
+            native_discord: native_discord::config_from_env(&routing)?,
+            routing,
+            stt,
+            transformer,
+            console: ConsoleConfig::from_env()?,
+        })
+    }
+}

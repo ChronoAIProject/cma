@@ -3,6 +3,7 @@ use axum::body::Bytes;
 use cma_service_auth::NyxIdAuth;
 
 const PARTITION: &str = "/v1/channels/channel/partition";
+const CONFIGURATION_VIEW: &str = "/v1/channels/channel/configuration-view";
 const RESETS: &str = "/v1/channels/channel/partition/resets";
 const RESET_KEY: &str = "partition-reset-test";
 const RESET_BODY: &str = r#"{"partition_key":"test/partition","consumer_id":"default","expected_version":3,"expected_agent_id":"previous-agent"}"#;
@@ -12,6 +13,10 @@ pub(super) fn routes(auth: NyxIdAuth) -> Router<Arc<Control>> {
         .route(
             PARTITION,
             get(|| async { Json(json!({"partition": "inspected"})) }),
+        )
+        .route(
+            CONFIGURATION_VIEW,
+            get(|| async { Json(json!({"channel_id": "channel"})) }),
         )
         .route(
             RESETS,
@@ -88,6 +93,36 @@ async fn partition_inspect_and_reset_reach_gateway_as_channel_owner() {
 }
 
 #[tokio::test]
+async fn configuration_view_reaches_gateway_on_initial_read_and_refresh() {
+    let fixture = Fixture::new().await;
+    for _ in 0..2 {
+        let response = fixture
+            .send(fixture.request(Method::GET, CONFIGURATION_VIEW))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), BODY_LIMIT).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"channel_id": "channel"})
+        );
+    }
+    assert_eq!(
+        *fixture.control.requests.read().await,
+        vec![(Method::GET, CONFIGURATION_VIEW.into()); 2]
+    );
+
+    *fixture.control.permissions.write().await = vec!["cma:admin".into()];
+    assert_eq!(
+        fixture
+            .send(fixture.request(Method::GET, CONFIGURATION_VIEW))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
 async fn partition_routes_reject_unlisted_methods_and_paths_before_dispatch() {
     let fixture = Fixture::new().await;
     for (method, path) in [
@@ -99,6 +134,9 @@ async fn partition_routes_reject_unlisted_methods_and_paths_before_dispatch() {
         (Method::POST, "/v1/channels/../partition/resets"),
         (Method::GET, "/v1/channels/channel/partition/"),
         (Method::POST, "/v1/channels/channel/partition/resets/extra"),
+        (Method::POST, CONFIGURATION_VIEW),
+        (Method::HEAD, CONFIGURATION_VIEW),
+        (Method::GET, "/v1/channels/a%2Fb/configuration-view"),
     ] {
         let mut request = fixture.post(path);
         *request.method_mut() = method.clone();

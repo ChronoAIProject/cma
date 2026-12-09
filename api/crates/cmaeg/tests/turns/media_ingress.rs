@@ -1,5 +1,6 @@
 //! Router-level ingress over a real turn runner with inbound media on, for
 //! the relay, native Telegram and custom transports.
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestDeps};
 use crate::{
     fake_provider::{FakeProvider, FakeProviderConfig, ReceivedRequest},
     relay_support::{now, now_rfc3339, Envelope, Fixture, ISSUER},
@@ -10,7 +11,7 @@ use cmaeg::{
     http::{self, events::CustomIngressState, readiness::Readiness},
     ingress::IngressState,
     providers::{ProviderClient, ProviderRegistry},
-    turns::{TurnRunner, TurnTracker},
+    turns::TurnTracker,
     IngressConfig, TurnConfig,
 };
 use cmaeg_core::channel::Secret;
@@ -38,10 +39,11 @@ pub struct MediaApp {
     pub fixture: Fixture,
     pub provider: FakeProvider,
     pub ingress: IngressState,
-    pub runner: Arc<TurnRunner>,
+    pub runner: Arc<RoutedHarness>,
     pub tracker: Arc<TurnTracker>,
     pub base: String,
     secret: Secret,
+    _routed_records: crate::fake_cma::FakeCma,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -84,8 +86,8 @@ impl MediaApp {
             IngressConfig::default(),
         )
         .await;
-        let provider = FakeProvider::start(provider).await;
-        let registry = ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":PROVIDER_CAPACITY}]).to_string()).unwrap();
+        let provider = FakeProvider::start_routed(provider).await;
+        let registry = ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":PROVIDER_CAPACITY}]).to_string()).unwrap();
         let providers = Arc::new(
             ProviderClient::new(
                 registry,
@@ -98,9 +100,33 @@ impl MediaApp {
         let tracker = TurnTracker::new(Readiness::initialized());
         // Outcomes are not under test; a full channel would stall the turns.
         let (delivery, mut outcomes) = mpsc::channel(256);
-        let sink = tokio::spawn(async move { while outcomes.recv().await.is_some() {} });
+        let sink = tokio::spawn(async move {
+            while let Some(command) = outcomes.recv().await {
+                crate::routed_harness::confirm_delivery(command).await;
+            }
+        });
         let delivery = Arc::new(cmaeg::delivery::router::ShardedScheduler::new(delivery));
-        let runner = Arc::new(TurnRunner::new(providers, tracker.clone(), delivery, turns));
+        let routed_records = crate::fake_cma::FakeCma::start(false).await;
+        let waiters = Arc::new(SyncRegistry::default());
+        let runner = Arc::new(compose_test_routed(
+            RoutedTestDeps {
+                records: cmaeg::records::RecordClient::new(&routed_records.base_url, "cma-service")
+                    .unwrap(),
+                keys: fixture.state.master_keys.clone(),
+                providers,
+                authority: Arc::new(fixture.state.resolver.clone()),
+                delivery,
+                tracker: tracker.clone(),
+                custom: cmaeg::delivery::custom::CustomDelivery::new(
+                    "https://gateway.example".into(),
+                    waiters.clone(),
+                ),
+            },
+            crate::routed_harness::RoutedTestConfig {
+                turns,
+                ..Default::default()
+            },
+        ));
         let state = IngressState::new(
             fixture.state.resolver.clone(),
             fixture.state.master_keys.clone(),
@@ -108,12 +134,13 @@ impl MediaApp {
             runner.clone(),
         )
         .unwrap()
-        .with_media_enabled(true);
+        .with_media_enabled(true)
+        .with_routed(Some(runner.ingress.clone()));
         let router = http::callbacks::router(state.clone())
             .merge(http::telegram::router(state.clone()))
             .merge(http::events::router(CustomIngressState {
                 ingress: state.clone(),
-                waiters: Arc::new(SyncRegistry::default()),
+                waiters,
             }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -128,19 +155,24 @@ impl MediaApp {
             tracker,
             base,
             secret,
+            _routed_records: routed_records,
             tasks: vec![sink, server],
         }
     }
 
     /// Send a signed relay callback.
     pub async fn relay(&self, signed: &(Vec<u8>, String)) -> reqwest::Response {
+        let payload: Value = serde_json::from_slice(&signed.0).unwrap();
         self.fixture
             .client
             .post(format!("{}/v1/callbacks/{}", self.base, self.fixture.id))
             .header("content-type", "application/json")
             .header("x-nyxid-callback-token", &signed.1)
             .header("x-nyxid-platform", "telegram")
-            .header("x-nyxid-message-id", "message-1")
+            .header(
+                "x-nyxid-message-id",
+                payload["message_id"].as_str().unwrap(),
+            )
             .header("x-nyxid-timestamp", now_rfc3339())
             .body(signed.0.clone())
             .send()
@@ -181,6 +213,17 @@ impl MediaApp {
             .unwrap()
     }
 
+    pub async fn settled(&self) {
+        let states = self
+            ._routed_records
+            .routed_settled(&self.fixture.state.master_keys)
+            .await;
+        assert!(!states.is_empty());
+        assert!(states
+            .iter()
+            .all(|state| state["phase"]["state"] == "completed"));
+    }
+
     /// Provider turn requests received so far, oldest first.
     pub fn turns(&self) -> Vec<ReceivedRequest> {
         self.provider
@@ -206,6 +249,11 @@ impl MediaApp {
 /// sender of its own so that each sender is its own conversation.
 pub fn relay_message(sender: u64, photo: bool) -> (Vec<u8>, String) {
     let mut envelope = Envelope::new();
+    let id = format!("media-event-{sender}-{}", u8::from(photo));
+    envelope.callback["message_id"] = id.clone().into();
+    envelope.payload["message_id"] = id.clone().into();
+    envelope.reply["inbound_message_id"] = id.clone().into();
+
     envelope.payload["sender"]["platform_id"] = sender.to_string().into();
     let message = &mut envelope.payload["raw_platform_data"]["message"];
     message["from"]["id"] = sender.into();
@@ -214,7 +262,7 @@ pub fn relay_message(sender: u64, photo: bool) -> (Vec<u8>, String) {
         message["photo"] = json!([{"file_id":"AgACAgIAAxkBAAIBX2Zx-turn","file_unique_id":"AgADturn",
             "width":1280,"height":960,"file_size":81234}]);
         envelope.payload["content"] = json!({"type":"image","attachments":[{
-            "download_url":format!("{ISSUER}/api/v1/channel-relay/messages/message-1/attachments/0"),
+            "download_url":format!("{ISSUER}/api/v1/channel-relay/messages/{id}/attachments/0"),
             "content_type":"image","url":"AgACAgIAAxkBAAIBX2Zx-turn","size_bytes":81234}]});
     }
     envelope.signed()

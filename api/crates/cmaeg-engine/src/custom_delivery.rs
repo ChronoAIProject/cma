@@ -22,19 +22,19 @@ pub enum LocalStreamOutcome {
 }
 
 /// At most one local leg and MAX_SINKS webhook legs, inside the sealed frame record.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomCheckpoint {
     pub local: Option<LocalStreamOutcome>,
     pub webhooks: Vec<WebhookLeg>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookLeg {
     pub destination: WebhookDestination,
     pub status: WebhookStatus,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WebhookStatus {
     NotStarted,

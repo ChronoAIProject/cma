@@ -58,7 +58,7 @@ async fn default_launch_holding_keeps_the_permit_until_launch_returns() {
 /// Acceptance arrives `delay` after each provider request.
 async fn delayed(delay: Duration) -> Fixture {
     let config = FakeProviderConfig {
-        response_delay: delay,
+        header_delay: delay,
         ..Default::default()
     };
     Fixture::new(config, TurnConfig::default(), 8).await
@@ -90,33 +90,31 @@ async fn media_turn_releases_permit_after_spawn() {
     }
     until_available(&semaphore, 4, Duration::from_secs(1)).await;
     assert!(
-        launches.iter().all(|launch| !launch.is_finished()),
-        "acceptance waits are still pending"
+        fixture.fake.admitted().is_empty(),
+        "provider remains delayed after ingress releases its permits"
     );
     for launch in launches {
         assert!(matches!(
             launch.await.unwrap(),
-            LaunchOutcome::Accepted { .. }
+            LaunchOutcome::Admitted { .. }
         ));
     }
     fixture.fake.close().await;
 }
 
 #[tokio::test]
-async fn text_turn_keeps_permit_through_wait() {
+async fn text_turn_releases_permit_after_durable_admission() {
     let fixture = delayed(Duration::from_secs(1)).await;
     let semaphore = Arc::new(Semaphore::new(1));
     let permit = semaphore.clone().try_acquire_owned().unwrap();
     let request = fixture.request("text-hold");
     let runner = fixture.runner.clone();
     let launch = tokio::spawn(async move { runner.launch_holding(request, permit).await });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!launch.is_finished());
-    assert_eq!(semaphore.available_permits(), 0, "held through the wait");
-    assert_eq!(fixture.runner.sequencer().live_chains(), 0);
+    until_available(&semaphore, 1, Duration::from_millis(500)).await;
+
     assert!(matches!(
         launch.await.unwrap(),
-        LaunchOutcome::Accepted { .. }
+        LaunchOutcome::Admitted { .. }
     ));
     assert_eq!(semaphore.available_permits(), 1);
     fixture.fake.close().await;
@@ -164,10 +162,11 @@ async fn relay_media_burst_does_not_429_text() {
     app.wait_for_turns(4).await;
     let (status, body) = status_of(app.relay(&relay_message(99, false)).await).await;
     assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
-    assert!(
-        media.iter().all(|handler| !handler.is_finished()),
-        "the media handlers still wait"
-    );
+    assert!(app
+        .provider
+        .admitted()
+        .iter()
+        .all(|call| !call.body.contains("[Attachments:")));
     for handler in media {
         let (status, body) = handler.await.unwrap();
         assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
@@ -196,49 +195,35 @@ async fn three_hundred_pending_media_acceptance_waits_do_not_429_text() {
         .map(|sender| relay_message(sender, true))
         .collect();
     let mut media = JoinSet::new();
-    let mut sent = 0;
-    // Admission itself is bounded. Keep each arrival batch below that bound,
-    // but hold all 300 provider responses so their acceptance waits overlap.
-    // A runner that retains ingress permits cannot admit the whole third batch.
+    let mut statuses = Vec::new();
     for batch in signed.chunks(100) {
         for signed in batch {
             let app = app.clone();
             let signed = signed.clone();
             media.spawn(async move { status_of(app.relay(&signed).await).await });
         }
-        sent += batch.len();
-        // Report rejected callbacks before waiting for missing provider starts.
-        tokio::select! {
-            biased;
-            result = media.join_next() => {
-                panic!("media callback completed before provider release: {result:?}");
-            }
-            _ = app.wait_for_turns(1 + sent) => {}
+        while let Some(result) = media.join_next().await {
+            statuses.push(result.unwrap().0);
         }
     }
     until_available(&app.ingress.inflight, 256, Duration::from_secs(5)).await;
-    if let Some(result) = media.try_join_next() {
-        panic!("media callback completed before provider release: {result:?}");
-    }
-    let text = app
-        .relay(&relay_message(2_000, false))
-        .await
-        .status()
-        .as_u16();
-    let mut statuses = vec![text];
-    media_gate.add_permits(300);
-    while let Some(result) = media.join_next().await {
-        statuses.push(result.unwrap().0);
-    }
+    statuses.push(
+        app.relay(&relay_message(2_000, false))
+            .await
+            .status()
+            .as_u16(),
+    );
     assert_eq!(statuses.len(), 301);
     assert_eq!(statuses.iter().filter(|status| **status == 429).count(), 0);
     assert!(statuses.iter().all(|status| *status == 202), "{statuses:?}");
+    media_gate.add_permits(300);
+    app.wait_for_turns(302).await;
+    app.settled().await;
 }
 
-/// A turn configuration whose acceptance budget and busy retries are short.
-fn short(accept_ms: u64, busy_ms: u64) -> TurnConfig {
+/// Bound provider busy retry delays independently of durable ingress.
+fn short(busy_ms: u64) -> TurnConfig {
     TurnConfig {
-        accept_budget: Duration::from_millis(accept_ms),
         busy_retry_max: Duration::from_millis(busy_ms),
         ..Default::default()
     }
@@ -261,7 +246,7 @@ async fn media_callback_is_accepted_like_text() {
         let started = std::time::Instant::now();
         let (status, body) = status_of(app.relay(&relay_message(7, photo)).await).await;
         assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
-        assert!(started.elapsed() >= Duration::from_secs(2), "{photo}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{photo}");
     }
 }
 
@@ -271,19 +256,12 @@ async fn media_callback_past_the_acceptance_budget_is_deferred_like_text() {
         header_delay: Duration::from_secs(3),
         ..Default::default()
     };
-    let app = MediaApp::new(
-        Transport::Relay,
-        provider,
-        short(1_000, 180_000),
-        ingress(4),
-    )
-    .await;
+    let app = MediaApp::new(Transport::Relay, provider, short(180_000), ingress(4)).await;
     for (sender, photo) in [(7, true), (8, false)] {
         let started = std::time::Instant::now();
         let (status, body) = status_of(app.relay(&relay_message(sender, photo)).await).await;
         assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
         let elapsed = started.elapsed();
-        assert!(elapsed >= Duration::from_secs(1), "{photo}: {elapsed:?}");
         assert!(
             elapsed < Duration::from_secs(3),
             "deferred, {photo}: {elapsed:?}"
@@ -292,51 +270,80 @@ async fn media_callback_past_the_acceptance_budget_is_deferred_like_text() {
 }
 
 #[tokio::test]
-async fn busy_custom_media_event_answers_503_like_text() {
-    let provider = FakeProviderConfig {
-        busy_always: true,
-        ..Default::default()
-    };
-    let app = MediaApp::new(
-        Transport::Custom,
-        provider,
-        short(20_000, 1_000),
-        ingress(4),
-    )
-    .await;
+async fn busy_custom_media_event_retains_custody_and_retries_like_text() {
     for (id, media) in [("busy-media", true), ("busy-text", false)] {
+        let app = MediaApp::new(
+            Transport::Custom,
+            FakeProviderConfig {
+                busy_once: true,
+                ..Default::default()
+            },
+            TurnConfig::default(),
+            ingress(4),
+        )
+        .await;
         let response = app.custom(&custom_event(id, media)).await;
-        assert_eq!(response.status(), 503, "{id}");
-        assert_eq!(response.headers()["retry-after"], "2", "{id}");
-        let problem: Value = response.json().await.unwrap();
-        assert_eq!(problem["code"], "provider_busy", "{id}: {problem}");
+        assert_eq!(response.status(), 202, "{id}");
+        assert!(response.headers().get("retry-after").is_none());
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["status"], "accepted", "{id}: {body}");
+        assert_retry_delivered(&app, media).await;
     }
-    let turns = app.turns();
-    assert!(turns
-        .iter()
-        .any(|turn| turn.body.contains("[Attachments: 1")));
 }
 
 #[tokio::test]
-async fn refused_native_media_update_answers_503_like_text() {
-    let provider = FakeProviderConfig {
-        busy_always: true,
-        ..Default::default()
-    };
-    let app = MediaApp::new(Transport::Native, provider, short(20_000, 1), ingress(4)).await;
+async fn busy_native_media_update_retains_custody_and_retries_like_text() {
     for photo in [true, false] {
+        let app = MediaApp::new(
+            Transport::Native,
+            FakeProviderConfig {
+                busy_once: true,
+                ..Default::default()
+            },
+            TurnConfig::default(),
+            ingress(4),
+        )
+        .await;
         let response = app.native(&native_update(photo)).await;
-        assert_eq!(response.status(), 503, "{photo}");
-        assert_eq!(response.headers()["retry-after"], "2", "{photo}");
+        assert_eq!(response.status(), 202, "{photo}");
+        assert!(response.headers().get("retry-after").is_none());
+        assert_retry_delivered(&app, photo).await;
     }
+}
+
+async fn assert_retry_delivered(app: &MediaApp, media: bool) {
+    app.wait_for_turns(2).await;
+    app.settled().await;
     let turns = app.turns();
-    assert!(turns
+    assert_eq!(
+        turns.len(),
+        2,
+        "one busy attempt followed by successful delivery"
+    );
+    assert_eq!(turns[0].idempotency_key, turns[1].idempotency_key);
+    assert_eq!(
+        turns[0].body, turns[1].body,
+        "retry keeps the frozen request"
+    );
+    assert_eq!(turns[0].body.contains("[Attachments: 1"), media);
+    let reads: Vec<_> = app
+        .provider
+        .log()
+        .into_iter()
+        .filter(|call| call.method == "GET")
+        .collect();
+    assert_eq!(
+        reads.len(),
+        2,
+        "snapshot and replay of the accepted response"
+    );
+    assert!(reads
         .iter()
-        .any(|turn| turn.body.contains("[Attachments: 1")));
+        .all(|call| call.authorization == turns[0].authorization));
 }
 
 #[tokio::test]
-async fn media_turn_at_tracker_capacity_answers_turn_capacity_like_text() {
+async fn durable_media_admission_is_independent_of_legacy_tracker_capacity() {
     let app = MediaApp::new(
         Transport::Relay,
         FakeProviderConfig::default(),
@@ -353,11 +360,14 @@ async fn media_turn_at_tracker_capacity_answers_turn_capacity_like_text() {
     }
     for photo in [true, false] {
         let response = app.relay(&relay_message(7, photo)).await;
-        assert_eq!(response.status(), 503, "{photo}");
-        let problem: Value = response.json().await.unwrap();
-        assert_eq!(problem["detail"], "turn_capacity", "{photo}: {problem}");
+        assert_eq!(response.status(), 202, "{photo}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["status"],
+            "accepted"
+        );
     }
-    assert!(app.turns().is_empty());
-    assert_eq!(app.runner.sequencer().live_chains(), 0);
+    app.settled().await;
+    assert!(!app.tracker.drain(std::time::Instant::now()).await);
+
     source.fake.close().await;
 }

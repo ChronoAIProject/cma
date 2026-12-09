@@ -1,25 +1,44 @@
 import { render, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { ConversationEmpty } from './ConversationEmpty';
 
-vi.mock('../character/stageBrowser', () => ({ characterStage: { attach: () => undefined } }));
-
-it('greets a ready Agent with its idle character above the prompt', () => {
+it('greets a ready Agent with a decorative pixel poster above the prompt', () => {
   const { container } = render(<ConversationEmpty message="Start the conversation." />);
-  expect(screen.getByText('Start the conversation.')).toBeInTheDocument();
-  const character = container.querySelector('.character-avatar');
-  expect(character).toHaveAttribute('data-pose', 'idle');
-  expect(character).toHaveAttribute('data-motion', 'live');
-  expect(character).toHaveStyle({ width: '120px', height: '120px' });
+  expect(screen.getAllByText('Start the conversation.')).toHaveLength(1);
+  expect(container.querySelector('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
+  const poster = container.querySelector('.agent-mascot__poster');
+  expect(poster).toHaveAttribute('src', expect.stringContaining('/ready/poster-'));
+  expect(poster).toHaveAttribute('width', '96');
+  expect(poster).toHaveAttribute('height', '96');
+  expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
 });
 
 it.each([
-  ['paused', 'paused', 'brand'],
-  ['failed', 'failed', 'error'],
-] as const)('holds a %s Agent still', (status, pose, tone) => {
+  ['provisioning', 'preparing'],
+  ['installing', 'preparing'],
+  ['preparing', 'preparing'],
+  ['creating', 'preparing'],
+  ['starting', 'preparing'],
+  ['credential_rotating', 'preparing'],
+  ['rotating', 'preparing'],
+  ['active', 'ready'],
+  ['working', 'working'],
+  ['waiting_approval', 'question'],
+  ['pausing', 'rest'],
+  ['paused', 'rest'],
+  ['reviving', 'preparing'],
+  ['failed', 'failed'],
+  ['stopped', 'rest'],
+  ['retiring', 'rest'],
+  ['retired', 'rest'],
+  ['removing', 'rest'],
+  ['removed', 'rest'],
+  ['deleted', 'rest'],
+] as const)('shows a still %s poster', (status, action) => {
   const { container } = render(<ConversationEmpty message="No messages yet." status={status} />);
-  const character = container.querySelector('.character-avatar');
-  expect(character).toHaveAttribute('data-pose', pose);
-  expect(character).toHaveAttribute('data-tone', tone);
-  expect(character).toHaveAttribute('data-motion', 'still');
+  expect(container.querySelector('.agent-mascot__poster')).toHaveAttribute(
+    'src',
+    expect.stringContaining(`/${action}/poster-`),
+  );
+  expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
 });

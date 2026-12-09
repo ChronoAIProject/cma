@@ -144,6 +144,7 @@ pub fn binding_router_with_native_tools_alias_and_preparation(
         endpoint,
         &[advertisement_alias.into()],
         preparation_enabled,
+        false,
     )
 }
 
@@ -153,6 +154,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
     endpoint: &str,
     advertisement_aliases: &[String],
     preparation_enabled: bool,
+    reset_enabled: bool,
 ) -> Result<Router, String> {
     validate_native_endpoint(endpoint)?;
     for alias in advertisement_aliases {
@@ -163,7 +165,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
         native_endpoint: Some(endpoint.into()),
         native_advertisement_aliases: advertisement_aliases.to_vec(),
         preparation_enabled,
-        reset_enabled: false,
+        reset_enabled,
     }))
 }
 
@@ -218,12 +220,10 @@ async fn put_binding(
     };
     let endpoint = url::Url::parse(&body.tools.native_mcp_url);
     let slug = &body.tools.nyxid_service_slug;
-    let valid_slug = (1..=32).contains(&slug.len())
-        && slug
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    let valid_slug_byte = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_');
     if body.schema_version != 1
-        || !valid_slug
+        || !(1..=32).contains(&slug.len())
+        || !slug.bytes().all(valid_slug_byte)
         || !endpoint.as_ref().is_ok_and(|url| {
             matches!(url.scheme(), "https" | "http")
                 && url.username().is_empty()

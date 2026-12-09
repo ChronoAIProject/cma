@@ -36,6 +36,7 @@ pub struct Cluster {
 }
 
 impl Cluster {
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     pub async fn new() -> Self {
         let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI")
             .expect("owned authenticated Mongo fixture required");

@@ -288,6 +288,9 @@ impl FrozenEvidence {
     pub fn source_cutoff_ms(&self) -> u64 {
         self.payload.source_cutoff_ms
     }
+    pub fn metric_definition_version(&self) -> u32 {
+        self.payload.metric_definition_version
+    }
     pub fn allocation_watermark(&self) -> Option<&AllocationWatermark> {
         self.payload.allocation_watermark.as_ref()
     }

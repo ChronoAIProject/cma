@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, str::FromStr};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
-use utoipa::ToSchema;
 
 use crate::{
     ids::RecordId,
@@ -73,11 +72,12 @@ pub const MAX_ROUTE_IDS: usize = 64;
 pub const MAX_SINKS: usize = 3;
 pub const MAX_PROMPT_TEMPLATE_BYTES: usize = 8 * 1_024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum Source {
-    #[schema(value_type = crate::schema::NativeLarkSource)]
-    NativeLark(#[schema(inline)] NativeLarkSource),
+    #[cfg_attr(feature = "openapi", schema(value_type = crate::schema::NativeLarkSource))]
+    NativeLark(#[cfg_attr(feature = "openapi", schema(inline))] NativeLarkSource),
     /// Native Meta WhatsApp Cloud API; independent of NyxID relay sources.
     Whatsapp {
         /// Incoming private edits and deletions for WhatsApp Business App coexistence accounts.
@@ -88,7 +88,7 @@ pub enum Source {
         forms_enabled: bool,
         /// Explicit existing group IDs; empty keeps private-only behavior.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[schema(max_items = 16)]
+        #[cfg_attr(feature = "openapi", schema(max_items = 16))]
         group_ids: Vec<String>,
         app_id: String,
         waba_id: String,
@@ -110,7 +110,7 @@ pub enum Source {
         channel_posts: bool,
         /// Exact Telegram groups that opted into one event per human membership update.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[schema(max_items = 16)]
+        #[cfg_attr(feature = "openapi", schema(max_items = 16))]
         member_join_chat_ids: Vec<String>,
         bot_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,7 +165,7 @@ pub enum Source {
         lark_resources: Option<LarkResourceBinding>,
         /// Exact Telegram relay groups opted into one event per human membership update.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[schema(max_items = 16)]
+        #[cfg_attr(feature = "openapi", schema(max_items = 16))]
         member_join_chat_ids: Vec<String>,
         /// Explicit write authority; independent of resource reads.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,14 +184,16 @@ pub enum Source {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum CustomAuth {
     Hmac { key_id: String },
     NyxidKey { key_hashes: Vec<String> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PartitionKey {
     ConversationAndSender,
@@ -202,7 +204,8 @@ pub enum PartitionKey {
     PerEvent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PartitionRule {
     pub version: u16,
@@ -212,7 +215,8 @@ pub struct PartitionRule {
     pub custom_key: Option<PartitionKey>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReplyPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,7 +227,8 @@ pub struct ReplyPolicy {
     pub sinks: Vec<Sink>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum Sink {
     Source {},
@@ -231,7 +236,8 @@ pub enum Sink {
     Sync {},
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChannelDefinition {
     pub schema_version: u16,
@@ -265,7 +271,8 @@ pub struct ChannelDefinition {
 }
 
 /// Retained management admission, independent of process-local idempotency caches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChannelCreation {
     pub channel_id: crate::ids::ChannelId,

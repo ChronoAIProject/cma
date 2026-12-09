@@ -4,14 +4,14 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
 
 use crate::{require_string, ValidationError};
 
 pub const CLOUD_EVENT_SPEC_VERSION: &str = "1.0";
 pub const MAX_CLOUD_EVENT_BYTES: usize = 256 * 1_024;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CloudEvent {
     pub specversion: String,
     pub id: String,

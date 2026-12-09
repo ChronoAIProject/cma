@@ -16,6 +16,12 @@ use super::*;
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
 const ADMISSION_ATTEMPTS: usize = 3;
 
+#[derive(Clone, Copy)]
+enum CustodyUse {
+    Admission,
+    Receipt,
+}
+
 #[path = "admission_authority.rs"]
 mod authority;
 #[path = "admission_direct.rs"]
@@ -411,10 +417,7 @@ impl AgentCommandService {
         result
     }
 
-    /// Recover only an already admitted exact request under fresh mutation
-    /// authority. This never reserves a key or creates work for an ambiguous
-    /// pre-migration operation whose execution may have happened elsewhere.
-    pub async fn lookup_admitted(
+    pub(super) async fn prepare(
         &self,
         context: &CallerContext,
         credential: &str,

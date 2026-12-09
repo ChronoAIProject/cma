@@ -4,6 +4,9 @@ mod consumer_audience;
 mod drain;
 #[path = "turns/execution.rs"]
 mod execution;
+#[path = "fake_cma.rs"]
+#[allow(dead_code)]
+mod fake_cma;
 #[path = "fake_provider.rs"]
 mod fake_provider;
 #[path = "turns/ingress_release.rs"]
@@ -34,6 +37,9 @@ mod render_fences;
 mod render_media;
 #[path = "turns/render_sources.rs"]
 mod render_sources;
+#[path = "support/routed_harness.rs"]
+#[allow(dead_code)]
+mod routed_harness;
 #[path = "../../cmaeg-core/tests/routing_policy/fixture.rs"]
 pub mod routing_fixture;
 #[path = "relay/signer.rs"]

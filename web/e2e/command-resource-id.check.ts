@@ -49,6 +49,19 @@ async function setup(page: Page, baseURL: string, targetId = 'agt_lookup_alpha')
         : { agent_id: id, through_seq: 0, input_tokens: 0, output_tokens: 0, context_used: 0 },
     });
   });
+  await page.route(/\/api\/v1\/agents\/[^/]+\/resources$/, (route) => {
+    expect(route.request().method()).toBe('GET');
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    if (!agents.some((agent) => agent.id === id)) return route.fallback();
+    return route.fulfill({
+      status: 503,
+      json: {
+        code: 'unavailable',
+        detail: 'Runtime resources are unavailable in this local fixture.',
+        status: 503,
+      },
+    });
+  });
   await page.route('**/api/v1/resource-access/workspace/wks_route', (route) =>
     route.fulfill({
       json: {
@@ -130,7 +143,7 @@ for (const [id, choice] of [
     await search.press('Escape');
     await expect(search).toHaveCount(0);
     await page.keyboard.press('Control+k');
-    await expect(search).toHaveValue(id);
+    await expect(search).toHaveValue('');
     await search.fill(id);
     expect(requests).toEqual([]);
     await page.clock.resume();

@@ -25,6 +25,7 @@ it('preserves multiple owned drafts through a valid shared Agent visit, return a
     ['agt_2', '  Second unsent draft 🧪\n  '],
   ]);
   const view = render(test.show());
+  await act(async () => vi.dynamicImportSettled());
   for (const [id, text] of drafts) {
     view.rerender(test.show('owner', id));
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -33,6 +34,7 @@ it('preserves multiple owned drafts through a valid shared Agent visit, return a
     });
   }
   view.rerender(test.show('owner', 'agt_shared'));
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('heading', { name: 'Legitimate shared Agent' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Agent unavailable' })).not.toBeInTheDocument();
@@ -69,6 +71,7 @@ it.each([
     vi.useFakeTimers();
     const test = fixture();
     let view = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     if (savedDraft)
       fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
@@ -89,6 +92,7 @@ it.each([
       view = render(test.show('owner', 'agt_1', { ...test.client }));
     } else if (transition === 'reopen') view.rerender(test.show());
     else act(() => window.dispatchEvent(new Event('focus')));
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('heading', { name: 'Legitimate shared Agent' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
@@ -97,6 +101,7 @@ it.each([
     test.readAccessible.mockRestore();
     view.unmount();
     const restored = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(test.runAgent).not.toHaveBeenCalled();
@@ -111,6 +116,7 @@ it.each([403, 404])(
     vi.useFakeTimers();
     const test = fixture();
     const view = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Unrelated private draft' },
@@ -136,6 +142,7 @@ it('clears a formerly personal draft when deletion is discovered after reload', 
   vi.useFakeTimers();
   const test = fixture();
   const view = render(test.show());
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
     target: { value: 'Deleted Agent draft' },
@@ -163,6 +170,7 @@ it.each(['unavailable', 'network', 'timeout'])(
     vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
     const test = fixture();
     const { unmount } = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     const composer = screen.getByRole('textbox', { name: 'Message' });
     const draft = '  Preserve this unsent draft\nwith spacing.  ';
@@ -217,6 +225,7 @@ it('keeps New agent available while returning to an Agent whose access is being 
     </CmaClientProvider>
   );
   const { rerender, unmount } = render(view('agt_1'));
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   rerender(view('agt_2'));
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -235,6 +244,7 @@ it.each([401, 403, 404, 'identity'] as const)(
     vi.useFakeTimers();
     const test = fixture();
     const { unmount } = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private draft' },
@@ -272,6 +282,7 @@ it.each(['viewer', 'agent', 'client'])(
     vi.useFakeTimers();
     const test = fixture();
     const { rerender, unmount } = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private original draft' },
@@ -300,6 +311,7 @@ it.each(['viewer', 'agent', 'client'])(
     vi.useFakeTimers();
     const test = fixture();
     const { rerender, unmount } = render(test.show());
+    await act(async () => vi.dynamicImportSettled());
     await act(() => vi.advanceTimersByTimeAsync(0));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private original draft' },
@@ -329,6 +341,7 @@ it('restores the exact draft after all Console state and its client are recreate
   vi.useFakeTimers();
   const test = fixture();
   const first = render(test.show());
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   const text = '  Entire Console reload\n草稿 🧪  ';
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } });
@@ -371,6 +384,7 @@ it('waits for verified identity, retains data through identity 503, and clears i
     </AuthContextProvider>
   );
   const first = render(show());
+  await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
     target: { value: 'Private owner draft' },

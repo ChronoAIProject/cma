@@ -124,6 +124,12 @@ it.each(['held check', 'open connection dialog'] as const)(
     const check = vi.spyOn(connectionClient, 'check').mockResolvedValue(missingReport);
     let finish!: (report: ConnectionReport) => void;
     check.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    let finishWizard!: (report: ConnectionReport) => void;
+    if (pending === 'open connection dialog') {
+      check
+        .mockResolvedValueOnce(missingReport)
+        .mockReturnValueOnce(new Promise((resolve) => (finishWizard = resolve)));
+    }
     const sandbox = { ...sandboxFixture('paused'), owner: 'owner' };
     const readSandbox = vi.fn().mockResolvedValue(sandbox);
     const reviveSandbox = vi.fn();
@@ -133,23 +139,29 @@ it.each(['held check', 'open connection dialog'] as const)(
 
     await actor.click(resume);
     expect(check).toHaveBeenCalledTimes(1);
-    const signal = check.mock.calls[0]![2];
+    const readinessSignal = check.mock.calls[0]![2];
     if (pending === 'open connection dialog') {
       await act(async () => finish(missingReport));
       expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeVisible();
-      expect(check).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(check).toHaveBeenCalledTimes(3), { timeout: 3500 });
     }
+    const pendingSignal = check.mock.lastCall?.[2];
+    expect(pendingSignal?.aborted).toBe(false);
 
     readSandbox.mockResolvedValue(refusedResume(sandbox));
     await act(async () => fireEvent(document, new Event('visibilitychange')));
     expect(await screen.findByText(/Sandbox work is in progress/)).toBeVisible();
     expect(resume).toBeDisabled();
+    await waitFor(() => expect(pendingSignal?.aborted).toBe(true));
     if (pending === 'held check') await act(async () => finish(readyReport));
+    else {
+      expect(readinessSignal?.aborted).toBe(false);
+      await act(async () => finishWizard(readyReport));
+    }
     expect.soft(reviveSandbox).not.toHaveBeenCalled();
     expect.soft(screen.queryByText('Connect your accounts')).not.toBeInTheDocument();
     expect.soft(screen.queryAllByRole('dialog')).toHaveLength(0);
-    expect.soft(check).toHaveBeenCalledTimes(pending === 'held check' ? 1 : 2);
-    expect.soft(signal?.aborted).toBe(true);
+    expect.soft(check).toHaveBeenCalledTimes(pending === 'held check' ? 1 : 3);
     expect(onNavigate).not.toHaveBeenCalled();
   },
 );

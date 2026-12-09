@@ -40,6 +40,8 @@ async fn setup(measurement: Option<Measurement>) -> Setup {
     let mut journal = Journal::new(server.records.clone(), Arc::new(fixture::keys()));
     let clock = server.memory.clock.clone();
     journal.clock = Arc::new(move || clock.load(Ordering::SeqCst));
+    let clock = server.memory.clock.clone();
+    journal.clock_ms = Arc::new(move || clock.load(Ordering::SeqCst).saturating_mul(1000));
     let current = Arc::new(Current {
         channel: std::sync::Mutex::new(request.channel),
         calls: 0.into(),
@@ -293,12 +295,13 @@ async fn actual_retry_keeps_first_write_and_original_identity() {
             .dispatch(&setup.plan.identity, &setup.target().id, "first")
             .await
             .unwrap(),
-        DispatchOutcome::Retry
+        DispatchOutcome::Retry(_)
     ));
     let first = m.snapshot().samples.remove(0);
     assert!(first.first_post_ns.is_some());
     assert!(first.accepted_ns.is_none());
     http.memory.lock().unwrap().config.post_status = 200;
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     assert!(matches!(
         dispatcher
             .dispatch(&setup.plan.identity, &setup.target().id, "retry")

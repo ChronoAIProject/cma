@@ -1,3 +1,4 @@
+import { subscribeToDocumentFocus } from '../data/readScope';
 import { useEffect, useRef, useState } from 'react';
 
 /** Animate only the distance to an observed counter, never estimate model usage. */
@@ -39,12 +40,12 @@ export function ObservedCount({
       });
     else frame = requestAnimationFrame(tick);
     motion.addEventListener('change', settle);
-    document.addEventListener('visibilitychange', settle);
+    const unsubscribe = subscribeToDocumentFocus(settle);
     return () => {
       cancelled = true;
       cancelAnimationFrame(frame);
       motion.removeEventListener('change', settle);
-      document.removeEventListener('visibilitychange', settle);
+      unsubscribe();
     };
   }, [value]);
   return <span aria-hidden="true">{Math.min(displayed, value).toLocaleString('en')}</span>;

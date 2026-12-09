@@ -9,6 +9,94 @@ import {
   teamChannel,
 } from '../build/fixtures/eventGateway';
 
+test('LOCAL Gateway illustration wraps the complete channel detail on mobile', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/event-gateway/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/event-gateway');
+  const diagram = page.getByRole('figure', { name: 'Illustrative event journey' });
+  const detail = diagram.getByText('Route each event to its agent', { exact: true });
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveCSS('white-space', 'normal');
+  await expect
+    .poll(() => detail.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBe(0);
+  expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL viewing channel Activity permits switching services', async ({ page, baseURL }) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/event-gateway/**', (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('GET');
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channels'))
+      return route.fulfill({ json: { items: [teamChannel], next_cursor: null } });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    if (pathname.endsWith('/v1/connections')) return route.fulfill({ json: { items: [] } });
+    if (pathname.endsWith('/activity/stream'))
+      return route.fulfill({ contentType: 'text/event-stream', body: channelActivityFrame });
+    return route.fulfill({ status: 404, json: { detail: 'Unexpected fixture request' } });
+  });
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/agent-manager');
+  const switchService = async (to: string) => {
+    await page
+      .getByRole('navigation', { name: 'Services' })
+      .getByRole('link', { name: to, exact: true })
+      .click();
+  };
+  await switchService('Event Gateway');
+  await page.getByRole('treeitem', { name: /^Team workspace/ }).click();
+  const map = page.getByRole('region', { name: 'Delivery map' });
+  const settings = page.getByRole('dialog', { name: 'Channel settings', exact: true });
+  const name = settings.getByRole('textbox', { name: 'Channel name', exact: true });
+  const close = settings.getByRole('button', { name: 'Close', exact: true });
+  const warning = page.getByRole('dialog', { name: 'Leave without saving?' });
+  const activity = map.getByRole('button', { name: 'Activity', exact: true });
+
+  await map.getByRole('button', { name: /^Channel: Team workspace/ }).click();
+  await name.fill('Retained channel draft');
+  await close.click();
+  await switchService('Agent Manager');
+  await warning.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  await switchService('Event Gateway');
+
+  await activity.click();
+  await expect(settings.getByText('Delivery confirmed')).toBeVisible();
+  await close.click();
+  await switchService('Agent Manager');
+  await expect(warning).toBeHidden();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+
+  await switchService('Event Gateway');
+  await activity.click();
+  await expect(name).toHaveValue('Retained channel draft');
+  await name.fill('New channel edit');
+  await close.click();
+  await switchService('Agent Manager');
+  await expect(warning).toBeVisible();
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 test('LOCAL channel map preserves node drafts and renders every producer and consumer in both themes', async ({
   page,
   baseURL,
@@ -18,8 +106,8 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     const expected = {
       darkAttribute: theme === 'dark',
       colorScheme: theme,
-      pageBackground: theme === 'dark' ? 'rgb(11, 11, 12)' : 'rgb(255, 255, 255)',
-      canvasBackground: theme === 'dark' ? 'rgb(24, 24, 27)' : 'rgb(247, 247, 248)',
+      pageBackground: theme === 'dark' ? 'rgb(17, 22, 18)' : 'rgb(248, 249, 244)',
+      canvasBackground: theme === 'dark' ? 'rgb(29, 40, 32)' : 'rgb(238, 243, 234)',
     };
     const rendered = () =>
       page.evaluate(() => ({
@@ -62,9 +150,16 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/event-gateway');
   await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
-  await expect(
-    page.getByLabel('Illustrative event journey').locator('.channel-map__node'),
-  ).toHaveCount(4);
+  const illustration = page.getByLabel('Illustrative event journey', { exact: true });
+  await expect(illustration.locator('.channel-map__node')).toHaveCount(4);
+  await expect(illustration.getByRole('application')).toHaveCount(0);
+  const figure = page.getByRole('figure', { name: 'Illustrative event journey' });
+  await expect(figure).toHaveAccessibleDescription(
+    'An event channel routes events from applications and messaging platforms to a Chrono Agent.',
+  );
+  const credit = figure.getByRole('link', { name: 'React Flow attribution' });
+  await credit.press('Tab');
+  await expect(figure.locator(':focus')).toHaveCount(0);
   await expect(
     page.getByRole('group', { name: 'Navigation view' }).getByRole('button', { name: 'Consumers' }),
   ).toBeVisible();
@@ -74,18 +169,19 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     .getByRole('treeitem', { name: /^Team workspace/ })
     .click();
   const map = page.getByRole('region', { name: 'Delivery map' });
+  await expect(map.getByRole('application', { name: 'Delivery map' })).toBeVisible();
   await expect(map.getByRole('button', { name: /^(Producer|Channel|Consumer):/ })).toHaveCount(7);
   await map.getByRole('button', { name: /Channel: Team workspace/ }).click();
   const editor = page.locator('.channel-node-editor');
   const retained = await editor.elementHandle();
   await page.getByLabel('Channel name', { exact: true }).fill('Keep this channel draft');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('NyxID issuer', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Channel name', { exact: true })).toHaveCount(0);
   await page.getByLabel('Bot username', { exact: true }).fill('retained_bot');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Consumer: Nyxbot reviewer (nyxbot)' }).click();
+  await map.getByRole('button', { name: 'Consumer: Nyxbot reviewer, nyxbot' }).click();
   await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await map.getByRole('button', { name: /Channel: Team workspace/ }).click();
@@ -93,7 +189,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     'Keep this channel draft',
   );
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('Bot username', { exact: true })).toHaveValue('retained_bot');
   expect(await editor.evaluate((element, previous) => element === previous, retained)).toBe(true);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -116,11 +212,11 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
       .getByRole('button', { name: 'Event tools', exact: true }),
   ).toBeVisible();
   const toolNavigation = page.getByRole('navigation', { name: 'Configuration sections' });
-  const toolPanel = page.locator('.modal:not([hidden]) .channel-inspector');
+  const toolPanel = page.locator('.react-aria-ModalOverlay:not([inert]) .channel-inspector');
   const connectedAgents = page.getByRole('group', { name: 'Connected agents', exact: true });
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });
-    await expect(page.locator('.modal:not([hidden])')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.react-aria-ModalOverlay:not([inert])')).toHaveCSS('opacity', '1');
     await toolNavigation.getByRole('button', { name: 'Connected agents' }).click();
     // Exercise the real browser's clamped last destination: its heading cannot
     // align with the scroll-spy's top threshold even after scrolling finishes.
@@ -170,7 +266,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 1600, height: 5000 });
   await map.getByRole('button', { name: /^Toolsets: Event tools/ }).click();
-  await expect(page.locator('.modal:not([hidden])')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.react-aria-ModalOverlay:not([inert])')).toHaveCSS('opacity', '1');
   await expect
     .poll(() => toolPanel.evaluate((panel) => panel.scrollHeight <= panel.clientHeight + 1))
     .toBe(true);
@@ -192,7 +288,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('Bot username', { exact: true })).toHaveValue('retained_bot');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(map.getByText('Browse delivery nodes')).toHaveCount(0);
@@ -236,7 +332,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
         )
         .toBeLessThan(3);
       await capture(`channel-map-${theme}-${width}.png`, theme);
-      await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+      await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
       const inspector = page.locator('.channel-inspector');
       const bounds = await page.getByRole('dialog').boundingBox();
       const height = page.viewportSize()!.height;

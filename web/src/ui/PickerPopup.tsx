@@ -1,0 +1,129 @@
+import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-aria';
+import { PopoverContext } from 'react-aria-components/Popover';
+import { SelectStateContext } from 'react-aria-components/Select';
+import { useContext, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { usePresenceExiting } from './Presence';
+
+export function PickerPopup({
+  children,
+  popupRef,
+}: {
+  readonly children: ReactNode;
+  readonly popupRef: RefObject<HTMLDivElement | null>;
+}) {
+  const select = useContext(SelectStateContext);
+  const ownerExiting = usePresenceExiting();
+  const context = useContext(PopoverContext);
+  const triggerRef = context && 'triggerRef' in context ? context.triggerRef : undefined;
+  const [modal, setModal] = useState<HTMLElement | null>();
+  useLayoutEffect(() => {
+    // Modals hide body-level siblings. Place the list inside the modal
+    // wrapper, outside its scrolling card, so its options stay accessible.
+    setModal(triggerRef?.current?.closest<HTMLElement>('.react-aria-Modal') ?? null);
+  }, [triggerRef]);
+  useLayoutEffect(() => {
+    // Discard the previous opening so a retained owner can reopen with a closed list.
+    if (ownerExiting && select?.isOpen) select.close();
+  }, [ownerExiting, select]);
+
+  // Select first renders its children without its state to build the collection.
+  if (!select) return children;
+  if (ownerExiting || !select.isOpen || !triggerRef || modal === undefined) return null;
+
+  return (
+    <OpenPickerPopup triggerRef={triggerRef} popup={popupRef} close={select.close} modal={modal}>
+      {children}
+    </OpenPickerPopup>
+  );
+}
+
+function OpenPickerPopup({
+  triggerRef,
+  popup,
+  close,
+  modal,
+  children,
+}: {
+  readonly triggerRef: RefObject<Element | null>;
+  readonly popup: RefObject<HTMLDivElement | null>;
+  readonly close: () => void;
+  readonly modal: HTMLElement | null;
+  readonly children: ReactNode;
+}) {
+  const { overlayProps: interaction } = useOverlay(
+    {
+      isOpen: true,
+      isDismissable: true,
+      shouldCloseOnBlur: true,
+      onClose: close,
+      shouldCloseOnInteractOutside: (element) => !triggerRef.current?.contains(element),
+    },
+    popup,
+  );
+  const {
+    overlayProps: position,
+    placement,
+    updatePosition,
+  } = useOverlayPosition({
+    targetRef: triggerRef,
+    overlayRef: popup,
+    placement: 'bottom start',
+    offset: 8,
+    containerPadding: 8,
+    onClose: null,
+  });
+
+  useLayoutEffect(() => {
+    const anchor = triggerRef.current;
+    const surface = popup.current;
+    const view = anchor?.ownerDocument.defaultView;
+    if (!anchor || !surface || !view) return;
+    const matchWidth = () => {
+      surface.style.setProperty('--trigger-width', `${anchor.getBoundingClientRect().width}px`);
+    };
+    matchWidth();
+    const resize = new ResizeObserver(matchWidth);
+    resize.observe(anchor);
+    // Scrolling the form moves the anchor without changing its size.
+    const moveWithAnchor = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(anchor)) updatePosition();
+    };
+    view.addEventListener('scroll', moveWithAnchor, true);
+    return () => {
+      resize.disconnect();
+      view.removeEventListener('scroll', moveWithAnchor, true);
+    };
+  }, [popup, triggerRef, updatePosition]);
+
+  return (
+    <Overlay portalContainer={modal ?? undefined}>
+      <div
+        {...interaction}
+        onKeyDownCapture={(event) => {
+          if (
+            event.key === 'Enter' &&
+            !event.nativeEvent.isComposing &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            event.target instanceof HTMLElement &&
+            (event.target.closest('[role="option"]') ||
+              event.target.hasAttribute('aria-activedescendant'))
+          ) {
+            // React Aria commits on keydown. Avoid a native click on the newly focused trigger.
+            event.preventDefault();
+          }
+        }}
+        ref={popup}
+        className="picker__popup"
+        data-placement={placement}
+        data-entering={placement ? true : undefined}
+        style={position.style}
+      >
+        {children}
+        <DismissButton onDismiss={close} />
+      </div>
+    </Overlay>
+  );
+}

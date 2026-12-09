@@ -1,7 +1,7 @@
 use super::*;
 use crate::auth::persistence::{
     test_observer::{ObservedAuthStore, ReadGate},
-    MemoryAuthStore,
+    DurableSubjectTokens, MemoryAuthStore, SecretValue,
 };
 use axum::http::{header, HeaderMap};
 
@@ -117,6 +117,191 @@ async fn both_readers_reject_crossed_subject_before_provider_work() {
             auth.resolve_request(&headers()).await,
             Err(StoreError::Malformed(_))
         ));
+    }
+}
+
+#[tokio::test]
+async fn unchanged_custody_consumption_change_fails_closed_without_provider_retry() {
+    use axum::{body::Body, http::Request, http::StatusCode, routing::get, Router};
+    use cookie_authorization::VerificationKey;
+    use futures_util::poll;
+    use identity_lifetime::VerificationLifetime;
+    use tower::ServiceExt;
+
+    for joined in [false, true] {
+        let store = Arc::new(MemoryAuthStore::default());
+        let login = login(false);
+        let state = SubjectAuthState::new(
+            login.subject.clone(),
+            Authorization::none(),
+            Profile::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new("fixture-access".into()),
+                refresh_token: None,
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+            }),
+        );
+        store.put_browser_login(login).await.unwrap();
+        store.insert_subject(state.clone()).await.unwrap();
+        let observed = Arc::new(ObservedAuthStore::new(store, Duration::ZERO));
+        let auth = auth(observed.clone(), joined);
+        let tokens = state.tokens.as_ref().unwrap();
+        let key = VerificationKey::new(&state, tokens);
+        let token_key = auth.identity_store.key(tokens.access_token.expose());
+        let epoch = auth.identity_store.token_epoch(&token_key).unwrap();
+        let evidence = Arc::new(identity::VerifiedSubject {
+            subject: state.subject.clone(),
+            permissions: permissions::PermissionEvidence::Active(vec![]),
+            profile: Profile::default(),
+            independent_commands: false,
+            api_expires_at: None,
+            token_expires_at: Some(tokens.expires_at),
+            verification: Some(
+                VerificationLifetime::new(token_key, epoch, Some(tokens.expires_at)).unwrap(),
+            ),
+        });
+        let flight = auth.cookie_verifications.acquire(&key).await;
+        let publish = tokio::sync::Notify::new();
+        let leader = flight.get_or_init(|| async {
+            publish.notified().await;
+            Ok(evidence)
+        });
+        tokio::pin!(leader);
+        assert!(poll!(&mut leader).is_pending());
+        let app = Router::new()
+            .route("/probe", get(|| async { StatusCode::OK }))
+            .layer(axum::middleware::from_fn_with_state(
+                auth.clone(),
+                middleware::attach_subject,
+            ));
+        let response = app.oneshot(
+            Request::get("/probe")
+                .header(header::COOKIE, "cma_session=fixture-cookie")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        tokio::pin!(response);
+        assert!(poll!(&mut response).is_pending());
+        let final_read = Arc::new(ReadGate::default());
+        *observed.held_browser_session_result.lock().unwrap() = Some(final_read.clone());
+        publish.notify_one();
+        assert!(leader.await.is_ok());
+        assert!(poll!(&mut response).is_pending());
+        final_read.reached.notified().await;
+        auth.identity_store
+            .invalidate_token(tokens.access_token.expose());
+
+        // Keep any erroneous retry pending so a provider failure cannot mask it as 503.
+        let retry = auth.cookie_verifications.acquire(&key).await;
+        let retry_leader = retry.get_or_init(std::future::pending);
+        tokio::pin!(retry_leader);
+        assert!(poll!(&mut retry_leader).is_pending());
+        observed.reads.lock().unwrap().clear();
+        final_read.release.notify_one();
+        let response = tokio::time::timeout(Duration::from_secs(1), response)
+            .await
+            .expect("unchanged custody must fail closed without retrying provider verification")
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let reads: Vec<_> = observed
+            .reads
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(operation, _)| *operation)
+            .collect();
+        assert_eq!(reads, vec!["join"]);
+    }
+}
+
+#[tokio::test]
+async fn publication_retry_consumption_change_requires_sign_in_for_usable_successor() {
+    use cookie_authorization::VerificationKey;
+    use futures_util::poll;
+    use identity_lifetime::VerificationLifetime;
+    use verification_error::{ProviderVerificationError, VerificationCause, VerificationFailure};
+
+    for joined in [false, true] {
+        let store = Arc::new(MemoryAuthStore::default());
+        let login = login(false);
+        let state = SubjectAuthState::new(
+            login.subject.clone(),
+            Authorization::none(),
+            Profile::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new("fixture-access".into()),
+                refresh_token: None,
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+            }),
+        );
+        store.put_browser_login(login).await.unwrap();
+        store.insert_subject(state.clone()).await.unwrap();
+        let observed = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));
+        let auth = auth(observed.clone(), joined);
+        let key = VerificationKey::new(&state, state.tokens.as_ref().unwrap());
+        let flight = auth.cookie_verifications.acquire(&key).await;
+        let publish = tokio::sync::Notify::new();
+        let leader = flight.get_or_init(|| async {
+            publish.notified().await;
+            Err(VerificationFailure::new(
+                ProviderVerificationError::Unavailable("fixture publication changed".into()),
+                VerificationCause::PublicationEpochChanged,
+            ))
+        });
+        tokio::pin!(leader);
+        assert!(poll!(&mut leader).is_pending());
+        let headers = headers();
+        let resolution = auth.resolve_request(&headers);
+        tokio::pin!(resolution);
+        assert!(poll!(&mut resolution).is_pending());
+
+        let mut successor = state.clone();
+        successor.revision += 1;
+        successor.token_generation += 1;
+        successor.tokens.as_mut().unwrap().access_token =
+            SecretValue::new("fixture-successor".into());
+        store.put_subject(successor.clone()).await.unwrap();
+        let tokens = successor.tokens.as_ref().unwrap();
+        let key = VerificationKey::new(&successor, tokens);
+        let token_key = auth.identity_store.key(tokens.access_token.expose());
+        let epoch = auth.identity_store.token_epoch(&token_key).unwrap();
+        let evidence = Arc::new(identity::VerifiedSubject {
+            subject: successor.subject.clone(),
+            permissions: permissions::PermissionEvidence::Active(vec![]),
+            profile: Profile::default(),
+            independent_commands: false,
+            api_expires_at: None,
+            token_expires_at: Some(tokens.expires_at),
+            verification: Some(
+                VerificationLifetime::new(token_key, epoch, Some(tokens.expires_at)).unwrap(),
+            ),
+        });
+        let retry = auth.cookie_verifications.acquire(&key).await;
+        let publish_retry = tokio::sync::Notify::new();
+        let retry_leader = retry.get_or_init(|| async {
+            publish_retry.notified().await;
+            Ok(evidence)
+        });
+        tokio::pin!(retry_leader);
+        assert!(poll!(&mut retry_leader).is_pending());
+        publish.notify_one();
+        assert!(leader.await.is_err());
+        assert!(poll!(&mut resolution).is_pending());
+
+        let final_read = Arc::new(ReadGate::default());
+        *observed.held_browser_session_result.lock().unwrap() = Some(final_read.clone());
+        publish_retry.notify_one();
+        assert!(retry_leader.await.is_ok());
+        assert!(poll!(&mut resolution).is_pending());
+        final_read.reached.notified().await;
+        auth.identity_store
+            .invalidate_token(tokens.access_token.expose());
+        final_read.release.notify_one();
+        assert!(tokio::time::timeout(Duration::from_secs(1), resolution)
+            .await
+            .expect("a second authority change must finish the bounded retry")
+            .expect("a consumption change during retry must require sign-in, not return 503")
+            .is_none());
     }
 }
 

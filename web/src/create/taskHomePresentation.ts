@@ -41,8 +41,7 @@ export function selectTaskHomePresentation({
 }) {
   const personal = !scope && !contextual;
   const crew = personal ? taskCrewCards(navigation).slice(0, 3) : [];
-  const empty =
-    personal && navigation?.status === 'ready' && !navigation.refreshError && crew.length === 0;
+  const fresh = personal && navigation?.status === 'ready' && !navigation.refreshError;
   const first = crew[0]?.presentation;
   const commonStatus =
     first &&
@@ -60,8 +59,8 @@ export function selectTaskHomePresentation({
       : undefined;
   return {
     crew,
-    empty,
+    empty: fresh && crew.length === 0,
     commonStatus,
-    templates: submitted ? 'hidden' : empty && !templateSelected ? 'expanded' : 'menu',
+    templates: submitted ? 'hidden' : fresh && !templateSelected ? 'expanded' : 'menu',
   } as const;
 }

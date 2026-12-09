@@ -17,7 +17,7 @@ const view = {
   origin_agent_id: null,
   access: 'owner',
 };
-const client = () => documentsClient({ shareRecipients: vi.fn() });
+const client = () => documentsClient({ shareRecipients: vi.fn(), quota: vi.fn() });
 afterEach(() => vi.unstubAllGlobals());
 function response(body: unknown, status = 200) {
   const fetcher = vi.fn(
@@ -31,6 +31,39 @@ function response(body: unknown, status = 200) {
   return fetcher;
 }
 describe('Personal documents public transport', () => {
+  it('uses account-scoped quota and rejects a partial ready snapshot', async () => {
+    const api = documentsClient(createClient({ baseUrl: 'https://example.invalid' }).documents);
+    const snapshot = {
+      state: 'ready',
+      max_document_bytes: 1048576,
+      deletion_available: true,
+      document_count: { used: 2, limit: 2 },
+      retained_bytes: { used: 9, limit: 20 },
+      retained_objects: { used: 2, limit: 10 },
+      reclaim_state: 'pending',
+    };
+    const fetcher = response(snapshot);
+    await expect(api.quota!({ deletedDocumentId: id })).resolves.toEqual(snapshot);
+    expect(fetcher.mock.calls[0]).toEqual([
+      `https://example.invalid/api/v1/documents/quota?deleted_document_id=${id}`,
+      expect.objectContaining({ cache: 'no-store' }),
+    ]);
+    response({ ...snapshot, retained_bytes: undefined });
+    await expect(api.quota!()).rejects.toThrow('retained_bytes');
+  });
+
+  it('preserves known additive quota reasons and ignores unknown extensions', async () => {
+    response({ code: 'document_capacity', limit_reasons: ['retained_bytes', 'new_reason'] }, 429);
+    await expect(
+      client().update(
+        id,
+        { expected_revision: 3, markdown: 'Draft' },
+        {
+          idempotencyKey: 'save',
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'document_capacity', limitReasons: ['retained_bytes'] });
+  });
   it('reads only bounded public recipient identities and preserves exact subjects', async () => {
     const api = () =>
       documentsClient(createClient({ baseUrl: 'https://example.invalid' }).documents);
@@ -79,6 +112,55 @@ describe('Personal documents public transport', () => {
       expected_revision: 3,
       markdown: '# Edited',
     });
+  });
+  it('binds deletion to the exact document, revision and recorded receipt', async () => {
+    const receipt = { id, revision: 4, deleted_at: view.updated_at };
+    const fetcher = response(receipt);
+    await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).resolves.toEqual(
+      receipt,
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/v1/documents/${id}`,
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ 'Idempotency-Key': 'one-delete' }),
+        body: JSON.stringify({ expected_revision: 3 }),
+      }),
+    );
+    for (const bad of [
+      { ...receipt, id: 'another' },
+      { ...receipt, revision: 5 },
+      { ...receipt, deleted_at: 'invalid' },
+    ]) {
+      response(bad);
+      await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).rejects.toThrow(
+        'did not confirm',
+      );
+    }
+    response({ code: 'document_unavailable' }, 503);
+    await expect(client().delete(id, 3, { idempotencyKey: 'one-delete' })).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('refuses mismatched revocation receipts and preserves confirmed server refusals', async () => {
+    for (const call of [
+      () => client().revoke(id, 'recipient', 3, { idempotencyKey: 'one-revoke' }),
+      () => client().revokeLink(id, 'link', 3, { idempotencyKey: 'one-revoke' }),
+    ]) {
+      response({ ...view, revision: 4 });
+      await expect(call()).resolves.toMatchObject({ id, revision: 4 });
+      for (const bad of [
+        { ...view, revision: 3 },
+        { ...view, id: `doc_${'f'.repeat(32)}`, revision: 4 },
+        { ...view, revision: 4, access: 'read' },
+      ]) {
+        response(bad);
+        await expect(call()).rejects.toThrow('invalid document revocation receipt');
+      }
+      response({ code: 'document_not_found' }, 404);
+      await expect(call()).rejects.toMatchObject({ status: 404 });
+    }
   });
   it('keeps document metadata revision separate from source revision', async () => {
     response(view);

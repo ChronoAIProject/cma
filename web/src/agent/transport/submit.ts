@@ -1,11 +1,14 @@
 import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
+import { isModelBudgetRefusal, rateLimitMessage } from '../../vocabulary/limits';
 import type { AgentTransportJournal } from './journal';
 import type { InputRecord } from './journalRecord';
 import { responseBody, sameInput } from './inputRefusal';
 import { inputRefusalRecoveryEnabled } from './recoveryConfig';
 import { transientRequestFailure, type RequestRecovery } from './requestRecovery';
 
-export const inputRateLimited = 'The message was rate limited. Try sending it again shortly.';
+export function inputRateLimited(journal: AgentTransportJournal): string {
+  return rateLimitMessage(inputRetryAt(journal));
+}
 
 interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
@@ -256,7 +259,8 @@ async function submit(
         ((error.status === 422 &&
           (['invalid_response_input', 'invalid_answer_context'].includes(error.code ?? '') ||
             (input.answerContext !== undefined && error.code === 'responses_field_unsupported'))) ||
-          (error.status === 409 && error.code === 'agent_command_not_admissible'))
+          (error.status === 409 && error.code === 'agent_command_not_admissible') ||
+          isModelBudgetRefusal(error))
       )
         journal.refused(input.key);
       throw error;

@@ -216,9 +216,16 @@ describe('overall state and failure', () => {
       const { unmount } = render(
         <Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />,
       );
-      await screen.findByRole('heading', { name: 'Sandbox ready' });
+      if (change.state === 'draft') {
+        // The review dialog hides the background from assistive technology.
+        await screen.findByRole('dialog', { name: 'Review and continue' });
+        expect(screen.queryByRole('heading', { name: 'Sandbox ready' })).not.toBeInTheDocument();
+        expect(screen.getByText('Sandbox ready')).toBeVisible();
+      } else {
+        await screen.findByRole('heading', { name: 'Sandbox ready' });
+      }
       const badge = screen
-        .getAllByRole('status')
+        .getAllByRole('status', { hidden: change.state === 'draft' })
         .find((element) => element.classList.contains('badge'));
       expect(badge).toHaveTextContent(word);
       expect(badge).toHaveAttribute('data-tone', tone);

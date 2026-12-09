@@ -1,5 +1,5 @@
 //! Bounded process-local channel records, with a limited stale window.
-use super::resolver::ResolvedChannel;
+use super::resolver::{ResolvedChannel, ValidatedPointer};
 use cmaeg_core::{ids::RecordId, problem::Problem};
 use dashmap::DashMap;
 use std::{
@@ -33,8 +33,20 @@ pub(crate) enum Lookup {
     Miss,
 }
 
+pub(super) struct DecodedChannel {
+    pub proof: Arc<ValidatedPointer>,
+    pub channel: Arc<ResolvedChannel>,
+    pub ciphertext: Vec<u8>,
+    pub rekey_kid: Option<u8>,
+}
+
+struct CachedChannel {
+    entry: CacheEntry,
+    decoded: Option<Arc<DecodedChannel>>,
+}
+
 pub struct ChannelCache {
-    entries: DashMap<String, CacheEntry>,
+    entries: DashMap<String, CachedChannel>,
     ttl: Duration,
     negative_ttl: Duration,
     max_entries: usize,
@@ -55,7 +67,7 @@ impl ChannelCache {
             return Lookup::Miss;
         };
         let now = Instant::now();
-        match entry.value() {
+        match &entry.value().entry {
             CacheEntry::Present(channel, expires) if *expires > now => {
                 Lookup::Fresh(channel.clone())
             }
@@ -68,20 +80,42 @@ impl ChannelCache {
             _ => Lookup::Miss,
         }
     }
-    pub(crate) fn insert(&self, id: String, entry: CacheEntry) {
+    pub(super) fn validated_pointer(&self, id: &str) -> Option<Arc<ValidatedPointer>> {
+        let entry = self.entries.get(id)?;
+        let decoded = entry.decoded.as_ref()?;
+        (decoded.proof.id().as_str() == id).then(|| decoded.proof.clone())
+    }
+    pub(super) fn decoded(
+        &self,
+        id: &str,
+        version: u64,
+        ciphertext: &[u8],
+    ) -> Option<Arc<DecodedChannel>> {
+        let entry = self.entries.get(id)?;
+        let decoded = entry.decoded.as_ref()?;
+        (decoded.channel.version == version && decoded.ciphertext == ciphertext)
+            .then(|| decoded.clone())
+    }
+    pub(super) fn insert(
+        &self,
+        id: String,
+        entry: CacheEntry,
+        decoded: Option<Arc<DecodedChannel>>,
+    ) {
         let _guard = self.insertion.lock().unwrap();
         let before = self.entries.len();
-        self.entries.insert(id, entry);
+        self.entries.insert(id, CachedChannel { entry, decoded });
         if self.entries.len() > self.max_entries {
             let now = Instant::now();
-            self.entries.retain(|_, value| value.expires_at() > now);
+            self.entries
+                .retain(|_, value| value.entry.expires_at() > now);
         }
         while self.entries.len() > self.max_entries {
             let victim = self
                 .entries
                 .iter()
                 .take(32)
-                .min_by_key(|entry| entry.loaded_at(self.negative_ttl))
+                .min_by_key(|entry| entry.value().entry.loaded_at(self.negative_ttl))
                 .map(|entry| entry.key().clone());
             if let Some(victim) = victim {
                 self.entries.remove(&victim);
@@ -102,7 +136,7 @@ impl ChannelCache {
         let _guard = self.insertion.lock().unwrap();
         let before = self.entries.len();
         self.entries.retain(|_, entry| {
-            !matches!(entry, CacheEntry::Present(channel, _) if channel.pointer.record_id == *record_id)
+            !matches!(&entry.entry, CacheEntry::Present(channel, _) if channel.pointer.record_id == *record_id)
         });
         metrics::gauge!(crate::telemetry::names::CHANNELS_CACHED)
             .decrement((before - self.entries.len()) as f64);

@@ -1,7 +1,9 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { AgentPreparationBoundary } from './AgentPreparationBoundary';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { deriveRetiredPresentation } from './retiredPresentation';
 import { RetainedAgentHost } from './RetainedAgentHost';
+import { AgentDetailBoundary } from './AgentDetailBoundary';
 import './Agent.css';
 
 /** Select a host before any active connection, suggestion or first-send hook mounts. */
@@ -36,9 +38,17 @@ export function AgentSurface(props: AgentSurfaceProps) {
   if (props.controller.retained) {
     return (
       <section className="agent-surface">
-        <p role="status">Checking access to the retained conversation.</p>
+        <AsyncStatus kind="loading" message="Checking access to the retained conversation." />
       </section>
     );
   }
-  return <AgentPreparationBoundary {...props} />;
+  return (
+    <AgentDetailBoundary
+      key={props.firstSendContext?.authEpoch}
+      onRetry={props.controller.reload}
+      onBack={() => props.onNavigate({ kind: 'inventory' })}
+    >
+      <AgentPreparationBoundary {...props} />
+    </AgentDetailBoundary>
+  );
 }

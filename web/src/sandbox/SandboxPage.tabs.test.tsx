@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { agentMascotAssets } from '../brand/agentMascotAssets';
 import type { SandboxDetail } from '../api/types';
@@ -7,6 +7,7 @@ import { agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { SandboxPage } from './SandboxPage';
+import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 
 const permissions: TreePermissions = {
   createWorkspace: true,
@@ -95,8 +96,11 @@ it('opens a Sandbox that is still being prepared on its Activity', async () => {
 it('offers the recorded progress of a state from its alert', async () => {
   page(async () => sandboxFixture('paused'));
   const alert = await screen.findByText(/Your work is preserved/);
-  fireEvent.click(screen.getByRole('button', { name: 'View progress' }));
+  const progress = screen.getByRole('button', { name: 'View progress' });
+  progress.focus();
+  fireEvent.click(progress);
   expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
   expect(alert).toBeVisible();
   expect(screen.queryByRole('button', { name: 'View progress' })).not.toBeInTheDocument();
 });
@@ -200,4 +204,64 @@ it('reveals the selected Activity tab on ?tab=activity deep link and View progre
   } finally {
     layout.restore();
   }
+});
+
+it('uses the Sandbox name in the document title across sections', async () => {
+  page();
+  await screen.findByRole('heading', { level: 1, name: 'Atlas' });
+  expect(document.title).toBe('Atlas · CMA');
+  fireEvent.click(screen.getByRole('tab', { name: 'Access' }));
+  expect(document.title).toBe('Atlas · CMA');
+});
+
+it.each([true, false])(
+  'refresh only repairs focus lost when View progress disappears (%s)',
+  async (focused) => {
+    const readSandbox = vi
+      .fn<() => Promise<SandboxDetail>>()
+      .mockResolvedValueOnce(sandboxFixture('reviving'))
+      .mockResolvedValue(sandboxFixture());
+    page(readSandbox);
+    const progress = await screen.findByRole('button', { name: 'View progress' });
+    const workspaces = screen.getByRole('tab', { name: 'Workspaces' });
+    (focused ? progress : workspaces).focus();
+
+    await act(async () => fireEvent(document, new Event('visibilitychange')));
+    expect(progress).not.toBeInTheDocument();
+    expect(focused ? screen.getByRole('heading', { level: 1 }) : workspaces).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  },
+);
+
+it('a retained hidden service cannot overwrite the current Sandbox title', async () => {
+  function OtherService() {
+    useDocumentTitle('Other resource', 'task');
+    return null;
+  }
+  const client = agentClient();
+  const tree = (sandboxVisible: boolean) => (
+    <>
+      <DocumentTitleScope visible={sandboxVisible}>
+        <SandboxPage
+          client={client}
+          sandboxId="sbx_1"
+          revision={0}
+          permissions={permissions}
+          busy={false}
+          onAction={vi.fn()}
+          onNavigate={vi.fn()}
+        />
+      </DocumentTitleScope>
+      <DocumentTitleScope visible={!sandboxVisible}>
+        <OtherService />
+      </DocumentTitleScope>
+    </>
+  );
+  const view = render(tree(true));
+  await screen.findByRole('heading', { level: 1, name: 'Atlas' });
+  expect(document.title).toBe('Atlas · CMA');
+  view.rerender(tree(false));
+  expect(document.title).toBe('Other resource · CMA');
+  view.rerender(tree(true));
+  expect(document.title).toBe('Atlas · CMA');
 });

@@ -1,6 +1,6 @@
-import { renderHook } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { retainUsageSelectionForSignIn, useUsageSelection } from './selection';
+import { retainUsageSelectionForSignIn, useUsageSelection } from '../../state/usageSelection';
 
 afterEach(() => {
   sessionStorage.clear();

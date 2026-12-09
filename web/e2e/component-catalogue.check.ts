@@ -1,0 +1,418 @@
+import { expect, test } from '@playwright/test';
+import { expectReadableText } from './themeContrast';
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Table`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const table = page.getByRole('table', { name: 'Sample items', exact: true });
+    await expect(table).toBeVisible();
+    const widths = await table.evaluate((grid) => {
+      const scrollport = grid.parentElement!;
+      return {
+        screen: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+        catalogue: document.querySelector('main')!.scrollWidth,
+        scrollport: scrollport.clientWidth,
+        grid: scrollport.scrollWidth,
+      };
+    });
+    expect(widths.document).toBeLessThanOrEqual(widths.screen);
+    expect(widths.catalogue).toBeLessThanOrEqual(widths.screen);
+    expect(widths.grid).toBeGreaterThan(widths.scrollport);
+  });
+
+  test(`empty table fits the catalogue at 390px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Table`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const region = page.getByRole('region', { name: 'Empty sample list', exact: true });
+    const empty = region.getByRole('cell', { name: 'No items yet' });
+    await expect(empty).toBeVisible();
+    const geometry = await empty.evaluate((cell) => {
+      const scrollport = cell.closest('[role="region"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const text = range.getBoundingClientRect();
+      const left = scrollport.getBoundingClientRect().left + scrollport.clientLeft;
+      return {
+        scrollWidth: scrollport.scrollWidth,
+        clientWidth: scrollport.clientWidth,
+        textLeft: text.left - left,
+        textRight: text.right - left,
+      };
+    });
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
+    expect(geometry.textLeft).toBeGreaterThanOrEqual(0);
+    expect(geometry.textRight).toBeLessThanOrEqual(geometry.clientWidth);
+    await expect(region.getByRole('columnheader')).toHaveCount(1);
+  });
+
+  test(`toolbar button has readable enabled text in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`/_dev/components?theme=${theme}#Button`);
+    const button = page.locator('#Button').getByRole('button', { name: 'toolbar', exact: true });
+    await expect(button).toBeEnabled();
+    await expectReadableText(button);
+    const restingFill = await button.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await button.hover();
+    await expect(button).not.toHaveCSS('background-color', restingFill);
+    await expectReadableText(button);
+  });
+}
+
+test('shared collection examples respond to keyboard and pointer input', async ({ page }) => {
+  await page.goto('/_dev/components');
+
+  const reviewers = page.locator('#ComboBox');
+  const search = reviewers.getByRole('combobox', { name: 'Find a reviewer' });
+  await search.fill('neither');
+  await expect(reviewers.getByRole('status')).toHaveText('No reviewers match');
+  await search.fill('a');
+  await expect(reviewers.getByRole('option', { name: 'Sam (unavailable)' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(search).toHaveValue('Alex');
+  await expect(reviewers.getByRole('listbox')).toBeHidden();
+
+  const command = page.locator('#CommandListBox').getByRole('option', { name: '/review' });
+  await command.click();
+  await expect(command).toHaveAttribute('aria-selected', 'true');
+
+  const manualTabs = page.locator('#TabList');
+  const activity = manualTabs.getByRole('tab', { name: 'Activity' });
+  await manualTabs.getByRole('tab', { name: 'Overview' }).press('ArrowRight');
+  await expect(activity).toBeFocused();
+  await expect(activity).toHaveAttribute('aria-selected', 'false');
+  await activity.press('Enter');
+  await expect(manualTabs.getByRole('tabpanel')).toHaveText('Recent workspace activity');
+
+  const tree = page.locator('#TreeGroup').getByRole('tree', { name: 'Documents' });
+  const workspace = tree.getByRole('group', { name: 'Workspace' });
+  await workspace.getByRole('treeitem', { name: 'Draft' }).press('ArrowDown');
+  await expect(workspace.getByRole('treeitem', { name: 'Review' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Sharing details' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Only people with access can open this item.');
+});
+
+test('ActionButton demonstrates an unknown result and a separate reconciliation', async ({
+  page,
+}) => {
+  await page.goto('/_dev/components#ActionButton');
+  const sample = page.locator('#ActionButton');
+  const start = sample.getByRole('button', { name: 'Start save', exact: true });
+  await start.press('Enter');
+  await sample.getByRole('button', { name: 'Mark result unknown' }).press('Enter');
+  await expect(sample.getByRole('alert')).toHaveText('Sample result unknown');
+  await expect(start).toBeDisabled();
+  await sample.getByRole('button', { name: 'Reconcile sample' }).press('Enter');
+  const checking = sample.getByRole('button', { name: 'Checking result…' });
+  await expect(checking).toHaveAttribute('aria-busy', 'true');
+  await sample.getByRole('button', { name: 'Confirm saved result' }).press('Enter');
+  await expect(sample.getByRole('status')).toHaveText('Sample save confirmed');
+  await expect(start).toBeEnabled();
+});
+
+test('Form exposes a visible label and reports a native keyboard submission', async ({ page }) => {
+  await page.goto('/_dev/components#Form');
+  const sample = page.locator('#Form');
+  await expect(sample.locator('label')).toHaveText('Example project name');
+  await expect(sample.locator('label')).toBeVisible();
+  const field = sample.getByRole('textbox', { name: 'Example project name' });
+  await field.press('Enter');
+  await expect(sample.getByText(/^Saved sample project/)).toHaveCount(0);
+  await field.fill('Field notes');
+  await field.press('Enter');
+  await expect(sample.getByText('Saved sample project “Field notes”')).toBeVisible();
+});
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Popover stays usable near the viewport edge at ${width}px in ${theme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
+      const card = page.getByRole('dialog', { name: 'Example popover' });
+      const done = card.getByRole('button', { name: 'Done', exact: true });
+      const positioner = page.locator('.popover-positioner').filter({ has: card });
+
+      const openAt = async (top: number) => {
+        await trigger.evaluate(async (element, offset) => {
+          if (!element.closest('main'))
+            throw new Error('The Popover trigger must be inside the catalogue.');
+          element.focus({ preventScroll: true });
+          window.scrollBy({
+            top: element.getBoundingClientRect().top - offset,
+            behavior: 'instant',
+          });
+          // Let the scroll event settle before opening an overlay that dismisses on scroll.
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }, top);
+        await expect.poll(async () => Math.round((await trigger.boundingBox())?.y ?? -1)).toBe(top);
+        await page.keyboard.press('Enter');
+        await expect(done).toBeFocused();
+      };
+      const expectUsableCard = async (side: 'top' | 'bottom') => {
+        await expect(positioner).toHaveAttribute('data-placement', side);
+        await expect(positioner).toHaveCSS('box-shadow', /rgba?\(/);
+        await expect(positioner).toHaveCSS('overflow-y', 'auto');
+        await expect
+          .poll(async () =>
+            done.evaluate((element) => {
+              const bounds = element.getBoundingClientRect();
+              const x = bounds.left + bounds.width / 2;
+              return [bounds.top + 1, bounds.bottom - 1].every((y) =>
+                element.contains(document.elementFromPoint(x, y)),
+              );
+            }),
+          )
+          .toBe(true);
+      };
+
+      await openAt(18);
+      await expectUsableCard('bottom');
+      await page.setViewportSize({ width, height: 640 });
+      await expectUsableCard('bottom');
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await openAt(240);
+      await expectUsableCard('top');
+    });
+
+    test(`Picker dismissal and styles at ${width}px in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      const examples = page.locator('#Picker');
+      for (const searchable of [false, true]) {
+        const trigger = examples.getByRole('button', {
+          name: searchable ? /^Find a sort order/ : /^Sort order/,
+        });
+        const popup = page.locator('.picker__popup');
+        const list = popup.getByRole('listbox');
+        const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
+        const open = async () => {
+          await trigger.scrollIntoViewIfNeeded();
+          await trigger.press('Enter');
+          await expect(list).toBeVisible();
+          if (searchable) await expect(search).toBeFocused();
+          else await expect(list.getByRole('option', { selected: true })).toBeFocused();
+        };
+
+        // Record the actual neighbours of this trigger in the catalogue's tab order.
+        for (const key of ['Tab', 'Shift+Tab'] as const) {
+          await trigger.focus();
+          await page.keyboard.press(key);
+          const neighbour = await page.locator(':focus').elementHandle();
+          expect(neighbour).toBeTruthy();
+          await open();
+          await page.keyboard.press(key);
+          await expect(list).toBeHidden();
+          expect(await neighbour?.evaluate((node) => node === document.activeElement)).toBe(true);
+
+          await open();
+          await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('Escape');
+          await page.keyboard.press(key);
+          await expect(list).toBeHidden();
+          expect(await neighbour?.evaluate((node) => node === document.activeElement)).toBe(true);
+        }
+
+        await open();
+        const triggerWidth = await trigger.evaluate(
+          (element) => element.getBoundingClientRect().width,
+        );
+        const popupTriggerWidth = await popup.evaluate((element) =>
+          Number.parseFloat(getComputedStyle(element).getPropertyValue('--trigger-width')),
+        );
+        expect(popupTriggerWidth).toBeCloseTo(triggerWidth);
+        await expect(popup).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(popup).toHaveCSS('border-top-width', '1px');
+        await expect(popup).toHaveCSS('padding-top', '6px');
+        const disabled = list.getByRole('option', { name: /Priority/ });
+        await expect(disabled).toHaveAttribute('aria-disabled', 'true');
+        await expect(disabled).toHaveText('Priority No priorities assigned');
+        await expect(disabled).toHaveCSS('padding-left', '10px');
+        await expect(disabled).toHaveCSS('min-height', '40px');
+        if (searchable) {
+          await search.fill('Name');
+          await page.keyboard.press('ArrowDown');
+          const highlighted = list.getByRole('option', { name: 'Name', exact: true });
+          await expect(highlighted).toHaveAttribute('data-focus-visible', 'true');
+          await expect(highlighted).not.toHaveCSS('box-shadow', 'none');
+        }
+        await page.keyboard.press('Escape');
+        await expect(list).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        await open();
+        const next = searchable ? 'Recent' : 'Name';
+        await list.getByRole('option', { name: next, exact: true }).click();
+        await expect(list).toBeHidden();
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toHaveText(next);
+
+        await open();
+        const outside = page
+          .locator('#Button')
+          .getByRole('button', { name: 'Primary', exact: true });
+        await outside.click();
+        await expect(list).toBeHidden();
+        await expect(outside).toBeFocused();
+      }
+    });
+
+    test(`catalogue at ${String(width)}px in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/_dev/components?theme=${theme}`);
+      await expect(
+        page.getByRole('heading', { name: 'Component catalogue', exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const samples = page.locator('#Button');
+      const button = samples.getByRole('button', { name: 'Primary', exact: true });
+      await page.locator('a[href="#Button"]').press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(button).toBeFocused();
+      await expect(button).toHaveCSS('outline-style', 'none');
+      await expect(button).not.toHaveCSS('box-shadow', 'none');
+      await expect(samples.getByRole('button', { name: 'Disabled' })).toBeDisabled();
+      await test.info().attach('buttons-focused', {
+        body: await samples.screenshot({ animations: 'disabled' }),
+        contentType: 'image/png',
+      });
+
+      const modal = page.getByRole('button', { name: 'Open dialog', exact: true });
+      await modal.press('Enter');
+      await expect(page.getByRole('dialog', { name: 'Example dialog' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeFocused();
+
+      const action = page.locator('#ActionButton');
+      await action.getByRole('button', { name: 'Start save' }).press('Enter');
+      await expect(action.getByRole('button', { name: 'Saving…' })).toHaveAttribute(
+        'aria-busy',
+        'true',
+      );
+      await action.getByRole('button', { name: 'Reject' }).press('Enter');
+      await expect(action.getByRole('alert')).toHaveText('Could not save sample');
+
+      const menu = page.getByRole('button', { name: 'Open menu', exact: true });
+      await menu.evaluate((button) =>
+        button.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      );
+      await menu.focus();
+      await expect(menu).toBeFocused();
+      await page.keyboard.press('Enter');
+      const choices = page.getByRole('menu', { name: 'Example menu', exact: true });
+      await expect(choices).toBeVisible();
+      await expect(choices.getByRole('menuitemradio', { name: /Publish/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeFocused();
+
+      const search = page.locator('#ShareRecipientSearch');
+      const query = search
+        .getByRole('combobox', { name: 'Find share recipients', exact: true })
+        .and(search.locator('input:enabled'));
+      await query.fill('pending');
+      await expect(search.getByText('Finding people…')).toBeVisible();
+      await query.fill('failed');
+      await expect(search.getByRole('alert')).toBeVisible();
+      await query.fill('sample');
+      await expect(search.getByText('Sample Reviewer')).toBeVisible();
+      expect(await page.locator('main').evaluate((main) => main.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    });
+  }
+}
+
+test('AsyncStatus announces the sample only after the demo action', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/_dev/components#AsyncStatus');
+  const sample = page.locator('#AsyncStatus');
+  await expect(sample.getByRole('heading', { name: 'AsyncStatus', exact: true })).toBeVisible();
+  await page.clock.runFor(100);
+  const announcement = page
+    .locator('[aria-live="polite"]')
+    .getByText('No sample items', { exact: true });
+  await expect(announcement).toHaveCount(0);
+
+  const show = sample.getByRole('button', { name: 'Announce sample empty state' });
+  await show.press('Enter');
+  await page.clock.runFor(100);
+  await expect(sample.getByText('No sample items', { exact: true })).toBeVisible();
+  await expect(announcement).toHaveCount(1);
+  await expect(show).toBeFocused();
+});
+
+test('catalogue menus stay open after keyboard navigation scrolls the trigger into view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/_dev/components');
+  await page.locator('a[href="#Menu"]').press('Enter');
+
+  for (const [buttonLabel, menuLabel, choice] of [
+    ['Open menu', 'Example menu', 'Remove'],
+    ['Open menu rows', 'Example menu rows', 'Down'],
+  ]) {
+    const button = page.getByRole('button', { name: buttonLabel, exact: true });
+    const menu = page.getByRole('menu', { name: menuLabel, exact: true });
+    await button.evaluate((trigger) => {
+      trigger.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Queue the same ancestor scroll as keyboard focus, in the opening key's frame.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'instant' }),
+        { once: true },
+      );
+    });
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitemradio', { name: choice, exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await button.evaluate((trigger) => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Simulate focus scrolling that is still moving when the menu reopens.
+      trigger.addEventListener(
+        'keydown',
+        () => trigger.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+        { once: true },
+      );
+    });
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('menuitemradio', { name: choice, exact: true })).toBeChecked();
+    await page.locator('#Menu').getByRole('heading', { name: 'Menu', exact: true }).click();
+    await expect(menu).toBeHidden();
+  }
+});

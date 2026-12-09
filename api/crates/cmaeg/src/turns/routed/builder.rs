@@ -134,12 +134,14 @@ impl ProductionFrozenTurnBuilder {
                     generation,
                 )
                 .await
-            {
-                return match terminal_preparation_refusal(&error) {
-                    Some(code) => Ok(PrepareOutcome::Refused { code }),
-                    None => Err(provider_error(error)),
-                };
-            }
+                .map_err(|error| {
+                    crate::telemetry::provider_failure::start_failed(
+                        target.launch.provider.slug.as_str(),
+                        crate::telemetry::provider_failure::ProviderCall::Conversation,
+                        &error,
+                    );
+                    provider_error(error)
+                })?;
             let media = preparation::prepare_or_empty(
                 self.media.as_deref(),
                 &self.prepare,
@@ -149,6 +151,9 @@ impl ProductionFrozenTurnBuilder {
                 prepare_deadline.min(deadline),
             )
             .await;
+            if media.eager {
+                crate::telemetry::routed_turn::mark_prepared();
+            }
             let rendered = preparation::render(
                 &turn,
                 &media.media,
@@ -162,6 +167,7 @@ impl ProductionFrozenTurnBuilder {
                 input: rendered.input,
                 metadata: rendered.metadata,
                 event_context: rendered.event_context,
+                execution_binding: None,
                 delivery: FrozenDelivery {
                     consumer: target.launch.consumer.clone(),
                     label: consumer.label.to_owned(),

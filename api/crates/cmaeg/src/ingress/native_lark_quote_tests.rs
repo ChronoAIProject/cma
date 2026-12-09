@@ -5,7 +5,7 @@ async fn native_lark_parent_context_is_versioned_id_only_and_retains_original_se
         let mut setup = Setup::new().await;
         Arc::get_mut(setup.state.routed.as_mut().unwrap())
             .unwrap()
-            .quoted_context_enabled = enabled;
+            .legacy_quote_writer = !enabled;
         let mut raw = text("om_original", "hello", fixture::NOW);
         raw["event"]["message"]["parent_id"] = "om_parent".into();
         raw["event"]["message"]["root_id"] = "om_root".into();
@@ -34,7 +34,7 @@ async fn native_lark_parent_context_is_versioned_id_only_and_retains_original_se
         let before = serde_json::to_vec(&original).unwrap();
         Arc::get_mut(setup.state.routed.as_mut().unwrap())
             .unwrap()
-            .quoted_context_enabled = !enabled;
+            .legacy_quote_writer = enabled;
         admitted(setup.launch(raw.clone()).await);
         assert_eq!(serde_json::to_vec(&setup.plan(&raw).await).unwrap(), before);
         raw["event"]["message"]["parent_id"] = "om_other".into();

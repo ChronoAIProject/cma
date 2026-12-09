@@ -5,14 +5,12 @@ use cmaeg_core::{
     seal::{EventRefPayload, ReplyAddress},
 };
 pub(super) fn native_whatsapp_templates(
-    enabled: bool,
     channel: &ResolvedChannel,
     event: &EventRefPayload,
     activity: &Activity,
     verified: bool,
 ) -> bool {
-    if !enabled
-        || !verified
+    if !verified
         || activity.conversation.thread_id.is_some()
         || crate::whatsapp::credentials(&channel.definition, &event.reply)
             .is_none_or(|credentials| credentials.validate().is_err())

@@ -1,6 +1,7 @@
 import { ProtocolError } from '../errors.js';
 import { profileReference } from '../profiles/types.js';
 import {
+  array,
   boolean,
   dictionary,
   integer,
@@ -11,6 +12,23 @@ import {
   text,
   type Output,
 } from '../schema.js';
+
+export const ownerDayTimezoneKey = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+const ownerDayTimezones = (value: unknown): readonly string[] => {
+  const names = array(text)(value);
+  const keys = new Set<string>();
+  for (const name of names) {
+    const key = ownerDayTimezoneKey(name);
+    if (!name || new TextEncoder().encode(name).length > 128 || keys.has(key))
+      throw new ProtocolError('Invalid owner day timezone catalogue. Reload settings.');
+    keys.add(key);
+  }
+  if (!keys.has('utc') || !keys.has('etc/unknown'))
+    throw new ProtocolError('Incomplete owner day timezone catalogue. Reload settings.');
+  return names;
+};
 
 const u16 = (value: unknown) => {
   const number = integer(value);
@@ -100,6 +118,7 @@ export const storedPlatformSettings = object({
   model_budget_writes_available: optional(boolean),
   model_request_budget_writes_available: optional(boolean),
   platform_spend_writes_available: optional(boolean),
+  owner_day_timezones: optional(ownerDayTimezones),
 });
 export type StoredPlatformSettings = Output<typeof storedPlatformSettings>;
 export const replaceSettingsRequest = object({

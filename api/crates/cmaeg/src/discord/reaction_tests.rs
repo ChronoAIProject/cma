@@ -243,7 +243,6 @@ async fn discord_reactions_gate_preserves_default_intents_and_checks_matching_sc
     let base = super::journal_fixture::definition();
     let flags = WriteFlags {
         native_discord: true,
-        multi_consumer: true,
         ..Default::default()
     };
     assert_eq!(super::MESSAGE_INTENTS, 37377);

@@ -12,6 +12,7 @@ use super::{
     next_wake_at, run, EVENT_RETENTION,
 };
 use crate::{
+    channels::definition::fixture,
     channels::resolver::ResolvedChannel,
     http::readiness::Readiness,
     ingress::launch::LaunchRequest,
@@ -152,7 +153,6 @@ impl Harness {
             outcome,
             answer_response_id: None,
             accepted_deadline,
-            recovery: None,
         })
         .await;
     }
@@ -264,10 +264,7 @@ fn channel(id: &str, edit: impl FnOnce(&mut Value)) -> Arc<ResolvedChannel> {
     .unwrap();
     edit(&mut value);
     let mut definition: ChannelDefinition = serde_json::from_value(value).unwrap();
-    crate::channels::definition::fixture::replace_default_credential(
-        &mut definition,
-        Some("provider-bearer"),
-    );
+    fixture::replace_default_credential(&mut definition, Some("provider-bearer"));
     Arc::new(ResolvedChannel {
         id: ChannelId::new(id).unwrap(),
         pointer: ChannelPointer {

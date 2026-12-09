@@ -68,6 +68,7 @@ function fixture() {
 it('reconciles an accepted draft and its ready attachment immediately after the storage retry', async () => {
   const f = fixture();
   const view = render(f.show());
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(f.transport.streaming).toBe(true);
   fireEvent.change(field(), { target: { value: 'Already accepted with an attachment' } });
@@ -93,6 +94,7 @@ it('reconciles an accepted draft and its ready attachment immediately after the 
   f.fault.remove = false;
   f.fault.read = true;
   render(f.show());
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(screen.getByText(/saved Agent draft could not be recovered/)).toBeInTheDocument();
   expect(field()).toHaveValue('');
@@ -142,6 +144,7 @@ it.each(['pending', 'new revision', 'another command'] as const)(
     const saved = sessionStorage.getItem(draftKey());
     f.fault.read = true;
     render(f.show());
+    await act(async () => vi.dynamicImportSettled());
     await flush();
     expect(screen.getByText(/saved Agent draft could not be recovered/)).toBeInTheDocument();
     expect(send()).toBeDisabled();

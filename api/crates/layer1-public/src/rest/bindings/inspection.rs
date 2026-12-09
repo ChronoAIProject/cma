@@ -9,8 +9,16 @@ pub struct BindingConversationInspectionView {
     pub agent_id: String,
     pub state: String,
     pub agent_status: Option<String>,
+    pub reset_advice: BindingResetAdviceView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_drift: Option<BindingProfileDriftView>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BindingResetAdviceView {
+    pub eligible: bool,
+    #[schema(required = true)]
+    pub reason: Option<&'static str>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -35,7 +43,7 @@ pub(super) async fn get(
 ) -> Response {
     match state
         .service
-        .inspect_conversation(&caller, &id, &conversation)
+        .inspect_conversation_with_reset_advice(&caller, &id, &conversation, state.reset_enabled)
         .await
     {
         Ok(value) => {
@@ -48,6 +56,10 @@ pub(super) async fn get(
                 agent_id: value.conversation.agent_id.to_string(),
                 state: view.state,
                 agent_status: value.agent_status.map(|status| status.name().into()),
+                reset_advice: BindingResetAdviceView {
+                    eligible: value.reset_refusal.is_none(),
+                    reason: value.reset_refusal,
+                },
                 profile_drift: value.profile_drift.map(|drift| BindingProfileDriftView {
                     assigned_profile_digest: drift.assigned_profile_digest,
                     prompt: drift.prompt,
@@ -141,6 +153,7 @@ pub(super) async fn desired_drift(
     paths(get, catalog, desired_drift),
     components(schemas(
         BindingConversationInspectionView,
+        BindingResetAdviceView,
         BindingProfileDriftView,
         BindingConversationCatalogView
     ))

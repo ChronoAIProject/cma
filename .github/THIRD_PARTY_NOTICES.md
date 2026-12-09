@@ -15,6 +15,7 @@ materials in the source tree and points to their notices and provenance.
 | Familjen Grotesk | [OFL-1.1](../web/src/assets/fonts/OFL-FamiljenGrotesk.txt) | Upstream revision pending verification |
 | Geist and Geist Mono | [OFL-1.1](../web/src/assets/fonts/OFL-Geist.txt) | Upstream revisions pending verification |
 | IBM Plex Mono | [OFL-1.1](../web/src/assets/fonts/OFL-IBMPlexMono.txt) | Upstream revisions pending verification |
+| Jersey 25 | [OFL-1.1](../web/src/assets/fonts/OFL-Jersey25.txt) | [Soft Type Jersey](https://github.com/scfried/soft-type-jersey) |
 | JetBrains Mono | [OFL-1.1](../web/src/assets/fonts/OFL-JetBrainsMono.txt) | Upstream revision pending verification |
 | Shrikhand | [OFL-1.1](../web/src/assets/fonts/OFL-Shrikhand.txt) | Upstream revision pending verification |
 

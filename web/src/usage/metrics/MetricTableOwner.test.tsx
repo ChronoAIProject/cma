@@ -1,8 +1,48 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { MetricTable } from './MetricTable';
 import { metricRow, metricsClient } from './testFixtures';
+
+it('labels one current CPU core in the Operations usage table', async () => {
+  const api = metricsClient(true);
+  api.sandboxes.mockResolvedValue({
+    report_id: 'report-one',
+    as_of: 1,
+    items: [0, 0.5, 1, 2].map((cpu_cores) => ({
+      ...metricRow,
+      sandbox_id: `sandbox-${cpu_cores}`,
+      allocation: { ...metricRow.allocation, cpu_cores },
+    })),
+    next: null,
+    total_count: 4,
+  });
+  render(
+    <MetricTable
+      api={api}
+      reportId="report-one"
+      sort="name"
+      order="asc"
+      admin
+      active
+      measured={false}
+      allocationMetric="cpu"
+      onAllocationMetricChange={vi.fn()}
+      onSort={vi.fn()}
+      onDetail={vi.fn()}
+      onFailure={vi.fn()}
+    />,
+  );
+  const table = within(await screen.findByRole('table', { name: 'Sandboxes and allocated usage' }));
+  await table.findByText('0 cores now');
+  expect(table.getAllByText(/cores? now$/).map((element) => element.textContent?.trim())).toEqual([
+    '0 cores now',
+    '0.5 cores now',
+    '1 core now',
+    '2 cores now',
+  ]);
+});
 
 it('keeps owner ranking and loaded totals while inventory pages and sorts change', async () => {
   const api = metricsClient(true);
@@ -23,10 +63,10 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
   const view = render(<MetricTable {...props} />);
   const actor = userEvent.setup();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+  await actor.click(screen.getByRole('option', { name: 'By owner' }));
   await screen.findByText(/1 of 1 owners · largest allocation first/);
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'All' }));
+  await actor.click(screen.getByRole('option', { name: 'All' }));
   await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
   await waitFor(() =>
     expect(api.sandboxes).toHaveBeenLastCalledWith(

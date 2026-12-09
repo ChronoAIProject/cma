@@ -60,12 +60,16 @@ fn issue_fixtures_keep_source_on_literal_platforms_and_escapes_on_telegram() {
             assert_eq!(parts[0].text, source);
             assert_eq!(LiteralText.whole(&message, &capabilities).0.text, source);
         }
-        let (parts, _) = RelayText.render(&message, &Capabilities::telegram());
-        assert_eq!(parts[0].text, telegram);
-        assert_eq!(
-            RelayText.whole(&message, &Capabilities::telegram()).0.text,
-            telegram
-        );
+        for platform in [Platform::Telegram, Platform::Slack, Platform::Whatsapp] {
+            let capabilities = Capabilities::relay(platform);
+            let (parts, _) = RelayText.render(&message, &capabilities);
+            assert_eq!(parts[0].text, telegram, "{platform:?}");
+            assert_eq!(
+                RelayText.whole(&message, &capabilities).0.text,
+                telegram,
+                "{platform:?}"
+            );
+        }
     }
 }
 

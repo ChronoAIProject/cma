@@ -53,7 +53,9 @@ impl AuthState {
                 .ok_or(StatusCode::UNAUTHORIZED)?;
             let identity = verifier.verify(token).await.map_err(|error| match error {
                 jwt::VerifyError::Rejected(_) => StatusCode::UNAUTHORIZED,
-                jwt::VerifyError::Unavailable(_) => UNAVAILABLE,
+                jwt::VerifyError::Unavailable(_) | jwt::VerifyError::Retryable { .. } => {
+                    UNAVAILABLE
+                }
             })?;
             let subject = SubjectId::new(identity.subject);
             let owner = self

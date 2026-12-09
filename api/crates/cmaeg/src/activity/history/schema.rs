@@ -191,8 +191,7 @@ pub async fn verify_grants(db: &Database) -> Result<(), Error> {
         .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
         .await
         .map_err(|_| Error::Unavailable)?;
-    let mode = MongoAuthorityMode::from_env(crate::CMAEG_MONGODB_AUTHORITY_MODE)
-        .map_err(|_| Error::InvalidConfiguration)?;
+    let mode = crate::serve_storage::mongo_authority().map_err(|_| Error::InvalidConfiguration)?;
     if mode == MongoAuthorityMode::SharedSchema {
         return verify_shared_schema(&status, db.name(), &role(db.name(), false))
             .map_err(|_| Error::InvalidConfiguration);

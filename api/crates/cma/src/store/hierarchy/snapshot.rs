@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{
     store::SandboxStoreError, SandboxHierarchyRecord, WorkspaceHierarchyRecord,
@@ -50,6 +52,15 @@ impl From<mongodb::error::Error> for Error {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn with_runtime_policy(
+        mut self,
+        policy: Arc<cma_runtime_policy::SnapshotCell>,
+    ) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_sandbox_agent_projection(mut self, enabled: bool) -> Self {
         self.sandbox_agent_projection = enabled;
         self
@@ -221,16 +232,33 @@ async fn read_in_snapshot(
             )
             .await?;
             let evidence = agent_task_status::read_workspace(store, &agents, session).await?;
-            let task_started_at = agent_task_status::active_starts(store, &agents, session).await?;
             let mut task_statuses = std::collections::HashMap::with_capacity(evidence.len());
             let mut task_turns = std::collections::HashMap::with_capacity(evidence.len());
             let mut task_activity_at = std::collections::HashMap::new();
+            let mut task_started_at = std::collections::HashMap::new();
             for (id, evidence) in evidence {
                 let (status, turn) = evidence.observation;
                 task_statuses.insert(id.clone(), status);
                 task_turns.insert(id.clone(), turn);
+                if let Some(at) = evidence.task_started_at {
+                    task_started_at.insert(id.clone(), at);
+                }
                 if let Some(at) = evidence.activity_at {
                     task_activity_at.insert(id, at);
+                }
+            }
+            for agent in &agents {
+                if agent.conversation.active_turn.is_some()
+                    && !task_started_at.contains_key(&agent.id)
+                {
+                    task_started_at.extend(
+                        agent_task_status::active_starts(
+                            store,
+                            std::slice::from_ref(agent),
+                            session,
+                        )
+                        .await?,
+                    );
                 }
             }
             Ok(Reading::Workspace(Some(Box::new(

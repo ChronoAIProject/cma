@@ -56,7 +56,9 @@ it.each(['loading', 'unavailable'] as const)(
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' }));
+    });
     expect(controls.approve).toHaveBeenCalledExactlyOnceWith('live', 'allow');
     expect(controls.interrupt).toHaveBeenCalledOnce();
     expect(queuedInputs.remove).toHaveBeenCalledExactlyOnceWith(row);

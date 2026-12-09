@@ -2,8 +2,16 @@ import type { ReactNode } from 'react';
 import { AdmissionFields } from './AdmissionFields';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { Section } from './Fields';
+import { useHmacReferenceErrors } from './HmacCredentialsScope';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { ValidationScope } from './ValidationPath';
+import { useRelayCapabilities } from '../RelayCapabilities';
+import {
+  automaticRepliesRequired,
+  hasCustomSource,
+  requiresAutomaticReplies,
+} from './customExecution';
+import { synchronousReplyUnavailable } from './authoringRules';
 import { object, records, strings, text, type Fields } from './model';
 
 export function SetupSection({
@@ -33,6 +41,7 @@ export function SetupPolicy({
   value: Fields;
   onChange: (value: Fields) => void;
 }) {
+  const discovery = useRelayCapabilities();
   const sources = records(value.sources);
   return (
     <Section
@@ -41,6 +50,7 @@ export function SetupPolicy({
     >
       {value.connection_ref !== undefined ? (
         <AdmissionFields
+          restrictNewScope={false}
           path="/connection_admission"
           label="Connection admission"
           value={value.connection_admission}
@@ -52,6 +62,7 @@ export function SetupPolicy({
             <Section key={index} title={`Producer ${index + 1} access`}>
               <ValidationScope value={`/sources/${index}`}>
                 <SourceAdmissionFields
+                  restrictNewScope={false}
                   value={source}
                   onChange={(next) =>
                     onChange({
@@ -65,16 +76,33 @@ export function SetupPolicy({
           ) : null,
         )
       )}
-      <ChannelPolicyFields value={value} onChange={onChange} part="policy" />
+      <ChannelPolicyFields
+        value={value}
+        onChange={onChange}
+        part="policy"
+        requireAutomaticReplies={requiresAutomaticReplies(discovery, value)}
+      />
     </Section>
   );
 }
 
 export function SetupReview({ value }: { value: Fields }) {
-  const profile = object(value.profile),
-    provider = object(value.provider),
-    target = object(provider.target);
+  const discovery = useRelayCapabilities();
+  const target = object(object(value.provider).target);
+  const permission = object(object(value.profile).permission);
+  const serviceScope = strings(permission.service_scope).filter((service) => service.trim());
   const reply = object(value.reply);
+  const hmacErrors = useHmacReferenceErrors();
+  const sinks = records(reply.sinks);
+  const supportsSync = hasCustomSource(value);
+  const hasConfiguredDestination = sinks.some((sink, index) => {
+    if (sink.type === 'source' || (supportsSync && sink.type === 'sync')) return true;
+    return (
+      sink.type === 'result_webhook' &&
+      Boolean(text(sink.url).trim() && text(sink.hmac_key_id).trim()) &&
+      !hmacErrors?.has(`/reply/sinks/${index}/hmac_key_id`)
+    );
+  });
   return (
     <Section
       title="Review"
@@ -109,18 +137,22 @@ export function SetupReview({ value }: { value: Fields }) {
         </div>
         <div>
           <dt>Service scope</dt>
-          <dd>
-            {strings(object(profile.permission).service_scope).join(', ') || 'No services selected'}
-          </dd>
+          <dd>{serviceScope.join(', ') || 'No services selected'}</dd>
         </div>
         <div>
           <dt>Replies</dt>
           <dd>
             {reply.auto_final !== true
-              ? 'Explicit reply tool calls only'
-              : records(reply.sinks).length > 0
+              ? requiresAutomaticReplies(discovery, value)
+                ? automaticRepliesRequired
+                : 'Explicit reply tool calls only'
+              : hasConfiguredDestination
                 ? 'Final answers sent automatically'
-                : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
+                : !supportsSync && sinks.some((sink) => sink.type === 'sync')
+                  ? `${synchronousReplyUnavailable} Choose Original conversation to reply to a chat producer.`
+                  : sinks.length > 0
+                    ? 'Configure a reply destination or turn off automatic answers.'
+                    : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
           </dd>
         </div>
       </dl>

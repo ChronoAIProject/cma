@@ -10,7 +10,6 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg::{
     activity::{ActivityStore, ObservedActivity},
     channels::resolver::ChannelResolver,
-    http::callbacks,
     ingress::{
         launch::{LaunchOutcome, LaunchRequest, TurnLauncher},
         IngressState,
@@ -34,6 +33,10 @@ use tokio::task::JoinHandle;
 
 #[path = "activity_records.rs"]
 mod activity_records;
+#[allow(dead_code)]
+#[path = "../support/recording_routes.rs"]
+pub mod admission;
+use admission::callbacks;
 
 pub const ISSUER: &str = "https://nyx.example";
 #[derive(Default)]

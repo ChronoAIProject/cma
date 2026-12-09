@@ -1,40 +1,16 @@
-import { useEffect, useState } from 'react';
-import type { CapacityBounds, CapacityBoundsClient } from './client';
-
-interface BoundsState {
-  readonly client?: CapacityBoundsClient;
-  readonly bounds?: CapacityBounds;
-  readonly loading: boolean;
-  readonly failed: boolean;
-}
+import { useProfileRead } from '../data/profiles/queries';
+import type { CapacityBoundsClient } from './client';
 
 export function useCapacityBounds(client?: CapacityBoundsClient) {
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<BoundsState>({
+  const query = useProfileRead(
     client,
-    loading: client !== undefined,
-    failed: false,
-  });
-  useEffect(() => {
-    if (client === undefined) return;
-    const request = new AbortController();
-    void client.readCapacityBounds({ signal: request.signal }).then(
-      (bounds) => {
-        if (!request.signal.aborted) setState({ client, bounds, loading: false, failed: false });
-      },
-      () => {
-        if (!request.signal.aborted) setState({ client, loading: false, failed: true });
-      },
-    );
-    return () => request.abort();
-  }, [client, reload]);
+    ['capacity-bounds'],
+    client === undefined ? undefined : (signal) => client.readCapacityBounds({ signal }),
+  );
   return {
-    ...(state.client === client
-      ? state
-      : { loading: client !== undefined, failed: false, bounds: undefined }),
-    retry: () => {
-      setState({ client, loading: true, failed: false });
-      setReload((value) => value + 1);
-    },
+    bounds: query.value,
+    loading: client !== undefined && query.loading,
+    failed: query.error !== undefined,
+    retry: query.reload,
   };
 }

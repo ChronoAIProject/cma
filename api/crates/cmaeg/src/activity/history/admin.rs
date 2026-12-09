@@ -38,9 +38,13 @@ pub async fn run_attestation(from: &str, until: &str, expected: &str) -> Result<
     .await
 }
 async fn database() -> Result<Database, Error> {
-    let uri = std::env::var(crate::CMAEG_MONGODB_URI).map_err(|_| Error::InvalidConfiguration)?;
-    let name =
-        std::env::var(crate::CMAEG_MONGODB_DATABASE).map_err(|_| Error::InvalidConfiguration)?;
+    let uri =
+        crate::effective_config::unicode(&crate::effective_config::registry::CMAEG_MONGODB_URI)
+            .map_err(|_| Error::InvalidConfiguration)?;
+    let name = crate::effective_config::unicode(
+        &crate::effective_config::registry::CMAEG_MONGODB_DATABASE,
+    )
+    .map_err(|_| Error::InvalidConfiguration)?;
     let client = mongodb::Client::with_uri_str(uri)
         .await
         .map_err(|_| Error::Unavailable)?;
@@ -51,16 +55,14 @@ async fn database() -> Result<Database, Error> {
 pub async fn run_backfill(after: Option<String>) -> Result<usize, Error> {
     let db = database().await?;
     let spec = crate::config::secrets::read(
-        crate::config::CMAEG_MASTER_KEYS,
-        crate::CMAEG_MASTER_KEYS_FILE,
+        &crate::effective_config::registry::CMAEG_MASTER_KEYS,
+        &crate::effective_config::registry::CMAEG_MASTER_KEYS_FILE,
     )
     .map_err(|_| Error::InvalidConfiguration)?;
     let keys = Arc::new(MasterKeyRing::parse(&spec).map_err(|_| Error::InvalidConfiguration)?);
     let settings = Config::from_env()?;
-    let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        crate::CMAEG_MONGODB_AUTHORITY_MODE,
-    )
-    .map_err(|_| Error::InvalidConfiguration)?;
+    let authority =
+        crate::serve_storage::mongo_authority().map_err(|_| Error::InvalidConfiguration)?;
     super::schema::verify_grants(&db).await?;
     let history = Arc::new(ActivityHistory::new(
         Some(Arc::new(MongoHistory::open(db.clone()).await?)),

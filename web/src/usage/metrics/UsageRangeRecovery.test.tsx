@@ -1,9 +1,13 @@
-import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import {
+  renderWithQueryClient as render,
+  renderHookWithQueryClient as renderHook,
+} from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { defaultSelection, type Selection } from './model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
 import { MetricsDashboard } from './MetricsDashboard';
 
 const flush = () => act(async () => {});
@@ -89,7 +93,7 @@ it('preserves the seven-day allocation resource and units after one successful R
   await flush();
   const chart = () => within(screen.getByRole('region', { name: 'Allocation comparison chart' }));
   fireEvent.click(chart().getByRole('button', { name: 'Allocation chart resource' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Memory' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Memory' }));
   expect(chart().getByText('Memory · GiB-hours in the report period')).toBeVisible();
 
   api.create.mockRejectedValue(new TransportError('Disconnected'));

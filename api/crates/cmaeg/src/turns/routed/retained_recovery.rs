@@ -59,6 +59,15 @@ impl Dispatcher {
                 Ok(Some(DispatchOutcome::Unknown))
             }
             Phase::Completed { .. } | Phase::Refused { .. } => {
+                if matches!(state.phase, Phase::Completed { .. }) {
+                    journal
+                        .project_execution_state(
+                            &plan.identity,
+                            target.launch.consumer.as_str(),
+                            &state,
+                        )
+                        .await?;
+                }
                 if let Phase::Refused { code } = &state.phase {
                     if code != EXPIRED_BEFORE_START {
                         self.observe_refusal(plan, target, code).await;

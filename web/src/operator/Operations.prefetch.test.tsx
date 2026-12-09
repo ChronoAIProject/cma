@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Operations } from './Operations';
 import { operatorClient } from './testFixtures';
@@ -36,7 +37,7 @@ it.each([false, true])(
     }
     // The completed admission is retained; only the selected job may be polled.
     fireEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 7 days' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);

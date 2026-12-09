@@ -9,6 +9,7 @@ use super::{
     identity::Identity,
     relay_support::{now_rfc3339, Envelope},
 };
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestDeps};
 use axum::{extract::Path, routing::post, Json, Router};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg::{
@@ -24,7 +25,7 @@ use cmaeg::{
     records::RecordClient,
     telegram::TelegramClient,
     tools::ToolsState,
-    turns::{TurnRunner, TurnTracker},
+    turns::TurnTracker,
     ChannelCacheConfig, ManagementConfig,
 };
 use cmaeg_core::{channel::Secret, ids::ChannelId, seal::MasterKeyRing};
@@ -59,6 +60,7 @@ pub struct GoldenApp {
     pub client: reqwest::Client,
     tracker: Arc<TurnTracker>,
     engine: Option<DeliveryEngine>,
+    _routed: Arc<RoutedHarness>,
     _cma: FakeCma,
     identity: Identity,
     tasks: Vec<JoinHandle<()>>,
@@ -78,9 +80,9 @@ impl GoldenApp {
         let identity = Identity::start().await;
         let (telegram_base, telegram_task) =
             serve(Router::new().route("/{token}/{method}", post(telegram_call))).await;
-        let provider = FakeProvider::start(Default::default()).await;
+        let provider = FakeProvider::start_routed(Default::default()).await;
         let registry = ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":provider.base_url(),"kind":"responses_http","paths":{
-            "agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":8}]).to_string()).unwrap();
+            "agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":8}]).to_string()).unwrap();
         let providers = Arc::new(
             ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(3), 8)
                 .unwrap(),
@@ -120,19 +122,26 @@ impl GoldenApp {
             CustomDelivery::new(PUBLIC_URL.into(), waiters.clone()),
         );
         let delivery = Arc::new(ShardedScheduler::new(delivery));
-        let runner = Arc::new(TurnRunner::new(
-            providers.clone(),
-            tracker.clone(),
-            delivery.clone(),
+        let routed = Arc::new(compose_test_routed(
+            RoutedTestDeps {
+                records: (*state.records).clone(),
+                keys: keys.clone(),
+                providers: providers.clone(),
+                authority: Arc::new(state.resolver.clone()),
+                delivery: delivery.clone(),
+                tracker: tracker.clone(),
+                custom: CustomDelivery::new(PUBLIC_URL.into(), waiters.clone()),
+            },
             Default::default(),
         ));
         let ingress = IngressState::new(
             state.resolver.clone(),
             keys.clone(),
             Default::default(),
-            runner,
+            routed.clone(),
         )
         .unwrap()
+        .with_routed(Some(routed.ingress.clone()))
         .with_telegram(Arc::new(telegram));
         let tools = ToolsState {
             discord_thread_history: None,
@@ -150,11 +159,8 @@ impl GoldenApp {
             native_discord_media_card_sets_enabled: false,
             whatsapp_interactions_enabled: false,
             native_whatsapp_interactions_enabled: false,
-            native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -163,21 +169,14 @@ impl GoldenApp {
             lark_effects: None,
             telegram_effects: None,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
-            native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
-            native_whatsapp_outbound_media_enabled: false,
+            native_lark_thread_start_ready: false,
             whatsapp_reactions: None,
-            native_whatsapp_templates_enabled: false,
-            native_whatsapp_groups_enabled: false,
             native_discord_edits_enabled: false,
             discord_effects_issuance_enabled: false,
             discord_effects: None,
@@ -187,7 +186,7 @@ impl GoldenApp {
             keys,
             providers,
             delivery,
-            routed_replies: None,
+            routed_replies: Some(routed.tool_replies.clone()),
             tracker: tracker.clone(),
             public_origin: PUBLIC_URL.into(),
             public_api_url: PUBLIC_URL.into(),
@@ -216,6 +215,7 @@ impl GoldenApp {
                 .unwrap(),
             tracker,
             engine: Some(engine),
+            _routed: routed,
             _cma: cma,
             identity,
             tasks: vec![telegram_task, server],
@@ -327,6 +327,7 @@ impl GoldenApp {
     /// Wait until every launched turn has finished, so its provider calls
     /// are all captured.
     pub async fn quiet(&self) {
+        self._cma.routed_settled(&self.state.master_keys).await;
         tokio::time::timeout(Duration::from_secs(10), async {
             while !self.tracker.is_empty() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -342,6 +343,7 @@ impl GoldenApp {
     }
 
     pub async fn drain(&mut self) {
+        self._cma.routed_settled(&self.state.master_keys).await;
         let deadline = Instant::now() + Duration::from_secs(10);
         assert!(self.tracker.drain(deadline).await);
         assert!(self.engine.take().unwrap().drain(deadline).await);

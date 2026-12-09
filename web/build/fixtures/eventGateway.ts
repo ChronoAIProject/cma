@@ -69,6 +69,25 @@ export const teamChannel = {
   },
 };
 
+export const reviewChannel = {
+  ...teamChannel,
+  channel_id: 'channel-review',
+  record_id: 'record-review',
+  definition: {
+    ...teamChannel.definition,
+    name: 'Review workspace',
+    provider: { ...teamChannel.definition.provider, binding_id: 'binding-review-channel' },
+    sources: teamChannel.definition.sources.map((source) => ({
+      ...source,
+      route_ids: [`${source.platform}-review-route`],
+    })),
+  },
+  endpoints: {
+    custom_event_url: 'https://gateway.example/review/events',
+    nyxid_callback_url: 'https://gateway.example/review/callback',
+  },
+};
+
 const agentTools = [
   [
     'replyToEvent',

@@ -132,8 +132,8 @@ async fn run(mode: &str, cold: bool, media: bool) -> serde_json::Value {
         observation: Duration::from_millis(observation_ms),
         posts: posts.clone(),
     });
-    let (scheduler, handle) =
-        Scheduler::new(Arc::new(plans.clone()), runner, ScheduleConfig::default()).unwrap();
+    let schedule = ScheduleConfig::default();
+    let (scheduler, handle) = Scheduler::new(Arc::new(plans.clone()), runner, schedule).unwrap();
     let (stop, receiver) = watch::channel(false);
     let running = tokio::spawn(scheduler.run(receiver));
     let offer_start_ns = measurement.now();
@@ -206,7 +206,7 @@ async fn run(mode: &str, cold: bool, media: bool) -> serde_json::Value {
         "mode": mode, "expected_offered": count, "offer_start_ns": offer_start_ns, "offer_window_ns": offer_window_ns,
         "drained": drained, "actual_posts": actual_posts, "scheduler_aborted": report.aborted,
         "scheduler_recovery_failed": report.recovery_failed,
-        "config": {"scheduler_concurrency": 8, "queue_capacity": 512,
+        "config": {"scheduler_concurrency": schedule.concurrency, "queue_capacity": schedule.queue_capacity,
             "preparation_delay_ms": prepare_ms, "input_bytes": input_bytes, "observation_delay_ms": observation_ms,
             "provider": "isolated_loopback_per_execution", "durable_store": "loopback_record_fixture",
             "wall_clock": "fixed_synthetic_seconds", "cohort_model": "synthetic_preparation_delay_and_payload"},

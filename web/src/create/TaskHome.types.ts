@@ -6,6 +6,7 @@ export interface TaskHomeProps {
   readonly client: CmaWebClient;
   readonly viewerId?: string;
   readonly workspaceId?: string;
+  readonly workspaceLabel?: string;
   readonly sandboxId?: string;
   readonly canCreateSandbox: boolean;
   readonly onCreated: (route: AppRoute) => void;

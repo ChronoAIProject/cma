@@ -1,9 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { SuggestedReplyReading } from '@cma/client';
+import { ApiError, TimeoutError, type SuggestedReplyReading } from '@cma/client';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { CmaClientProvider } from '../api/context';
+import { agentDeliverables } from '../test/agent';
 import type { ConversationState } from './conversation';
 import { useContextualSuggestions } from './useContextualSuggestions';
 
@@ -40,7 +41,7 @@ const ready: SuggestedReplyReading = {
   },
 };
 const running: SuggestedReplyReading = { status: 'running', set: null };
-type Read = NonNullable<CmaWebClient['readSuggestedReplies']>;
+type Read = NonNullable<NonNullable<CmaWebClient['deliverables']>['suggestions']>;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -62,7 +63,7 @@ function foreground() {
   });
 }
 function mount(read: Read) {
-  const client = { ...unavailableClient, readSuggestedReplies: read };
+  const client = { ...unavailableClient, deliverables: agentDeliverables({ suggestions: read }) };
   const wrapper = ({ children }: PropsWithChildren) => (
     <CmaClientProvider client={client}>{children}</CmaClientProvider>
   );
@@ -76,6 +77,22 @@ function mount(read: Read) {
   );
 }
 const sameScope = { conversation: { ...answer }, viewer: 'owner', agent: 'agent', enabled: true };
+
+it('recovers a ready result after the initial read times out', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const read = vi
+    .fn<Read>()
+    .mockRejectedValueOnce(new TimeoutError(5000))
+    .mockResolvedValueOnce(running)
+    .mockResolvedValue(ready);
+  const view = mount(read);
+  await advance(1000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.result.current).toBeUndefined();
+  await advance(1500);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(view.result.current).toEqual(ready.set);
+});
 
 it('keeps the same observer polling past the claim deadline until a delayed ready result', async () => {
   // A completed result is held past its original 70s claim deadline, then
@@ -108,48 +125,51 @@ it('keeps the same observer polling past the claim deadline until a delayed read
         agent === 'agent' && scope.turn_sequence === 1 && scope.answer_sequence === 3,
     ),
   ).toBe(true);
-  expect(new Set(read.mock.calls.map(([, , options]) => options?.signal)).size).toBe(1);
   view.rerender(sameScope);
   foreground();
   await advance(10_000);
   expect(read).toHaveBeenCalledTimes(49);
   expect(view.result.current).toEqual(ready.set);
+  expect(read.mock.calls.every(([, , options]) => options?.signal?.aborted)).toBe(true);
 });
 
-it('stops on durable failure despite unchanged scope and foreground hints until recreated', async () => {
-  const failed: SuggestedReplyReading = {
-    status: 'failed',
-    set: null,
-    observation: {
-      elapsed_ms: 70_000,
-      failure: 'interrupted',
-      usage: {
-        model: null,
-        input_tokens: null,
-        cached_input_tokens: null,
-        output_tokens: null,
-        cost: null,
+it.each(['interrupted', 'timeout'] as const)(
+  'stops on durable %s failure despite unchanged scope and foreground hints until recreated',
+  async (failure) => {
+    const failed: SuggestedReplyReading = {
+      status: 'failed',
+      set: null,
+      observation: {
+        elapsed_ms: 70_000,
+        failure,
+        usage: {
+          model: null,
+          input_tokens: null,
+          cached_input_tokens: null,
+          output_tokens: null,
+          cost: null,
+        },
       },
-    },
-  };
-  const read = vi.fn<Read>().mockResolvedValueOnce(running).mockResolvedValue(failed);
-  const view = mount(read);
-  await advance(1500);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(view.result.current).toBeUndefined();
-  view.rerender(sameScope);
-  foreground();
-  await advance(60_000);
-  expect(read).toHaveBeenCalledTimes(2);
-  view.unmount();
-  const reopened = mount(read);
-  await advance(0);
-  expect(read).toHaveBeenCalledTimes(3);
-  expect(reopened.result.current).toBeUndefined();
-  foreground();
-  await advance(10_000);
-  expect(read).toHaveBeenCalledTimes(3);
-});
+    };
+    const read = vi.fn<Read>().mockResolvedValueOnce(running).mockResolvedValue(failed);
+    const view = mount(read);
+    await advance(1500);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(view.result.current).toBeUndefined();
+    view.rerender(sameScope);
+    foreground();
+    await advance(60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    view.unmount();
+    const reopened = mount(read);
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(reopened.result.current).toBeUndefined();
+    foreground();
+    await advance(10_000);
+    expect(read).toHaveBeenCalledTimes(3);
+  },
+);
 
 it('stops at fifty reads even when running could later become ready', async () => {
   // The first retry takes one second, leaving time for an erroneous 51st read
@@ -262,3 +282,13 @@ it.each(['viewer', 'agent', 'answer', 'disabled'] as const)(
     expect(view.result.current).toBeUndefined();
   },
 );
+
+it('stops on a permanent read refusal and leaves the suggestions empty', async () => {
+  const read = vi.fn<Read>().mockRejectedValue(new ApiError(403, 'Suggestions denied'));
+  const hook = mount(read);
+  await advance(1);
+  expect(read).toHaveBeenCalledOnce();
+  await advance(75_000);
+  expect(read).toHaveBeenCalledOnce();
+  expect(hook.result.current).toBeUndefined();
+});

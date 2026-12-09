@@ -33,11 +33,7 @@ impl Selection {
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         let Some(value) = lookup("CHRONO_TASK_AUDIT_SELECTION")? else {
-            return Ok(Some(Self {
-                from: "2026-11-24T16:00:00Z".into(),
-                to: None,
-                overdue_seconds: 3600,
-            }));
+            return Ok(None);
         };
         let parse = || {
             if value.len() > 512 {
@@ -59,15 +55,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unset_defaults_to_fixed_release_cutoff_and_null_disables() {
-        let default = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
-        assert_eq!(default.from, "2026-11-24T16:00:00Z");
-        assert_eq!(default.to, None);
-        assert_eq!(default.overdue_seconds, 3600);
-        let from = layer2_core::seconds_from_rfc3339(&default.from).unwrap();
-        assert_eq!(default.bounds(from - 1), Err("not_started"));
-        assert_eq!(default.bounds(from + 10), Ok((from, from + 10)));
-        assert_eq!(default.bounds(from + 86400), Ok((from, from + 86400)));
+    fn unset_and_explicit_null_disable_the_audit() {
+        assert!(Selection::from_lookup(&mut |_| Ok(None)).unwrap().is_none());
         assert!(Selection::from_lookup(&mut |_| Ok(Some("null".into())))
             .unwrap()
             .is_none());
@@ -75,6 +64,18 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(Selection::from_lookup(&mut |_| Err("lookup failed".into())).is_err());
+    }
+
+    #[test]
+    fn explicit_open_ended_selection_uses_the_observation_time() {
+        let value = r#"{"from":"2026-01-01T00:00:00Z","to":null,"overdue_seconds":3600}"#;
+        let selection = Selection::from_lookup(&mut |_| Ok(Some(value.into())))
+            .unwrap()
+            .unwrap();
+        let from = layer2_core::seconds_from_rfc3339(&selection.from).unwrap();
+        assert_eq!(selection.bounds(from - 1), Err("not_started"));
+        assert_eq!(selection.bounds(from + 10), Ok((from, from + 10)));
+        assert_eq!(selection.bounds(from + 86_400), Ok((from, from + 86_400)));
     }
 
     #[test]

@@ -90,6 +90,7 @@ async fn snapshot(db: &Database) -> (Vec<Document>, Vec<Document>, Vec<Document>
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture with failpoints"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn channel_writer_floor_command_refuses_strict_and_unresolved_gateway_ledger() {
     let mut uri =
         url::Url::parse(&std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap()).unwrap();
@@ -148,6 +149,7 @@ async fn channel_writer_floor_command_refuses_strict_and_unresolved_gateway_ledg
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn channel_writer_floor_command_records_a_completed_gateway_attempt() {
     let uri =
         url::Url::parse(&std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap()).unwrap();
@@ -200,6 +202,7 @@ async fn channel_writer_floor_command_records_a_completed_gateway_attempt() {
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn channel_writer_floor_requires_drain_and_refuses_unknown_catalog_before_phase_change() {
     let uri =
         url::Url::parse(&std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap()).unwrap();
@@ -254,6 +257,7 @@ async fn channel_writer_floor_requires_drain_and_refuses_unknown_catalog_before_
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn channel_writer_floor_refuses_extra_fence_index_and_missing_required_collection() {
     let uri =
         url::Url::parse(&std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap()).unwrap();

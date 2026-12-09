@@ -1,6 +1,7 @@
 import type { AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus } from '../api/types';
+import { defineVocabulary } from './catalog';
 
-const words = {
+export const resourceStatusWords = {
   provisioning: 'Provisioning',
 
   active: 'Live',
@@ -27,7 +28,7 @@ const words = {
   deleted: 'Deleted',
 } as const satisfies Record<AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus, string>;
 
-export type ResourceStatusLabel = (typeof words)[keyof typeof words];
+const resourceStatuses = defineVocabulary(resourceStatusWords, 'Unknown status');
 
 export type StepStatusLabel =
   'Waiting' | 'In progress' | 'Done' | 'Needs you' | 'Paused' | "Didn't work";
@@ -71,19 +72,14 @@ const tones = {
   restarting: 'active',
   deleting: 'active',
   deleted: 'muted',
-} as const satisfies Record<keyof typeof words, StatusTone>;
+} as const satisfies Record<keyof typeof resourceStatusWords, StatusTone>;
 
-export function statusTone(
-  status: AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus,
-): StatusTone {
-  return tones[status];
+export function statusTone(status: keyof typeof resourceStatusWords): StatusTone {
+  return Object.hasOwn(tones, status) ? tones[status] : 'muted';
 }
 
-export function statusLabel(
-  status: AgentStatus | SandboxStatus | WorkspaceStatus | WorktreeStatus,
-): ResourceStatusLabel {
-  return words[status];
-}
+export const statusLabel = resourceStatuses.label;
+export const statusLabelFromWire = resourceStatuses.fromWire;
 
 const events: Readonly<Record<string, string>> = {
   created: 'Sandbox created',
@@ -106,6 +102,20 @@ const events: Readonly<Record<string, string>> = {
   failed: 'Sandbox needs attention',
 };
 
-export function eventLabel(type: string): string {
-  return events[type] ?? 'Status updated';
-}
+export const eventLabel = defineVocabulary(events, 'Status updated').fromWire;
+
+export const failureCategoryWords = {
+  retryable_transient: 'Retryable failure',
+  terminal_validation: 'Permanent failure',
+  terminal_security: 'Security failure',
+  resource_quota: 'Resource limit',
+  service_not_granted: 'Service access required',
+  provisioning_failed: 'Provisioning failure',
+  restore_failed: 'Restore failure',
+  runtime_lost: 'Runtime lost',
+} as const;
+
+export const failureCategoryLabel = defineVocabulary(
+  failureCategoryWords,
+  'Unknown failure category',
+).fromWire;

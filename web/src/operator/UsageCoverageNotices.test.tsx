@@ -1,14 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
+import { describe, expect, it } from 'vitest';
 import { reportFixture } from '../usage/metrics/fixtures.test-support';
 import { Sandboxes } from './Sandboxes';
 import { operatorClient } from './testFixtures';
-
-vi.mock('../usage/metrics/MetricChart', () => ({
-  MetricChart: ({ series }: { series: { metric: string } }) => (
-    <section aria-label={`${series.metric} chart`} />
-  ),
-}));
 
 describe('operations usage coverage notices', () => {
   it('translates known and unknown backend coverage reason tokens into administrator-facing copy', async () => {

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { connectionIntentStorageKey } from '../state/connections';
 import { ConnectionWizard } from './ConnectionWizard';
 import {
   subscriptionService,
@@ -12,7 +13,7 @@ import {
 const target: ConnectionTarget = { type: 'agent', id: 'agent-one' };
 const services = ['api-github', 'ornn-api', subscriptionService];
 const names = ['GitHub', 'Ornn skills', 'My Codex subscription'];
-const flush = () => act(async () => undefined);
+const flush = () => act(async () => vi.dynamicImportSettled());
 const poll = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
@@ -66,6 +67,23 @@ function fixture() {
   return { client, connected, report };
 }
 
+it('cancels an in-flight readiness read when the wizard closes', async () => {
+  const { client, report } = fixture();
+  const ready = vi.fn();
+  let resolve!: (result: ConnectionReport) => void;
+  vi.mocked(client.check).mockReturnValueOnce(new Promise((complete) => (resolve = complete)));
+  const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  const signal = vi.mocked(client.check).mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve({ ...report(), ready: true }));
+  await poll();
+  expect(ready).not.toHaveBeenCalled();
+  expect(client.check).toHaveBeenCalledOnce();
+});
+
 it.each([false, true])(
   'cancels a hosted start acknowledged after manual GitHub repair (recovery=%s)',
   async (recovery) => {
@@ -83,6 +101,7 @@ it.each([false, true])(
     render(<ConnectionWizard target={target} client={client} repositoryRecovery onReady={ready} />);
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+    await flush();
     const active = vi.mocked(client.start).mock.calls[0]![1];
     vi.mocked(client.check).mockResolvedValue({
       ...report(),
@@ -103,8 +122,13 @@ it.each([false, true])(
     expect(client.cancel).toHaveBeenCalledExactlyOnceWith(target, hosted);
     const key = JSON.stringify(target);
     expect(sessionStorage.getItem(`cma.connection.${key}`)).toBeNull();
-    const recoveryState = sessionStorage.getItem(`cma.connection-recovery.v1.${key}:false`);
-    expect(JSON.parse(recoveryState ?? '{}')).not.toHaveProperty('pending');
+    const recoveryState = sessionStorage.getItem(
+      connectionIntentStorageKey('owner', `${key}:false`),
+    );
+    if (recovery) {
+      expect(recoveryState).not.toBeNull();
+      expect(JSON.parse(recoveryState!).state.record).not.toHaveProperty('pending');
+    } else expect(recoveryState).toBeNull();
     expect(popup.location.href).toBe('');
     expect(ready).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Verify again' })).toBeVisible();
@@ -162,10 +186,8 @@ it('puts missing connections in a modal and returns focus after verification', a
     </>,
   );
   await flush();
-  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toHaveAttribute(
-    'aria-modal',
-    'true',
-  );
+  expect(screen.getByRole('dialog', { name: 'Connect required services' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Return here' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
   services.forEach((service) => connected.add(service));
   await poll();
@@ -189,12 +211,38 @@ it('cancels the active server intent when the connection modal is dismissed', as
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
-  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape', code: 'Escape' });
   await flush();
   expect(client.cancel).toHaveBeenCalledOnce();
   expect(popup.close).toHaveBeenCalledOnce();
   expect(cancel).toHaveBeenCalledOnce();
 });
+
+it.each(['inline', 'dialog'] as const)(
+  'starts one connection without submitting the enclosing form in %s mode',
+  async (presentation) => {
+    const { client } = fixture();
+    const enclosingSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const { container } = render(
+      <form onSubmit={enclosingSubmit}>
+        <ConnectionWizard
+          target={target}
+          client={client}
+          presentation={presentation}
+          onReady={vi.fn()}
+        />
+      </form>,
+    );
+    await flush();
+    const connect = screen.getByRole('button', { name: 'Connect all' });
+    expect(container.querySelector('form form')).toBeNull();
+    expect(connect).toHaveAttribute('type', presentation === 'dialog' ? 'submit' : 'button');
+    fireEvent.click(connect);
+    await flush();
+    expect(client.start).toHaveBeenCalledOnce();
+    expect(enclosingSubmit).not.toHaveBeenCalled();
+  },
+);
 
 it('one Connect all action verifies every service in sequence before continuing once', async () => {
   const { client, connected } = fixture();
@@ -331,7 +379,13 @@ it('cancels a late start response without navigating or continuing', async () =>
   const cancel = vi.fn();
   render(<ConnectionWizard target={target} client={client} onReady={ready} onCancel={cancel} />);
   await flush();
-  fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  const connect = screen.getByRole('button', { name: 'Connect all' });
+  fireEvent.click(connect);
+  fireEvent.click(connect);
+  await flush();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.start).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Preparing sign-in…' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   const started = {
     ...vi.mocked(client.start).mock.calls[0]![1],
@@ -394,6 +448,7 @@ it('fences pending starts when the selected sandbox changes', async () => {
   const view = render(<ConnectionWizard target={target} client={client} onReady={ready} />);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
+  await flush();
   view.rerender(
     <ConnectionWizard
       target={{ type: 'sandbox', id: 'different' }}

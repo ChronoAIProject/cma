@@ -44,6 +44,12 @@ it('shows known impact, keeps unchecked deletion inert, and allows dismissal dur
   );
   expect(screen.getByRole('button', { name: 'Keep environment' })).toBeEnabled();
   await screen.findByText('Agent one');
+  const impact = screen.getByRole('list', { name: 'Known affected resources' });
+  const poster = impact.querySelector('.deletion-impact__row .agent-mascot__poster');
+  expect(poster).toHaveAttribute('src', expect.stringContaining('/ready/poster-'));
+  expect(poster).toHaveAttribute('width', '16');
+  expect(poster?.closest('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
+  expect(impact.querySelector('.agent-mascot__sprite')).toBeNull();
   expect(screen.getByRole('list', { name: 'Known affected resources' })).toHaveTextContent(
     'chrono-bot',
   );

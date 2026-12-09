@@ -274,7 +274,7 @@ async fn relay_callback_releases_request_body_before_launch() {
     let (bytes, token) = Envelope::new().signed();
     let (body, dropped) = probed_body(bytes);
     fixture.recorder.expect_released(dropped.clone());
-    let response = cmaeg::http::callbacks::callback(
+    let response = admission::callbacks::callback(
         State(fixture.state.clone()),
         Path(fixture.id.to_string()),
         fixture.local_request(body, &token),

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { ActivityPage } from '../src/services/useChannelActivity';
-import { receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
+import { activityPage, receipt, responseConsumer, setupActivity } from './redesign-channel.fixture';
 
 function multiRowActivityPage(): ActivityPage {
   const sameTimestamp = '2026-11-22T02:24:01Z';
@@ -97,6 +97,145 @@ function multiRowActivityPage(): ActivityPage {
 }
 
 export function registerChannelActivityAccessibilityCases() {
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL Activity announces the history boundary at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        await page.setViewportSize({ width, height: 900 });
+        const { state, view, boundary, browserErrors, setPhase } = await setupActivity(
+          page,
+          baseURL!,
+          theme,
+        );
+        const history = view.getByRole('status', { name: 'Activity history boundary' });
+        const refresh = view.getByRole('button', { name: 'Refresh activity' });
+        const end = 'End of available activity. Activity is retained for up to 7 days.';
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(history).toHaveText(end);
+        await expect(history).toMatchAriaSnapshot(`
+          - status "Activity history boundary": ${end}
+        `);
+        await history.scrollIntoViewIfNeeded();
+        await expect(history).toBeInViewport({ ratio: 1 });
+        expect(
+          await history.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        ).toBe(true);
+        await history.screenshot({ path: info.outputPath('activity-history-boundary.png') });
+
+        state.snapshot = { ...activityPage(), has_more: true };
+        let resume!: () => void;
+        state.hold = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        await refresh.click();
+        try {
+          await expect(refresh).toBeDisabled();
+          await expect(history).toHaveText(end);
+          const details = view.getByLabel(/^Event details for event/);
+          await details.focus();
+          resume();
+          state.hold = undefined;
+          await expect(history).toHaveText('The recent activity list is limited.');
+          await expect(details).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(details.locator('..')).toHaveAttribute('open', '');
+        } finally {
+          resume();
+        }
+
+        await setPhase('refreshing to empty history');
+        state.snapshot = { ...activityPage(), items: [] };
+        await refresh.click();
+        await expect(history).toHaveText('No events recorded in the last 7 days.');
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            }),
+        );
+        expect(browserErrors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+        expect(state.writes).toEqual([]);
+        expect(boundary.writes).toEqual([]);
+      });
+
+      test(`LOCAL Activity keeps future states and explains refusal codes at ${width}px in ${theme}`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: 1000 });
+        const known = { ...responseConsumer, deliveries: [receipt('confirmed')] };
+        const refusal = {
+          ...responseConsumer,
+          consumer_id: 'refusal',
+          display_name: 'Refused task',
+          state: 'refused' as const,
+          refusal_code: 'provider_unavailable',
+          last_non_admission_code: 'future_admission_reason',
+          produced_at: null,
+        };
+        const confirmed = activityPage([known, refusal]);
+        const { state, view } = await setupActivity(page, baseURL!, theme, confirmed);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(view.getByText('Delivery confirmed', { exact: true })).toBeVisible();
+        const event = confirmed.items[0]!;
+        const future = {
+          ...responseConsumer,
+          consumer_id: 'future',
+          display_name: 'Other task',
+          state: 'future_consumer_state',
+          produced_at: null,
+        };
+        const mixed = { ...event, consumers: [...event.consumers, future] };
+        state.followingSnapshots = [
+          { ...confirmed, cursor: 'mixed', items: [mixed] },
+          {
+            ...confirmed,
+            cursor: 'following',
+            items: [
+              {
+                ...mixed,
+                consumers: [{ ...known, display_name: 'Confirmed task' }, refusal, future],
+              },
+            ],
+          },
+        ];
+        const reads = state.reads.length;
+        await view.getByRole('button', { name: 'Refresh activity' }).click();
+        await expect(view.getByRole('status', { name: '', exact: true })).toHaveText(
+          'Live activity',
+        );
+        await expect(
+          view
+            .getByRole('region', { name: 'Response and delivery for Confirmed task' })
+            .getByText('Delivery confirmed'),
+        ).toBeVisible();
+        await expect(
+          view
+            .getByRole('region', { name: 'Response and delivery for Other task' })
+            .getByText('Outcome unknown'),
+        ).toBeVisible();
+        const refused = view.getByRole('region', {
+          name: 'Response and delivery for Refused task',
+        });
+        const details = refused.locator('details');
+        await details.locator('summary').press('Enter');
+        await expect(details.getByText(/The provider could not be reached/)).toBeVisible();
+        await expect(details.getByText('Refusal reason unknown.')).toBeVisible();
+        const rawCodes = /provider_unavailable|future_admission_reason|future_consumer_state/;
+        await expect(view).not.toContainText(rawCodes);
+        const accessibility = await view.ariaSnapshot();
+        expect(accessibility).toContain('Refusal reason unknown.');
+        expect(accessibility).not.toMatch(rawCodes);
+        expect(state.reads).toHaveLength(reads + 1);
+        expect(state.writes).toEqual([]);
+      });
+    }
+  }
+
   test('LOCAL Activity detail disclosures expose unique accessible names and expand independently', async ({
     page,
     baseURL,

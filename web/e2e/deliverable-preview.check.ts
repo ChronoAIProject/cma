@@ -138,9 +138,13 @@ for (const width of [1440, 390]) {
           await expect(image).toBeVisible();
           expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
         }
-        expect(await preview.locator('script, iframe, object, embed, a[href], svg').count()).toBe(
-          0,
-        );
+        expect(await preview.locator('script, iframe, object, embed, a[href]').count()).toBe(0);
+        await expect(preview.locator('svg')).toHaveCount(name === 'pixel.png' ? 1 : 0);
+        if (name === 'pixel.png') {
+          await expect(
+            preview.getByRole('button', { name: 'Open full-screen image' }).locator('svg'),
+          ).toHaveCount(1);
+        }
         expect(await page.evaluate(() => Object.hasOwn(window, 'previewExecuted'))).toBe(false);
         await page.screenshot({ path: `${evidence}/${name}-${width}.png`, fullPage: true });
         await preview.getByRole('button', { name: 'Close preview' }).click();
@@ -150,9 +154,9 @@ for (const width of [1440, 390]) {
       await expect(preview.getByRole('textbox')).toHaveValue('Verified answer file');
       control.revoked = true;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(preview.getByText('Access unavailable', { exact: true })).toBeVisible();
-      await expect(preview.getByRole('textbox')).toHaveCount(0);
-      await expect(preview.getByRole('button', { name: 'Download result.txt' })).toBeDisabled();
+      await expect(preview).toHaveCount(0);
+      await expect(page.getByRole('textbox', { name: 'Contents of result.txt' })).toHaveCount(0);
+      await expect(preview.getByRole('button', { name: 'Download result.txt' })).toHaveCount(0);
       await page.screenshot({ path: `${evidence}/revoked-${width}.png`, fullPage: true });
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);

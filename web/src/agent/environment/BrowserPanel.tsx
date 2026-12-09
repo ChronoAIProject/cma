@@ -1,17 +1,17 @@
-import { rateLimitDelay } from '../transport/readRetry';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ApiError,
-  type AgentBrowserClient,
-  type AgentBrowserControlClient,
-  type BrowserObservation,
+import { useEffect, useState } from 'react';
+import type {
+  AgentBrowserClient,
+  AgentBrowserControlClient,
+  BrowserObservation,
 } from '@cma/client';
+import { useBrowserObservation } from '../../data/agentDetails/browserObservation';
+import { useCommand } from '../../data/command';
+import { resourceScopeId } from '../../data/resourceQuery';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { BrowserControl } from './BrowserControl';
 
-type BrowserStatus = BrowserObservation['state'] | 'forbidden' | 'background_paused';
 type Frame = NonNullable<BrowserObservation['frame']>;
-const hidden = () => document.visibilityState === 'hidden';
 
 export function BrowserPanel({
   client,
@@ -34,161 +34,32 @@ export function BrowserPanel({
   readonly controlAdmission?: boolean;
   readonly onReload: () => void;
 }) {
-  const scope = useMemo(() => ({ client, agentId, incarnation }), [client, agentId, incarnation]);
-  const [stored, setStored] = useState<{
-    scope: typeof scope;
-    state: BrowserStatus;
-    frame?: Frame;
-    location?: string;
-    address?: string;
-    contextId?: string;
-  }>();
-  const [decoded, setDecoded] = useState<Frame>();
+  const current = useBrowserObservation(client, agentId, incarnation, active, controlAccountId);
+  const [decoded, setDecoded] = useState<{ frame: Frame; scope: string }>();
+  const [failedFrameKey, setFailedFrameKey] = useState<string>();
   const [clock, setClock] = useState(Date.now);
-  const requests = useRef(Promise.resolve());
-  const current = stored?.scope === scope && active ? stored : undefined;
-  useEffect(() => {
-    if (!active) return;
-    let alive = true;
-    let generation = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let freshness: ReturnType<typeof setInterval> | undefined;
-    let contextId: string | undefined;
-    let frame: Frame | undefined;
-    let location: string | undefined;
-    let address: string | undefined;
-    let failures = 0;
-    let retryAt = 0;
-    let terminal = false;
-    const observer = crypto.randomUUID();
-    const publish = (state: BrowserStatus, retained: Frame | null | undefined = frame) => {
-      if (alive)
-        setStored({ scope, state, frame: retained ?? undefined, location, address, contextId });
-    };
-    const startClock = () => {
-      setClock(Date.now());
-      freshness = setInterval(() => setClock(Date.now()), 250);
-    };
-    const schedule = (operation: () => Promise<void>) => {
-      requests.current = requests.current.then(operation).catch(() => {});
-    };
-    const release = () => {
-      schedule(async () => {
-        await client.release(agentId, { runtime_incarnation: incarnation, observer });
-      });
-    };
-    const stop = () => {
-      generation += 1;
-      clearTimeout(timer);
-      clearInterval(freshness);
-      release();
-    };
-    const observe = async () => {
-      if (!alive || terminal || hidden()) return;
-      if (Date.now() < retryAt) {
-        timer = setTimeout(read, retryAt - Date.now());
-        return;
-      }
-      const version = generation;
-      const request = new AbortController();
-      const deadline = setTimeout(() => request.abort(), 4000);
-      try {
-        const value = await client.read(
-          agentId,
-          { runtime_incarnation: incarnation, observer, context_id: contextId },
-          { signal: request.signal },
-        );
-        if (!alive || version !== generation || request.signal.aborted) return;
-        if (
-          contextId !== undefined &&
-          value.context_id !== contextId &&
-          !['paused', 'not_enabled', 'unsupported'].includes(value.state)
-        ) {
-          frame = undefined;
-          terminal = true;
-          publish('disconnected');
-          return;
-        }
-        contextId = value.context_id ?? contextId;
-        const incoming = value.frame;
-        if (
-          incoming &&
-          Date.parse(incoming.captured_at) <= Date.now() + 1000 &&
-          (!frame ||
-            (incoming.sequence > frame.sequence &&
-              Date.parse(incoming.captured_at) >= Date.parse(frame.captured_at)))
-        ) {
-          frame = incoming;
-          location = value.location;
-          address = value.address;
-        } else if (!incoming && !frame) {
-          location = value.location;
-          address = value.address;
-        }
-        if (['unsupported', 'not_enabled', 'paused'].includes(value.state)) frame = undefined;
-        terminal = ['unsupported', 'not_enabled'].includes(value.state);
-        failures = 0;
-        retryAt = 0;
-        publish(value.state);
-      } catch (error) {
-        if (!alive || version !== generation) return;
-        retryAt =
-          Date.now() + rateLimitDelay(error, Math.min(8000, 1000 * 2 ** ++failures), failures);
-        if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
-          frame = undefined;
-          location = undefined;
-          address = undefined;
-          terminal = true;
-          publish(error.status === 409 ? 'disconnected' : 'forbidden');
-        } else publish('disconnected');
-      } finally {
-        clearTimeout(deadline);
-        if (alive && version === generation && !terminal && !hidden())
-          timer = setTimeout(
-            () => {
-              void read();
-            },
-            Math.max(1000, retryAt - Date.now()),
-          );
-      }
-    };
-    const read = () => {
-      const version = generation;
-      schedule(async () => {
-        if (version === generation) await observe();
-      });
-    };
-    const visibility = () => {
-      stop();
-      if (document.visibilityState === 'hidden') publish('background_paused', null);
-      else if (!terminal) {
-        startClock();
-        publish('loading');
-        void read();
-      }
-    };
-    document.addEventListener('visibilitychange', visibility);
-    publish(hidden() ? 'background_paused' : 'loading');
-    void read();
-    if (!hidden()) startClock();
-    return () => {
-      alive = false;
-      stop();
-      clearInterval(freshness);
-      document.removeEventListener('visibilitychange', visibility);
-    };
-  }, [scope, client, agentId, incarnation, active]);
   const frame = current?.frame;
-  const fresh =
-    frame &&
-    decoded === frame &&
-    Date.parse(frame.captured_at) <= clock + 1000 &&
-    clock - Date.parse(frame.captured_at) < 3000;
+  const frameScope = current?.frameScope;
+  const frameKey = frame ? `${frameScope}:${frame.sequence}` : undefined;
+  const retained = frame && decoded?.scope === frameScope ? decoded?.frame : undefined;
+  if (decoded && !retained) setDecoded(undefined);
+  const capturedAt = retained ? Date.parse(retained.captured_at) : undefined;
+  useEffect(() => {
+    if (capturedAt === undefined) return;
+    const timer = setTimeout(
+      () => setClock(Date.now()),
+      Math.max(0, capturedAt + 3000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [capturedAt]);
+  const fresh = capturedAt !== undefined && capturedAt <= clock + 1000 && clock - capturedAt < 3000;
   const live = current?.state === 'live' && fresh;
   const message = live
     ? 'Live'
     : frame
-      ? 'Last frame · Reconnecting…'
+      ? current.state === 'live' && !retained && failedFrameKey !== frameKey
+        ? 'Waiting for a browser frame…'
+        : 'Last frame · Reconnecting…'
       : {
           loading: 'Loading Agent browser…',
           ready: 'Waiting for a browser frame…',
@@ -202,22 +73,36 @@ export function BrowserPanel({
           not_enabled: 'Live screen is not enabled for this environment.',
         }[current?.state ?? 'loading'];
   const hasControl = !!(controlClient && controlAccountId && current?.contextId);
-  const picture = frame ? (
-    <figure aria-label={live ? 'Live browser page' : 'Last browser frame'}>
-      <img
-        key={frame.sequence}
-        src={`data:image/jpeg;base64,${frame.data}`}
-        alt="Agent browser page"
-        width={1280}
-        height={720}
-        onLoad={() => setDecoded(frame)}
-        onError={() => setDecoded(undefined)}
-      />
-    </figure>
-  ) : null;
+  const picture =
+    frame && frameScope ? (
+      <figure aria-label={live ? 'Live browser page' : 'Last browser frame'}>
+        {(retained && retained !== frame ? [retained, frame] : [frame]).map((image) => {
+          // Keep the decoded image visible until the replacement can take its place.
+          const hidden = !!retained && image !== retained;
+          return (
+            <img
+              key={`${frameScope}:${image.sequence}`}
+              src={`data:image/jpeg;base64,${image.data}`}
+              alt={hidden ? '' : 'Agent browser page'}
+              hidden={hidden}
+              width={1280}
+              height={720}
+              onLoad={() => {
+                if (image !== frame) return;
+                setClock(Date.now());
+                setDecoded({ frame: image, scope: frameScope });
+              }}
+              onError={() => {
+                if (image === frame) setFailedFrameKey(frameKey);
+              }}
+            />
+          );
+        })}
+      </figure>
+    ) : null;
   return (
     <section className="agent-browser" aria-label="Browser observation">
-      {!live && !hasControl ? <p role="status">{message}</p> : null}
+      {!live && !hasControl ? <AsyncStatus kind="refresh" message={message} /> : null}
       {controlClient && controlAccountId && current?.contextId ? (
         <BrowserControl
           key={current.contextId}
@@ -226,7 +111,7 @@ export function BrowserPanel({
           agentId={agentId}
           incarnation={incarnation}
           contextId={current.contextId}
-          active={!!live && active}
+          active={live && frame === retained && active}
           running={running}
           admissionAllowed={controlAdmission}
           observationMessage={live ? undefined : message}
@@ -240,12 +125,18 @@ export function BrowserPanel({
         <>
           {live ? (
             <div className="agent-browser__control">
-              <p className="workspace-control-status" role="status">
+              <p className="workspace-control-status">
                 <span
                   className={`workspace-control-dot${running ? ' workspace-control-dot--running' : ''}`}
                   aria-hidden="true"
                 />
-                {running ? 'Agent is in control · Working in Browser' : 'Live screen · View only'}
+                <AsyncStatus
+                  as="span"
+                  kind="complete"
+                  message={
+                    running ? 'Agent is in control · Working in Browser' : 'Live screen · View only'
+                  }
+                />
               </p>
               <Button
                 size="sm"
@@ -273,47 +164,41 @@ export function BrowserPanel({
   );
 }
 
-export function EnableBrowser({
-  client,
-  agentId,
-  incarnation,
-  onEnabled,
-}: {
+interface EnableBrowserProps {
   readonly client: AgentBrowserClient;
   readonly agentId: string;
   readonly incarnation: string;
   readonly onEnabled: () => void;
-}) {
-  const scope = useMemo(() => ({ client, agentId, incarnation }), [client, agentId, incarnation]);
-  const [attempt, setAttempt] = useState<{ scope: typeof scope; state: 'pending' | 'failed' }>();
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), [scope]);
-  const pending = attempt?.scope === scope && attempt.state === 'pending';
-  const error = attempt?.scope === scope && attempt.state === 'failed';
+}
+
+export function EnableBrowser(props: EnableBrowserProps) {
+  return (
+    <EnableBrowserAction
+      key={JSON.stringify([resourceScopeId(props.client), props.agentId, props.incarnation])}
+      {...props}
+    />
+  );
+}
+
+function EnableBrowserAction({ client, agentId, incarnation, onEnabled }: EnableBrowserProps) {
+  const [error, setError] = useState(false);
+  const { run, isPending } = useCommand({
+    send: (_: undefined, { signal }) => client.configure(agentId, incarnation, true, { signal }),
+  });
   const enable = async () => {
-    const controller = new AbortController();
-    request.current = controller;
-    setAttempt({ scope, state: 'pending' });
+    if (isPending) return;
+    setError(false);
     try {
-      await client.configure(agentId, incarnation, true, { signal: controller.signal });
-      if (!controller.signal.aborted) {
-        setAttempt(undefined);
-        onEnabled();
-      }
-    } catch {
-      if (!controller.signal.aborted) setAttempt({ scope, state: 'failed' });
+      await run(undefined);
+      onEnabled();
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) setError(true);
     }
   };
   return (
     <>
-      <Button
-        size="sm"
-        disabled={pending}
-        onClick={() => {
-          void enable();
-        }}
-      >
-        {pending ? 'Starting browser…' : 'Enable browser'}
+      <Button size="sm" disabled={isPending} onClick={() => void enable()}>
+        {isPending ? 'Starting browser…' : 'Enable browser'}
       </Button>
       {error ? <p role="alert">Browser could not be enabled. Try again.</p> : null}
     </>

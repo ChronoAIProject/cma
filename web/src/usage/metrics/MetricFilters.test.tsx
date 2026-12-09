@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MetricFilters } from './MetricFilters';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import { MetricsNotice } from './MetricsNotice';
+import { localDateTimeInput } from './CustomRangeFields';
 import { defaultSelection, type Selection } from './model';
 import { metricsClient } from './testFixtures';
 
@@ -20,9 +22,66 @@ const reversed: Selection = {
 };
 async function chooseRange(name: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name }));
+  await userEvent.click(screen.getByRole('option', { name }));
 }
 const submit = () => userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+
+it('explains the earliest custom start in local time and accepts the epoch', async () => {
+  const onApply = vi.fn();
+  render(
+    <MetricFilters
+      api={metricsClient(false)}
+      selection={{
+        ...defaultSelection,
+        range: 'custom',
+        from: '1969-12-31T23:59:00.000Z',
+        to: '1970-01-02T00:00:00.000Z',
+      }}
+      admin={false}
+      active
+      onApply={onApply}
+    />,
+  );
+  const from = screen.getByLabelText('Usage range from');
+  const to = screen.getByLabelText('Usage range to');
+  const earliest = new Intl.DateTimeFormat('en-SG', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    hourCycle: 'h23',
+  }).format(0);
+  await submit();
+  expect(from).toHaveFocus();
+  expect(from).toHaveAccessibleDescription(`From must be on or after ${earliest} (local time).`);
+  expect(onApply).not.toHaveBeenCalled();
+
+  fireEvent.change(to, {
+    target: { value: localDateTimeInput('1969-12-31T23:58:00.000Z') },
+  });
+  fireEvent.change(from, { target: { value: localDateTimeInput('1970-01-01T00:00:00.000Z') } });
+  expect(from).toHaveAccessibleDescription(rangeError);
+  fireEvent.change(to, { target: { value: localDateTimeInput('1970-01-02T00:00:00.000Z') } });
+  expect(from).not.toHaveAccessibleDescription();
+  await submit();
+  expect(onApply).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ from: '1970-01-01T00:00:00.000Z' }),
+  );
+});
+
+it('points to the searchable ID in the Sandbox row', () => {
+  render(
+    <MetricFilters
+      api={metricsClient(false)}
+      selection={defaultSelection}
+      admin={false}
+      active
+      onApply={vi.fn()}
+    />,
+  );
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  const hint = 'Copy the ID below the Sandbox name.';
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(search).toHaveAccessibleDescription(hint);
+});
 
 describe.each(['owner', 'operations'] as const)('%s range validation', (surface) => {
   function setup(selection = defaultSelection) {
@@ -121,7 +180,7 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
       });
     else {
       await userEvent.click(screen.getByRole('button', { name: 'Usage Sandbox status' }));
-      await userEvent.click(screen.getByRole('menuitemradio', { name: 'Live' }));
+      await userEvent.click(screen.getByRole('option', { name: 'Live' }));
     }
     expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
     await submit();

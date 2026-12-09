@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError, type UsageMetricReport } from '@cma/client';
 import { MetricsDashboard } from './MetricsDashboard';

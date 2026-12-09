@@ -127,22 +127,3 @@ export function readerDisposition(stage, packet) {
   reasons.push('legacy_v2_scope_fence_deferred');
   return { status: 'HOLD', reasons, patch: null };
 }
-
-const selector = 'CHRONO_AGENT_LOG_ADMISSION_AGENTS';
-const percent = 'CHRONO_AGENT_LOG_FLEET_PERCENT';
-const independent = ['CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED',
-  'CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED'];
-
-export function previewFleetPatch(before, patch) {
-  const data = patch?.data;
-  if (!data || Object.keys(patch).length !== 1 || !Object.hasOwn(patch, 'data')
-      || Object.keys(data).length !== 2 || !Object.hasOwn(data, selector) || !Object.hasOwn(data, percent)
-      || data[selector] !== '' || !['0', '10', '50', '100'].includes(data[percent])) {
-    return { status: 'HOLD', reason: 'invalid_selector_patch', patch: null };
-  }
-  if (data[percent] !== '0' &&
-      !independent.every(key => before && Object.hasOwn(before, key) && before[key] === 'false')) {
-    return { status: 'HOLD', reason: 'initial_independent_controls_must_be_false', patch: null };
-  }
-  return { status: 'PREVIEW_ONLY', patch: { data: { ...data } }, after: { ...before, ...data } };
-}

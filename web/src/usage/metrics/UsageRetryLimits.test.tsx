@@ -1,14 +1,25 @@
-import { act, renderHook } from '@testing-library/react';
+import { act } from '@testing-library/react';
+import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { defaultSelection } from './model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageRead, useUsageReport } from './useReport';
+import { useUsageReport } from '../../data/usageReport';
+import { useUsageRead } from '../../data/usage';
 
 const flush = () => act(async () => {});
 function clock() {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
+  // The native timeout uses the host clock, which Vitest does not advance.
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    const controller = new AbortController();
+    setTimeout(
+      () => controller.abort(new DOMException('Request timed out.', 'TimeoutError')),
+      milliseconds,
+    );
+    return controller.signal;
+  });
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -27,8 +38,10 @@ it('times out hung transports, cancels each request, and stops at the total obse
   await act(async () => vi.advanceTimersByTimeAsync(1001));
   expect(api.create.mock.calls[0]![1].signal.aborted).toBe(true);
   expect(api.create).toHaveBeenCalledTimes(2);
-  await act(async () => vi.advanceTimersByTimeAsync(89000));
+  await act(async () => vi.advanceTimersByTimeAsync(88_999));
   expect(api.create).toHaveBeenCalledTimes(4);
+  expect(api.create.mock.calls[3]![1].signal.aborted).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(api.create.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
   expect(hook.result.current.error?.title).toContain('taking longer');
   await act(async () => vi.advanceTimersByTimeAsync(120000));
@@ -81,7 +94,7 @@ it('recovers child reads automatically after the dependency Retry-After floor', 
     .fn()
     .mockRejectedValueOnce(new ApiError(503, 'Unavailable', undefined, undefined, 5000))
     .mockResolvedValue('page');
-  const hook = renderHook(() => useUsageRead(load, true, api));
+  const hook = renderHook(() => useUsageRead(['test-member'], load, true, api));
   await flush();
   expect(hook.result.current.error).toBeUndefined();
   await act(async () => vi.advanceTimersByTimeAsync(4999));

@@ -70,6 +70,16 @@ pub(super) async fn read(
                 "capabilities": auth.session_entitlements(&caller, authority.as_ref().map(|Extension(authority)| authority)),
                 "visitor": is_visitor(&caller.authorization),
             });
+            if !erasing
+                && caller.authorization.allows(Capability::UseOwnSandboxes)
+                && authority
+                    .as_ref()
+                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+            {
+                if let Some(url) = auth.model_credits_management_url() {
+                    body["model_credits_management_url"] = url.as_str().into();
+                }
+            }
             if !erasing && authority.is_some() && auth.service_authorization_enabled() {
                 body["service_authorization"] = true.into();
             }
@@ -106,7 +116,7 @@ pub(super) async fn read(
         None => {
             // Advertised so a client only attempts `/auth/login?prompt=none`
             // against a control plane that implements it.
-            let mut body = serde_json::json!({ "authenticated": false, "silent_sign_in": auth.silent_sign_in_enabled && !super::silent_preference::suppressed(&auth,&headers).await });
+            let mut body = serde_json::json!({ "authenticated": false, "silent_sign_in": auth.allows_silent_sign_in() && !super::silent_preference::suppressed(&auth,&headers).await });
             if let Some(terms) = auth.legal_terms_body() {
                 body["legal_terms"] = terms;
             }

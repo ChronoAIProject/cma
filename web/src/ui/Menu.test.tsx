@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Menu } from './Menu';
+import { holdOverlayExit } from './overlayTestAnimation';
 import { Presence } from './Presence';
 
 afterEach(() => {
@@ -34,8 +35,7 @@ it('keeps an unavailable action and its reason keyboard reachable without admitt
   expect(onSelect).toHaveBeenCalledWith('other');
 });
 
-it('returns focus immediately and refuses actions while its exit frame fades', () => {
-  vi.useFakeTimers();
+it('returns focus immediately and refuses actions while its exit frame fades', async () => {
   const select = vi.fn();
   const props = {
     anchor: <button>Options</button>,
@@ -46,20 +46,22 @@ it('returns focus immediately and refuses actions while its exit frame fades', (
   const { rerender } = render(<Menu {...props} open />);
   const item = screen.getByRole('menuitem', { name: 'Pause' });
   const menu = screen.getByRole('menu');
+  const overlay = menu.closest<HTMLElement>('.react-aria-Popover')!;
+  const finish = holdOverlayExit(overlay);
   expect(item).toHaveFocus();
   rerender(<Menu {...props} open={false} />);
   expect(screen.getByRole('button', { name: 'Options' })).toHaveFocus();
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(menu).toHaveAttribute('inert');
-  expect(menu).toHaveAttribute('aria-hidden', 'true');
+  expect(overlay).toHaveAttribute('data-exiting');
+  expect(overlay).toHaveAttribute('inert');
+  expect(overlay).toHaveAttribute('aria-hidden', 'true');
   fireEvent.click(item);
   expect(select).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(200));
+  await act(async () => finish());
   expect(menu).not.toBeInTheDocument();
 });
 
-it('reopens the same menu without a stale exit removing it or resetting placement', () => {
-  vi.useFakeTimers();
+it('reopens the same menu without a stale exit removing it or resetting placement', async () => {
   const props = {
     anchor: <button>Options</button>,
     items: [{ id: 'pause', label: 'Pause' }],
@@ -68,13 +70,16 @@ it('reopens the same menu without a stale exit removing it or resetting placemen
   };
   const { rerender } = render(<Menu {...props} open />);
   const menu = screen.getByRole('menu');
+  const overlay = menu.closest<HTMLElement>('.react-aria-Popover')!;
+  const finish = holdOverlayExit(overlay);
+  const top = overlay.style.top;
   rerender(<Menu {...props} open={false} />);
-  act(() => vi.advanceTimersByTime(100));
   rerender(<Menu {...props} open />);
-  act(() => vi.advanceTimersByTime(200));
+  await act(async () => finish());
   expect(screen.getAllByRole('menu')).toEqual([menu]);
-  expect(menu).not.toHaveAttribute('inert');
-  expect(menu).toHaveStyle({ visibility: 'visible' });
+  expect(overlay).not.toHaveAttribute('inert');
+  expect(overlay).not.toHaveAttribute('data-exiting');
+  expect(overlay.style.top).toBe(top);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Pause' }));
   expect(props.onSelect).toHaveBeenCalledExactlyOnceWith('pause');
 });
@@ -116,7 +121,7 @@ it('makes a portalled menu inert when its enclosing surface begins to exit', () 
   fireEvent.click(item);
   expect(select).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(200));
-  expect(document.querySelector('.menu')).toBeNull();
+  expect(document.querySelector('.react-aria-Popover')).toBeNull();
 });
 
 it('draws a navigation row as a real link that leaves modified clicks to the browser', async () => {
@@ -145,18 +150,19 @@ it('draws a navigation row as a real link that leaves modified clicks to the bro
   );
   // A disabled row is never a link, so it cannot be followed by any click.
   const later = screen.getByRole('menuitemradio', { name: 'Later Not yet.' });
-  expect(later.tagName).toBe('BUTTON');
+  expect(later).toHaveAttribute('aria-disabled', 'true');
   expect(later).not.toHaveAttribute('href');
 
+  const here = screen.getByRole('menuitemradio', { name: 'Here' });
+  await waitFor(() => expect(here).toHaveFocus());
+  await user.keyboard('{ArrowDown}');
+  expect(there).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('there');
+
+  onSelect.mockClear();
   const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
   there.dispatchEvent(modified);
   expect(modified.defaultPrevented).toBe(false);
   expect(onSelect).not.toHaveBeenCalled();
-
-  // Arrow keys reach link rows as they reach buttons.
-  expect(screen.getByRole('menuitemradio', { name: 'Here' })).toHaveFocus();
-  await user.keyboard('{ArrowDown}');
-  expect(there).toHaveFocus();
-  await user.keyboard('{Enter}');
-  expect(onSelect).toHaveBeenCalledWith('there');
 });

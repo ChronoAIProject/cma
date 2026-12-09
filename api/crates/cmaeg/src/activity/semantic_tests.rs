@@ -147,6 +147,71 @@ fn confirmed_receipts_and_local_buffering_remain_distinct_and_uncertainty_can_re
     assert_eq!(delivery.recipients[0].id, "https://hook.example");
 }
 
+#[test]
+fn distinct_side_effects_survive_unknown_outcomes_and_replay() {
+    use crate::{
+        activity::facts,
+        delivery::intents::DeliveryOutcome,
+        turns::observer::{DeliveryStep, Destination},
+    };
+    let activity = fixture::message("fixture");
+    let mut row = ChannelActivity::metadata(
+        activity.event_id.to_string(),
+        activity.source,
+        activity.actor,
+        activity.conversation,
+        activity.occurred_at,
+        crate::activity::now(),
+    );
+    let address = cmaeg_core::seal::ReplyAddress::Telegram {
+        bot_id: "bot".into(),
+        chat_id: "chat".into(),
+        message_id: "message".into(),
+        thread_id: None,
+    };
+    let unknown = DeliveryOutcome::Unknown {
+        reason: "timeout".into(),
+    };
+    for effect in ["notice-a", "notice-b", "notice-a"] {
+        let mut change = facts::delivery(
+            "default",
+            DeliveryStep::SideMessage,
+            &unknown,
+            Destination::Origin,
+            &address,
+            None,
+        );
+        change.delivery.as_mut().unwrap().effect_id = Some(effect.into());
+        change.apply(&mut row);
+    }
+    let answer = DeliveryOutcome::Confirmed {
+        platform_message_id: Some("answer".into()),
+    };
+    facts::delivery(
+        "default",
+        DeliveryStep::Answer,
+        &answer,
+        Destination::Origin,
+        &address,
+        None,
+    )
+    .with_answer_response(Some("response"))
+    .apply(&mut row);
+    let restored: ChannelActivity =
+        serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
+    let deliveries = &restored.consumers[0].deliveries;
+    assert_eq!(deliveries.len(), 3);
+    assert_eq!(deliveries[0].effect_id.as_deref(), Some("notice-a"));
+    assert_eq!(deliveries[1].effect_id.as_deref(), Some("notice-b"));
+    assert!(deliveries[..2].iter().all(|d| d.step == "side_message"
+        && d.outcome == "unknown"
+        && d.answer_response_id.is_none()));
+    assert_eq!(
+        deliveries[2].answer_response_id.as_deref(),
+        Some("response")
+    );
+}
+
 #[tokio::test]
 async fn only_matching_durable_answer_receipts_bound_production() {
     use crate::{

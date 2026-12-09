@@ -1,11 +1,15 @@
 use crate::config::{ConfigError, CMAEG_NYXID_TURN_TRACE_ENABLED as ENABLED};
 
 pub(crate) fn enabled() -> Result<bool, ConfigError> {
-    match std::env::var(ENABLED) {
-        Ok(value) => parse(Some(&value)),
-        Err(std::env::VarError::NotPresent) => parse(None),
-        Err(std::env::VarError::NotUnicode(_)) => parse(Some("invalid")),
-    }
+    use crate::effective_config::{parsed_bool, registry};
+    parsed_bool(
+        &registry::CMAEG_NYXID_TURN_TRACE_ENABLED,
+        |input| match input {
+            Ok(value) => parse(Some(&value)),
+            Err(std::env::VarError::NotPresent) => parse(None),
+            Err(std::env::VarError::NotUnicode(_)) => parse(Some("invalid")),
+        },
+    )
 }
 
 fn parse(value: Option<&str>) -> Result<bool, ConfigError> {

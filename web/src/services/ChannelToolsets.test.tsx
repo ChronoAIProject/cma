@@ -1,5 +1,6 @@
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { StrictMode } from 'react';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelToolsets } from './ChannelToolsets';
@@ -41,7 +42,16 @@ function Catalog({
 }) {
   return (
     <StrictMode>
-      <RelayCapabilitiesProvider key={owner} denied={vi.fn()}>
+      <RelayCapabilitiesProvider
+        key={owner}
+        session={{
+          authenticated: true,
+          subject: owner,
+          permissions: [],
+          expires_at: 9_999_999_999,
+        }}
+        denied={vi.fn()}
+      >
         {visible ? <ChannelToolsets channel={current} /> : null}
       </RelayCapabilitiesProvider>
     </StrictMode>
@@ -247,6 +257,7 @@ it('shows loading until the shared response and accepts a catalog without author
     'Checking available agent tools…',
   );
   expect(within(catalog()).queryByRole('list')).not.toBeInTheDocument();
+  await act(async () => {});
   await act(async () => complete(response({ agent_tools: [context] })));
   expect(within(catalog()).getByText('readEventContext')).toBeVisible();
   expect(within(catalog()).queryByRole('status')).not.toBeInTheDocument();
@@ -283,6 +294,7 @@ it('discards a previous owner catalog response after identity changes', async ()
     .mockResolvedValueOnce(response({ agent_tools: [] }));
   vi.stubGlobal('fetch', fetcher);
   const view = render(<Catalog />);
+  await act(async () => {});
   view.rerender(<Catalog owner="bob" />);
   await screen.findByText('This gateway advertises no agent tools.');
   await act(async () => complete(response({ agent_tools: [context] })));

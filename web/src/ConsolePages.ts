@@ -1,16 +1,23 @@
-import { lazy } from 'react';
+import { lazyRoute } from './routing/lazyRoute';
 
-export const ProfileViews = lazy(() =>
+export const ProfileViews = lazyRoute(() =>
   import('./profiles/ProfileViews').then((module) => ({ default: module.ProfileViews })),
 );
-export const Operations = lazy(() =>
+export const Operations = lazyRoute(() =>
   import('./operator/Operations').then((module) => ({ default: module.Operations })),
 );
 
-export const TriggerPublisherPage = lazy(() =>
+export const TriggerPublisherPage = lazyRoute(() =>
   import('./trigger-publisher/TriggerPublisherPage').then((module) => ({
     default: module.TriggerPublisherPage,
   })),
 );
 
-export const Documents = lazy(() => import('./documents/Documents'));
+export const Documents = lazyRoute(() => import('./documents/Documents'));
+
+export const AgentSurface = lazyRoute(() =>
+  import('./agent/AgentRoutes').then((module) => ({ default: module.AgentSurface })),
+);
+export const SharedAgent = lazyRoute(() =>
+  import('./agent/AgentRoutes').then((module) => ({ default: module.SharedAgent })),
+);

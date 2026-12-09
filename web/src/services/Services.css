@@ -4,84 +4,6 @@
   flex-direction: column;
   min-width: 0;
 }
-/* The service switch is part of the shared sidebar, never a page header. */
-/* The service switch — the shared style contracts*/
-.service-menu {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-}
-.service-menu--collapsed {
-  flex: none;
-}
-.service-menu__trigger {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-.service-menu__trigger:hover,
-.service-menu__trigger[aria-expanded='true'] {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-.service-menu__trigger:focus-visible,
-.service-link:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.service-menu__icon {
-  display: none;
-  flex: none;
-  color: var(--dsw-alias-label-secondary);
-}
-.service-menu__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.service-menu__chevron {
-  flex: none;
-  color: var(--dsw-alias-label-secondary);
-}
-.service-menu--collapsed .service-menu__trigger {
-  flex: none;
-  justify-content: center;
-  width: 36px;
-  padding: 0;
-}
-.service-menu--collapsed .service-menu__name,
-.service-menu--collapsed .service-menu__chevron {
-  display: none;
-}
-/* Collapsed, the glyph is all that is left to say which service this is. */
-.service-menu--collapsed .service-menu__icon {
-  display: inline-flex;
-}
-@media (max-width: 30rem) {
-  .service-menu__trigger {
-    min-height: 44px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .service-menu__trigger {
-    transition: none;
-  }
-}
 .service-shell__body {
   flex: 1;
   min-height: 0;
@@ -97,25 +19,15 @@
   background: var(--dsw-alias-bg-base);
 }
 .service-page > * {
-  max-width: 1000px;
+  max-width: var(--read-column);
   margin-inline: auto;
 }
-.service-page__header,
 .service-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
   justify-content: space-between;
-}
-.service-page__header {
-  padding-bottom: 24px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-.service-page h1 {
-  font-size: 24px;
-  line-height: 32px;
 }
 .service-page h2 {
   font-size: 18px;
@@ -128,7 +40,7 @@
   padding: 16px;
   margin-block: 16px;
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
   overflow-wrap: anywhere;
 }
@@ -166,7 +78,8 @@
   font: inherit;
 }
 .service-form textarea:focus-visible,
-.service-field select:focus-visible {
+.service-field select:focus-visible,
+.service-link:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }

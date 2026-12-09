@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { allocationYAxisWidth } from './AllocationChart';
 import {

@@ -36,6 +36,7 @@ pub struct ProviderClient {
     tracking_required: bool,
     pub(super) turn_trace_enabled: bool,
     pub(super) context_diagnostics_enabled: bool,
+    runtime_policy: Option<Arc<dyn cma_runtime_policy::RuntimePolicyReader>>,
 }
 
 impl ProviderClient {
@@ -93,6 +94,7 @@ impl ProviderClient {
             tracking_required: false,
             turn_trace_enabled: false,
             context_diagnostics_enabled: false,
+            runtime_policy: None,
         })
     }
 
@@ -103,11 +105,14 @@ impl ProviderClient {
             config.provider_request_timeout,
             config.provider_max_inflight,
         )?;
-        client.context_diagnostics_enabled = super::context_retry::diagnostics::config::enabled()?;
-        client.execution_verifiers =
-            Arc::new(crate::turns::execution_receipt::ExecutionVerifiers::new(
+        let diagnostics = super::context_failure::diagnostics::config::enabled()?;
+        client =
+            client.with_runtime_policy(crate::runtime_policy::environment(config, diagnostics)?);
+        client.execution_verifiers = Arc::new(
+            crate::turns::execution_receipt::ExecutionVerifiers::configured(
                 config.turns.provider_execution_attribution_enabled,
-            ));
+            ),
+        );
         client.turn_trace_enabled =
             crate::telemetry::turn_trace::config::enabled().map_err(|_| {
                 ProviderError::InvalidRequest("invalid turn trace configuration".into())
@@ -129,6 +134,21 @@ impl ProviderClient {
 
     pub fn provider_count(&self) -> usize {
         self.providers.len()
+    }
+    /// Attach the shared policy used by provider reads and Gateway admission.
+    pub fn with_runtime_policy(
+        mut self,
+        policy: Arc<dyn cma_runtime_policy::RuntimePolicyReader>,
+    ) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+    pub(crate) fn runtime_policy_for_operation(
+        &self,
+    ) -> Option<cma_runtime_policy::OperationPolicy> {
+        self.runtime_policy
+            .as_ref()
+            .map(|reader| reader.for_operation(std::time::Instant::now()))
     }
     pub fn with_execution_verifiers(
         mut self,
@@ -316,14 +336,9 @@ impl ProviderClient {
             association.clone(),
         ));
         Ok(TurnStream {
+            #[cfg(test)]
             trace: association,
             accepted,
-            recovery: handle
-                .entry
-                .paths
-                .recovery
-                .as_ref()
-                .map(|_| super::recovery::AcceptedRecovery::new(request.metadata)),
             events: TurnEvents(events),
             request_started,
         })
@@ -413,12 +428,7 @@ pub(super) fn transport_error(error: reqwest::Error) -> ProviderError {
 
 async fn classify_error(response: reqwest::Response) -> ProviderError {
     let status = response.status();
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs);
+    let retry_after = retry_after(response.headers());
     let code = response
         .bytes()
         .await
@@ -457,4 +467,13 @@ async fn classify_error(response: reqwest::Response) -> ProviderError {
     } else {
         ProviderError::Unavailable(format!("provider returned HTTP {}", status.as_u16()))
     }
+}
+
+/// Retry-After delta-seconds only; malformed, date and overflowing values are ignored.
+pub(super) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs)
 }

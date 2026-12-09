@@ -64,7 +64,8 @@ pub(super) async fn request_for_bearer_with_profile(
         }
         Err(
             error @ (ProviderVerificationError::Transient(_)
-            | ProviderVerificationError::RateLimited(_)),
+            | ProviderVerificationError::RateLimited(_)
+            | ProviderVerificationError::Incomplete { .. }),
         ) => {
             error.record_unavailable();
             Err(super::identity_retry::unavailable())
@@ -196,7 +197,8 @@ async fn verify_subject_once(
             match result {
                 Err(
                     error @ (ProviderVerificationError::Transient(_)
-                    | ProviderVerificationError::RateLimited(_)),
+                    | ProviderVerificationError::RateLimited(_)
+                    | ProviderVerificationError::Incomplete { .. }),
                 ) => Ok(Err(error)),
                 result => result.map(Ok),
             }
@@ -221,7 +223,8 @@ async fn verify_subject_once(
             match result {
                 Err(
                     error @ (ProviderVerificationError::Transient(_)
-                    | ProviderVerificationError::RateLimited(_)),
+                    | ProviderVerificationError::RateLimited(_)
+                    | ProviderVerificationError::Incomplete { .. }),
                 ) => Ok(Err(error)),
                 result => result.map(Ok),
             }

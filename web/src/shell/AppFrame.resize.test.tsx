@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppFrame } from './AppFrame';
-import { SIDEBAR_COLLAPSED, SIDEBAR_MIN } from './columns';
+import { SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT } from './columns';
 
 let observed: (() => void) | undefined;
 
@@ -76,7 +76,7 @@ describe('AppFrame live viewport resize transitions', () => {
 
     renderTaskFrame();
     const frame = document.querySelector('.frame');
-    const desktopTracks = `${SIDEBAR_MIN}px ${1280 - SIDEBAR_MIN}px 0px`;
+    const desktopTracks = `${SIDEBAR_DEFAULT}px ${1280 - SIDEBAR_DEFAULT}px 0px`;
     expect(tracks()).toBe(desktopTracks);
     expect(frame).not.toHaveAttribute('data-measuring');
 

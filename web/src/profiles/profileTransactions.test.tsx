@@ -102,10 +102,7 @@ describe.each(['workspace', 'sandbox'] as const)('%s profile transactions', (kin
     );
     await screen.findByRole('heading', { name: record.name });
     await actor.click(screen.getByRole('button', { name: 'Visibility' }));
-    expect(screen.getByRole('menuitemradio', { name: /Public/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.getByRole('option', { name: /Public/ })).toHaveAttribute('aria-disabled', 'true');
     await actor.keyboard('{Escape}');
     await actor.click(screen.getByRole('button', { name: 'Publish revision' }));
     const dialog = screen.getByRole('dialog', { name: 'Publish revision 1' });

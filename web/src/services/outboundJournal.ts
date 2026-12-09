@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { clearChannelRecord, readChannelRecord, writeChannelRecord } from '../state/channels';
 import { validStoredOutboundMessage, type OutboundMessage } from './outboundMedia';
 import {
   outboundSeparateMessageEnabled,
@@ -26,7 +27,7 @@ export function outboundRecoveryKey(owner: string, recordId: string) {
 }
 export function loadOutboundIntent(key: string): { intent?: OutboundIntent; error?: string } {
   try {
-    const raw = sessionStorage.getItem(key);
+    const raw = readChannelRecord(key);
     if (raw === null) return {};
     const saved = JSON.parse(raw) as { version: number; intent: OutboundIntent };
     const intent = saved.intent;
@@ -57,14 +58,11 @@ export function loadOutboundIntent(key: string): { intent?: OutboundIntent; erro
 }
 export function storeOutboundIntent(key: string, intent?: OutboundIntent) {
   if (intent)
-    sessionStorage.setItem(
-      key,
-      JSON.stringify({
-        version: intent.draft.body.message.native_attachments?.length ? 2 : 1,
-        intent,
-      }),
-    );
-  else sessionStorage.removeItem(key);
+    writeChannelRecord(key, {
+      version: intent.draft.body.message.native_attachments?.length ? 2 : 1,
+      intent,
+    });
+  else clearChannelRecord(key);
 }
 /** One per-tab slot per owner and stable channel record; contains no credentials.
  * Keep unsettled intent across logout, but never show it to a different owner.
@@ -72,19 +70,35 @@ export function storeOutboundIntent(key: string, intent?: OutboundIntent) {
 export function useOutboundJournal(owner: string, recordId: string) {
   const key = outboundStorageKey(owner, recordId);
   const recoveryKey = outboundRecoveryKey(owner, recordId);
-  const [saved, setSaved] = useState(() => loadOutboundIntent(key));
-  const [previous, setPrevious] = useState(() => loadOutboundIntent(recoveryKey));
-  const [recoveryError, setRecoveryError] = useState('');
+  const readScope = () => ({
+    key,
+    saved: loadOutboundIntent(key),
+    previous: loadOutboundIntent(recoveryKey),
+    recoveryError: '',
+  });
+  const [scope, setScope] = useState(readScope);
+  // Render the new owner's records before any actions or receipts are shown.
+  if (scope.key !== key) setScope(readScope());
+  const { saved, previous, recoveryError } = scope;
+  const update = (values: Partial<typeof scope>) =>
+    setScope((current) => (current.key === key ? { ...current, ...values } : current));
   const retain = (intent?: OutboundIntent) => {
     try {
       storeOutboundIntent(key, intent);
-      setSaved({ intent });
+      update({ saved: { intent } });
       return true;
     } catch {
-      setSaved((previous) => ({
-        ...previous,
-        error: 'The message could not be saved. Restore browser session storage before continuing.',
-      }));
+      setScope((current) => {
+        if (current.key !== key) return current;
+        return {
+          ...current,
+          saved: {
+            ...current.saved,
+            error:
+              'The message could not be saved. Restore browser session storage before continuing.',
+          },
+        };
+      });
       return false;
     }
   };
@@ -104,21 +118,22 @@ export function useOutboundJournal(owner: string, recordId: string) {
         stored.error ||
         (stored.intent && JSON.stringify(stored.intent) !== JSON.stringify(intent))
       ) {
-        setRecoveryError(
-          'A previous delivery is still retained. Check it before starting another separate message.',
-        );
+        update({
+          recoveryError:
+            'A previous delivery is still retained. Check it before starting another separate message.',
+        });
         return false;
       }
       storeOutboundIntent(recoveryKey, intent);
-      setPrevious({ intent });
-      sessionStorage.removeItem(key);
-      setSaved({});
-      setRecoveryError('');
+      update({ previous: { intent } });
+      clearChannelRecord(key);
+      update({ saved: {}, recoveryError: '' });
       return true;
     } catch {
-      setRecoveryError(
-        'The previous delivery could not be saved. Your current message is retained; you can still check its status.',
-      );
+      update({
+        recoveryError:
+          'The previous delivery could not be saved. Your current message is retained; you can still check its status.',
+      });
       return false;
     }
   };
@@ -130,13 +145,13 @@ export function useOutboundJournal(owner: string, recordId: string) {
       return false;
     try {
       storeOutboundIntent(recoveryKey, intent);
-      setPrevious({ intent });
-      setRecoveryError('');
+      update({ previous: { intent }, recoveryError: '' });
       return true;
     } catch {
-      setRecoveryError(
-        'The previous delivery status could not be saved. Its original receipt is retained.',
-      );
+      update({
+        recoveryError:
+          'The previous delivery status could not be saved. Its original receipt is retained.',
+      });
       return false;
     }
   };

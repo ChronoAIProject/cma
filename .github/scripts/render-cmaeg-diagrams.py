@@ -45,12 +45,12 @@ manifest = DESTINATION / 'manifest.json'
 rust = '// Reviewed Mermaid diagrams rendered to static SVG; no browser JavaScript.\n'
 rust += 'pub(super) const DIAGRAMS: &[(&str, &str, &str)] = &[\n'
 for row in rows:
-    rust += '    ("' + row['sha256'] + '", "' + row['name'] + '", include_str!("../../../assets/docs/' + row['name'] + '.svg")),\n'
+    rust += '    ("' + row['sha256'] + '", "' + row['name'] + '", include_str!("../../../../cmaeg/assets/docs/' + row['name'] + '.svg")),\n'
 rust += '];\n'
 if args.check:
     if json.loads(manifest.read_text()) != rows:
         raise SystemExit('Stale diagrams: regenerate after editing Mermaid sources')
 else:
     manifest.write_text(json.dumps(rows, indent=2) + '\n')
-    (ROOT / 'api/crates/cmaeg/src/http/docs/diagrams.rs').write_text(rust)
+    (ROOT / 'api/crates/cmaeg-http/src/http/docs/diagrams.rs').write_text(rust)
 print('Verified ' + str(len(rows)) + ' gateway diagrams')

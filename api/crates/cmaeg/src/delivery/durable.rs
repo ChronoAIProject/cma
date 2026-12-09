@@ -4,6 +4,7 @@ use super::{
     intents::{DeliveryCommand, DeliveryOutcome, IntentReceipt, ReplySource},
     router::{DeliverySink, Refused},
     send::unsupported,
+    wire_keys::WireIdentity,
 };
 use crate::channels::resolver::ResolvedChannel;
 use cmaeg_core::{message::OutboundMessage, seal::EventRefPayload};
@@ -19,6 +20,7 @@ pub struct DurableReply {
     pub source: ReplySource,
     pub(crate) answer_response_id: Option<String>,
     pub default_destination: Option<(super::destination::DefaultDestination, String)>,
+    pub(crate) wire: Option<WireIdentity>,
     pub receipt: oneshot::Sender<IntentReceipt>,
 }
 impl std::fmt::Debug for DurableReply {
@@ -67,7 +69,7 @@ impl DeliveryCoordinator {
         gate: Arc<dyn SendGate>,
         source: ReplySource,
     ) -> IntentReceipt {
-        self.reply_observed(channel, event, message, gate, None, (source, None))
+        self.reply_for_response(channel, event, message, gate, None, (source, None), None)
             .await
     }
     pub async fn reply_default(
@@ -85,10 +87,12 @@ impl DeliveryCoordinator {
             message,
             gate,
             Some((destination, operation)),
+            (ReplySource::Stream, None),
             None,
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn reply_for_response(
         &self,
         channel: Arc<ResolvedChannel>,
@@ -96,26 +100,8 @@ impl DeliveryCoordinator {
         message: OutboundMessage,
         gate: Arc<dyn SendGate>,
         default_destination: Option<(super::destination::DefaultDestination, String)>,
-        answer_response_id: Option<String>,
-    ) -> IntentReceipt {
-        self.reply_observed(
-            channel,
-            event,
-            message,
-            gate,
-            default_destination,
-            (ReplySource::Stream, answer_response_id),
-        )
-        .await
-    }
-    async fn reply_observed(
-        &self,
-        channel: Arc<ResolvedChannel>,
-        event: EventRefPayload,
-        message: OutboundMessage,
-        gate: Arc<dyn SendGate>,
-        default_destination: Option<(super::destination::DefaultDestination, String)>,
         (source, answer_response_id): (ReplySource, Option<String>),
+        wire: Option<WireIdentity>,
     ) -> IntentReceipt {
         let (receipt, received) = oneshot::channel();
         let command = DeliveryCommand::DurableReply(Box::new(DurableReply {
@@ -127,6 +113,7 @@ impl DeliveryCoordinator {
             source,
             answer_response_id,
             default_destination,
+            wire,
             receipt,
         }));
         self.enqueue(command, received).await

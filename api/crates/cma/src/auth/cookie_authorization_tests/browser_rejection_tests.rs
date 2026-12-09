@@ -220,7 +220,7 @@ async fn browser_provider_outages_preserve_classified_identity_errors_for_reads(
             let (actual, body) = browser.request(method.clone(), path).await;
             assert_eq!(actual, StatusCode::SERVICE_UNAVAILABLE, "{stage}: {path}");
             let expected = if status == StatusCode::TOO_MANY_REQUESTS
-                || (method == Method::GET && status == StatusCode::SERVICE_UNAVAILABLE)
+                || status == StatusCode::SERVICE_UNAVAILABLE
             {
                 "identity_unavailable"
             } else {
@@ -360,8 +360,8 @@ async fn browser_transport_failure_and_body_deadline_do_not_sign_out_or_mutate_c
     }
     let (status, body) = browser.request(Method::GET, "/api/v1/agents").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body["code"], "store_failed");
-    assert_eq!(body["retryable"], false);
+    assert_eq!(body["code"], "identity_unavailable");
+    assert_eq!(body["retryable"], true);
     browser.unchanged(&fixture, &retained).await;
 }
 

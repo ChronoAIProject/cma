@@ -1,0 +1,79 @@
+[
+  {
+    "test_id": "cma::bin/cma sandbox::worker_tests::lifecycle_recovery_tests::connection_recovery_tests::live_skill_pending_install_resumes_before_retained_revival_publishes_active",
+    "owner": "lifecycle",
+    "reason": "The retained-home fixture lacks a verifiable immutable runtime image binding.",
+    "since_commit": "01c5c2f4c47a84b99e27228294b5233ebe599e35",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma sandbox::worker_tests::lifecycle_recovery_tests::connection_recovery_tests::retained_home_recovery_reconnects_without_an_archived_checkpoint",
+    "owner": "lifecycle",
+    "reason": "The retained-home fixture lacks a verifiable immutable runtime image binding.",
+    "since_commit": "01c5c2f4c47a84b99e27228294b5233ebe599e35",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma sandbox::worker_tests::lifecycle_recovery_tests::connection_recovery_tests::runtime_loss_during_revival_retries_then_recovers_the_retained_conversation",
+    "owner": "lifecycle",
+    "reason": "The retained-home fixture lacks a verifiable immutable runtime image binding.",
+    "since_commit": "01c5c2f4c47a84b99e27228294b5233ebe599e35",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma sandbox::worker_tests::native_suspension_tests::retirement_case6::receiver_tests::reachable_retirement_receiver_brings_only_its_failed_close_due",
+    "owner": "lifecycle",
+    "reason": "The fixture assumes creation order determines which retirement receiver is selected. The store orders by Agent ID.",
+    "since_commit": "2719ba17ebd53291ccfbc496852faef0a39dbfbf",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::bindings::reprovision::tests::lifecycle_http_tests::mongo_preparation_public_owner_retirement_preserves_ready_history_and_replaces_once",
+    "owner": "lifecycle",
+    "reason": "Replacement preparation still refuses the restored retired-home fixture as unready.",
+    "since_commit": "bd818aa4b17de50db42eda8daf258d226ea13098",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::native_prepared::tests::agent_replay_schema_tests::prepared_replay_accepts_renewed_and_installation_parent_envelopes",
+    "owner": "lifecycle",
+    "reason": "The fixture anchors its parent lease to an elapsed timestamp, so the claim conflicts.",
+    "since_commit": "26c9fad35879a901ad9610eed419d5d11429243a",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::sandbox_mongo_integration_tests::agent_worker_tests::reconciliation_context_tests::ownership_skip_tests::ownership_skip_uses_exact_staged_and_published_targets_and_keeps_default",
+    "owner": "lifecycle",
+    "reason": "An eligible fixture Agent still lacks ownership history after reconciliation.",
+    "since_commit": "bd818aa4b17de50db42eda8daf258d226ea13098",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::sandbox_mongo_integration_tests::checkpoint_capture_tests::runtime_writer_claims_require_persisted_parent_authority",
+    "owner": "lifecycle",
+    "reason": "Workspace claims without a persisted parent are deferred. The fixture expects a missing-resource error.",
+    "since_commit": "bd818aa4b17de50db42eda8daf258d226ea13098",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::sandbox_mongo_integration_tests::transaction_reconciliation_tests::work_authority::workspace::cases::nested_child_claim_retries_aborted_original_parent_authority",
+    "owner": "lifecycle",
+    "reason": "The fixture anchors its parent lease to an elapsed timestamp, so the claim conflicts.",
+    "since_commit": "26c9fad35879a901ad9610eed419d5d11429243a",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::sandbox_mongo_integration_tests::transaction_reconciliation_tests::work_authority::workspace::cases::nested_child_claim_retries_aborted_original_parent_authority_variant_2",
+    "owner": "lifecycle",
+    "reason": "The fixture anchors its parent lease to an elapsed timestamp, so the claim conflicts.",
+    "since_commit": "26c9fad35879a901ad9610eed419d5d11429243a",
+    "tracking_issue": 5179
+  },
+  {
+    "test_id": "cma::bin/cma store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence",
+    "owner": "lifecycle",
+    "reason": "The fixture anchors its parent lease to an elapsed timestamp, so the claim conflicts.",
+    "since_commit": "26c9fad35879a901ad9610eed419d5d11429243a",
+    "tracking_issue": 5179
+  }
+]

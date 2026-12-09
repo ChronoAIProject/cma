@@ -4,8 +4,13 @@ use super::{
     Error,
 };
 use crate::connections::store::index_id;
+use mongodb::{
+    bson::doc,
+    options::{ReadPreference, SelectionCriteria},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::future::IntoFuture;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +37,7 @@ pub(crate) async fn enforce(store: &Store, origin: &str, enabled: bool) -> Resul
         };
     }
     if !enabled {
-        return Ok(());
+        return verify_no_members(store.collection(true)?).await;
     }
     match store
         .write(&id, &expected.deployment, &expected, Write::default())
@@ -46,3 +51,37 @@ pub(crate) async fn enforce(store: &Store, origin: &str, enabled: bool) -> Resul
         Err(error) => Err(error),
     }
 }
+
+async fn verify_no_members(
+    records: mongodb::Collection<mongodb::bson::Document>,
+) -> Result<(), Error> {
+    // Membership must be absent across the database, even if the floor was
+    // lost or the public origin changed. Retained draining members may still
+    // finish work; only server-expired rows are safe to ignore.
+    let member = tokio::time::timeout(
+        super::config::STORE_TIMEOUT,
+        records
+            .find_one(doc! {
+                "replica": {"$exists": true},
+                "replica.kind": "member",
+                "$expr": {"$or": [
+                    {"$ne": [{"$type": "$expires_at"}, "date"]},
+                    {"$gt": ["$expires_at", "$$NOW"]},
+                ]},
+            })
+            .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
+            .projection(doc! {"_id": 1})
+            .into_future(),
+    )
+    .await
+    .map_err(|_| Error::Unavailable)?
+    .map_err(|_| Error::Unavailable)?;
+    if member.is_some() {
+        return Err(Error::Corrupt);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "protocol_tests.rs"]
+mod tests;

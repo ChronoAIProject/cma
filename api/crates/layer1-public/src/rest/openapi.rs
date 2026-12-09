@@ -448,6 +448,7 @@ use self::schemas::*;
         RuntimeInventoryView,
         ActivityView,
         ActivityPageView,
+        ActivityCoverageView,
         ActivityActorView,
         super::bindings::PutBindingRequest, super::bindings::BindingTarget, super::bindings::BindingTools, super::bindings::BindingView, super::bindings::BindingRefusal, super::bindings::BindingConversationView, PutGatewayRequest, PutGateway, GatewayRecord, GatewayRecordHead, GatewayRecordPage,
     )),

@@ -16,6 +16,8 @@ use layer2_core::dependency_diagnostics::{
     self as diagnostics, Dependency, Failure, Operation, Reason,
 };
 
+mod ambient_routes;
+mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
@@ -26,7 +28,12 @@ pub async fn attach_subject(
 ) -> Response {
     let account_route = request.uri().path() == "/api/v1/account/deletion"
         && matches!(request.method().as_str(), "GET" | "POST");
+    let runtime_switch_route =
+        layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path());
     let mut response = attach_subject_inner(state, request, next).await;
+    if runtime_switch_route {
+        layer1_public::rest::admin::runtime_switches::private_response(&mut response);
+    }
     if account_route {
         response.headers_mut().insert(
             axum::http::header::CACHE_CONTROL,
@@ -171,16 +178,15 @@ async fn attach_subject_inner(
             ));
             failure_diagnostics::record(&error, failure);
             diagnostics::report(Operation::Authentication, Some(failure));
-            if let Some(seconds) = retry_after {
-                return identity_failure_after(seconds);
-            }
-            if (request.method() == axum::http::Method::GET
-                || request.uri().path() == "/auth/session")
-                && matches!(&error, layer2_core::StoreError::Unavailable(detail) if detail == "identity_provider_unavailable")
+            let mut response = if matches!(&error,
+                layer2_core::StoreError::Unavailable(detail)
+                    if detail == "identity_provider_unavailable")
             {
-                return identity_failure();
-            }
-            let mut response = store_failure();
+                identity_failure_after(retry_after.unwrap_or(3))
+            } else {
+                store_failure()
+            };
+            create_refusal::decorate(&auth, &request, &mut response);
             if request.uri().path().starts_with("/auth/") {
                 response.headers_mut().insert(
                     axum::http::header::CACHE_CONTROL,
@@ -259,6 +265,18 @@ async fn attach_subject_inner(
             .insert(auth.resource_request_context(&resolved));
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
+        }
+        if layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path())
+            && resolved
+                .delegated_credential
+                .as_deref()
+                .is_some_and(|token| !super::bearer::permits_personal_authority(token))
+        {
+            return layer1_public::rest::worker_credentials::failure(
+                StatusCode::FORBIDDEN,
+                "runtime_switch_forbidden",
+                "Runtime settings require an operator acting on their own behalf.",
+            );
         }
         if let Some(value) = resolved.delegated_credential {
             request

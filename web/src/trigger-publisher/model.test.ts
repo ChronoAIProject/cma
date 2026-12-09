@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  blankContent,
-  placementError,
-  resultSentence,
-  reuseExplanation,
-  validateStep,
-} from './model';
+import { blankContent, resultSentence, reuseExplanation, validateStep } from './model';
+import { validateSourceDraft } from './sourceDraft';
 import { content, profiles } from './fixtures';
 
 describe('Trigger publisher validation', () => {
@@ -41,15 +36,20 @@ describe('Trigger publisher validation', () => {
       'first_message',
       'presentation.signup_hint',
     ]);
-    expect(placementError('', 'https://github.com/chronoai/trureturing#readme')).toBeUndefined();
+    expect(
+      validateSourceDraft({ label: '', source_url: 'https://example.org/release#intro' }, 0),
+    ).toBeUndefined();
     for (const source of [
       'not a URL',
       'http://example.com',
       'https://user:password@example.com',
       `https://example.com/${'x'.repeat(512)}`,
+      `https://example.com/${'é'.repeat(100)}`,
     ])
-      expect(placementError('README', source)).toBeDefined();
-    expect(placementError('x'.repeat(81), 'https://example.com')).toBeDefined();
+      expect(validateSourceDraft({ label: 'README', source_url: source }, 0)).toBeDefined();
+    expect(
+      validateSourceDraft({ label: 'é'.repeat(41), source_url: 'https://example.com' }, 0),
+    ).toBeDefined();
   });
   it('explains all three reuse levels using only the visitor resources', () => {
     expect(reuseExplanation({ ...content.reuse, sandbox: 'always_new' })).toContain(

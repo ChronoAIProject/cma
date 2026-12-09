@@ -1,7 +1,7 @@
 //! One explicitly requested text reply starts the retained root's thread, never another destination.
 use super::{
     intents::{DeliveryOutcome, IntentReceipt},
-    render::{LiteralText, Renderer},
+    render::{LarkText, Renderer},
     send::{refused, unsupported, SendContext, SendEffects, Sender},
 };
 use crate::{
@@ -42,7 +42,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> IntentReceipt {
-        if !self.relay.native_lark_thread_start
+        if !self.relay.native_lark_thread_start_ready
             || !message.thread_reply
             || message.validate().is_err()
             || !message.blocks.is_empty()
@@ -53,17 +53,21 @@ impl Sender {
         {
             return unsupported();
         }
-        let Some(text) = message
+        if message
             .text
             .as_deref()
             .filter(|v| !v.trim().is_empty() && v.chars().count() <= 4000 && v.len() <= 28 * 1024)
-        else {
+            .is_none()
+        {
             return unsupported();
-        };
+        }
         let ReplyAddress::NativeLark(reply) = &event.reply else {
             return unsupported();
         };
-        let (_, rendering) = LiteralText.render(message, &Capabilities::native_lark());
+        let (parts, rendering) = LarkText.render(message, &Capabilities::native_lark());
+        let [part] = parts.as_slice() else {
+            return unsupported();
+        };
         let reject = |reason: &str| {
             refused(
                 rendering.clone(),
@@ -129,10 +133,14 @@ impl Sender {
         if !ctx.gate.commit() {
             return refused(rendering, super::gate::expired());
         }
+        let uuid = ctx
+            .wire
+            .map(|w| super::wire_keys::lark_uuid(w.operation, 0));
+        let u = uuid.as_deref();
         let sent = self
             .relay
             .native_lark
-            .start_thread_text(&token, reply, known_thread.as_deref(), text)
+            .start_thread_text(&token, reply, known_thread.as_deref(), &part.text, u)
             .await;
         drop(permit);
         ctx.gate.progress();

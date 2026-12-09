@@ -54,30 +54,20 @@ pub struct RelayClient {
     complete_replies: bool,
     commonmark_relay: crate::config::CommonmarkRelay,
     native_media: bool,
-    pub(super) native_lark_outbound_media: bool,
     pub(super) native_lark_sticker_replies: bool,
     pub(super) native_lark_effects: bool,
-    pub(super) native_split_text_refs: bool,
-    pub(super) telegram_media_edits: bool,
     pub(super) discord_media_edits: bool,
     pub native_media_receipts: Option<Arc<crate::native_media::store::Store>>,
     pub(super) native_lark_controls: bool,
     pub(super) native_lark_media_controls: bool,
     pub(super) native_lark_multi_image_controls: bool,
     pub(super) native_lark_media_card_replacements: bool,
-    pub(super) native_media_presentations: bool,
     pub(super) native_discord_voice: bool,
     pub(super) discord_voice_decoder: Option<crate::discord::voice::Decoder>,
-    pub(super) native_telegram_structured_replies: bool,
     pub(super) native_whatsapp_structured_replies: bool,
-    pub(super) native_telegram_albums: bool,
-    pub(super) native_lark_thread_start: bool,
+    pub(super) native_lark_thread_start_ready: bool,
     pub(super) native_lark_forms: bool,
-    native_whatsapp_outbound_media: bool,
-    native_whatsapp_templates: bool,
     native_whatsapp_interactions: bool,
-    native_whatsapp_media_controls: bool,
-    native_whatsapp_groups: bool,
     text_edits: bool,
     native_discord_edits: bool,
     native_discord_effects: bool,
@@ -97,9 +87,6 @@ pub struct RelayClient {
     discord_card_edits: bool,
     consumer_interactions: bool,
     telegram_effects: bool,
-    telegram_media_effects: bool,
-    telegram_media_controls: bool,
-    pub(super) telegram_media_control_edits: bool,
     pub native_lark: crate::native_lark::Client,
     pub native_lark_receipts: Option<Arc<crate::native_lark::receipts::Store>>,
     pub whatsapp: crate::whatsapp::Client,
@@ -123,19 +110,6 @@ impl RelayClient {
         self.consumer_interactions
     }
 
-    /// Issue edits only after every reader understands retained media snapshots and claims.
-    pub fn with_telegram_media_control_edits(mut self, enabled: bool) -> Self {
-        self.telegram_media_control_edits = enabled;
-        self
-    }
-    /// Enable new media cards only after every reader understands the media marker.
-    pub fn with_telegram_media_controls(mut self, enabled: bool) -> Self {
-        self.telegram_media_controls = enabled;
-        self
-    }
-    pub(super) fn telegram_media_controls_enabled(&self) -> bool {
-        self.telegram_media_controls
-    }
     pub fn with_telegram_effects(mut self, enabled: bool) -> Self {
         self.telegram_effects = enabled;
         self
@@ -143,14 +117,7 @@ impl RelayClient {
     pub(super) fn telegram_effects_enabled(&self) -> bool {
         self.telegram_effects
     }
-    /// New media scopes require compatible readers; retained effects stay usable.
-    pub fn with_telegram_media_effects(mut self, enabled: bool) -> Self {
-        self.telegram_media_effects = enabled;
-        self
-    }
-    pub(super) fn telegram_media_effects_enabled(&self) -> bool {
-        self.telegram_media_effects
-    }
+
     /// Issue enriched text references only after every gateway reader supports them.
     /// Retained references remain editable when issuance is disabled again.
     pub fn with_text_edits(mut self, enabled: bool) -> Self {
@@ -217,30 +184,20 @@ impl RelayClient {
             complete_replies: false,
             commonmark_relay: Default::default(),
             native_media: false,
-            native_lark_outbound_media: false,
             native_lark_sticker_replies: false,
             native_lark_effects: false,
-            native_split_text_refs: false,
-            telegram_media_edits: false,
             discord_media_edits: false,
             native_media_receipts: None,
             native_lark_controls: false,
             native_lark_media_controls: false,
             native_lark_multi_image_controls: false,
             native_lark_media_card_replacements: false,
-            native_media_presentations: false,
             native_discord_voice: false,
             discord_voice_decoder: None,
-            native_telegram_structured_replies: false,
             native_whatsapp_structured_replies: false,
-            native_telegram_albums: false,
-            native_lark_thread_start: false,
+            native_lark_thread_start_ready: false,
             native_lark_forms: false,
-            native_whatsapp_outbound_media: false,
-            native_whatsapp_templates: false,
             native_whatsapp_interactions: false,
-            native_whatsapp_media_controls: false,
-            native_whatsapp_groups: false,
             text_edits: false,
             native_discord_edits: false,
             native_discord_effects: false,
@@ -260,9 +217,6 @@ impl RelayClient {
             discord_card_edits: false,
             consumer_interactions: false,
             telegram_effects: false,
-            telegram_media_effects: false,
-            telegram_media_controls: false,
-            telegram_media_control_edits: false,
             interactions: None,
             native_lark: crate::native_lark::Client::production()?,
             native_lark_receipts: None,
@@ -299,15 +253,21 @@ impl RelayClient {
             Ok(secret) => secret,
             Err(outcome) => return (outcome, None),
         };
+        let Some(headers) = headers(secret) else {
+            return (unknown("response_lost"), None);
+        };
+        let Ok(body) = serialize_reply(message_id, text, markup, *thread_reply) else {
+            return (unknown("response_lost"), None);
+        };
         tokio::time::timeout(
             self.timeout,
-            self.post(
+            self.post_serialized(
                 message_id,
-                secret,
-                text,
-                markup,
+                headers,
+                body,
                 *thread_reply,
                 self.commonmark_for(address),
+                self.timeout,
             ),
         )
         .await
@@ -362,9 +322,22 @@ impl RelayClient {
         } else {
             self.timeout
         };
-        let result = tokio::time::timeout(timeout, self.post_prepared(secret, prepared, timeout))
-            .await
-            .unwrap_or_else(|_| (unknown("response_lost"), None));
+        let Some(headers) = headers(secret) else {
+            return (unknown("response_lost"), None);
+        };
+        let result = tokio::time::timeout(
+            timeout,
+            self.post_serialized(
+                &prepared.message_id,
+                headers,
+                prepared.body.clone(),
+                prepared.thread_reply,
+                prepared.commonmark,
+                timeout,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| (unknown("response_lost"), None));
         if prepared.native_media
             && matches!(
                 result.0,
@@ -377,50 +350,6 @@ impl RelayClient {
         } else {
             result
         }
-    }
-    async fn post(
-        &self,
-        message_id: &str,
-        secret: &Secret,
-        text: &str,
-        markup: Option<&serde_json::Value>,
-        thread_reply: bool,
-        commonmark: bool,
-    ) -> (DeliveryOutcome, Option<String>) {
-        let Some(headers) = headers(secret) else {
-            return (unknown("response_lost"), None);
-        };
-        let Ok(body) = serialize_reply(message_id, text, markup, thread_reply) else {
-            return (unknown("response_lost"), None);
-        };
-        self.post_serialized(
-            message_id,
-            headers,
-            body,
-            thread_reply,
-            commonmark,
-            self.timeout,
-        )
-        .await
-    }
-    async fn post_prepared(
-        &self,
-        secret: &Secret,
-        prepared: &PreparedReply,
-        timeout: Duration,
-    ) -> (DeliveryOutcome, Option<String>) {
-        let Some(headers) = headers(secret) else {
-            return (unknown("response_lost"), None);
-        };
-        self.post_serialized(
-            &prepared.message_id,
-            headers,
-            prepared.body.clone(),
-            prepared.thread_reply,
-            prepared.commonmark,
-            timeout,
-        )
-        .await
     }
     async fn post_serialized(
         &self,

@@ -51,6 +51,7 @@ async function fixture(page: Page, baseURL: string, supported = true) {
         paths: {},
         'x-cma-task-templates-v1': supported,
         'x-cma-task-templates-v2': supported,
+        'x-cma-website-template-v3': supported,
         components: {
           schemas: {
             AgentLifecycleCreateRequest: { properties: { initial_message: { type: 'string' } } },
@@ -84,14 +85,21 @@ async function fixture(page: Page, baseURL: string, supported = true) {
   });
   return { boundary, writes };
 }
-for (const theme of ['light', 'dark']) {
-  for (const item of cases) {
-    test(`LOCAL ${theme}: ${item.id} fields validate before one explicit task`, async ({
+const website = cases.find(({ id }) => id === 'website')!;
+for (const { theme, narrow, templates } of [
+  { theme: 'light', narrow: false, templates: cases },
+  { theme: 'dark', narrow: true, templates: cases },
+  { theme: 'light', narrow: true, templates: [website] },
+  { theme: 'dark', narrow: false, templates: [website] },
+] as const) {
+  for (const item of templates) {
+    const width = narrow ? 390 : item.id === 'website' ? 1600 : 1440;
+    test(`LOCAL ${theme}: ${item.id} fields validate before one explicit task at ${width}px`, async ({
       page,
       baseURL,
     }, info) => {
       const { boundary, writes } = await fixture(page, baseURL!);
-      await page.setViewportSize({ width: theme === 'dark' ? 390 : 1440, height: 900 });
+      await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), theme);
       await page.goto('/');
@@ -143,6 +151,10 @@ for (const theme of ['light', 'dark']) {
         await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
       await expect(start).toBeEnabled();
       const previewText = await preview.textContent();
+      if (item.id === 'website')
+        await expect(preview).toHaveText(
+          'Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser.',
+        );
       await expect(page.getByText(/↵ to run/)).toBeVisible();
       await expect(preview).not.toHaveAttribute('aria-live');
       expect(
@@ -184,7 +196,7 @@ for (const theme of ['light', 'dark']) {
         initial_message: previewText,
         template: {
           id: item.id,
-          version: 2,
+          version: item.id === 'website' ? 3 : 2,
           fields: Object.fromEntries(item.fields.map(([, value, key]) => [key, value])),
         },
       });
@@ -199,6 +211,50 @@ for (const theme of ['light', 'dark']) {
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL ${theme} ${width}: switching templates restores focus and announces the new fields`, async ({
+      page,
+      baseURL,
+    }) => {
+      const { writes } = await fixture(page, baseURL!);
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.goto('/');
+      await settle(page);
+      await selectHomeTemplate(page, 'Research a topic');
+      await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
+      const switcher = page.getByRole('button', { name: 'Templates', exact: true });
+      const menu = page.getByRole('menu', { name: 'Task templates' });
+      for (const [item, field, next, offset] of [
+        ['Write a document', 'Document type', 'Subject', 2],
+        ['Research a topic', 'Topic', 'Templates', 0],
+        ['Build a website', 'Project', 'Templates', 3],
+      ] as const) {
+        await switcher.press('Enter');
+        await expect(menu.getByRole('menuitem', { name: 'Research a topic' })).toBeFocused();
+        await page.keyboard.press('Home');
+        for (let index = 0; index < offset; index++) await page.keyboard.press('ArrowDown');
+        await expect(menu.getByRole('menuitem', { name: item, exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        const first = page.getByLabel(field, { exact: true });
+        await expect(first).toBeFocused();
+        await expect(first).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText(`Template changed to ${item}.`)).toHaveAttribute(
+          'aria-live',
+          'polite',
+        );
+        await page.keyboard.press('Tab');
+        await expect(next === 'Templates' ? switcher : page.getByLabel(next)).toBeFocused();
+      }
+      await expect(page.getByLabel('Project', { exact: true })).toHaveValue('');
+      await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
+      expect(writes).toEqual([]);
     });
   }
 }

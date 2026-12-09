@@ -1,28 +1,26 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentMascotAssets } from '../brand/agentMascotAssets';
-import { LandingCharacter } from './LandingCharacter';
+import { pixelBrand } from '../assets/brand/pixel/identity';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { SignInLanding } from './SignInLanding';
+import { setAppearance } from '../theme/appearance';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  setAppearance('light');
+  localStorage.removeItem('cma:appearance');
   document.body.removeAttribute('data-ds-dark-theme');
 });
 
 describe('the signed-out landing', () => {
   it('says what CMA is and offers one visible primary action', () => {
     render(<SignInLanding onSignIn={vi.fn()} />);
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'ChronoAI Managed Agent' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/A little direction.*A world of possibility/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Cloud Agents' })).toBeInTheDocument();
+    expect(screen.getByText('An Agent with its own computer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
-    expect(screen.getByText('Sign in with NyxID. You’ll come straight back.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'See how it works' })).toHaveAttribute(
-      'href',
-      '#sign-in-landing-how',
-    );
+    expect(screen.getByText('Sign in with NyxID to open Agent Manager.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#how');
   });
 
   it('links the published terms beside the way in, and only when they exist', () => {
@@ -43,10 +41,13 @@ describe('the signed-out landing', () => {
       ['Terms of Service', 'https://legal.example.test/terms'],
       ['Privacy Notice', 'https://legal.example.test/privacy'],
     ]) {
-      const link = screen.getByRole('link', { name });
-      expect(link).toHaveAttribute('href', href);
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      const links = screen.getAllByRole('link', { name });
+      expect(links).toHaveLength(2);
+      for (const link of links) {
+        expect(link).toHaveAttribute('href', href);
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      }
     }
   });
 
@@ -55,22 +56,29 @@ describe('the signed-out landing', () => {
     expect(container.textContent).not.toMatch(/codex/i);
   });
 
-  it('introduces the active services', () => {
-    render(<SignInLanding onSignIn={vi.fn()} />);
-    const services = screen.getByRole('region', {
-      name: 'Your work, connected.',
-    });
-    for (const name of ['Agent Manager', 'Event Gateway']) {
-      expect(screen.getByRole('button', { name: `Open ${name}` })).toBeEnabled();
-    }
-    expect(services).not.toHaveTextContent('Image Manager');
-    expect(screen.queryByRole('button', { name: 'Open Image Manager' })).not.toBeInTheDocument();
-  });
-
   it('explains how it works in three ordered steps', () => {
     render(<SignInLanding onSignIn={vi.fn()} />);
-    const how = screen.getByRole('region', { name: 'From a first thought to work in motion' });
-    expect(how.querySelectorAll('ol > li')).toHaveLength(3);
+    const how = screen.getByRole('region', { name: 'How it works' });
+    const steps = [...how.querySelectorAll('ol > li')];
+    expect(steps).toHaveLength(3);
+    for (const [index, action] of (['idea', 'working', 'love'] as const).entries()) {
+      expect(steps[index]?.querySelector('img')).toHaveAttribute(
+        'src',
+        landingMascotAssets[action].light.poster,
+      );
+      expect(steps[index]?.querySelector('img')).toHaveAttribute('alt', '');
+    }
+  });
+
+  it('targets the how-it-works heading without adding a tab stop', () => {
+    render(<SignInLanding onSignIn={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'See how it works' });
+    const heading = screen.getByRole('heading', {
+      level: 2,
+      name: 'How it works',
+    });
+    expect(link).toHaveAttribute('href', `#${heading.id}`);
+    expect(heading).toHaveAttribute('tabindex', '-1');
   });
 
   const appearances = [
@@ -88,12 +96,16 @@ describe('the signed-out landing', () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
-      document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
+      setAppearance(theme);
       const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
+      expect(screen.getByRole('img', { name: 'CMA' })).toHaveAttribute(
+        'src',
+        pixelBrand.landingLockup[theme],
+      );
       const hero = container.querySelector('.sign-in-landing__brand');
       expect(hero?.querySelector('img')).toHaveAttribute(
         'src',
-        agentMascotAssets.ready[theme].posters[48],
+        landingMascotAssets.ready[theme].poster,
       );
       expect(hero?.querySelector('canvas, button, .agent-mascot__sprite')).toBeNull();
       expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
@@ -104,45 +116,28 @@ describe('the signed-out landing', () => {
     const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
     const hero = container.querySelector('.sign-in-landing__brand');
     const poster = hero?.querySelector('img');
-    expect(poster).toHaveAttribute('src', agentMascotAssets.ready.light.posters[48]);
+    expect(poster).toHaveAttribute('src', landingMascotAssets.ready.light.poster);
     if (poster) fireEvent.error(poster);
     expect(hero?.querySelector('.agent-mascot__fallback')).toBeInTheDocument();
     expect(hero?.querySelector('canvas')).toBeNull();
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
   });
 
-  it('does not add invitations or activation to signed-in characters', () => {
-    vi.useFakeTimers();
-    render(<LandingCharacter autoRotate />);
-    const character = screen.getByRole('button', { name: 'Spin CMA character' });
-    fireEvent.pointerEnter(character);
-    fireEvent.focus(character);
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(character).not.toHaveAttribute('data-invitation');
-    expect(character).not.toHaveAttribute('data-activation');
-    expect(screen.queryByText('Click to start...')).not.toBeInTheDocument();
-  });
-
-  it('starts sign-in only once after the fade and announces it', async () => {
+  it('announces sign-in once while keeping the destination in view', async () => {
     vi.useFakeTimers();
     const signIn = vi.fn().mockResolvedValue(undefined);
     render(<SignInLanding onSignIn={signIn} />);
     const start = screen.getByRole('button', { name: 'Get Started' });
+    start.focus();
     fireEvent.click(start);
     fireEvent.click(start);
+    expect(start).toHaveFocus();
+    expect(start).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Opening NyxID sign-in…');
+    expect(screen.getByText('Sign in with NyxID to open Agent Manager.')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(signIn).toHaveBeenCalledTimes(1);
-    expect(signIn).toHaveBeenCalledWith(undefined);
-  });
-
-  it('returns a service card to its own service after sign-in', async () => {
-    vi.useFakeTimers();
-    const signIn = vi.fn().mockResolvedValue(undefined);
-    render(<SignInLanding onSignIn={signIn} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open Event Gateway' }));
-    await act(() => vi.advanceTimersByTimeAsync(200));
-    expect(signIn).toHaveBeenCalledWith('/event-gateway');
+    expect(signIn).toHaveBeenCalledWith();
   });
 
   it('restores a usable retry when sign-in fails', async () => {

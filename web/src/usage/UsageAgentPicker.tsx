@@ -1,9 +1,11 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useState } from 'react';
 import { ProtocolError } from '@cma/client';
 import type { UsageClient } from './client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
-import { useUsageRead, useUsageVisible } from './metrics/useReport';
+import { useUsageAgentPage } from '../data/usageMembers';
+import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';
 import { IconChevronDownOutline14 } from '../ui/icons';
 import { resourceLabelKey, useSelectedResourceLabel } from './metrics/selectedResourceLabel';
@@ -38,16 +40,7 @@ function AgentChoices({
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
   const visible = useUsageVisible(active && open);
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      const result = await client.agents.list({ sandbox, cursor, limit: 50, signal });
-      if (result.items.some((agent) => agent.sandboxId !== sandbox))
-        throw new ProtocolError('Agent Sandbox selection did not match');
-      return result;
-    },
-    [client, sandbox, cursor],
-  );
-  const page = useUsageRead(load, visible, client.agents);
+  const page = useUsageAgentPage(client.agents, sandbox, cursor, visible);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
       const agent = await client.agents.read(value, { signal });
@@ -98,7 +91,11 @@ function AgentChoices({
         <>
           <p>Shared Sandbox usage. Selecting an Agent reports its Sandbox's shared resources.</p>
           <MetricsNotice failure={page.error} onRetry={page.retry} />
-          {page.loading && <p role="status">Loading owned Sandbox Agents…</p>}
+          {page.loading && (
+            <AsyncStatus as="p" live="polite">
+              Loading owned Sandbox Agents…
+            </AsyncStatus>
+          )}
           {page.data && (
             <>
               <Picker

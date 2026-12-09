@@ -191,7 +191,13 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
     assert!(original.work.dispatch.is_none());
     assert_eq!(
         funding.pending_commands(&page).await.unwrap().items,
-        vec![replay.receipt.command_id]
+        vec![accepted.receipt.command_id.clone()]
+    );
+    assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
+    assert_eq!(admit().await.unwrap().receipt, accepted.receipt);
+    assert_eq!(
+        funding.pending_commands(&page).await.unwrap().items,
+        vec![accepted.receipt.command_id]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 }

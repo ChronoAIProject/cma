@@ -25,6 +25,10 @@ pub(super) struct CustomFrame<'a> {
     pub frame: &'a RecoveryEvent,
     pub body: &'a FrozenTurn,
     pub effect: &'a CustomStreamEffect,
+    pub operation_id: &'a str,
+}
+pub(super) fn sends_webhook(plan: &AdmittedPlan, effect: &CustomStreamEffect) -> bool {
+    effect.webhook() && (!plan.is_compatibility() || effect.terminal())
 }
 pub(super) fn is_custom_origin(body: &FrozenTurn) -> bool {
     body.event_context.activity.source == SourceKind::Custom
@@ -82,6 +86,7 @@ impl RoutedDelivery {
             frame,
             body,
             effect,
+            operation_id,
         } = context;
         let custom = self
             .coordinator
@@ -106,7 +111,7 @@ impl RoutedDelivery {
         if !evidence.valid_for(&CustomCheckpoint::new(
             &event,
             &body.delivery.policy.sinks,
-            effect.webhook(),
+            sends_webhook(plan, effect),
         )) {
             return Err(ExecutionError::Corrupt);
         }
@@ -274,7 +279,14 @@ impl RoutedDelivery {
                     "custom_webhook",
                     tokio::time::timeout(
                         SEND_WINDOW,
-                        custom.send_webhook(&current, &event, effect, &destination, gate.as_ref()),
+                        custom.send_webhook(
+                            &current,
+                            &event,
+                            effect,
+                            &destination,
+                            gate.as_ref(),
+                            (operation_id, plan.admitted_at, index as u32),
+                        ),
                     ),
                 )
                 .await?;
@@ -283,6 +295,7 @@ impl RoutedDelivery {
                 reason: "delivery_deadline".into(),
             });
             drop(cancel);
+            crate::telemetry::routed_turn::delivery_outcome(&outcome);
             let uncertain = matches!(outcome, DeliveryOutcome::Unknown { .. });
             self.journal
                 .observe(
@@ -316,7 +329,7 @@ impl RoutedDelivery {
             return Ok(FrameDelivery::Unknown);
         }
         self.journal
-            .acknowledge_frame(plan, target, lease, frame)
+            .acknowledge_frame(plan, target, lease, frame, body)
             .await?;
         Ok(FrameDelivery::Settled {
             cursor: frame.sequence_number,

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
@@ -81,20 +82,20 @@ it('keeps a managed repository wait on the same request until an explicit rechec
   fireEvent.click(screen.getByRole('button', { name: 'Add repo' }));
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
   const weakLink = await screen.findByRole('link', {
-    name: 'GitHub profile access (profile-only)',
+    name: /Manage permissions in NyxID.*GitHub profile access/,
   });
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(readInventory).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Continue original task' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Recheck repository access' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck and continue original task' }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
   await waitFor(() => expect(weakLink).not.toBeInTheDocument());
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(readInventory).toHaveBeenCalledTimes(2);
 });
@@ -260,7 +261,7 @@ it('resumes shared desktop and repository only on explicit connection action wit
   fireEvent.click(screen.getByRole('button', { name: 'Continue original task' }));
   await screen.findByRole('dialog', { name: 'Connect your accounts' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
-  fireEvent.keyDown(document, { key: 'Escape' });
+  await userEvent.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
   expect(screen.getByText('Shared desktop')).toBeInTheDocument();

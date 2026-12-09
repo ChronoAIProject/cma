@@ -19,7 +19,7 @@ async fn actual_post_refusal_then_expiry_preserves_first_write_without_reposting
             .dispatch(&setup.plan.identity, &setup.target().id, "first")
             .await
             .unwrap(),
-        DispatchOutcome::Retry
+        DispatchOutcome::Retry(_)
     ));
     let first = m.snapshot().samples.remove(0);
     assert!(first.first_post_ns.is_some());
@@ -78,7 +78,7 @@ async fn expiry_without_original_post_observation_is_unknown_even_with_known_adm
                 .dispatch(&setup.plan.identity, &setup.target().id, "first")
                 .await
                 .unwrap(),
-            DispatchOutcome::Retry
+            DispatchOutcome::Retry(_)
         ));
         let restarted = if retained {
             original
@@ -158,13 +158,14 @@ async fn retry_after_another_dispatcher_post_is_not_a_first_write_sample() {
             .dispatch(identity, target, "remote-owner")
             .await
             .unwrap(),
-        DispatchOutcome::Retry
+        DispatchOutcome::Retry(_)
     ));
     {
         let mut state = http.memory.lock().unwrap();
         state.config.post_status = 200;
         state.config.post_error_body = None;
     }
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     assert!(matches!(
         http_port(&setup, &http, Some(measurement.clone()))
             .dispatcher()

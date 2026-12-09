@@ -81,7 +81,10 @@ it.each(['focus', 'visibilitychange', 'online'])(
     const policy = pendingPolicy();
     draw(policy.client);
     await policy.settle(0, true);
-    fireEvent(event === 'visibilitychange' ? document : window, new Event(event));
+    fireEvent(
+      event === 'visibilitychange' ? document : window,
+      new Event(event, { bubbles: true }),
+    );
     expect(policy.read).toHaveBeenCalledTimes(2);
     noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();

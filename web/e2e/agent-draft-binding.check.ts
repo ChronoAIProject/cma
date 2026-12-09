@@ -18,6 +18,7 @@ for (const theme of ['light', 'dark'] as const) {
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
         const send = page.getByRole('button', { name: 'Send message', exact: true });
         const text = 'Keep this draft until its request can be retained';
+        const outgoing = page.locator('.message--user').filter({ hasText: text });
         await field.fill(text);
         const saved = () =>
           page.evaluate(() => {
@@ -54,7 +55,7 @@ for (const theme of ['light', 'dark'] as const) {
           );
         }, failure);
         await send.click();
-        await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
+        await expect(outgoing.getByText('Not sent', { exact: true })).toBeVisible();
         await expect(field).toHaveValue(text);
         await expect(page.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(0);
@@ -76,8 +77,8 @@ for (const theme of ['light', 'dark'] as const) {
         await send.click();
         await expect.poll(() => fixture.writes.length).toBe(1);
         await expect(field).toHaveValue('');
-        await expect(page.getByText('Sent', { exact: true })).toBeVisible();
-        await expect(page.getByText('Not sent', { exact: true })).toHaveCount(0);
+        await expect(outgoing.getByText('Sent', { exact: true })).toBeVisible();
+        await expect(outgoing.getByText('Not sent', { exact: true })).toHaveCount(0);
         expect(fixture.writes[0]!.body).toMatchObject({ input: text });
         expect(await saved()).toBeNull();
         expect(fixture.boundary.writes).toEqual([]);

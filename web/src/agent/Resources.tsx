@@ -1,30 +1,11 @@
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useEffect, useMemo, useState } from 'react';
-import { ApiError, type AgentResources } from '@cma/client';
 import { useCmaClient } from '../api/context';
-import type { ConfiguredSandboxCapacity } from '../api/types';
+import { useAgentResourceReadings, useAgentSandboxCapacity } from '../data/agentDetails/resources';
 import type { SandboxResourceAvailability } from './sandboxInput';
 import './Resources.css';
 
-export function cpuMillis(
-  previous: AgentResources | undefined,
-  current: AgentResources,
-): number | undefined {
-  if (
-    previous === undefined ||
-    previous.sandbox_id !== current.sandbox_id ||
-    previous.cpu_usage_usec === null ||
-    current.cpu_usage_usec === null ||
-    current.uptime_ms <= previous.uptime_ms ||
-    current.cpu_usage_usec < previous.cpu_usage_usec
-  )
-    return undefined;
-  return (
-    (current.cpu_usage_usec - previous.cpu_usage_usec) / (current.uptime_ms - previous.uptime_ms)
-  );
-}
+export { cpuMillis } from '../data/agentDetails/resources';
 
 export function formatBytes(value: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -84,8 +65,14 @@ export function BoundedReading({
   );
 }
 
-const cores = (value: number) =>
-  `${new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value / 1000)} cores`;
+const cpuPrecision = { maximumFractionDigits: 2 };
+const cpuNumber = new Intl.NumberFormat('en', cpuPrecision);
+const cpuPlural = new Intl.PluralRules('en', cpuPrecision);
+
+function formatCores(millicores: number): string {
+  const cores = millicores / 1000;
+  return `${cpuNumber.format(cores)} ${cpuPlural.select(cores) === 'one' ? 'core' : 'cores'}`;
+}
 
 export function Resources({
   agentId,
@@ -98,61 +85,7 @@ export function Resources({
 }) {
   const client = useCmaClient();
   const runtimeVersion = availability.state === 'live' ? availability.runtimeVersion : undefined;
-  const sampleIdentity = useMemo(
-    () => ({ client, agentId, sandboxId, runtimeVersion }),
-    [client, agentId, sandboxId, runtimeVersion],
-  );
-  const [state, setState] = useState<{
-    readonly sampleIdentity: typeof sampleIdentity;
-    readonly reading?: AgentResources;
-    readonly cpu?: number;
-    readonly error?: string;
-  }>({ sampleIdentity });
-  useEffect(() => {
-    if (runtimeVersion === undefined) return;
-    let previous: AgentResources | undefined;
-    let failures = 0;
-    const observer = observeRead(
-      async (signal) => {
-        try {
-          const reading = await client.readAgentResources(agentId, { signal: signal });
-          if (reading.agent_id !== agentId || reading.sandbox_id !== sandboxId)
-            throw new Error('Resource identity mismatch');
-          if (!signal.aborted)
-            setState({ sampleIdentity, reading, cpu: cpuMillis(previous, reading) });
-          previous = reading;
-          failures = 0;
-          return { next: 5000, cooldown: 1000 };
-        } catch (cause) {
-          previous = undefined;
-          if (!signal.aborted)
-            setState((current) =>
-              current.sampleIdentity === sampleIdentity
-                ? {
-                    ...current,
-                    error:
-                      current.reading === undefined
-                        ? cause instanceof ApiError && cause.code === 'agent_resources_unsupported'
-                          ? 'This Sandbox does not report usage readings.'
-                          : cause instanceof ApiError && cause.status === 403
-                            ? 'Resources are not permitted for this Agent'
-                            : 'Usage readings are unavailable right now. Your Agent keeps working.'
-                        : 'Last reading; reconnecting',
-                  }
-                : {
-                    sampleIdentity,
-                    error: 'Usage readings are unavailable right now. Your Agent keeps working.',
-                  },
-            );
-          if (!signal.aborted) return retrySchedule(cause, ++failures, 5000);
-        }
-      },
-      { immediateForeground: true },
-    );
-    return () => observer.dispose();
-  }, [agentId, client, sandboxId, runtimeVersion, sampleIdentity]);
-  const current =
-    runtimeVersion !== undefined && state.sampleIdentity === sampleIdentity ? state : undefined;
+  const current = useAgentResourceReadings(client, agentId, sandboxId, runtimeVersion);
   const reading = current?.reading;
   const inactive = availability.state !== 'live';
   const missing =
@@ -165,25 +98,13 @@ export function Resources({
   const memoryObserved = (reading?.memory_bytes_limit ?? 0) > 0;
   const cpuObserved = (reading?.cpu_millis_limit ?? 0) > 0;
   const needsAllocation = reading !== undefined && (!memoryObserved || !cpuObserved);
-  const [allocation, setAllocation] = useState<{
-    readonly sampleIdentity: typeof sampleIdentity;
-    readonly capacity: ConfiguredSandboxCapacity;
-  }>();
-  useEffect(() => {
-    if (!needsAllocation) return;
-    const request = new AbortController();
-    void client.readSandboxAllocation(sandboxId, { signal: request.signal }).then(
-      (capacity) => {
-        if (!request.signal.aborted)
-          setAllocation(capacity === undefined ? undefined : { sampleIdentity, capacity });
-      },
-      () => {
-        if (!request.signal.aborted) setAllocation(undefined);
-      },
-    );
-    return () => request.abort();
-  }, [client, needsAllocation, sampleIdentity, sandboxId]);
-  const capacity = allocation?.sampleIdentity === sampleIdentity ? allocation.capacity : undefined;
+  const capacity = useAgentSandboxCapacity(
+    client,
+    sandboxId,
+    agentId,
+    runtimeVersion,
+    needsAllocation,
+  );
   return (
     <section className="sandbox-instruments" aria-label="Sandbox resources">
       <div className="resources" aria-label="Resources">
@@ -206,7 +127,7 @@ export function Resources({
           value={current?.cpu}
           limit={cpuObserved ? reading?.cpu_millis_limit : capacity?.cpuMillis}
           configured={!cpuObserved && capacity !== undefined}
-          format={cores}
+          format={formatCores}
           missing={
             inactive
               ? missing
@@ -235,9 +156,9 @@ export function Resources({
       </div>
       <Presence>
         {notice === undefined ? null : (
-          <p className="resources__status" role="status">
+          <AsyncStatus as="p" className="resources__status" live="polite">
             {notice}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
     </section>

@@ -22,7 +22,7 @@ for (const reply of ['acknowledged', 'lost'] as const) {
       await journey.begin(page, launch);
       const wizard = page.getByRole('region', { name: journey.wizardName, exact: true });
       const startResult = journey.startResult(page);
-      await wizard.getByRole('button', { name: 'Connect all', exact: true }).click();
+      await wizard.getByRole('button', { name: 'Connect all', exact: true }).press('Enter');
       const original = await startResult;
       await expect(
         wizard.getByRole('link', { name: 'Continue in NyxID', exact: true }),

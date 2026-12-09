@@ -15,56 +15,9 @@ use std::sync::{Arc, Mutex};
 use tower::ServiceExt as _;
 
 mod document_access;
+mod long_turn;
 
 const ROOT: &str = "/api/v1/agents/agt_delivery";
-
-#[tokio::test]
-async fn answer_deliverables_report_bounded_turn_reads_as_unavailable() {
-    let fixture = agents_tests::fixture().await;
-    let mut kinds = vec![AgentLogKind::TurnStarted {
-        model: None,
-        turn_sequence: 3,
-        origin_key: None,
-    }];
-    for _ in 0..514 {
-        kinds.push(AgentLogKind::OwnerMessage {
-            content: "Follow-up".into(),
-        });
-    }
-    kinds.push(AgentLogKind::AgentMessage {
-        content: "Final answer".into(),
-    });
-    kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
-    agents_tests::insert_agent(
-        &fixture.store,
-        agents_tests::seeded_agent("agt_delivery", AgentStatus::Ready, 519, None),
-        kinds,
-    )
-    .await;
-    let access = Arc::new(ResourceAccessService::new(
-        fixture.store.clone(),
-        Arc::new(shared_agent_tests::Authority(Mutex::new(
-            shared_agent_tests::Reply::Member,
-        ))),
-    ));
-    let service = AnswerDeliverableService::new(
-        fixture.reads(),
-        AgentArtifactService::new(fixture.store.clone(), access),
-    );
-    let router = super::answer_deliverables_router(service);
-    let (status, value) = agents_tests::json_response(
-        &router,
-        agents_tests::request(
-            Method::GET,
-            &format!("{ROOT}/answers/event:518/deliverables"),
-            "owner-a",
-            None,
-            None,
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{value}");
-}
 
 async fn read(router: &Router, path: &str) -> Value {
     let (status, value) = agents_tests::json_response(

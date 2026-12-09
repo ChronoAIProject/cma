@@ -66,8 +66,10 @@ def initialize_gateway(fixture):
              'data': {'CMAEG_MONGODB_URI': uri(accounts[1])}}
     client.apply([setup])
     fixture.mark_initialization_step('gateway_fixture_schema')
-    completed('gateway-schema', ['--migrate'], [*database_env, {'name': 'CMAEG_MONGODB_URI', 'valueFrom': {
-        'configMapKeyRef': {'name': 'gateway-migration', 'key': 'CMAEG_MONGODB_URI'}}}])
+    migration_env = [*database_env, {'name': 'CMAEG_MONGODB_URI', 'valueFrom': {
+        'configMapKeyRef': {'name': 'gateway-migration', 'key': 'CMAEG_MONGODB_URI'}}}]
+    completed('gateway-schema', ['--migrate'], migration_env)
+    completed('gateway-replicas-schema', ['--migrate-replicas'], migration_env)
 
     namespace = fixture.ready['namespace']
     public_url = 'https://gateway.example.test'
@@ -84,6 +86,9 @@ def initialize_gateway(fixture):
     }
     config = {'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': metadata('gateway-environment'), 'data': env}
     gateway = pod('gateway', image, resource('1', '384Mi', '50m', '64Mi'),
+                  env=[{'name': 'POD_IP', 'valueFrom': {'fieldRef': {'fieldPath': 'status.podIP'}}},
+                       {'name': 'CMAEG_REPLICAS_ENABLED', 'value': 'true'},
+                       {'name': 'CMAEG_REPLICA_ADDRESS', 'value': f'http://$(POD_IP):{PORT}'}],
                   envFrom=[{'configMapRef': {'name': 'gateway-environment'}}],
                   readinessProbe={'httpGet': {'path': '/readyz', 'port': PORT}, 'periodSeconds': 2})
     fixture.mark_initialization_step('gateway_fixture_ready')

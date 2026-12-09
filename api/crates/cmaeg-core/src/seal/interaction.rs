@@ -97,7 +97,7 @@ pub fn open_connection(
     open_bound_blob(ring, TokenKind::Connection, id, token)
 }
 
-fn seal_bound_blob(
+pub(super) fn seal_bound_blob(
     ring: &MasterKeyRing,
     kind: TokenKind,
     id: &str,
@@ -151,7 +151,7 @@ pub fn open_consumer_interaction(
     open_bound_blob(ring, TokenKind::ConsumerInteraction, id, token)
 }
 
-fn open_bound_blob(
+pub(super) fn open_bound_blob(
     ring: &MasterKeyRing,
     kind: TokenKind,
     id: &str,

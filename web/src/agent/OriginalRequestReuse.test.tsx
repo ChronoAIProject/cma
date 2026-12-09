@@ -9,6 +9,7 @@ import {
 } from '../create/taskDraftStorage';
 import { lifecycleStorageKey } from '../create/lifecycleIntentStorage';
 import { retainTaskViewer } from '../create/taskIdentity';
+import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { OriginalRequestReuse } from './OriginalRequestReuse';
 
 const identity = {
@@ -94,6 +95,28 @@ it('keeps a dirty Home draft on refusal and preserves it in recovery after expli
   ]);
   expect(f.create).not.toHaveBeenCalled();
   expect(f.send).not.toHaveBeenCalled();
+});
+
+it('withdraws an open import offer when query authority changes', async () => {
+  seed();
+  const f = fixture();
+  const view = render(
+    <QueryAuthorityEpoch.Provider value={1}>
+      <OriginalRequestReuse {...f} identity={identity} />
+    </QueryAuthorityEpoch.Provider>,
+  );
+  start();
+  expect(await screen.findByRole('dialog', { name: 'Use this request in Home?' })).toBeVisible();
+  view.rerender(
+    <QueryAuthorityEpoch.Provider value={2}>
+      <OriginalRequestReuse {...f} identity={identity} />
+    </QueryAuthorityEpoch.Provider>,
+  );
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByText(text)).not.toBeInTheDocument();
+  expect(openTaskDraftStore('owner').read().draft.text).toBe('Independent draft');
+  expect(f.onImported).not.toHaveBeenCalled();
+  expect(f.read).toHaveBeenCalledOnce();
 });
 
 it('preserves UNKNOWN responsibility and keeps the source visible for copy without navigation', async () => {

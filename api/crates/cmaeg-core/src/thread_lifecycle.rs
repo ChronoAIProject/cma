@@ -4,9 +4,9 @@ use crate::{
     ValidationError,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadListView {
     #[default]
@@ -14,7 +14,8 @@ pub enum ThreadListView {
     Archived,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreateThreadRequest {
     pub name: String,
@@ -24,7 +25,7 @@ pub struct CreateThreadRequest {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_archive"
     )]
-    #[schema(nullable = false)]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub auto_archive_duration: Option<u16>,
 }
 fn present_archive<'de, D: serde::Deserializer<'de>>(
@@ -80,7 +81,8 @@ fn validate_name(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadAction {
     /// Close an admitted Telegram forum topic; never a Discord archive alias.
@@ -92,7 +94,8 @@ pub enum ThreadAction {
     Rename,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ThreadTarget {
     /// Only the exact thread containing this event, never its siblings.
@@ -104,7 +107,8 @@ pub enum ThreadTarget {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ManageThreadRequest {
     pub target: ThreadTarget,
@@ -115,7 +119,10 @@ pub struct ManageThreadRequest {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_name"
     )]
-    #[schema(nullable = false, min_length = 1, max_length = 100)]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, min_length = 1, max_length = 100)
+    )]
     pub name: Option<String>,
 }
 impl ManageThreadRequest {
@@ -139,7 +146,8 @@ fn present_name<'de, D: serde::Deserializer<'de>>(
     String::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ThreadSummary {
     pub thread_ref: ThreadRef,
@@ -151,7 +159,8 @@ pub struct ThreadSummary {
     pub expires_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ThreadList {
     pub threads: Vec<ThreadSummary>,
@@ -159,14 +168,16 @@ pub struct ThreadList {
     pub truncated: bool,
     pub scope: ThreadListScope,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadListScope {
     OriginalThread,
     PublicChildrenOfOriginalParent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ThreadOutcome {
     Confirmed,
@@ -175,7 +186,8 @@ pub enum ThreadOutcome {
     RateLimited { retry_after: u64 },
     Unknown { reason: String },
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ThreadReceipt {
     pub outcome: ThreadOutcome,
@@ -184,7 +196,8 @@ pub struct ThreadReceipt {
 }
 
 /// Scope availability, never a claim about the bot's current Discord permissions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ThreadCapabilities {
     pub create_from_original_message: bool,
@@ -195,13 +208,15 @@ pub struct ThreadCapabilities {
 }
 
 /// Telegram forum-topic scope only; this grants no listing or creation authority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TopicAction {
     Close,
     Reopen,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TopicLifecycleCapabilities {
     pub manage_original_topic: bool,

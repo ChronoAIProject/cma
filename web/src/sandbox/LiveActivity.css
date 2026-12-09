@@ -33,11 +33,18 @@
 }
 .live-activity .live-activity__scroll li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   gap: 8px;
   padding: 0 0 8px;
   overflow-wrap: anywhere;
 }
 .live-activity time {
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .live-activity .live-activity__scroll li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
 }

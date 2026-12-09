@@ -159,12 +159,18 @@ for (const theme of ['light', 'dark']) {
     ] as const) {
       await page.getByRole('button', { name: control, exact: true }).click();
       await page.getByRole('textbox', { name: search }).fill(choice);
-      await expect(page.getByRole('menuitemradio', { name: choice, exact: true })).toBeVisible();
+      const selection =
+        field === 'runtime_version'
+          ? page
+              .getByRole('menu', { name: 'Runtime version choices' })
+              .getByRole('menuitemradio', { name: choice, exact: true })
+          : page.getByRole('listbox').getByRole('option', { name: choice, exact: true });
+      await expect(selection).toBeVisible();
       await page.screenshot({
         path: info.outputPath(`${field}-dropdown-${theme}.png`),
         animations: 'disabled',
       });
-      await page.getByRole('menuitemradio', { name: choice, exact: true }).click();
+      await selection.click();
       await apply();
       const current = metrics.creates.at(-1)!.input;
       if (field === 'range') expect(current.to! - current.from!).toBe(604800);
@@ -172,7 +178,7 @@ for (const theme of ['light', 'dark']) {
       else expect(current.filters?.runtime_version).toBe(value);
     }
     await page.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }).click();
+    await page.getByRole('option', { name: 'Custom (up to 30 days)' }).click();
     await page.getByLabel('Usage range from').fill('2026-11-01T00:00');
     await page.getByLabel('Usage range to').fill('2026-11-02T00:00');
     await apply();
@@ -197,7 +203,7 @@ for (const theme of ['light', 'dark']) {
       ['Allocation chart grouping', 'By Sandbox'],
     ]) {
       await page.getByRole('button', { name: control!, exact: true }).click();
-      await page.getByRole('menuitemradio', { name: choice!, exact: true }).click();
+      await page.getByRole('option', { name: choice!, exact: true }).click();
       await expect(page.getByRole('button', { name: control!, exact: true })).toContainText(
         choice!,
       );

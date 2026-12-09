@@ -13,7 +13,7 @@ async fn expiry_between_intent_and_reply_validation_still_settles_without_sendin
         fixture::targets(value);
         value["routing"]["consumers"][0]["reply"] = serde_json::json!({"destination":"default"});
         value["routing"]["default_reply"] = serde_json::json!({"type":"telegram_chat","source_id":"telegram","chat_id":"-200","thread_id":"7"});
-    }, fixture::custom(None))).await;
+    }, fixture::custom(None))).await.with_turn_timeout(std::time::Duration::from_secs(3600));
     let expires = setup.target().launch.event.expires_at;
     setup
         .server
@@ -122,7 +122,9 @@ async fn accepted_automation_settles_after_reply_reference_expiry_without_anothe
                 },
                 activity,
             );
-            let setup = Setup::with_request(supported(), request).await;
+            let setup = Setup::with_request(supported(), request)
+                .await
+                .with_turn_timeout(std::time::Duration::from_secs(3600));
             let mut lease = accepted(&setup).await;
             setup.journal().release(&mut lease).await.unwrap();
             setup
@@ -224,7 +226,9 @@ async fn expired_pending_is_durable_and_replayed_without_preparing_or_starting()
 #[tokio::test]
 async fn expiry_settles_proven_unstarted_requests_and_preserves_ambiguous_starts() {
     for phase in [Phase::Prepared, Phase::Starting, Phase::Unknown] {
-        let setup = Setup::new(supported()).await;
+        let setup = Setup::new(supported())
+            .await
+            .with_turn_timeout(std::time::Duration::from_secs(3600));
         let mut lease = setup.prepared().await;
         setup
             .journal()
@@ -260,7 +264,9 @@ async fn expiry_settles_proven_unstarted_requests_and_preserves_ambiguous_starts
 
 #[tokio::test]
 async fn expiry_does_not_reclassify_a_provider_request_with_unknown_acceptance() {
-    let setup = Setup::new(supported()).await;
+    let setup = Setup::new(supported())
+        .await
+        .with_turn_timeout(std::time::Duration::from_secs(3600));
     *setup.port.next.lock().unwrap() = Some(StartResult::Unknown);
     assert!(matches!(
         setup.dispatch().await.unwrap(),

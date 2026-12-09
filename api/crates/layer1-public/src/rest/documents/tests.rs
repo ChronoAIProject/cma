@@ -5,7 +5,10 @@ use axum::{
     http::Request,
 };
 use layer2_core::{
-    document_artifacts::memory::{MemoryDocumentBlobs, MemoryDocuments},
+    document_artifacts::{
+        memory::{MemoryDocumentBlobs, MemoryDocuments},
+        DocumentQuotaRefusal, DocumentQuotaSnapshot, DocumentQuotaStore, DocumentSourceReservation,
+    },
     Authorization, Capability, SubjectId,
 };
 use serde_json::{json, Value};
@@ -38,6 +41,98 @@ async fn request(
         .await
         .unwrap();
     (status, media_type, serde_json::from_slice(&data).unwrap())
+}
+
+struct QuotaFixture;
+
+#[async_trait::async_trait]
+impl DocumentQuotaStore for QuotaFixture {
+    async fn snapshot(
+        &self,
+        owner: &SubjectId,
+        _: Option<&layer2_core::document_artifacts::DocumentTombstone>,
+    ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+        Ok(if owner.as_str() == "owner" {
+            DocumentQuotaSnapshot::Ready {
+                usage: [2, 7, 3],
+                limits: [2, 7, 9],
+                reclaim_state: None,
+            }
+        } else {
+            DocumentQuotaSnapshot::NotReady
+        })
+    }
+
+    async fn reserve(&self, _: &DocumentSourceReservation) -> Result<(), DocumentError> {
+        Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
+            document_count: true,
+            retained_bytes: true,
+            retained_objects: false,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn document_quota_http_exposes_only_the_callers_usage_and_keeps_stable_refusals() {
+    let router = documents_router(
+        DocumentService::with_storage_quota(
+            Arc::new(MemoryDocuments::default()),
+            Arc::new(MemoryDocumentBlobs::default()),
+            false,
+            Some(Arc::new(QuotaFixture)),
+        )
+        .with_deletion_enabled(true),
+    );
+    let path = "/api/v1/documents/quota";
+    let (status, _, ready) = request(&router, "owner", "GET", path, "read", String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        ready,
+        json!({
+            "state": "ready",
+            "max_document_bytes": MAX_DOCUMENT_BYTES,
+            "deletion_available": true,
+            "document_count": {"used": 2, "limit": 2},
+            "retained_bytes": {"used": 7, "limit": 7},
+            "retained_objects": {"used": 3, "limit": 9}
+        })
+    );
+    let (status, _, unknown) = request(&router, "other", "GET", path, "read", String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        unknown,
+        json!({
+            "state": "not_ready",
+            "max_document_bytes": MAX_DOCUMENT_BYTES,
+            "deletion_available": false
+        })
+    );
+    let (status, _, _) = request(
+        &router,
+        "other",
+        "GET",
+        &format!("{path}?owner=owner"),
+        "read",
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, media, problem) = request(
+        &router,
+        "owner",
+        "POST",
+        "/api/v1/documents",
+        "create",
+        json!({"title":"Document","markdown":"Text"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(media, "application/problem+json");
+    assert_eq!(problem["code"], "document_capacity");
+    assert_eq!(
+        problem["limit_reasons"],
+        json!(["document_count", "retained_bytes"])
+    );
 }
 
 #[tokio::test]
@@ -102,6 +197,7 @@ async fn document_update_honors_source_and_json_byte_boundaries() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(media, "application/problem+json");
     assert_eq!(problem["code"], "invalid_document_request");
+    assert_eq!(problem["limit_reasons"], json!(["document_source_bytes"]));
 
     let (status, media, problem) = request(
         &router,
@@ -113,6 +209,7 @@ async fn document_update_honors_source_and_json_byte_boundaries() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(problem.get("limit_reasons").is_none());
     assert_eq!(media, "application/problem+json");
     assert_eq!(problem["code"], "invalid_json");
 

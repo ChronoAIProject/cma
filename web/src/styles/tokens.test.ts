@@ -29,6 +29,7 @@ const TOKEN_SHEETS = [
   'tokens.css',
   'design-platform.css',
   'effects-typography.css',
+  'landing-palette.css',
   'scrollbar.css',
   'shiki.css',
 ].map((name) => join(SRC, 'styles', name));
@@ -62,7 +63,8 @@ const COMPONENT_SHEETS = ALL.filter((path) => !TOKEN_SHEETS.includes(path));
  * the column count is a layout fact the browser computes rather than a design
  * decision. Its CSS fallback is deliberate and must not be deleted.
  */
-const SET_FROM_SCRIPT = new Set(['--canvas-columns']);
+// React Aria sets trigger width on the Menu and Picker positioners.
+const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width']);
 
 function captures(css: string, pattern: RegExp): Set<string> {
   const found = new Set<string>();
@@ -119,9 +121,11 @@ describe('the token layer', () => {
     // and does so only in the theme where the chain breaks — which is how one
     // survives review. Both themes are walked, every tier, to the literal.
     const palette = themes();
+    const tokens = themes('tokens.css');
     for (const name of ['light', 'dark'] as const) {
+      const declarations = new Map([...palette[name], ...tokens[name]]);
       for (const token of palette[name].keys()) {
-        expect(() => resolveToken(token, palette[name]), `--${token} in ${name}`).not.toThrow();
+        expect(() => resolveToken(token, declarations), `--${token} in ${name}`).not.toThrow();
       }
     }
   });
@@ -354,24 +358,23 @@ describe('the scope a token is declared in', () => {
   });
 });
 
-describe('New agent landing palette', () => {
+describe('Task home palette', () => {
   it.each([
-    ['page', '#ffffff', '#0b0b0c'],
-    ['shell', '#fafafa', '#131315'],
-    ['panel', '#ffffff', '#19191c'],
-    ['accent', '#4d7c0f', '#c8f542'],
-    ['accent-hover', '#d7ff5a', '#d7ff5a'],
-    ['on-accent', '#0b0b0c', '#0b0b0c'],
-    ['muted-icon', '#71717a', '#71717a'],
-    ['primary', '#111113', '#f4f4f5'],
-    ['placeholder', '#52525b', '#85858e'],
-    ['border', '#e4e4e7', '#26262a'],
-    ['panel-border', '#e4e4e7', '#2a2a2e'],
-    ['focus-border', '#a1a1aa', '#3a3a40'],
-    ['disabled', '#e4e4e7', '#26262a'],
-    ['menu', '#ffffff', '#18181b'],
-    ['hover', '#f4f4f5', '#1c1c1f'],
-    ['button-fill', '#c8f542', '#c8f542'],
+    ['page', '#f8f9f4', '#111612'],
+    ['shell', '#eef3ea', '#1d2820'],
+    ['panel', '#ffffff', '#172019'],
+    ['accent', '#086343', '#c8f34c'],
+    ['accent-hover', '#d4f86a', '#d4f86a'],
+    ['on-accent', '#142912', '#142912'],
+    ['muted-icon', '#5e6b60', '#8f9d8f'],
+    ['primary', '#172318', '#f0f4eb'],
+    ['placeholder', '#5e6b60', '#8f9d8f'],
+    ['border', '#e3e9df', '#222d25'],
+    ['panel-border', '#d8e1d4', '#344339'],
+    ['disabled', '#eef3ea', '#1d2820'],
+    ['menu', '#ffffff', '#172019'],
+    ['hover', 'rgb(23 35 24 / 4.5%)', 'rgb(240 244 235 / 4.5%)'],
+    ['button-fill', '#c8f34c', '#c8f34c'],
   ])('resolves task %s in light and dark', (suffix, light, dark) => {
     const palette = themes();
     expect(resolveToken(`dsw-specific-task-${suffix}`, palette.light)).toBe(light);
@@ -379,7 +382,7 @@ describe('New agent landing palette', () => {
   });
 });
 
-it('shares app roles only for task page, text, accent and primary button paints', () => {
+it('shares app roles for task page, text, accent and primary button paints', () => {
   const palette = themes();
   for (const theme of ['light', 'dark'] as const)
     for (const suffix of [
@@ -394,7 +397,7 @@ it('shares app roles only for task page, text, accent and primary button paints'
       expect(palette[theme].get(`dsw-specific-task-${suffix}`)).toMatch(/^var\(--dsw-alias-/);
 });
 
-it('retains subtle global borders and non-primary button fill families', () => {
+it('preserves functional border tiers and secondary action paints', () => {
   const palette = themes();
   for (const [suffix, light, dark] of [
     ['border-l3', '#d4d4d8', '#3f3f46'],
@@ -404,5 +407,31 @@ it('retains subtle global borders and non-primary button fill families', () => {
   ]) {
     expect(resolveToken(`dsw-alias-${suffix}`, palette.light)).toBe(light);
     expect(resolveToken(`dsw-alias-${suffix}`, palette.dark)).toBe(dark);
+  }
+});
+
+it.each([
+  ['alias-bg-sunken', '#f4f7f1', '#0c100d'],
+  ['alias-bg-layer-3', '#e8efe3', '#1b251d'],
+  ['specific-sidebar-fill', '#f2f5ee', '#0d110e'],
+])('resolves workbench %s in both appearances', (suffix, light, dark) => {
+  const palette = themes();
+  expect(resolveToken(`dsw-${suffix}`, palette.light)).toBe(light);
+  expect(resolveToken(`dsw-${suffix}`, palette.dark)).toBe(dark);
+});
+
+it('shares the task keyboard ring and conversation code stack', () => {
+  const platform = themes();
+  const tokens = themes('tokens.css');
+  for (const theme of ['light', 'dark'] as const) {
+    const palette = new Map([...platform[theme], ...tokens[theme]]);
+    expect(platform[theme].get('dsw-specific-task-focus-ring')).toBe('var(--focus-ring)');
+    expect(resolveToken('focus-ring', palette)).toBe(
+      '0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--dsw-alias-state-business-primary)',
+    );
+    expect(resolveToken('dsw-alias-workspace-mono', palette)).toBe(
+      resolveToken('ds-font-family-code', palette),
+    );
+    expect(resolveToken('radius-xl', palette)).toBe('18px');
   }
 });

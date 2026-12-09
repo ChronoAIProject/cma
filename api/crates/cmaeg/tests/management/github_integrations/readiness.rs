@@ -1,39 +1,71 @@
-use std::{path::Path, time::Duration};
+use std::{future::Future, time::Duration};
 
 use reqwest::{Client, StatusCode};
 use tokio::{process::Child, time};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
-// The optional initializer has a 30-second budget after checking the base guard.
-const INITIALIZATION_BUDGET: Duration = Duration::from_secs(35);
-const CAPABILITIES_BUDGET: Duration = Duration::from_secs(10);
+use super::EphemeralGateway;
 
-pub(super) async fn wait_for_initialization(child: &mut Child, log: &Path) {
-    time::timeout(INITIALIZATION_BUDGET, async {
-        loop {
-            if let Some(status) = child
-                .try_wait()
-                .expect("stage=github_initialization outcome=child_status_unavailable")
-            {
-                panic!(
-                    "stage=github_initialization outcome=child_exited code={:?}",
-                    status.code()
-                );
-            }
-            let output = std::fs::read_to_string(log)
-                .expect("stage=github_initialization outcome=log_unavailable");
-            if let Some(outcome) = initialization_outcome(&output) {
-                assert_eq!(
-                    outcome, "ready",
-                    "stage=github_initialization outcome={outcome}"
-                );
-                return;
-            }
-            time::sleep(POLL_INTERVAL).await;
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+// Startup can converge the base guard before the 30-second GitHub initializer.
+const CAPABILITIES_BUDGET: Duration = Duration::from_secs(45);
+
+pub(super) async fn wait_for_github(client: &Client, gateway: &mut EphemeralGateway) {
+    let capabilities = wait_for_capabilities(client, &gateway.base);
+    if let Err(failure) = while_running(&mut gateway.child, capabilities).await {
+        let logs_complete = if matches!(gateway.child.try_wait(), Ok(Some(_))) {
+            gateway.finish_logs().await
+        } else {
+            false
+        };
+        let Ok(output) = std::fs::read_to_string(&gateway.log_path) else {
+            panic!("stage=github_capabilities outcome={failure} log_unavailable");
+        };
+        let initialization = initialization_outcome(&output).unwrap_or("unobserved");
+        let drain = output.lines().any(|line| {
+            line.ends_with(" cmaeg::replicas::drain: Event Gateway replica drain requested")
+        });
+        let membership = membership_outcome(&output);
+        panic!(
+            "stage=github_capabilities outcome={failure} initialization={initialization} drain={drain} membership={membership} logs_complete={logs_complete}"
+        );
+    }
+}
+
+fn membership_outcome(output: &str) -> &'static str {
+    const MARKER: &str =
+        " cmaeg::replicas::membership::renewal: replica membership authority withdrawn failure=";
+    let Some((_, reason)) = output
+        .lines()
+        .rev()
+        .find_map(|line| line.split_once(MARKER))
+    else {
+        return "unobserved";
+    };
+    match reason {
+        "Expired" => "expired",
+        "IdentityMismatch" => "identity_mismatch",
+        "Protocol" => "protocol",
+        _ => "withdrawn",
+    }
+}
+
+async fn while_running(
+    child: &mut Child,
+    ready: impl Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    let status = tokio::select! {
+        biased;
+        status = child.wait() => status.map(Some),
+        result = ready => {
+            result?;
+            child.try_wait()
         }
-    })
-    .await
-    .expect("stage=github_initialization outcome=deadline_elapsed budget_secs=35");
+    };
+    match status {
+        Ok(None) => Ok(()),
+        Ok(Some(status)) => Err(format!("child_exited ({status})")),
+        Err(_) => Err("child_status_unavailable".into()),
+    }
 }
 
 // Read only fixed event markers. Child logs can contain fixture data.
@@ -73,7 +105,7 @@ fn initialization_outcome(output: &str) -> Option<&'static str> {
     None
 }
 
-pub(super) async fn wait_for_capabilities(client: &Client, base: &str) {
+async fn wait_for_capabilities(client: &Client, base: &str) -> Result<(), String> {
     #[derive(serde::Deserialize)]
     struct Capabilities {
         store_ready: bool,
@@ -91,17 +123,15 @@ pub(super) async fn wait_for_capabilities(client: &Client, base: &str) {
                 .await;
             match response {
                 Ok(response) => {
-                    assert_eq!(
-                        response.status(),
-                        StatusCode::OK,
-                        "stage=github_capabilities outcome=unexpected_http_status"
-                    );
+                    if response.status() != StatusCode::OK {
+                        return Err(format!("unexpected_http_status ({})", response.status()));
+                    }
                     last = "reading_response_body";
                     last = match response.json::<Capabilities>().await {
-                        Ok(capabilities) if capabilities.store_ready => return,
+                        Ok(capabilities) if capabilities.store_ready => return Ok(()),
                         Ok(_) => "store_not_ready",
                         Err(error) if error.is_timeout() => "response_body_timed_out",
-                        Err(_) => panic!("stage=github_capabilities outcome=invalid_response"),
+                        Err(_) => return Err("invalid_response".into()),
                     };
                 }
                 Err(error) if error.is_connect() || error.is_timeout() => {
@@ -111,14 +141,29 @@ pub(super) async fn wait_for_capabilities(client: &Client, base: &str) {
                         "connection_unavailable"
                     };
                 }
-                Err(_) => panic!("stage=github_capabilities outcome=request_failed"),
+                Err(_) => return Err("request_failed".into()),
             }
             time::sleep(POLL_INTERVAL).await;
         }
     })
     .await;
-    assert!(
-        result.is_ok(),
-        "stage=github_capabilities outcome=deadline_elapsed budget_secs=10 last={last}"
-    );
+    result.unwrap_or_else(|_| Err(format!("deadline_elapsed last={last}")))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_clean_child_exit_is_a_readiness_failure() {
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", "exit 0"])
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let outcome = time::timeout(
+        Duration::from_secs(5),
+        while_running(&mut child, std::future::pending()),
+    )
+    .await
+    .expect("child exit must interrupt the readiness probe");
+
+    assert_eq!(outcome, Err("child_exited (exit status: 0)".into()));
 }

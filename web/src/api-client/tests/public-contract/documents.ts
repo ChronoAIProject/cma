@@ -7,6 +7,11 @@ const keyed = (c: DispatchContext) => ({ ...c.command, ...access(c) });
 export const documentDispatch: Record<string, Dispatch> = {
   'GET /api/v1/documents': (c) => c.client.documents.list(c.options),
   'POST /api/v1/documents': (c) => c.client.documents.create(c.body, c.command),
+  'GET /api/v1/documents/quota': (c) =>
+    c.client.documents.quota({
+      ...(c.options as Record<string, never>),
+      deletedDocumentId: c.query.get('deleted_document_id') ?? undefined,
+    }),
   'GET /api/v1/documents/{id}': (c) => c.client.documents.read(c.param('id'), access(c)),
   'PATCH /api/v1/documents/{id}': (c) =>
     c.client.documents.update(c.param('id'), c.body, c.command),

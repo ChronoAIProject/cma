@@ -171,11 +171,28 @@ async fn partial_oversized_and_invalid_bodies_remain_nonretryable_and_private() 
                 .await
         })
         .await;
-        assert!(matches!(
-            result,
-            Err(ProviderVerificationError::Unavailable(_))
-        ));
-        assert_event(&events, "userinfo", stage, reason, "unavailable");
+        if case == 6 {
+            assert!(matches!(
+                result,
+                Err(ProviderVerificationError::Incomplete { .. })
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ProviderVerificationError::Unavailable(_))
+            ));
+        }
+        assert_event(
+            &events,
+            "userinfo",
+            stage,
+            reason,
+            if case == 6 {
+                "incomplete"
+            } else {
+                "unavailable"
+            },
+        );
         assert_eq!(events[0]["fields"]["status"], 200);
     }
 }
@@ -197,9 +214,9 @@ async fn header_and_body_deadlines_are_distinct_without_expanding_retry() {
         if body {
             assert!(matches!(
                 result,
-                Err(ProviderVerificationError::Unavailable(_))
+                Err(ProviderVerificationError::Incomplete { .. })
             ));
-            assert_event(&events, "userinfo", "body", "timeout", "unavailable");
+            assert_event(&events, "userinfo", "body", "timeout", "incomplete");
         } else {
             assert!(matches!(
                 result,
@@ -235,9 +252,9 @@ async fn reqwest_body_timeout_retains_its_phase_and_fail_closed_policy() {
     .await;
     assert!(matches!(
         result,
-        Err(ProviderVerificationError::Unavailable(_))
+        Err(ProviderVerificationError::Incomplete { .. })
     ));
-    assert_event(&events, "userinfo", "body", "timeout", "unavailable");
+    assert_event(&events, "userinfo", "body", "timeout", "incomplete");
 }
 
 #[tokio::test]

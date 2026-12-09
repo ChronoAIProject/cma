@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import { Button } from '../ui/Button';
 import type { RuntimeAttention } from './runtimeAttention';
 
@@ -35,7 +35,7 @@ export function RuntimeAttentionDisclosure({
   return (
     <details ref={disclosure} className="runtime-attention">
       <summary>
-        <CharacterAvatar pose="failed" tone="error" still size={24} />
+        <AgentMascot visual={{ action: 'failed', label: 'Update failed' }} size={16} decorative />
         <span>
           {failedCount} {failedCount === 1 ? 'update' : 'updates'} failed
           {fresh ? '' : ' (last known)'} · Fix

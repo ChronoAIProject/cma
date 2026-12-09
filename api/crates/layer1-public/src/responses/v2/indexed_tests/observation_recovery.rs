@@ -8,6 +8,9 @@ use layer2_core::sandbox::{
 mod support;
 use support::{append_turn_commit, setup_live};
 
+#[path = "shared_indexed_replay.rs"]
+mod shared_indexed_replay;
+
 #[tokio::test]
 async fn shared_queued_frame_recaptures_when_dispatch_binds_before_release() {
     let mut completed = beginning();

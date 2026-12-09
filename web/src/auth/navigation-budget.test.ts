@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { MAX_LOGIN_URL_BYTES } from '@cma/client';
 import { createNyxidAuthProvider, signInPath, silentReturnTarget } from './nyxid';
 import { readFatherDraft } from '../bots/fatherDraft';
+import { retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 
 const budget = JSON.parse(
   readFileSync(
@@ -74,12 +75,16 @@ it('keeps a maximal encoded draft in its tab and falls back before any 414 reque
   expect(auth.signInSilently?.()).toBe(false);
   expect(nav.replace).not.toHaveBeenCalled();
   expect(window.location.search).toBe(search);
-  expect(JSON.parse(sessionStorage.getItem('cma:bot-father-draft:v1')!)).toEqual(draft);
+  expect(JSON.parse(sessionStorage.getItem('cma:bot-father-draft:v2')!)).toMatchObject({
+    draft: JSON.stringify(draft),
+    owner: null,
+  });
   await auth.signIn('/bots/new' + window.location.search, { screen: 'register' });
   expect(nav.assign).toHaveBeenCalledWith('/auth/login?return_to=%2Fbots%2Fnew&screen=register');
-  expect(readFatherDraft()).toEqual(draft);
-  expect(JSON.parse(sessionStorage.getItem('cma:bot-father-draft:v1')!)).toEqual(draft);
   expect(window.location.search).toContain('setup=');
+  location('/bots/new');
+  retainVerifiedHandoffOwner('fixture-owner');
+  expect(readFatherDraft('fixture-owner')).toEqual(draft);
 });
 it.each(['/bots/new?setup=界', '/sandboxes/a?tab=é', '/bots/new?setup=x?ignored=1&token=secret'])(
   'rejects noncanonical input %s',

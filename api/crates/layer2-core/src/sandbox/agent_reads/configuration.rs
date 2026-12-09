@@ -36,6 +36,26 @@ impl AgentReadService {
         .await
     }
 
+    pub async fn current_configuration_read(
+        &self,
+        read: &AgentConfigurationRead,
+    ) -> Result<AgentLineage, AgentReadError> {
+        let access = self.access.as_ref().ok_or_else(|| {
+            AgentReadError::Unavailable("resource access service is not composed".into())
+        })?;
+        let current = access
+            .current_read_snapshot(
+                &read.authority,
+                &crate::resource_access::ResourceTarget::Agent {
+                    agent_id: read.lineage.agent.id.clone(),
+                },
+                ResourceCapability::OperateAgent,
+            )
+            .await
+            .map_err(super::authorized::access_error)?;
+        super::authorized::lineage(current.lineage)
+    }
+
     pub async fn authorize_settings_update(
         &self,
         context: &CallerContext,

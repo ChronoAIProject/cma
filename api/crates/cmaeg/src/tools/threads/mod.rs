@@ -1,9 +1,12 @@
 //! Bounded original-event thread lifecycle, shared by REST and MCP.
 mod budget;
 mod create;
+mod dispatch_barrier;
 mod errors;
 mod execute;
 mod ledger;
+pub(crate) mod sender_stop;
+mod sender_stop_store;
 mod topics;
 use super::ToolsState;
 use crate::discord::mutation::hash;
@@ -35,15 +38,26 @@ pub use topics::TelegramTopics;
 
 pub struct DiscordThreads {
     api: DiscordRest,
-    slots: Semaphore,
+    slots: Arc<Semaphore>,
     budget: std::time::Duration,
+    sender_stop: Option<Arc<super::SenderStopCoordinator>>,
 }
 impl DiscordThreads {
     pub fn new(api: DiscordRest) -> Self {
         Self {
             api,
-            slots: Semaphore::new(8),
+            slots: Semaphore::new(8).into(),
             budget: budget::TOTAL,
+            sender_stop: None,
+        }
+    }
+
+    pub(super) fn with_sender_stop(&self, sender_stop: Arc<super::SenderStopCoordinator>) -> Self {
+        Self {
+            api: self.api.clone(),
+            slots: self.slots.clone(),
+            budget: self.budget,
+            sender_stop: Some(sender_stop),
         }
     }
 }
@@ -73,12 +87,15 @@ impl ToolsState {
         caller: AgentCaller,
         event: &EventRefPayload,
     ) -> Result<(Arc<ResolvedChannel>, Authority), Problem> {
-        self.thread_client()?;
+        let client = self.thread_client()?;
         let channel = self
             .resolver
             .resolve_current(event.channel_id.as_str())
             .await
             .map_err(|error| error.problem())?;
+        if let Some(sender_stop) = &client.sender_stop {
+            sender_stop.observe_publication(&channel.definition, channel.version);
+        }
         let authority = self
             .thread_authority_in_channel(caller, event, &channel)
             .await?;
@@ -447,5 +464,7 @@ fn now() -> i64 {
 mod fixture;
 #[cfg(test)]
 mod rename_tests;
+#[cfg(test)]
+mod sender_stop_tests;
 #[cfg(test)]
 mod tests;

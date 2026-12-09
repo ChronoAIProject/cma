@@ -29,36 +29,36 @@ for (const source of ['header', 'task row'] as const) {
     };
     await boundary.route(page, baseURL!);
     await page.goto(`/agents/${boundary.agent.id}`);
+    const headerActions = page.getByRole('button', { name: 'More Agent actions', exact: true });
+    // An opening Agent page can still take focus and dismiss an already-open row menu.
+    await expect(headerActions).toBeVisible();
     if (source === 'task row') await navigation(page, true);
-    const menu =
-      source === 'header'
-        ? page.getByRole('button', { name: 'More Agent actions', exact: true })
-        : resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
-            name: /^Options for /,
-          });
-    const remove = page.getByRole('menuitem', {
-      name: source === 'header' ? /^Delete task\b/ : /^Delete\b/,
+    const rowActions = resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
+      name: /^Options for /,
     });
+    const trigger = source === 'header' ? headerActions : rowActions;
+    const deleteName = source === 'header' ? /^Delete task\b/ : /^Delete\b/;
+    const remove = page.getByRole('menuitem', { name: deleteName });
     // The header can draw before the exact Sandbox observation arrives.
     await expect(async () => {
-      if ((await menu.getAttribute('aria-expanded')) === 'true') await menu.press('Escape');
-      await menu.press('Enter');
+      if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+      await trigger.press('Enter');
       await expect(remove).toContainText(
         'Resume the Sandbox before deleting this Agent and its Worktree.',
         { timeout: 500 },
       );
     }).toPass({ timeout: 10_000 });
     await expect(remove).toHaveAttribute('aria-disabled', 'true');
-    const recovery = page.getByRole('menuitem', { name: 'Open Sandbox to resume', exact: true });
+    const recovery = page.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     await expect(recovery).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     await recovery.press('Enter');
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);
     await expect(
       page.getByRole('heading', { name: boundary.sandbox.name, exact: true }),
     ).toBeVisible();
-    const resume = page.getByRole('button', { name: 'Resume', exact: true });
-    if (canResume) await expect(resume).toBeEnabled();
-    else await expect(resume).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled({
+      enabled: canResume,
+    });
     noEffects(boundary);
   });
 }

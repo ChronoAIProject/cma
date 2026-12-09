@@ -1,8 +1,7 @@
 import './AllocationChart.css';
-import { MeasuredChart } from './MeasuredChart';
+import { UsageChart, type UsageChartLibrary } from './UsageChart';
 import { useId, useMemo, useState } from 'react';
 import type { UsageMetricPage, UsageMetricRow } from '@cma/client';
-import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import type { MetricsFailure } from './failure';
 import type { MetricsClient } from './model';
@@ -30,14 +29,17 @@ export function allocationYAxisWidth(chartWidth?: number): number {
 function AllocationBarChart({
   width,
   height,
+  chart,
   plotted,
   resource,
 }: {
   readonly width?: number;
   readonly height?: number;
+  readonly chart: UsageChartLibrary;
   readonly plotted: ReturnType<typeof allocationComparisons>;
   readonly resource: (typeof resources)[Metric];
 }) {
+  const { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } = chart;
   return (
     <BarChart
       width={width}
@@ -90,6 +92,10 @@ function AllocationBarChart({
         barSize={16}
         radius={[0, 4, 4, 0]}
         isAnimationActive={false}
+        onMouseDown={(_, __, event) => {
+          // Recharts mounts bars in a focusable SVG layer. The table provides keyboard access.
+          if (event.button === 0) event.preventDefault();
+        }}
       />
     </BarChart>
   );
@@ -216,9 +222,11 @@ export function AllocationChart({
             aria-describedby={id}
             style={{ height: Math.max(240, plotted.length * 40 + 40) }}
           >
-            <MeasuredChart className="usage-allocation-chart__canvas">
-              <AllocationBarChart plotted={plotted} resource={resource} />
-            </MeasuredChart>
+            <UsageChart className="usage-allocation-chart__canvas">
+              {(chart) => (
+                <AllocationBarChart chart={chart} plotted={plotted} resource={resource} />
+              )}
+            </UsageChart>
           </div>
           <AllocationCoverageNote
             scope="Plotted Sandboxes"
@@ -227,6 +235,7 @@ export function AllocationChart({
           />
           <details
             className="usage-chart-data"
+            open={tableOpen}
             onToggle={(event) => setTableOpen(event.currentTarget.open)}
           >
             <summary>View allocation chart data</summary>

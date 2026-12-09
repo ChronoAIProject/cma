@@ -2,19 +2,20 @@
 use super::MessageRefPayload;
 use crate::{channel::valid_discord_id, ValidationError};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// Fixed lifetime from the original message, never renewed by issuing a new seal.
 pub const MAX_AGE: i64 = 86_400;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReceivedReactionPlatform {
     Telegram,
     Discord,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReceivedReactionAuthority {
     pub platform: ReceivedReactionPlatform,

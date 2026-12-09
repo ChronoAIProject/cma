@@ -182,7 +182,7 @@ it('starts a new observation window on navigation or a new turn and disappears a
   const reloaded = render(<ActiveThinking conversation={state} />);
   expect(notice()).not.toBeInTheDocument();
   vi.setSystemTime(Date.now() + threshold);
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(notice()).toBeInTheDocument();
   state = foldAgentEvent(state, {
     seq: 3,

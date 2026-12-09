@@ -1,3 +1,5 @@
+#[path = "media_worker_timeout_tests.rs"]
+mod timeout_tests;
 use super::*;
 use crate::turns::routed::{
     adapter_test_server::HttpServer,

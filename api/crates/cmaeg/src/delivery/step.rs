@@ -211,6 +211,7 @@ pub(super) async fn reply(
         channel: &state.channel,
         first_send_done: state.first_send_done,
         gate: &Ungated,
+        wire: None,
     };
     let (result, effects) = sender.reply(&context, &state.event, message).await;
     state.first_send_done |= effects.first_send_done;
@@ -218,7 +219,18 @@ pub(super) async fn reply(
         state.ack_due = None;
     }
     sender
-        .observe(&state.event, step, &result.delivery, answer_response_id)
+        .observe_at(
+            &state.event,
+            step,
+            &result.delivery,
+            crate::turns::observer::Destination::Origin,
+            None,
+            super::activity_observation::Observation {
+                answer_response_id,
+                confirmed_part_ids: effects.confirmed_part_ids,
+                ..Default::default()
+            },
+        )
         .await;
     result
 }

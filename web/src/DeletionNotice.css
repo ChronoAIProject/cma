@@ -17,6 +17,15 @@
   overflow-wrap: anywhere;
 }
 
+.deletion-summary--aggregate {
+  flex-wrap: wrap;
+}
+
+.deletion-summary--aggregate > p {
+  flex: 1 1 min-content;
+  overflow-wrap: normal;
+}
+
 .deletion-summary__status {
   display: flex;
   align-items: center;

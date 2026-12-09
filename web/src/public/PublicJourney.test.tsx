@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -47,6 +47,17 @@ afterEach(() => {
 });
 
 describe('public visitor admission', () => {
+  it('exposes the home link in a banner before the main Trigger content', async () => {
+    setup(auth(signedIn));
+    const banner = screen.getByRole('banner');
+    expect(within(banner).getByRole('link', { name: /^CMA$/ })).toHaveAttribute('href', '/');
+    const main = screen.getByRole('main');
+    expect(banner.compareDocumentPosition(main)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await within(main).findByRole('heading', { level: 1 })).toHaveTextContent(
+      PUBLIC_PREVIEW.title,
+    );
+  });
+
   it('consumes a verified external click once and admits a no-review Trigger without another button', async () => {
     const client = publicClient();
     vi.mocked(client.requests.preview).mockResolvedValue({

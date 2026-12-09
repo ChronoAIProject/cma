@@ -7,7 +7,6 @@ import { activityLabel, agentListAction, agentSignal } from '../shell/treePresen
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { selectTaskHomePresentation } from './taskHomePresentation';
-export { taskCrewCards } from './taskHomePresentation';
 
 export function TaskCrew({
   navigation,
@@ -34,7 +33,7 @@ export function TaskCrew({
     <section className="task-crew" aria-label="Your crew">
       {cards.length ? (
         <div className="task-crew__heading">
-          <h2>Your crew</h2>
+          <h2 className="task-home__section-label">Pick up where you left off</h2>
           {commonStatus ? <span>{commonStatus}</span> : null}
         </div>
       ) : null}
@@ -52,7 +51,7 @@ export function TaskCrew({
               {agentSignal(
                 agentListAction(agent.status, sandbox, presentation),
                 presentation.label,
-                48,
+                32,
                 sandbox.color ?? taskColor(agent.id),
               )}
               {!commonStatus ? (
@@ -77,14 +76,12 @@ export function TaskCrew({
             {!navigation.refreshError && previews[agent.id] ? (
               <>
                 <span className="task-crew__description">{previews[agent.id]!.text}</span>
-                <span className="task-crew__meta">
-                  <time dateTime={previews[agent.id]!.appendedAt}>
-                    Replied{' '}
-                    {activityLabel(previews[agent.id]!.appendedAt) === 'Now'
-                      ? 'just now'
-                      : `${activityLabel(previews[agent.id]!.appendedAt)} ago`}
-                  </time>
-                </span>
+                <time className="task-crew__meta" dateTime={previews[agent.id]!.appendedAt}>
+                  Replied{' '}
+                  {activityLabel(previews[agent.id]!.appendedAt) === 'Now'
+                    ? 'just now'
+                    : `${activityLabel(previews[agent.id]!.appendedAt)} ago`}
+                </time>
               </>
             ) : null}
           </button>

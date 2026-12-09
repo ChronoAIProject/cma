@@ -42,7 +42,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('uses the same catalog in the empty Home and the returning-owner menu without editing on open', async () => {
+it('uses the same catalog across first visit and daily Home without replacing the draft', async () => {
   const onCreated = vi.fn();
   const api = client();
   const view = render(
@@ -71,13 +71,10 @@ it('uses the same catalog in the empty Home and the returning-owner menu without
   );
   expect(screen.getByLabelText('Your task')).toBe(input);
   expect(input).toHaveValue('Keep my draft');
-  const trigger = screen.getByRole('button', { name: 'Templates' });
-  fireEvent.click(trigger);
-  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(
-    taskTemplates.map(({ name }) => name),
-  );
-  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+  for (const template of taskTemplates)
+    expect(screen.getByRole('button', { name: template.name })).toBeVisible();
+  const crew = screen.getByRole('region', { name: 'Your crew' });
+  expect(input.compareDocumentPosition(crew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(sessionStorage.getItem(taskDraftStorageKey('owner'))).toBe(saved);
   selectTaskTemplate('Research a topic');
   expect(screen.getByLabelText('Topic')).toBeVisible();

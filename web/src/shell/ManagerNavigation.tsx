@@ -1,3 +1,5 @@
+import { focusTarget } from '../ui/focus';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { SidebarContext } from './sidebarContext';
 import {
   useContext,
@@ -9,6 +11,7 @@ import {
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
+import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -26,6 +29,7 @@ import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
 import type { NavigationState } from './navigation';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
@@ -143,6 +147,14 @@ function ViewerNavigation({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [environmentsOpened, setEnvironmentsOpened] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const statusButtonRef = useRef<HTMLButtonElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: root,
+    keys: ['show-all'],
+    fallbackRef: filtersOpen ? statusButtonRef : filterButtonRef,
+    active: view === 'agent' && !sidebar?.collapsed,
+  });
   const scrollport = useRef<HTMLDivElement>(null);
   const taskScrollTop = useRef(0);
   const taskPanel = useRef<HTMLDivElement>(null);
@@ -228,8 +240,8 @@ function ViewerNavigation({
     const mode = root.current?.querySelector<HTMLButtonElement>(`[data-navigation-mode="${view}"]`);
     const task = taskPanel.current?.contains(taskFocus.current)
       ? taskFocus.current
-      : taskPanel.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
-    (view === 'agent' ? (task ?? mode) : mode)?.focus({ preventScroll: true });
+      : taskPanel.current?.querySelector<HTMLElement>('[data-node-id][aria-selected="true"]');
+    focusTarget(view === 'agent' ? (task ?? mode) : mode, { preventScroll: true });
     if (scrollport.current)
       scrollport.current.scrollTop = view === 'agent' ? taskReturn.scrollTop : 0;
   }, [view, sidebar?.collapsed, taskReturn.scrollTop]);
@@ -304,6 +316,8 @@ function ViewerNavigation({
               <Tree
                 selectedRetired={retired}
                 onShowAll={() => filters.select('agent', 'all')}
+                showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
+                focusFallbackRef={filtersOpen ? statusButtonRef : filterButtonRef}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -365,17 +379,23 @@ function ViewerNavigation({
             </div>
           )}
           {panelView === 'agent' && navigation.status !== 'ready' && retired ? (
-            <div role="tree" aria-label="Personal Agents" className="agent-navigation">
+            <NavigationTree
+              aria-label="Personal Agents"
+              className="agent-navigation"
+              selectedKey={`agent:${retired.id}`}
+            >
               <RetiredAgentRow detail={retired} onNavigate={onNavigate} />
-            </div>
+            </NavigationTree>
           ) : null}
         </>
       }
     />
   );
   return (
-    <div ref={root} className="manager-navigation" data-navigation-view={view}>
+    <div ref={root} tabIndex={-1} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
+        statusButtonRef={statusButtonRef}
+        filterButtonRef={filterButtonRef}
         scope={
           client === undefined ? undefined : (
             <NavigationScopePicker
@@ -405,9 +425,9 @@ function ViewerNavigation({
         }}
       />
       {filters.unavailable ? (
-        <p className="resource-tree__notice" role="status">
+        <AsyncStatus as="p" live="polite" className="resource-tree__notice">
           Filters apply now but cannot be remembered after refresh.
-        </p>
+        </AsyncStatus>
       ) : null}
       {view === 'sandbox' && !sidebar?.collapsed ? deletionNotice : null}
       <div
@@ -423,7 +443,7 @@ function ViewerNavigation({
             ref={taskPanel}
             hidden={view !== 'agent'}
             onFocusCapture={(event) => {
-              const row = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
+              const row = (event.target as HTMLElement).closest<HTMLElement>('[data-node-id]');
               if (row) taskFocus.current = row;
             }}
           >

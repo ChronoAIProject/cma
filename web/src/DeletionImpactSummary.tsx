@@ -4,9 +4,9 @@ import type { WorkspaceDetail, WorkspaceSummary } from './api/types';
 import type { DeleteAction, DeletionObservation } from './deletion';
 import { usePresenceExiting } from './ui/Presence';
 import { statusLabel } from './vocabulary/status';
-import { characterForStatus } from './character/status';
+import { agentVisual } from './brand/agentVisual';
 import { taskTitle } from './shell/taskTitle';
-import { CharacterAvatar } from './character/CharacterAvatar';
+import { AgentMascot } from './brand/AgentMascot';
 import { routePath } from './routing/routes';
 import { IconFileOutline16, IconFolderClose16 } from './ui/icons';
 import './DeletionPresentation.css';
@@ -127,12 +127,7 @@ function ImpactPreview({ client, viewerId, action, observation, available }: Imp
           >
             {agents.map((agent) => (
               <span className="deletion-impact__row" role="listitem" key={agent.id}>
-                <CharacterAvatar
-                  pose={characterForStatus(agent.status).pose}
-                  tone={characterForStatus(agent.status).tone}
-                  size={24}
-                  still
-                />
+                <AgentMascot visual={agentVisual({ status: agent.status })} size={16} decorative />
                 <strong>{taskTitle(agent)}</strong>
                 <span>Agent · {statusLabel(agent.status)}</span>
               </span>

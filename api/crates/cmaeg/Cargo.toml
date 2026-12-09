@@ -6,7 +6,14 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
+cmaeg-github = { path = "../cmaeg-github" }
+cma-effective-config = { workspace = true }
+cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }
+cma-runtime-policy = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 aes = "0.8"
@@ -22,14 +29,25 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 image = { workspace = true }
 infer = { workspace = true }
+linkify = "0.10"
+pulldown-cmark = { version = "0.13", default-features = false }
 moka = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 webpki-roots = { workspace = true }
-cmaeg-core = { path = "../cmaeg-core" }
-cmaeg-engine = { path = "../cmaeg-engine" }
+cmaeg-console = { path = "../cmaeg-console" }
+cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
+cmaeg-delivery = { path = "../cmaeg-delivery" }
+cmaeg-discord = { path = "../cmaeg-discord" }
+cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 cmaeg-execution = { path = "../cmaeg-execution" }
 cmaeg-http = { path = "../cmaeg-http" }
+cmaeg-lark = { path = "../cmaeg-lark" }
+cmaeg-media = { path = "../cmaeg-media" }
+cmaeg-storage = { path = "../cmaeg-storage" }
+cmaeg-telegram = { path = "../cmaeg-telegram" }
+cmaeg-tools = { path = "../cmaeg-tools" }
+cmaeg-whatsapp = { path = "../cmaeg-whatsapp" }
 axum = { workspace = true }
 dashmap = { workspace = true }
 futures-util = { workspace = true }
@@ -46,6 +64,7 @@ serde_path_to_error = "0.1"
 sha2 = { workspace = true }
 subtle = { workspace = true }
 time = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tower-http = { workspace = true, features = ["catch-panic"] }
@@ -81,6 +100,7 @@ libc = { workspace = true }
 seccompiler = { workspace = true }
 
 [dev-dependencies]
+cmaeg-media = { path = "../cmaeg-media", features = ["test-support"] }
 # Exercise the public router with its real authentication extractors.
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }

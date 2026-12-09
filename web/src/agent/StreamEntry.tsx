@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { memo, type ReactNode } from 'react';
 import type { ApprovalDecision } from './controller';
@@ -10,16 +11,19 @@ import { ApprovalCard } from './ApprovalCard';
 import { UserMessage } from './UserMessage';
 import { presentUserMessage } from './attachments';
 import { visibleUserMessage } from './externalEventMessage';
-import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
+import { AssistantAvatar, messageAuthor, type MessageUser } from './MessageIdentity';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import type { Entry } from './timeline';
 import { AnswerDeliverables } from './AnswerDeliverables';
 import { answerProse } from './answerDeliveries';
-import type { ConversationState } from './model';
+import type { ConversationState, RecoveryNotice } from './model';
 import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
+import { useModelCreditsManagementUrl } from '../auth/context';
+import { failureMessage, turnFailureCategory } from './failureMessage';
+import { safeHttpUrl } from './mediaSources';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
@@ -84,25 +88,27 @@ function StreamEntryView({
       message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
         ? answerProse(message.content, message.status === 'streaming')
         : { content: message.content, references: 0 };
-    const identity = messageIdentity(message.role, user, unknownUserName);
+    const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
       <article
         className={`message message--${message.role}`}
-        aria-label={identity.name}
+        aria-label={author}
         data-streaming={!retained && message.status === 'streaming' ? '' : undefined}
         data-message-key={`message:${message.id}`}
       >
-        <MessageAvatar identity={identity} continued={continued} />
+        {message.role === 'assistant' ? <AssistantAvatar continued={continued} /> : null}
         <div className="message__body">
-          {continued ? null : <span className="message__role">{identity.name}</span>}
+          {!continued && (message.role === 'assistant' || unknownUserName !== undefined) ? (
+            <span className="message__role">{author}</span>
+          ) : null}
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
           {message.livePrefixUnverified ? (
-            <p className="message__delivery" role="status">
+            <AsyncStatus as="p" live="polite" className="message__delivery">
               Partial reply · The beginning may be missing.
-            </p>
+            </AsyncStatus>
           ) : null}
           {userMessage !== undefined ? (
             <UserMessage message={userMessage} />
@@ -122,22 +128,22 @@ function StreamEntryView({
             />
           ) : null}
           {verdict ? (
-            <p className="message__delivery" role="status">
+            <AsyncStatus as="p" live="polite" className="message__delivery">
               {[verdict, taskAcceptanceReason(taskAcceptance)].filter(Boolean).join(' · ')}
-            </p>
+            </AsyncStatus>
           ) : null}
           {message.retainedPartial?.loading ? (
-            <p className="message__delivery" role="status">
+            <AsyncStatus as="p" live="polite" className="message__delivery">
               Loading retained output…
-            </p>
+            </AsyncStatus>
           ) : null}
           {message.retainedPartial?.error ? (
-            <div className="message-footer__error" role="status">
+            <AsyncStatus live="polite" className="message-footer__error">
               <span>{message.retainedPartial.error}</span>
               <Button size="sm" variant="ghost" onClick={message.retainedPartial.retry}>
                 Retry retained output
               </Button>
-            </div>
+            </AsyncStatus>
           ) : null}
           {footerMode === 'hidden' ? null : (
             <MessageFooter
@@ -184,40 +190,13 @@ function StreamEntryView({
     const notice = entry.item;
     if (notice.clearsOn !== undefined)
       return (
-        <p className="message__delivery" role="status">
+        <AsyncStatus as="p" live="polite" className="message__delivery">
           {notice.title}
-        </p>
+        </AsyncStatus>
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
-    const url =
-      notice.url !== undefined && /^https?:\/\//i.test(notice.url) ? notice.url : undefined;
-    return (
-      <div className="message-stream__recovery" role="status">
-        <IconWarningOutline16 aria-hidden="true" />
-        <div>
-          <strong>{notice.title}</strong>
-          <p>{notice.detail}</p>
-          {notice.nextStep === undefined ? null : <p>{notice.nextStep}</p>}
-          {recoveryAction}
-          {notice.technicalDetails === undefined ? null : (
-            <details className="agent-event">
-              <summary>Technical details</summary>
-              <p>Category: {notice.technicalDetails.category}</p>
-              {notice.technicalDetails.httpStatus === undefined ? null : (
-                <p>HTTP status: {notice.technicalDetails.httpStatus}</p>
-              )}
-            </details>
-          )}
-          {notice.code === undefined ? null : <code>{notice.code}</code>}
-          {url === undefined ? null : (
-            <a href={url} target="_blank" rel="noreferrer">
-              Continue sign in <IconRightUpOutline16 />
-            </a>
-          )}
-        </div>
-      </div>
-    );
+    return <RecoveryDetails notice={notice} action={recoveryAction} />;
   }
   return (
     <ApprovalCard
@@ -230,6 +209,49 @@ function StreamEntryView({
       reviewPolicy={approvalReviewPolicy}
     />
   );
+}
+
+function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: ReactNode }) {
+  const creditsUrl = useModelCreditsManagementUrl();
+  const creditRefusal = notice.technicalDetails?.category === 'insufficient_credits';
+  const recovery = creditRefusal
+    ? { ...notice, ...failureMessage('insufficient_credits', creditsUrl) }
+    : notice;
+  const url = creditRefusal ? creditsManagementPage(recovery.url) : safeHttpUrl(recovery.url);
+  return (
+    <AsyncStatus live="polite" className="message-stream__recovery">
+      <IconWarningOutline16 aria-hidden="true" />
+      <div>
+        <strong>{recovery.title}</strong>
+        <p>{recovery.detail}</p>
+        {recovery.nextStep === undefined ? null : <p>{recovery.nextStep}</p>}
+        {action}
+        {recovery.technicalDetails === undefined ? null : (
+          <details className="agent-event">
+            <summary>Technical details</summary>
+            <p>Category: {turnFailureCategory.label(recovery.technicalDetails.category)}</p>
+            {recovery.technicalDetails.httpStatus === undefined ? null : (
+              <p>HTTP status: {recovery.technicalDetails.httpStatus}</p>
+            )}
+          </details>
+        )}
+        {recovery.code === undefined ? null : <code>{recovery.code}</code>}
+        {url === undefined ? null : (
+          <a href={url} target="_blank" rel="noreferrer noopener">
+            {creditRefusal ? 'Check credits in NyxID (opens in a new tab)' : 'Continue sign in'}{' '}
+            <IconRightUpOutline16 />
+          </a>
+        )}
+      </div>
+    </AsyncStatus>
+  );
+}
+
+function creditsManagementPage(value: string | undefined): string | undefined {
+  const safeUrl = safeHttpUrl(value);
+  if (safeUrl === undefined) return undefined;
+  const url = new URL(safeUrl);
+  return url.protocol === 'https:' && url.href === `${url.origin}/billing` ? url.href : undefined;
 }
 
 export const StreamEntry = memo(StreamEntryView, (previous, next) => {

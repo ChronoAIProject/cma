@@ -35,6 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       const send = page.getByRole('button', { name: 'Send message', exact: true });
       const text = 'Keep this exact request';
+      const message = page.locator('.message--user').filter({ hasText: text });
       await field.fill(text);
       await send.click();
       const error = page.getByText(
@@ -55,9 +56,8 @@ for (const theme of ['light', 'dark'] as const) {
       release();
       await expect(field).toHaveValue('');
       await expect(error).toHaveCount(0);
-      await expect(page.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
+      await expect(message.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(0);
-      const message = page.locator('.message--user').filter({ hasText: text });
       await expect(message).toHaveCount(1);
       await expect(message).toContainText('Sent');
       expect(writes).toHaveLength(1);

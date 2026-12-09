@@ -5,6 +5,7 @@ import { OwnerViewsProvider } from './resources/retainedOwnerViews';
 import { AgentInventoryRefreshProvider } from './resources/AgentInventoryRefresh';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { ConsoleContent } from './ConsoleContent';
+import { PublisherCommandProvider } from './trigger-publisher/PublisherCommandScope';
 
 export function Console(props: ConsoleProps) {
   const { client, settlements, selectedRetired } = useDeletionNoticeReconciliation(
@@ -18,7 +19,13 @@ export function Console(props: ConsoleProps) {
     <CmaReadScope client={client}>
       <OwnerViewsProvider key={props.user.id} viewerId={props.user.id}>
         <AgentInventoryRefreshProvider>
-          <ConsoleContent {...props} settlements={settlements} selectedRetired={selectedRetired} />
+          <PublisherCommandProvider owner={props.user.id}>
+            <ConsoleContent
+              {...props}
+              settlements={settlements}
+              selectedRetired={selectedRetired}
+            />
+          </PublisherCommandProvider>
         </AgentInventoryRefreshProvider>
       </OwnerViewsProvider>
     </CmaReadScope>

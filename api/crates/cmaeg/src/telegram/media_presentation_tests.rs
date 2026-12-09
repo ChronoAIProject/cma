@@ -121,3 +121,39 @@ fn retained_asset_metadata_ignores_only_nested_file_locators() {
     body["has_media_spoiler"] = true.into();
     assert!(observed(&body).is_err());
 }
+
+#[test]
+fn leaf_caption_decoder_preserves_serde_forms_and_retained_schema() {
+    use crate::native_media::model::CaptionEntity;
+
+    for entity in [
+        json!({"type":"url","offset":3,"length":19}),
+        json!(["url", 3, 19]),
+        json!(["url", 3, 19, "extra"]),
+        json!(["url", 3]),
+        json!({"type":"url","offset":3.0,"length":19}),
+        json!({"type":"url","offset":3,"length":19,"extra":null}),
+        json!({"type":"url","offset":3}),
+        json!(null),
+    ] {
+        let entities = json!([entity]);
+        let legacy = serde_json::from_value::<Vec<CaptionEntity>>(entities.clone());
+        let mut body = document("😀 https://example.com");
+        body["caption_entities"] = entities;
+        match (legacy, observed(&body)) {
+            (Ok(entities), Ok(parsed)) => {
+                let expected = Presentation::Telegram {
+                    entities,
+                    caption_above: false,
+                    spoiler: false,
+                };
+                assert_eq!(
+                    serde_json::to_vec(&parsed.snapshot.presentation.unwrap()).unwrap(),
+                    serde_json::to_vec(&expected).unwrap(),
+                );
+            }
+            (Err(_), Err(Error::Unconfirmed)) => {}
+            _ => panic!("caption decoder changed behavior for {entity}"),
+        }
+    }
+}

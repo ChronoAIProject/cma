@@ -5,6 +5,7 @@ import type { User } from './auth/types';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { agentClient, AGENT_DETAIL } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { sandboxFixture } from './test/hierarchy';
 import { ApiError, createClient } from '@cma/client';
 import { WIRE_AGENT } from './test/rest';
@@ -73,15 +74,17 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
       />
     </CmaClientProvider>,
   );
+  await actor.click(await screen.findByRole('button', { name: 'Environments' }));
+  expect(screen.getByRole('treeitem', { name: /Atlas/ })).toBeInTheDocument();
   await actor.click(await screen.findByRole('button', { name: 'More actions' }));
   await actor.click(screen.getByRole('menuitem', { name: 'Delete Sandbox' }));
   await actor.click(
     await screen.findByRole('checkbox', { name: 'I understand this Sandbox will be deleted.' }),
   );
   await actor.click(screen.getByRole('button', { name: 'Request deletion' }));
-  expect(screen.getByText('Submitting delete request.')).toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getByRole('treeitem', { name: /Atlas/ })).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('dialog')).getByText('Submitting delete request.'),
+  ).toBeInTheDocument();
   await act(async () => accept());
   expect(screen.queryByRole('treeitem', { name: /Atlas/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -250,16 +253,18 @@ it('disables personal creation with a reason in organization scope without repla
   });
   const resourceViews = createClient({ baseUrl: 'https://fixture.invalid', fetch });
   const create = vi.fn();
-  render(
-    <CmaClientProvider client={agentClient({ resourceViews })}>
-      <Console
-        user={OWNER}
-        route={{ kind: 'agent', agentId: 'agt_1' }}
-        onNavigate={vi.fn()}
-        onSignOut={vi.fn()}
-        onCreate={create}
-      />
-    </CmaClientProvider>,
+  await renderAgentRoute(() =>
+    render(
+      <CmaClientProvider client={agentClient({ resourceViews })}>
+        <Console
+          user={OWNER}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+          onCreate={create}
+        />
+      </CmaClientProvider>,
+    ),
   );
   const actor = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });

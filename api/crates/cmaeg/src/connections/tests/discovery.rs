@@ -1,31 +1,26 @@
 use super::*;
 
 #[tokio::test]
-async fn external_native_bot_capability_is_omitted_until_writes_enabled() {
+async fn channel_configuration_and_native_bot_capabilities_are_advertised() {
     let fixture = Fixture::new().await;
-    for enabled in [false, true] {
-        let mut service = fixture.service();
-        service.management.native_bot_mentions_writes_enabled = enabled;
-        let response = crate::http::connections::capabilities(
-            State(service),
-            Creator {
-                subject: "alice".into(),
-                token_hash: "capability-test".into(),
-                organization: false,
-            },
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
-            .await
-            .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        if enabled {
-            assert_eq!(value["source_features"], json!(["native_bot_mentions_v1"]));
-        } else {
-            assert!(value.get("source_features").is_none());
-        }
-    }
+    let response = crate::http::connections::capabilities(
+        State(fixture.service()),
+        Creator {
+            subject: "alice".into(),
+            token_hash: "capability-test".into(),
+            organization: false,
+        },
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        value["source_features"],
+        json!(["channel_configuration_view_v1", "native_bot_mentions_v1"])
+    );
 }
 
 #[tokio::test]

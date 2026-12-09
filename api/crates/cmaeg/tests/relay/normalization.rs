@@ -240,6 +240,7 @@ async fn reply_gating_and_topic_partition_require_raw_evidence() {
 }
 
 #[tokio::test]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn external_native_bot_mentions_reach_the_provider_as_bots_only_after_opt_in() {
     for platform in ["telegram", "lark", "feishu"] {
         let receiver = if platform == "telegram" {

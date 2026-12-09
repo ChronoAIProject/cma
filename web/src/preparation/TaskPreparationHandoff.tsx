@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import type { AgentController } from '../agent/controllerTypes';
 import type { AgentAccessValue } from '../resources/agentAccess';
-import type { AuthorizedRead } from '../resources/useAuthorizedRead';
+import type { AuthorizedRead } from '../data/authorizedTypes';
 
 interface PreparationRoute {
   readonly client: CmaWebClient;

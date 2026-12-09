@@ -1,0 +1,157 @@
+{
+  "execution_binding": {
+    "version": 1,
+    "provider": "nyxbot",
+    "channel_record_id": "fixture-record",
+    "event_id": "fixture-event",
+    "consumer_id": "default",
+    "command_id": "fixture-command"
+  },
+  "accepted_response_id": "fixture-response",
+  "cases": [
+    {
+      "name": "valid",
+      "observations": [
+        {
+          "mode": "initial",
+          "terminal": {
+            "type": "response.completed",
+            "sequence_number": 1,
+            "response_id": "fixture-response",
+            "response": {
+              "id": "fixture-response",
+              "status": "completed",
+              "nyxbot_execution_receipt": {
+                "command_binding": {
+                  "version": 1,
+                  "provider": "nyxbot",
+                  "channel_record_id": "fixture-record",
+                  "event_id": "fixture-event",
+                  "consumer_id": "default",
+                  "command_id": "fixture-command"
+                },
+                "response_id": "fixture-response",
+                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          },
+          "expected_executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "wrong_response_binding",
+      "observations": [
+        {
+          "mode": "initial",
+          "terminal": {
+            "type": "response.completed",
+            "sequence_number": 1,
+            "response_id": "fixture-response",
+            "response": {
+              "id": "fixture-response",
+              "status": "completed",
+              "nyxbot_execution_receipt": {
+                "command_binding": {
+                  "version": 1,
+                  "provider": "nyxbot",
+                  "channel_record_id": "fixture-record",
+                  "event_id": "fixture-event",
+                  "consumer_id": "default",
+                  "command_id": "fixture-command"
+                },
+                "response_id": "fixture-other-response",
+                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          },
+          "expected_executor_reference": null
+        }
+      ]
+    },
+    {
+      "name": "replayed_after_takeover",
+      "observations": [
+        {
+          "mode": "initial",
+          "terminal": {
+            "type": "response.completed",
+            "sequence_number": 1,
+            "response_id": "fixture-response",
+            "response": {
+              "id": "fixture-response",
+              "status": "completed",
+              "nyxbot_execution_receipt": {
+                "command_binding": {
+                  "version": 1,
+                  "provider": "nyxbot",
+                  "channel_record_id": "fixture-record",
+                  "event_id": "fixture-event",
+                  "consumer_id": "default",
+                  "command_id": "fixture-command"
+                },
+                "response_id": "fixture-response",
+                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          },
+          "expected_executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "mode": "replay_after_takeover",
+          "terminal": {
+            "type": "response.completed",
+            "sequence_number": 1,
+            "response_id": "fixture-response",
+            "response": {
+              "id": "fixture-response",
+              "status": "completed",
+              "nyxbot_execution_receipt": {
+                "command_binding": {
+                  "version": 1,
+                  "provider": "nyxbot",
+                  "channel_record_id": "fixture-record",
+                  "event_id": "fixture-event",
+                  "consumer_id": "default",
+                  "command_id": "fixture-command"
+                },
+                "response_id": "fixture-response",
+                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          },
+          "expected_executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "missing_reference",
+      "observations": [
+        {
+          "mode": "initial",
+          "terminal": {
+            "type": "response.completed",
+            "sequence_number": 1,
+            "response_id": "fixture-response",
+            "response": {
+              "id": "fixture-response",
+              "status": "completed",
+              "nyxbot_execution_receipt": {
+                "command_binding": {
+                  "version": 1,
+                  "provider": "nyxbot",
+                  "channel_record_id": "fixture-record",
+                  "event_id": "fixture-event",
+                  "consumer_id": "default",
+                  "command_id": "fixture-command"
+                },
+                "response_id": "fixture-response"
+              }
+            }
+          },
+          "expected_executor_reference": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { chooseOptionValue } from '../test/select';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
@@ -12,6 +13,65 @@ afterEach(() => {
 });
 
 describe('operator capabilities and record views', () => {
+  it('selects the next permitted tab and updates its route when configuration access is lost', async () => {
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const view = render(
+      <Operations
+        client={client}
+        capabilities={['read_all_sandboxes', 'configure_platform', 'read_activity_log']}
+      />,
+    );
+    await user.tab();
+    expect(
+      screen.getByRole('tab', { name: 'Effective configuration', selected: true }),
+    ).toHaveFocus();
+
+    view.rerender(
+      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    );
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeVisible();
+    expect(window.location.search).toBe('?tab=activity');
+  });
+
+  it('clears Activity state and ignores an old response when the account changes', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const base = (await client.admin.listActivitySummary({})).items[0]!;
+    const previous = { ...base, id: 'previous', actor: 'old-actor', actor_name: 'Previous actor' };
+    let resolveOldPage!: (page: { items: (typeof base)[]; next: null }) => void;
+    const oldPage = new Promise<{ items: (typeof base)[]; next: null }>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [previous], next: 'old-next' })
+      .mockReturnValueOnce(oldPage)
+      .mockResolvedValueOnce({ items: [], next: null });
+    const operations = (principal: string) => (
+      <Operations
+        client={client}
+        capabilities={['read_activity_log']}
+        principal={{ principal, cacheKey: principal }}
+      />
+    );
+    const { rerender } = render(operations('first-account'));
+    await screen.findByText('Previous actor');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    const pendingSignal = client.admin.listActivitySummary.mock.lastCall?.[0]?.signal;
+    rerender(operations('second-account'));
+    expect(pendingSignal?.aborted).toBe(true);
+    await screen.findByText('No records to show in the retained history.');
+    await act(async () => resolveOldPage({ items: [previous], next: null }));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: undefined }),
+    );
+  });
+
   it("shows people by name and keeps another owner's Agents under the right Workspace", async () => {
     const client = operatorClient();
     const user = userEvent.setup();
@@ -128,12 +188,11 @@ describe('operator capabilities and record views', () => {
       'Activity',
     ]);
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sandboxes & usage' }), {
-      key: 'ArrowRight',
-    });
+    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
+    await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity' }), { key: 'Home' });
+    await userEvent.keyboard('{Home}');
     expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
@@ -232,7 +291,7 @@ describe('operator capabilities and record views', () => {
     const user = userEvent.setup();
     client.admin.listActivitySummary.mockResolvedValueOnce({ items: [], next: 'page-2' });
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('cell', { name: 'Morgan Park' });
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
@@ -308,17 +367,20 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByText('Refused');
     expect(headers('Activity')).toEqual([
-      'Time (SGT)',
+      'Recorded time (SGT)',
       'Actor',
-      'Channel',
+      'Entry channel',
       'Action',
       'Target',
-      'Outcome',
+      'Request result',
       'Code',
       'Request ID',
     ]);
     const tones = ['Succeeded', 'Refused', 'Failed'].map((word) =>
-      screen.getByText(word).closest('.badge')?.getAttribute('data-tone'),
+      within(screen.getByRole('table', { name: 'Activity' }))
+        .getByText(word)
+        .closest('.badge')
+        ?.getAttribute('data-tone'),
     );
     expect(tones).toEqual(['neutral', 'warning', 'error']);
     expect(screen.getByRole('cell', { name: 'quota_exceeded' })).toHaveAttribute('data-mono');
@@ -336,6 +398,7 @@ describe('operator record tables', () => {
         'Warm pools': 118,
         Activity: 88,
         'Platform settings': 152,
+        'Effective configuration': 190,
       },
     });
     const allCapabilities = [
@@ -372,7 +435,8 @@ describe('operator record tables', () => {
       );
 
       // Switching back to the first tab via keyboard Home scrolls the strip back to reveal it.
-      fireEvent.keyDown(reloadedSettings, { key: 'Home' });
+      act(() => reloadedSettings.focus());
+      await userEvent.keyboard('{Home}');
       expect(reloadedSandboxes).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBe(0);
       expect(reloadedSandboxes.getBoundingClientRect().left).toBeGreaterThanOrEqual(
@@ -381,7 +445,7 @@ describe('operator record tables', () => {
       await screen.findByText('Research Sandbox');
 
       // Switching back to Platform settings reveals it again.
-      fireEvent.click(reloadedSettings);
+      await userEvent.click(reloadedSettings);
       expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
       expect(reloadedList.scrollLeft).toBeGreaterThan(0);
       expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(

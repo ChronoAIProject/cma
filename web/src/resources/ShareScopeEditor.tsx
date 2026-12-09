@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useResourceMutations } from '../data/resourceMutations';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useEffect, useRef, useState } from 'react';
 import type { ShareReceipt, ResourceShare } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { CommandKeys } from '../api/client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useResourceOrganizations, useResourceShares } from '../data/resourceAccess';
 import {
-  loadSharing,
   matchesShare,
   sharingDeadline,
   shareExposure,
@@ -42,27 +43,18 @@ export function ShareScopeEditor({
   readonly ownerId?: string;
 }) {
   const { kind, id } = target;
-  const read = useMemo(
-    () => (signal: AbortSignal) => loadSharing(client, { kind, id, name: '' }, signal),
-    [client, kind, id],
-  );
-  const sharing = useAuthorizedRead(read);
-  const organizationRead = useMemo(
-    () => async (signal: AbortSignal) => ({
-      value: (await client.resourceAccess.organizations({ signal })).items,
-    }),
-    [client],
-  );
-  const organizations = useAuthorizedRead(organizationRead);
+  const sharing = useResourceShares(client, kind, id);
+  const organizations = useResourceOrganizations(client);
   const choices = organizations.state.status === 'ready' ? organizations.state.value : [];
   const shares = sharing.state.status === 'ready' ? sharing.state.value : undefined;
   const [organization, setOrganization] = useState('');
   const [mode, setMode] = useState<ResourceShare['mode']>('view');
   const [acknowledged, setAcknowledged] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { operation, start } = useResourceMutations();
+  const busy = operation !== undefined;
   const [failure, setFailure] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const active = useRef<AbortController | undefined>(undefined);
+  const active = useRef<{ cancel: () => void } | undefined>(undefined);
   const name = (org: string) =>
     choices.find((choice) => choice.id === org)?.display_name?.trim() ||
     'Organization name unavailable';
@@ -70,9 +62,9 @@ export function ShareScopeEditor({
   const recovery = useShareChangeRecovery(client, target, ownerId, available, sharing.reload);
   const changing = busy || recovery.busy;
   useEffect(() => {
-    if (!available) active.current?.abort();
+    if (!available) active.current?.cancel();
   }, [available]);
-  useEffect(() => () => active.current?.abort(), [client, kind, id]);
+  useEffect(() => () => active.current?.cancel(), [client, kind, id]);
   const run = async (command: ShareCommand) => {
     if (active.current !== undefined || recovery.busy || !available) return;
     if (ownerId && command.expected.id) {
@@ -86,16 +78,19 @@ export function ShareScopeEditor({
       });
       return;
     }
-    const request = new AbortController();
+    const request = start('change', async (signal) => {
+      const started = Date.now();
+      const access = await client.resourceAccess.effective(kind, id, { signal });
+      sharingDeadline(access, started);
+      signal.throwIfAborted();
+      return command.send(signal, keys.for(`${kind}:${id}:${command.key}`));
+    });
     active.current = request;
-    setBusy(true);
     setFailure(undefined);
     setNotice(undefined);
-    const started = Date.now();
     const timer = setTimeout(() => {
-      request.abort();
+      request.cancel();
       if (active.current === request) {
-        setBusy(false);
         setFailure(
           'The result could not be confirmed. Retry the same action to recover its result.',
         );
@@ -103,10 +98,7 @@ export function ShareScopeEditor({
       }
     }, 15_000);
     try {
-      const access = await client.resourceAccess.effective(kind, id, { signal: request.signal });
-      sharingDeadline(access, started);
-      request.signal.throwIfAborted();
-      const receipt = await command.send(request.signal, keys.for(`${kind}:${id}:${command.key}`));
+      const receipt = await request.result;
       request.signal.throwIfAborted();
       const expected = command.expected;
       if (
@@ -137,7 +129,6 @@ export function ShareScopeEditor({
       clearTimeout(timer);
       if (active.current === request) {
         active.current = undefined;
-        setBusy(false);
       }
     }
   };
@@ -158,13 +149,23 @@ export function ShareScopeEditor({
         Refresh sharing
       </Button>
       {failure === undefined ? null : <p role="alert">{failure}</p>}
-      {notice === undefined ? null : <p role="status">{notice}</p>}
+      {notice === undefined ? null : (
+        <AsyncStatus as="p" live="polite">
+          {notice}
+        </AsyncStatus>
+      )}
       {sharing.state.status === 'loading' ? (
-        <p role="status">Checking current sharing access</p>
+        <AsyncStatus as="p" live="polite">
+          Checking current sharing access
+        </AsyncStatus>
       ) : null}
       {sharing.state.status === 'error' ? <p role="alert">{sharing.state.message}</p> : null}
       {recovery.error ? <p role="alert">{recovery.error}</p> : null}
-      {recovery.notice ? <p role="status">{recovery.notice}</p> : null}
+      {recovery.notice ? (
+        <AsyncStatus as="p" live="polite">
+          {recovery.notice}
+        </AsyncStatus>
+      ) : null}
       {available ? (
         <UnresolvedRevocations client={client} owner={ownerId} kind={kind} id={id} />
       ) : null}
@@ -219,7 +220,9 @@ export function ShareScopeEditor({
           )}
           <h3>Share with an organization</h3>
           {organizations.state.status === 'loading' ? (
-            <p role="status">Loading organization choices</p>
+            <AsyncStatus as="p" live="polite">
+              Loading organization choices
+            </AsyncStatus>
           ) : null}
           {organizations.state.status === 'error' ? (
             <p role="alert">

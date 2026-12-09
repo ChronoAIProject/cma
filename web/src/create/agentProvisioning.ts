@@ -60,10 +60,25 @@ export function provisioningStepState(
   return 'In progress';
 }
 
-export function provisioningDuration(start: string | undefined, end: number): string | undefined {
+export function provisioningDurationMs(
+  start: string | undefined,
+  end?: number,
+): number | undefined {
   const beginning = start === undefined ? NaN : Date.parse(start);
-  if (!Number.isFinite(beginning) || !Number.isFinite(end)) return undefined;
-  const seconds = Math.max(0, Math.floor((end - beginning) / 1000));
+  if (end === undefined || !Number.isFinite(beginning) || !Number.isFinite(end) || end < beginning)
+    return undefined;
+  return end - beginning;
+}
+
+export function provisioningDuration(start: string | undefined, end: number): string | undefined {
+  return formatProvisioningDuration(
+    provisioningDurationMs(start, Math.max(end, Date.parse(start ?? ''))),
+  );
+}
+
+export function formatProvisioningDuration(duration?: number): string | undefined {
+  if (duration === undefined) return undefined;
+  const seconds = Math.floor(duration / 1000);
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   return minutes < 60
@@ -75,7 +90,7 @@ export function provisioningStepTiming(
   phase: string,
   events: readonly AgentLifecycleOperationEvent[],
   status: string,
-  now: number,
+  now?: number,
 ) {
   const phaseEvents = events.filter((event) => event.phase === phase);
   const start = phaseEvents.find((event) => event.status === 'running')?.occurred_at;
@@ -83,7 +98,6 @@ export function provisioningStepTiming(
   const finished = latest?.status === 'ready' || latest?.status === 'failed';
   if (!finished && (status === 'succeeded' || status === 'failed')) return {};
   return {
-    start,
-    duration: provisioningDuration(start, finished ? Date.parse(latest.occurred_at) : now),
+    durationMs: provisioningDurationMs(start, finished ? Date.parse(latest.occurred_at) : now),
   };
 }

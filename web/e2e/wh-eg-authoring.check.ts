@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+      .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
       .click();
     const navigation = page.getByRole('navigation', { name: 'Configuration sections' });
     await expect(navigation).toBeVisible();
@@ -120,7 +120,7 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   await page.getByRole('button', { name: 'New channel', exact: true }).first().click();
   const choose = async (name: string, value: string) => {
     await page.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
   };
   await page.getByLabel('Channel name', { exact: true }).fill('Retained authoring draft');
   await page.getByLabel('Provider agent key', { exact: true }).fill('synthetic-provider');
@@ -262,7 +262,7 @@ test('LOCAL canceling New channel removes the beforeunload guard and discards th
   const createSection = page.locator('.gateway-detail--create');
   const choose = async (name: string, value: string) => {
     await createSection.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('menuitemradio', { name: value, exact: true }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
   };
 
   // 1. Open New channel and edit the draft (name, producer type/fields, credentials).
@@ -321,8 +321,10 @@ test('LOCAL canceling New channel removes the beforeunload guard and discards th
   await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(createSection).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Service: Event Gateway' }).click();
-  await page.getByRole('menuitemradio', { name: 'Agent Manager' }).click();
+  await page
+    .getByRole('navigation', { name: 'Services' })
+    .getByRole('link', { name: 'Agent Manager', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/agent-manager$/);
   await page.reload();
   await expect(page).toHaveURL(/\/agent-manager$/);

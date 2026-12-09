@@ -1,8 +1,9 @@
-import { fieldError } from './fieldErrors';
 import { createContext, useContext } from 'react';
+import { get, type FieldErrors } from 'react-hook-form';
+import { channelFormPath, type ChannelFormValues } from './formState';
 
 export const ValidationScope = createContext('');
-export const ValidationMessageScope = createContext<string | undefined>(undefined);
+export const ValidationMessageScope = createContext<FieldErrors<ChannelFormValues>>({});
 
 export function useValidationPath(path?: string) {
   const scope = useContext(ValidationScope);
@@ -10,12 +11,23 @@ export function useValidationPath(path?: string) {
   return path.startsWith('/') ? path : scope ? `${scope}/${path}` : undefined;
 }
 
+function fieldMessage(error: unknown, matchDescendant: boolean): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  if ('message' in error && typeof error.message === 'string') return error.message;
+  if ('root' in error) {
+    const message = fieldMessage(error.root, false);
+    if (message) return message;
+  }
+  if (matchDescendant) {
+    for (const child of Object.values(error)) {
+      const message = fieldMessage(child, true);
+      if (message) return message;
+    }
+  }
+}
+
 export function useServerFieldError(path?: string, matchDescendant = false) {
-  const error = useContext(ValidationMessageScope);
-  if (!error || !path) return undefined;
-  const parsed = fieldError(error);
-  if (!parsed.path) return undefined;
-  return parsed.path === path || (matchDescendant && parsed.path.startsWith(`${path}/`))
-    ? parsed.message
-    : undefined;
+  const errors = useContext(ValidationMessageScope);
+  if (!path) return undefined;
+  return fieldMessage(get(errors, channelFormPath(path).join('.')), matchDescendant);
 }

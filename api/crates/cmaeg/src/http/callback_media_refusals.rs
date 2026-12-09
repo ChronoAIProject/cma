@@ -1,7 +1,11 @@
 use super::*;
+use crate::ingress::relay::facts::RelayFacts;
 use crate::{channels::resolver::ResolvedChannel, ingress::relay::payload::CallbackPayload};
 use cmaeg_core::{
-    activity::{ActivityConversation, Actor, ActorKind, ConversationKind, SourceKind},
+    activity::{
+        telegram_ids_valid, ActivityConversation, Actor, ActorKind, AttachmentSource,
+        ConversationKind, MediaVariant, SourceKind,
+    },
     channel::Platform,
 };
 use sha2::{Digest, Sha256};
@@ -128,13 +132,92 @@ impl Receipt {
     }
 }
 
-/// Establish the same message and admission facts the enabled path requires.
-pub(super) fn eligible_disabled_photo(
+pub(in crate::http) fn persistence_unavailable() -> Response {
+    problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ProblemCode::ProviderUnavailable,
+        "source refusal persistence unavailable",
+    )
+}
+
+pub(super) async fn finish(
+    state: &IngressState,
+    channel: &ResolvedChannel,
+    source: &Source,
+    verified: &verify::VerifiedCallback,
+    receipt: Option<&Receipt>,
+    permit: &OwnedSemaphorePermit,
+    reason: Refusal,
+) -> Response {
+    let record = &channel.definition.record_id;
+    let event = match source {
+        Source::NyxidRelay {
+            platform: Platform::Telegram,
+            ..
+        } => EventId::new(verified.payload.message_id.clone()).ok(),
+        _ => None,
+    };
+    if let Some(receipt) = receipt {
+        if receipt.persist(state, record, reason).await.is_err() {
+            return persistence_unavailable();
+        }
+        if let (Refusal::AttachmentUnsupported, Some(event)) = (reason, &event) {
+            if verified.callback_deadline > time::OffsetDateTime::now_utc().unix_timestamp()
+                && eligible_captioned_photo(source, channel.definition.partition.key, verified)
+            {
+                let address = cmaeg_core::seal::ReplyAddress::NyxidRelay {
+                    platform: Platform::Telegram,
+                    message_id: verified.payload.message_id.clone(),
+                    route_id: verified.payload.conversation.id.clone(),
+                    reply_token: verified.reply_token.clone(),
+                    reply_token_expires_at: verified.reply_expires_at,
+                    thread_reply: false,
+                };
+                super::super::telegram_refusal_notice::send(
+                    state,
+                    permit,
+                    channel,
+                    event,
+                    &verified.payload.timestamp,
+                    &address,
+                    "Attachments are unavailable. Please send your message as text.",
+                )
+                .await;
+            }
+        }
+    }
+    refuse(state, record, channel.id.as_str(), event.as_ref(), reason)
+}
+
+pub(super) fn captioned_photo_without_attachment(
+    payload: &CallbackPayload,
+    facts: &RelayFacts,
+) -> bool {
+    captioned_photo(payload, facts).is_some_and(|attachment| {
+        !matches!(attachment.source, Some(AttachmentSource::NyxidRelay { .. }))
+    })
+}
+
+fn captioned_photo<'a>(
+    payload: &CallbackPayload,
+    facts: &'a RelayFacts,
+) -> Option<&'a cmaeg_core::activity::Attachment> {
+    if payload.content.text.as_ref().is_none_or(String::is_empty) {
+        return None;
+    }
+    match facts.attachments.as_slice() {
+        [attachment] if attachment.variant == Some(MediaVariant::Photo) => Some(attachment),
+        _ => None,
+    }
+}
+
+/// A refusal needs authenticated photo and admission facts even when the relay
+/// did not supply a download locator for that photo.
+fn eligible_captioned_photo(
     source: &Source,
     partition: PartitionKey,
     verified: &verify::VerifiedCallback,
 ) -> bool {
-    use cmaeg_core::activity::{AttachmentSource, MediaVariant};
     let Source::NyxidRelay {
         platform: Platform::Telegram,
         admission,
@@ -145,23 +228,27 @@ pub(super) fn eligible_disabled_photo(
         return false;
     };
     let payload = &verified.payload;
-    if payload
-        .content
-        .text
-        .as_ref()
-        .is_none_or(|caption| caption.is_empty())
-    {
-        return false;
-    }
     let Ok(Observation::Message(facts)) = observe(source, payload, true) else {
         return false;
     };
+    let valid_photo_ids = payload
+        .raw_platform_data
+        .as_ref()
+        .and_then(|raw| raw.pointer("/message/photo"))
+        .and_then(serde_json::Value::as_array)
+        .and_then(|sizes| sizes.last())
+        .is_some_and(|photo| {
+            let field = |key| {
+                photo
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+            };
+            telegram_ids_valid(field("file_id"), field("file_unique_id"))
+        });
     if facts.actor != ActorKind::Human
-        || facts.attachments.len() != 1
-        || !facts.attachments.iter().all(|attachment| {
-            attachment.variant == Some(MediaVariant::Photo)
-                && matches!(attachment.source, Some(AttachmentSource::NyxidRelay { .. }))
-        })
+        || captioned_photo(payload, &facts).is_none()
+        || !valid_photo_ids
         || (partition == PartitionKey::Thread && facts.thread_id.is_none())
     {
         return false;

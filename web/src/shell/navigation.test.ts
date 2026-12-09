@@ -95,7 +95,7 @@ describe('navigation hierarchy loading', () => {
     expect(readSandbox).toHaveBeenCalledTimes(1);
     hidden.mockReturnValue(false);
     await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     expect(readSandbox).toHaveBeenCalledTimes(2);
     unmount();
@@ -145,9 +145,9 @@ describe('navigation hierarchy loading', () => {
     expect(listSandboxes).toHaveBeenCalledOnce();
     await act(async () => {
       hidden.mockReturnValue(true);
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       hidden.mockReturnValue(false);
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     expect(listSandboxes).toHaveBeenCalledTimes(2);
     await act(async () => result.current.refresh());
@@ -180,7 +180,7 @@ describe('navigation hierarchy loading', () => {
     const signal = listSandboxes.mock.calls[1]![0].signal as AbortSignal;
     await act(async () => {
       hidden.mockReturnValue(true);
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       finishList({ items: [sandboxFixture()] });
     });
     expect(signal.aborted).toBe(true);
@@ -194,7 +194,7 @@ describe('navigation hierarchy loading', () => {
     expect(listSandboxes).toHaveBeenCalledTimes(2);
     await act(async () => {
       hidden.mockReturnValue(false);
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     });
     expect(readSandbox).toHaveBeenCalledTimes(2);
   });

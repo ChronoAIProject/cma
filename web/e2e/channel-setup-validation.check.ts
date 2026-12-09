@@ -4,11 +4,16 @@ import { registerRedesignChannelCases } from './redesign-channel.cases';
 import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
 import { registerChannelDefaultTargetsCases } from './channel-default-targets.cases';
+import { registerChannelExecutorReceiptCases } from './channel-executor-receipt.cases';
+import { registerChannelPartitionRecoveryCases } from './channel-partition-recovery.cases';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 registerRedesignChannelCases();
 registerChannelActivityAccessibilityCases();
 registerChannelAdmissionCases();
 registerChannelDefaultTargetsCases();
+registerChannelPartitionRecoveryCases();
+registerChannelExecutorReceiptCases();
 
 async function completeRequiredFields(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Validation draft');
@@ -16,6 +21,149 @@ async function completeRequiredFields(page: Page) {
   await page.getByLabel('Signing key ID', { exact: true }).fill('local-signing');
   await page.getByLabel('Route IDs 1', { exact: true }).fill('local-route');
   await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
+}
+
+test('LOCAL custom attachment origins validate the edited row before submission', async ({
+  page,
+  baseURL,
+}) => {
+  const writes = await setup(page, baseURL!);
+  await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
+  await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+  await page.getByLabel('Accept event attachments', { exact: true }).check();
+  const add = page.getByRole('button', { name: 'Add Allowed HTTPS origins', exact: true });
+  await add.click();
+  const first = page.getByLabel('Allowed HTTPS origins 1', { exact: true });
+  await first.fill('https://example.org');
+  await add.click();
+  const second = page.getByLabel('Allowed HTTPS origins 2', { exact: true });
+  const message = 'Enter an HTTPS origin without a path, such as https://example.org.';
+
+  for (const invalid of ['https://example.org/files', 'http://example.org']) {
+    await second.fill(invalid);
+    await second.press('Tab');
+    await expectFieldError(second, message);
+    await expectFieldErrorCleared(first);
+    await expect(first).toHaveValue('https://example.org');
+    await second.fill('https://files.example.org:8443');
+    await second.press('Tab');
+    await expectFieldErrorCleared(second);
+    await expect(second).toHaveValue('https://files.example.org:8443');
+  }
+  expect(writes).toHaveLength(0);
+});
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL channel identifier corrections at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await setup(page, baseURL!);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await completeRequiredFields(page);
+      const queueSettings = page.getByText('Advanced Agent identity and queue', { exact: true });
+      if ((await queueSettings.locator('..').getAttribute('open')) === null)
+        await queueSettings.click();
+      const wait = page.getByRole('spinbutton', { name: 'Maximum wait (seconds)' });
+      const create = page.getByRole('button', { name: 'Create channel', exact: true });
+      await wait.fill('-1');
+      await wait.press('Tab');
+      const nativeError = await wait.evaluate((input: HTMLInputElement) => input.validationMessage);
+      expect(nativeError).not.toBe('');
+      await expectFieldError(wait, nativeError);
+      expect(writes).toHaveLength(0);
+      const name = page.getByRole('textbox', { name: 'Channel name', exact: true });
+      await name.fill('   ');
+      await create.press('Enter');
+      await expect(name).toBeFocused();
+      await expectFieldError(name, 'Enter a channel name.', 'Required. Enter a channel name.');
+      expect(writes).toHaveLength(0);
+      for (const maximum of ['a'.repeat(80), '测'.repeat(26) + 'AB']) {
+        await name.fill(maximum + 'C');
+        await create.click();
+        await expect(name).toBeFocused();
+        await expectFieldError(
+          name,
+          'Use no more than 80 UTF-8 bytes.',
+          'Required. Use no more than 80 UTF-8 bytes.',
+        );
+        expect(writes).toHaveLength(0);
+        await name.fill(maximum);
+        await expectFieldErrorCleared(name);
+      }
+      await name.fill('Validation draft');
+      await expectFieldErrorCleared(name);
+      await create.click();
+      await expect(wait).toBeFocused();
+      expect(writes).toHaveLength(0);
+      await wait.fill('300');
+      await expectFieldErrorCleared(wait);
+      expect(writes).toHaveLength(0);
+      await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
+      await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+      const provider = page.getByLabel('Provider', { exact: true });
+      for (const invalid of ['', '   ', 'Invalid.Provider']) {
+        await provider.fill(invalid);
+        await expect(provider).toHaveAccessibleDescription(/lowercase ASCII/);
+        await expect(create).toBeDisabled();
+      }
+      await provider.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath('invalid-provider.png'),
+        animations: 'disabled',
+      });
+      await provider.fill('cma_codex');
+      await expect(provider).not.toHaveAttribute('aria-invalid', 'true');
+      const reference = page.getByLabel('HMAC key ID', { exact: true });
+      for (const invalid of ['', '   ', ' leading']) {
+        await reference.fill(invalid);
+        await expect(reference).toHaveAttribute('aria-invalid', 'true');
+        await create.click();
+        await expect(reference).toBeFocused();
+        expect(writes).toHaveLength(0);
+      }
+      await page.getByRole('button', { name: 'Add HMAC credential', exact: true }).click();
+      await page.getByLabel('HMAC 1 key ID', { exact: true }).fill('events_1');
+      await page.getByLabel('HMAC 1 secret', { exact: true }).fill('Zml4dHVyZQ==');
+      await reference.fill('events_1');
+      await expect(reference).not.toHaveAttribute('aria-invalid', 'true');
+      await page.getByLabel('Accept event attachments', { exact: true }).check();
+      const attachmentPath = page.getByLabel('Attachment list path', { exact: true });
+      const attachmentHint = 'Required. Path inside event data, for example /attachments.';
+      const slashError = 'Start the attachment list path with /.';
+      await attachmentPath.fill('nested/files');
+      await attachmentPath.press('Tab');
+      await expectFieldError(attachmentPath, slashError, `${attachmentHint} ${slashError}`);
+      await create.click();
+      await expect(attachmentPath).toBeFocused();
+      expect(writes).toHaveLength(0);
+
+      await attachmentPath.fill('');
+      await attachmentPath.press('Tab');
+      const requiredError = await attachmentPath.evaluate(
+        (input: HTMLInputElement) => input.validationMessage,
+      );
+      expect(requiredError).toBeTruthy();
+      expect(requiredError).not.toBe(slashError);
+      await expectFieldError(attachmentPath, requiredError, `${attachmentHint} ${requiredError}`);
+
+      await attachmentPath.fill('/nested/files');
+      await attachmentPath.press('Tab');
+      await expectFieldErrorCleared(attachmentPath);
+      await create.click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(JSON.parse(writes[0]!.body!)).toMatchObject({
+        provider: { slug: 'cma_codex' },
+        sources: [
+          { auth: { type: 'hmac', key_id: 'events_1' }, attachments: { pointer: '/nested/files' } },
+        ],
+      });
+    });
+  }
 }
 
 for (const width of [390, 1440]) {
@@ -34,13 +182,11 @@ for (const width of [390, 1440]) {
           .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
           .check();
         await page.getByRole('button', { name: 'Saved Telegram connection', exact: true }).click();
-        await page.getByRole('menuitemradio', { name: 'Owned Telegram bot', exact: true }).click();
+        await page.getByRole('option', { name: 'Owned Telegram bot', exact: true }).click();
       } else if (second) {
         await page.getByRole('button', { name: 'Add producer', exact: true }).click();
         await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-        await page
-          .getByRole('menuitemradio', { name: 'NyxID messaging connection', exact: true })
-          .click();
+        await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
         const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
         await producer
           .getByLabel('NyxID issuer', { exact: true })
@@ -55,7 +201,7 @@ for (const width of [390, 1440]) {
       if (!managed) {
         await policy.getByRole('button', { name: 'Admission policy', exact: true }).click();
         await page
-          .getByRole('menuitemradio', {
+          .getByRole('option', {
             name: second ? 'Sender, chat and group rules' : 'Allowed senders',
             exact: true,
           })
@@ -63,7 +209,7 @@ for (const width of [390, 1440]) {
       }
       if (second) {
         await policy.getByRole('button', { name: 'Senders policy', exact: true }).click();
-        await page.getByRole('menuitemradio', { name: 'allowlist', exact: true }).click();
+        await page.getByRole('option', { name: 'allowlist', exact: true }).click();
       }
       const label = second ? 'Senders IDs' : 'Allowed sender IDs';
       for (const index of [1, 2]) {
@@ -125,9 +271,7 @@ test('LOCAL a rejected second producer reveals only its own connection fields', 
   await completeRequiredFields(page);
   await page.getByRole('button', { name: 'Add producer', exact: true }).click();
   await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-  await page
-    .getByRole('menuitemradio', { name: 'NyxID messaging connection', exact: true })
-    .click();
+  await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
   const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
   await producer.getByLabel('NyxID issuer', { exact: true }).fill('https://second.example.test');
   await producer.getByLabel('Signing key ID', { exact: true }).fill('second-signing');

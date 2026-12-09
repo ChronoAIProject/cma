@@ -1,3 +1,6 @@
+import { Form } from '../ui/Form';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -38,7 +41,6 @@ export function ProfileEditor<Content>({
   readonly children: (editor: EditorState<Content>) => ReactNode;
 }) {
   const editor = useProfileEditor(client, profileId, initial, validate, onSaved);
-  const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = editor.profile?.name ?? `New ${label.toLowerCase()} profile`;
   useEffect(() => {
@@ -48,17 +50,13 @@ export function ProfileEditor<Content>({
     };
   }, [title]);
   useEffect(() => {
-    if (!editor.loading) heading.current?.focus();
+    if (!editor.loading) focusElement(heading.current);
   }, [editor.loading]);
-  useEffect(() => {
-    if (editor.validationAttempt > 0)
-      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [editor.validationAttempt]);
   if (editor.loading)
     return (
       <section className="profile-editor" aria-busy="true">
         <h1>{label} profile</h1>
-        <p role="status">Loading profile</p>
+        <AsyncStatus kind="loading" message="Loading profile" />
       </section>
     );
   if (editor.readError !== undefined)
@@ -82,8 +80,8 @@ export function ProfileEditor<Content>({
         </div>
         {editor.profile?.retiredAt === undefined ? null : <span>Retired</span>}
       </header>
-      <form
-        ref={form}
+      <Form
+        invalidSubmit={editor.validationAttempt}
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -168,7 +166,7 @@ export function ProfileEditor<Content>({
           onRetry={editor.retry}
           onLoadCurrent={editor.loadCurrent}
         />
-      </form>
+      </Form>
     </section>
   );
 }

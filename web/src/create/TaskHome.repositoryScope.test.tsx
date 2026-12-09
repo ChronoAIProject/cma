@@ -34,15 +34,19 @@ it('names public_repo and links the selected GitHub connection when reopening a 
 
   expect(await screen.findByText('public_repo')).toBeVisible();
   expect(
-    screen.getByText('The selected GitHub connection needs additional permissions'),
+    screen.getByText('The selected GitHub connection needs additional permissions.'),
   ).toBeVisible();
-  expect(screen.getByText('Your request is saved.')).toBeVisible();
-  const repair = screen.getByRole('link', { name: 'Manage permissions in NyxID' });
+  expect(screen.getByText('Your original task, repository and ref are saved.')).toBeVisible();
+  const repair = screen.getByRole('link', {
+    name: 'Manage permissions in NyxID (opens in a new tab)',
+  });
   expect(repair).toHaveAttribute('href', 'https://nyx.example/keys/github-weak');
   expect(repair).toHaveAttribute('target', '_blank');
-  expect(repair).toHaveAttribute('rel', 'noreferrer');
+  expect(repair).toHaveAttribute('rel', 'noopener noreferrer');
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Recheck repository access' })).toBeEnabled(),
+    expect(
+      screen.getByRole('button', { name: 'Recheck and continue original task' }),
+    ).toBeEnabled(),
   );
   expect(client.createAgentLifecycle).not.toHaveBeenCalled();
   expect(sessionStorage.getItem(retained.key)).toBe(retained.raw);

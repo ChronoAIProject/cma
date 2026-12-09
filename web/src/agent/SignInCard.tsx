@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useState } from 'react';
 import type { RecoveryNotice } from './model';
@@ -49,7 +50,13 @@ export function SignInCard({ notice }: { readonly notice: RecoveryNotice }) {
           />
         </div>
       )}
-      <Presence>{copied ? <p role="status">Copied</p> : null}</Presence>
+      <Presence>
+        {copied ? (
+          <AsyncStatus as="p" live="polite">
+            Copied
+          </AsyncStatus>
+        ) : null}
+      </Presence>
       <Presence>{copyError ? <p role="alert">The code could not be copied.</p> : null}</Presence>
       {url === undefined ? null : (
         <a href={url} target="_blank" rel="noreferrer noopener">

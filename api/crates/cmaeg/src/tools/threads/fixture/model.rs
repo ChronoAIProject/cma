@@ -14,12 +14,14 @@ pub struct Memory {
     pub hook: Option<Box<dyn FnOnce() + Send>>,
     pub hook_path: String,
     pub hook_method: String,
+    pub gate: Option<(String, String, super::super::sender_stop_tests::Gate)>,
 }
 pub struct App {
     pub backend: Arc<fake_cma::FakeCma>,
     pub(super) platform_base: String,
     pub memory: Arc<Mutex<Memory>>,
     pub state: ToolsState,
+    pub sender_stop: Arc<crate::tools::SenderStopCoordinator>,
     pub definition: ChannelDefinition,
     pub event: EventRefPayload,
     pub activity: Activity,
@@ -33,5 +35,27 @@ impl Drop for App {
         for server in &self.servers {
             server.abort();
         }
+    }
+}
+
+impl App {
+    pub fn change_on_read(&self, path: &str, change: impl FnOnce(&mut ChannelDefinition)) {
+        let mut definition = self.definition.clone();
+        change(&mut definition);
+        let backend = self.backend.clone();
+        let keys = self.state.keys.clone();
+        let mut memory = self.memory.lock().unwrap();
+        memory.hook_path = path.into();
+        memory.hook = Some(Box::new(move || {
+            backend.seed(
+                definition.record_id.as_str(),
+                &definition.owner.subject,
+                seal_blob(
+                    &keys,
+                    &serde_json::to_vec(&definition.to_blob_json()).unwrap(),
+                )
+                .unwrap(),
+            );
+        }));
     }
 }

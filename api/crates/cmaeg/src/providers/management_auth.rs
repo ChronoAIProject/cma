@@ -23,7 +23,7 @@ impl CmaManagementAuth {
         }
         Ok(Self {
             origin: url.origin(),
-            token: crate::service_auth::ServiceAuth::Static(token),
+            token: crate::service_auth::ServiceAuth::static_token(token),
         })
     }
     fn permits(&self, provider: &ProviderSlug, url: &Url) -> bool {

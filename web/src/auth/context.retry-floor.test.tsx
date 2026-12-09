@@ -58,7 +58,10 @@ async function advance(ms: number) {
 async function hints() {
   for (const name of ['focus', 'online', 'visibilitychange']) {
     await act(async () => {
-      fireEvent(name === 'visibilitychange' ? document : window, new Event(name));
+      fireEvent(
+        name === 'visibilitychange' ? document : window,
+        new Event(name, { bubbles: name === 'visibilitychange' }),
+      );
     });
   }
   await act(async () => {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_usage_export::FrozenUsageEvent;
 use crate::store::{sandbox_metric_bindings, usage_reports};
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -142,7 +143,7 @@ impl Fixture {
     }
     async fn lease(&self) -> MeasuredLease {
         self.store
-            .claim_measured(&keys::stream("fixture", &self.stream.id))
+            .claim_measured(&keys::stream(&self.stream.namespace, &self.stream.id))
             .await
             .unwrap()
             .unwrap()
@@ -255,6 +256,110 @@ impl Fixture {
             })
             .collect()
     }
+}
+
+pub(in crate::store::sandbox_usage_export) async fn shadow_correction(
+    store: CaptureStore,
+    db: Database,
+    stream: Stream,
+) {
+    let minute = stream.capture_start;
+    let key = keys::prefix("authority", &stream.namespace);
+    store
+        .collection(INVENTORY)
+        .insert_one(
+            document(
+                &key,
+                &Authority {
+                    namespace: stream.namespace.clone(),
+                    owner_issuer: stream.owner_issuer.clone(),
+                    capture_start: minute,
+                    after: None,
+                },
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    db.collection::<Document>(usage_reports::CONTROL)
+        .insert_one(doc! {
+            "_id": "observer", "document_schema_version": 1_i64, "revision": 1_i64,
+            "control_write_fence": 0_i64,
+        })
+        .await
+        .unwrap();
+    store.discover_measured().await.unwrap();
+    let f = Fixture {
+        store,
+        db,
+        stream,
+        minute,
+    };
+    f.bind().await;
+    let original_allocated = f.rows(OUTBOX).await;
+    for usage in [Some(0.0), Some(30.0), None, Some(60.0)] {
+        let lease = f.lease().await;
+        let input = f.input(&lease).await;
+        assert_eq!(
+            input.minute,
+            if usage.is_some() { minute } else { minute + 60 }
+        );
+        let publication = f
+            .input(&lease)
+            .await
+            .freeze(
+                usage.map(|usage| f.samples(usage)).unwrap_or_default(),
+                true,
+            )
+            .unwrap();
+        assert!(f
+            .store
+            .publish_measured(&lease, &publication)
+            .await
+            .unwrap());
+        f.store.release_measured(&lease).await.unwrap();
+    }
+    let rows = f.rows(OUTBOX).await;
+    assert!(original_allocated
+        .iter()
+        .all(|original| rows.contains(original)));
+    let mut measured: Vec<_> = rows
+        .iter()
+        .filter(|row| !original_allocated.contains(row))
+        .map(|row| FrozenUsageEvent::read(row).unwrap())
+        .collect();
+    measured.sort_by_key(|event| event.sequence);
+    let documents: Vec<serde_json::Value> = measured
+        .iter()
+        .map(|event| serde_json::from_slice(&event.payload).unwrap())
+        .collect();
+    let [_, first, corrected, missing, final_correction] = documents.as_slice() else {
+        panic!("expected one measured stream with two corrections")
+    };
+    let quantity = "sandbox_cpu_core_nanoseconds_v1";
+    assert_eq!(first["facts"][0]["quantities"][quantity], "0");
+    assert!(missing["facts"][0]["quantities"][quantity].is_null());
+    for (prior_index, correction) in [(1, corrected), (2, final_correction)] {
+        let predecessor = &measured[prior_index];
+        assert_eq!(correction["kind"], "correction");
+        assert_eq!(correction["owner_ref"]["subject"], f.stream.owner);
+        assert_eq!(
+            correction["correction"]["expected_predecessor_event_id"],
+            predecessor.event_id
+        );
+        assert_eq!(
+            correction["correction"]["expected_predecessor_digest"],
+            predecessor.digest
+        );
+        assert_eq!(
+            correction["correction"]["replacement"]["bucket_start_ms"],
+            first["facts"][0]["bucket_start_ms"]
+        );
+    }
+    assert_eq!(
+        final_correction["correction"]["replacement"]["quantities"][quantity],
+        "60000000000"
+    );
 }
 fn binding_document(b: &Binding) -> Document {
     doc! {"_id":&b.id,"document_schema_version":1_i64,"revision":b.revision as i64,"sandbox_id":&b.sandbox_id,"owner":&b.owner_subject,

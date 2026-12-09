@@ -358,7 +358,10 @@
           "title": "runtime request capacity exhausted",
           "status": 429,
           "detail": "Runtime request capacity is busy. Retry after the indicated delay.",
-          "code": "runtime_request_capacity_exhausted"
+          "code": "runtime_request_capacity_exhausted",
+          "component": "runtime",
+          "reason_code": "runtime_request_capacity_exhausted",
+          "retryable": true
         },
         "bodyKind": "json"
       },

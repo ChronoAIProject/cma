@@ -7,7 +7,7 @@ use tokio::time::{timeout_at, Instant};
 use super::{
     provider_http,
     verification_diagnostics::{record, Endpoint, Reason, Stage},
-    verification_error::ProviderVerificationError as Error,
+    verification_error::{IncompleteReason, ProviderVerificationError as Error},
 };
 
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -19,8 +19,7 @@ pub async fn json(
     deadline: Instant,
     endpoint: Endpoint,
 ) -> Result<Value, Error> {
-    // Only a timeout before response headers is retryable. Once headers
-    // arrive, the body must complete and validate within the same attempt budget.
+    // A started body never permits an inline repeat of the verification attempt.
     let mut call = super::identity_observations::Call::start(endpoint);
     let response = timeout_at(deadline, request.send())
         .await
@@ -100,7 +99,10 @@ pub async fn json(
         timeout_at(deadline, provider_http::read_evidence(response, MAX_BYTES))
             .await
             .map_err(|_| {
-                let error = Error::Unavailable("identity provider body did not complete".into());
+                let error = Error::Incomplete {
+                    reason: IncompleteReason::BodyTimeout,
+                    retry_after: None,
+                };
                 record(
                     endpoint,
                     Stage::Body,
@@ -111,7 +113,17 @@ pub async fn json(
                 error
             })?
             .map_err(|failure| {
-                let error = Error::Unavailable("invalid identity provider body".into());
+                let error = match failure {
+                    provider_http::EvidenceReadError::Timeout => Error::Incomplete {
+                        reason: IncompleteReason::BodyTimeout,
+                        retry_after: None,
+                    },
+                    provider_http::EvidenceReadError::Read => Error::Incomplete {
+                        reason: IncompleteReason::BodyRead,
+                        retry_after: None,
+                    },
+                    _ => Error::Unavailable("invalid identity provider body".into()),
+                };
                 let reason = match failure {
                     provider_http::EvidenceReadError::Timeout => Reason::Timeout,
                     provider_http::EvidenceReadError::Read => Reason::BodyRead,

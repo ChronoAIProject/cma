@@ -173,18 +173,15 @@ fn route_service(
     }
     let reset_routes = super::binding_conversation_reset_router(service.clone(), true);
     let result = match (endpoint, alias) {
-        (Some(endpoint), Some(alias)) => {
+        (Some(endpoint), alias) => {
+            let mut aliases = vec![alias.unwrap_or(endpoint).into()];
+            if alias.is_some() {
+                aliases.push("https://new-bot.example/event-gateway/mcp".into());
+            }
             super::binding_router_with_native_tools_aliases_and_preparation(
-                service,
-                endpoint,
-                &[
-                    alias.into(),
-                    "https://new-bot.example/event-gateway/mcp".into(),
-                ],
-                false,
+                service, endpoint, &aliases, false, true,
             )
         }
-        (Some(endpoint), None) => super::binding_router_with_native_tools(service, endpoint),
         (None, _) => Ok(binding_router(service)),
     };
     result.map(|routes| routes.merge(reset_routes))
@@ -355,33 +352,42 @@ async fn binding_routes_replay_binding_and_conversation_and_acknowledge_retireme
 }
 
 #[tokio::test]
-async fn native_tools_accept_only_the_configured_destination_and_retain_it_on_replay() {
-    let (app, store) = app_with_tools(Some("https://gateway.example/mcp"));
+async fn native_tools_validate_slug_and_retain_configured_destination_on_replay() {
+    let endpoint = "https://gateway.example/mcp";
+    let (app, store) = app_with_tools(Some(endpoint));
     let path = "/api/v1/cmaeg/bindings/binding-tools";
-    let input = body();
-    for destination in [
-        "https://other.example/mcp",
-        "https://gateway.example/mcp?leak=true",
-        "http://gateway.example/mcp",
+    let mut input = body();
+    for (slug, destination) in [
+        ("cmaeg", "https://other.example/mcp"),
+        ("cmaeg", "https://gateway.example/mcp?leak=true"),
+        ("cmaeg", "http://gateway.example/mcp"),
+        ("cma_local_eg", "https://other.example/mcp"),
+        ("", endpoint),
+        ("CMAEG", endpoint),
+        ("cma eg", endpoint),
+        ("cma-eg", endpoint),
+        ("abcdefghijklmnopqrstuvwxyz1234567", endpoint),
     ] {
         let mut changed = input.clone();
         changed["tools"]["native_mcp_url"] = json!(destination);
+        changed["tools"]["nyxid_service_slug"] = json!(slug);
         let response = app
             .clone()
             .oneshot(request("PUT", path, Some(changed), Some(authority())))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{slug:?}");
         assert!(store.binding("binding-tools").await.unwrap().is_none());
     }
     let mut first = None;
-    for _ in 0..2 {
+    for slug in ["cmaeg", "cmaeg", "cma_staging_eg", "cma_local_eg"] {
+        input["tools"]["nyxid_service_slug"] = json!(slug);
         let response = app
             .clone()
             .oneshot(request("PUT", path, Some(input.clone()), Some(authority())))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK, "{slug}");
         let value = json_body(response).await;
         assert!(value["honoured"]
             .as_array()
@@ -393,17 +399,13 @@ async fn native_tools_accept_only_the_configured_destination_and_retain_it_on_re
             .iter()
             .any(|r| r["field"] == "tools.native_mcp_url"));
         let retained = store.binding("binding-tools").await.unwrap().unwrap();
-        if let Some(revision) = first {
-            assert_eq!(retained.revision, revision);
+        assert_eq!(retained.tool_endpoint.as_deref(), Some(endpoint));
+        if let Some(initial) = &first {
+            assert_eq!(&(retained.revision, value), initial);
         } else {
-            first = Some(retained.revision);
+            first = Some((retained.revision, value));
         }
     }
-    let retained = store.binding("binding-tools").await.unwrap().unwrap();
-    assert_eq!(
-        retained.tool_endpoint.as_deref(),
-        Some("https://gateway.example/mcp")
-    );
 }
 
 #[tokio::test]

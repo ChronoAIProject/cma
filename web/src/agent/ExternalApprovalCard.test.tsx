@@ -9,16 +9,21 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-it('shows the yellow approval state and the exact trusted review link, with no native decisions', () => {
+it('shows a still approval poster and the exact trusted review link, with no native decisions', () => {
   const view = render(
     <ExternalApprovalCard approval={approval} policy={policy} active readOnly={false} />,
   );
   expect(screen.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
-  expect(view.container.querySelector('.character-avatar')).toHaveAttribute(
-    'data-pose',
-    'approval',
+  expect(view.container.querySelector('.agent-mascot__poster')).toHaveAttribute(
+    'src',
+    expect.stringContaining('/question/poster-'),
   );
-  expect(view.container.querySelector('.character-avatar')).toHaveAttribute('data-tone', 'warning');
+  expect(view.container.querySelector('.agent-mascot__poster')).toHaveAttribute('width', '32');
+  expect(view.container.querySelector('.agent-mascot__artwork')).toHaveAttribute(
+    'aria-hidden',
+    'true',
+  );
+  expect(view.container.querySelector('.agent-mascot__sprite')).toBeNull();
   expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute(
     'href',
     approval.reviewUrl,
@@ -84,7 +89,7 @@ it.each([undefined, 'approved', 'denied', 'expired'])(
     );
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
-    expect(view.container.querySelector('.character-avatar')).toBeNull();
+    expect(view.container.querySelector('.agent-mascot')).toBeNull();
     expect(view.container.querySelector('time')).toBeNull();
   },
 );

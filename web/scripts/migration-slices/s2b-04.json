@@ -1,0 +1,14 @@
+[
+  {
+    "source": "src/services/ServicePage.tsx",
+    "rules": ["data"]
+  },
+  {
+    "source": "src/services/EventGateway.tsx",
+    "rules": ["data"]
+  },
+  {
+    "source": "src/services/data.tsx",
+    "rules": ["data"]
+  }
+]

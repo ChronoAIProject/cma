@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { AppRoute } from '../routing/routes';
@@ -8,7 +8,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Table, TableCell } from '../ui/Table';
 import { stateLabels, stateTones, type BotClient } from './model';
-import { useBotRead } from './useBotRead';
+import { useBots } from '../data/bots';
 
 const COLUMNS = [
   { header: 'Name' },
@@ -20,18 +20,16 @@ const COLUMNS = [
 
 export function BotsList({
   client,
+  viewer,
   onNavigate,
 }: {
   readonly client: BotClient;
+  readonly viewer: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
-  const read = useMemo(
-    () => (signal: AbortSignal) => client.bots.list({ after: cursor, limit: 50, signal }),
-    [client, cursor],
-  );
-  const current = useBotRead(read);
+  const current = useBots(viewer, client, cursor);
   const page = current.value;
   useDocumentTitle('Consumers');
   return (

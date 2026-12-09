@@ -3189,6 +3189,42 @@
       "next_cursor": "fixture"
     }
   ],
+  "ChannelConfigurationView": [
+    {
+      "channel_id": "channel_fixture",
+      "record_id": "00000000-0000-0000-0000-000000000001",
+      "channel_version": 1,
+      "observed_at": "2026-01-01T00:00:00Z",
+      "sources": [
+        {
+          "source_id": "source_fixture",
+          "identity_scope": "fixture-scope",
+          "saved_admission": {
+            "type": "allowlist",
+            "sender_ids": ["sender-fixture"]
+          },
+          "identity_verification": "platform_verified",
+          "management": {
+            "authority": "unknown",
+            "can_edit": true,
+            "reason_code": "upstream_authority_unconfirmed"
+          },
+          "sync": { "status": "unknown" },
+          "effectivity": { "status": "unconfirmed" }
+        }
+      ],
+      "profile_revision": {
+        "consumer_id": "default",
+        "scope": "future_partition_assignments",
+        "availability": "disabled",
+        "reason_code": "profile_revision_writes_disabled",
+        "profile_digest": "fixture-digest",
+        "editable_fields": [],
+        "requires_new_agent_key": true,
+        "restrictions": ["profile_revision_writes_disabled"]
+      }
+    }
+  ],
   "ChannelResponse": [
     {
       "channel_id": "fixture",
@@ -6348,6 +6384,10 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": false,
+        "reason": "partition_reset_agent_missing"
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
@@ -6360,6 +6400,10 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": false,
+        "reason": "partition_reset_mapping_missing"
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
@@ -6373,13 +6417,17 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": true,
+        "reason": null
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
         "conversation_id": "conversation-fixture",
         "agent_id": "agt_fixture",
         "state": "ready",
-        "agent_status": null,
+        "agent_status": "deleted",
         "incarnation": 0
       }
     }

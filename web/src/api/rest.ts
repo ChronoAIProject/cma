@@ -3,6 +3,7 @@ import {
   ProtocolError,
   TransportError,
   agentLifecycleFailure,
+  retryAfterMilliseconds,
   repositoryAccessRefusal,
   repositoryScopeRepair,
   type AgentLifecycleFailure,
@@ -32,9 +33,7 @@ import { messageFeedbackClient } from './rest/messageFeedback';
 import { agentFilesClient } from './rest/agentFiles';
 import { documentsClient } from './rest/documents';
 import { computerClient } from './rest/computer';
-import { exportRawHistory } from './rest/history';
-import { readReplyPreview } from './rest/replyPreview';
-import { readOriginalRequest } from './rest/originalRequest';
+import { agentHistoryClient } from './rest/agentHistory';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
 import { readWorkspaceDetail } from './rest/workspaceRead';
 
@@ -85,6 +84,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
   return {
     usageViews: createUsageClient(sdk),
     legalConsent: sdk.legalConsent,
+    accountDeletion: sdk.accountDeletion,
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
     browser: sdk.agentBrowser,
@@ -113,9 +113,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         options,
       ),
     ...agentSettingsClient(),
-    ...messageFeedbackClient(),
-    readSuggestedReplies: (agentId, scope, options) =>
-      sdk.agents.suggestions(agentId, scope, options),
+    ...messageFeedbackClient(sdk.agents),
     ...agentSkillsClient(),
     grantSandboxServiceAccess: async (id, services, options) => {
       await sdk.sandboxes.grantServiceAccess(id, { services: [...services] }, options);
@@ -126,6 +124,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       (await sdk.readOpenApi(options))['x-cma-task-templates-v1'] === true,
     readTaskTemplateV2Support: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-templates-v2'] === true,
+    readWebsiteTemplateV3Support: async (options) =>
+      (await sdk.readOpenApi(options))['x-cma-website-template-v3'] === true,
     readTaskRepositorySupport: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-repository'] === true,
     readTaskTitleModeSupport: async (options) =>
@@ -170,6 +170,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             connection_target?: unknown;
             limit?: unknown;
             live?: unknown;
+            quota_usage?: unknown;
           };
           if (typeof value.detail === 'string') detail = value.detail;
           if (typeof value.code === 'string') {
@@ -193,7 +194,14 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         } catch {
           /* Keep the status-based message. */
         }
-        throw new AgentLifecycleCreateError(detail, response.status, code, connection, failure);
+        throw new AgentLifecycleCreateError(
+          detail,
+          response.status,
+          code,
+          connection,
+          failure,
+          retryAfterMilliseconds(response),
+        );
       }
       const value = (await response.json()) as { id?: unknown; status?: unknown };
       if (typeof value.id !== 'string' || value.id.length === 0)
@@ -259,7 +267,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       if (value.connection?.repository_scope_repair !== undefined)
         repositoryScopeRepair(value.connection.repository_scope_repair);
       if (value.failure !== undefined) agentLifecycleFailure(value.failure);
-      return value;
+      // Use the same-origin response clock to date a read even when the event history is old.
+      const responseTime = Date.parse(response.headers.get('date') ?? '');
+      return { ...value, responseTime: Number.isFinite(responseTime) ? responseTime : undefined };
     },
     uploadAgentAttachment: (id, file, options) => sdk.agentAttachments.upload(id, file, options),
     botViews: sdk,
@@ -296,50 +306,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         nyxidServices: content.nyxid_services,
       };
     },
-    readAgentEvents: async (id, options) => {
-      const page = await sdk.agents.events(id, {
-        after: options?.cursor,
-        signal: options?.signal,
-        ...(options?.cache === undefined ? {} : { cache: options.cache }),
-        toolOutput: true,
-        toolExitCodes: true,
-      });
-      return {
-        items: page.items.map((event) => ({
-          seq: event.seq,
-          appendedAt: event.appended_at,
-          retainedOutput: event.retained_output,
-          kind: event.kind,
-        })),
-        next: page.next,
-      };
-    },
-    readRetainedOutput: (id, options) => sdk.agents.retainedOutput(id, options),
-    readAgentReplyPreview: (id, options) => readReplyPreview(sdk, id, options),
-    readAgentOriginalRequest: (id, options) => readOriginalRequest(sdk, id, options),
-    readAgentTranscript: async (id, options) => {
-      const value = await sdk.agents.transcript(id, options);
-      return {
-        agentId: value.agent_id,
-        throughSeq: value.through_seq,
-        turns: value.turns.map((turn) => ({
-          turnSequence: turn.turn_sequence,
-          retainedOutput: turn.retained_output,
-          startedAt: turn.started_at,
-          ownerMessage: turn.owner_message,
-          agentMessages: turn.agent_messages,
-          messages: turn.messages.map((message) => ({
-            sequence: message.sequence,
-            ...(message.command_id === undefined ? {} : { commandId: message.command_id }),
-            role: message.role,
-            content: message.content,
-            appendedAt: message.appended_at,
-          })),
-          outcome: turn.outcome,
-        })),
-      };
-    },
-    exportAgentHistory: (id, options) => exportRawHistory(sdk, id, options),
+    ...agentHistoryClient(sdk),
     readAgentUsage: async (id, options) => {
       const value = await sdk.agents.usage(id, options);
       return {
@@ -351,9 +318,11 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             : {
                 turnSequence: value.current_turn.turn_sequence,
                 inputTokens: value.current_turn.input_tokens,
+                cachedInputTokens: value.current_turn.cached_input_tokens ?? undefined,
                 outputTokens: value.current_turn.output_tokens,
               },
         inputTokens: value.input_tokens,
+        cachedInputTokens: value.cached_input_tokens ?? undefined,
         outputTokens: value.output_tokens,
         contextUsed: value.context_used,
         contextWindow: value.context_window,

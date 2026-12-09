@@ -58,6 +58,9 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         operation_key(key)?;
+        if body.markdown.len() > MAX_DOCUMENT_BYTES {
+            return Err(DocumentError::SourceTooLarge);
+        }
         if !types::valid_title(&body.title)
             || !types::valid_markdown(&body.markdown)
             || body
@@ -272,13 +275,6 @@ impl DocumentService {
         };
         self.authorize(caller, id, token, false).await?;
         Ok(DocumentPage { items, next })
-    }
-    pub async fn shares(
-        &self,
-        caller: &Caller,
-        id: &str,
-    ) -> Result<Vec<DocumentShare>, DocumentError> {
-        Ok(self.owner(caller, id).await?.shares)
     }
     pub async fn links(
         &self,

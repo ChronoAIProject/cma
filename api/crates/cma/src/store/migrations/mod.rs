@@ -132,7 +132,13 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
     if index_toolkit::is_command(arguments) {
         return index_toolkit::command(arguments).await;
     }
-    tokio::time::timeout(DEADLINE, execute(arguments))
+    let execute = async {
+        match runtime_switch_seed::command(arguments).await {
+            Some(result) => result,
+            None => execute(arguments).await,
+        }
+    };
+    tokio::time::timeout(DEADLINE, execute)
         .await
         .map_err(|_| "deadline exceeded; inspect the durable attempt before retry")?
 }
@@ -218,6 +224,12 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         return match identity {
             Some(identity) => sandbox_usage_capture::apply(&ledger, &database, &identity).await,
             None => sandbox_usage_capture::inspect(&database).await,
+        };
+    }
+    if step == Step::PlatformRuntimeSwitches {
+        return match identity {
+            Some(identity) => runtime_switches::apply(&ledger, &database, &identity).await,
+            None => runtime_switches::inspect(&database).await,
         };
     }
     let indexes = step.inspect(&database).await?;
@@ -410,6 +422,7 @@ async fn apply_indexes(
             | Step::MeasuredBatches
             | Step::MeasuredIndex
             | Step::AgentLogActiveProofs
+            | Step::LegacyAnswerProofs
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

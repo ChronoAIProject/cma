@@ -1,7 +1,5 @@
-import { useMemo } from 'react';
-import { useSessionReadSignal } from '../auth/context';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useResourceOrganizations } from '../data/resourceAccess';
 import { scopeRoute, scopeValue } from './scope';
 import { Picker } from '../ui/Picker';
 import type { OrganizationChoice } from '@cma/client';
@@ -18,21 +16,7 @@ export function useNavigationScope(
   client: ResourceViewsClient | undefined,
   scope: string,
 ): NavigationScopeChoices {
-  const sessionSignal = useSessionReadSignal();
-  const read = useMemo(
-    () =>
-      client === undefined || sessionSignal?.aborted
-        ? undefined
-        : async (signal: AbortSignal) => {
-            const requestSignal = sessionSignal ? AbortSignal.any([signal, sessionSignal]) : signal;
-            requestSignal.throwIfAborted();
-            return {
-              value: (await client.resourceAccess.organizations({ signal: requestSignal })).items,
-            };
-          },
-    [client, sessionSignal],
-  );
-  const current = useAuthorizedRead(read);
+  const current = useResourceOrganizations(client);
   const { organization } = scopeRoute(scope);
   const organizations = current.state.status === 'ready' ? current.state.value : [];
   const selected = organizations.find((choice) => choice.id === organization);

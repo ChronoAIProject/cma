@@ -4,6 +4,7 @@ use crate::{
     turns::routed::{delivery_tests::accepted, test_support::*, Phase},
 };
 use axum::response::{IntoResponse, Sse};
+use serde_json::json;
 use std::sync::atomic::Ordering;
 
 async fn setup() -> (Setup, StreamMonitor, Waiter) {
@@ -30,18 +31,70 @@ async fn setup() -> (Setup, StreamMonitor, Waiter) {
 #[tokio::test]
 async fn queued_and_long_running_work_have_no_short_total_stream_deadline() {
     let (setup, monitor, waiter) = setup().await;
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     let _lease = accepted(&setup).await;
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     setup
         .server
         .memory
         .clock
         .store(fixture::NOW + 600, Ordering::SeqCst);
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(monitor.custom.waiters.len(), 1);
     assert_eq!(setup.port.starts.lock().unwrap().len(), 1);
     drop(waiter);
+}
+
+#[tokio::test]
+async fn original_ordinary_waiter_observes_durable_expiry_without_relay() {
+    let (setup, monitor, waiter) = setup().await;
+    let expiry = setup.target().launch.event.expires_at;
+    setup.server.memory.clock.store(expiry, Ordering::SeqCst);
+    assert!(
+        monitor
+            .observe(&setup.plan, setup.target())
+            .await
+            .unwrap()
+            .is_none(),
+        "the clock alone cannot establish a durable terminal result"
+    );
+    let mut lease = setup
+        .journal()
+        .claim(&setup.plan, setup.target(), "other-worker")
+        .await
+        .unwrap();
+    assert!(matches!(
+        setup.journal().expire_pending(&mut lease).await.unwrap(),
+        Some(Phase::Refused { .. })
+    ));
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    monitor.start(&setup.plan);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(Sse::new(waiter.stream()).into_response().into_body(), 4096),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(text.matches("event: cmaeg.failed").count(), 1);
+    assert!(text.contains("event_expired_before_start"));
+    assert!(text.contains(setup.plan.identity.event_id.as_str()));
+    assert!(setup.port.starts.lock().unwrap().is_empty());
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+    assert!(monitor.custom.waiters.is_empty());
 }
 
 #[tokio::test]
@@ -100,4 +153,60 @@ async fn monitoring_is_limited_to_one_original_live_ordinary_waiter() {
         .register_with_media_responses(true)
         .unwrap();
     assert!(!monitor.custom.waiters.monitor(&media_id));
+}
+
+#[tokio::test]
+async fn durable_timeout_closes_original_waiter_without_changing_accepted_custody() {
+    let (setup, monitor, waiter) = setup().await;
+    let mut lease = accepted(&setup).await;
+    let mut timed_out = lease.state.clone();
+    timed_out.timed_out = true;
+    setup.journal().commit(&mut lease, timed_out).await.unwrap();
+    let phase = lease.state.phase.clone();
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    monitor.start(&setup.plan);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(Sse::new(waiter.stream()).into_response().into_body(), 4096),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(text.matches("event: cmaeg.failed").count(), 1);
+    assert!(text.contains("turn_timeout"));
+    assert!(!text.contains("event: cmaeg.completed"));
+    assert!(monitor.custom.waiters.is_empty());
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+    let state = setup
+        .journal()
+        .read::<TargetState>(&setup.target().id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(state.phase, phase);
+}
+
+#[tokio::test]
+async fn timeout_of_unknown_custody_does_not_publish_a_failure_to_the_waiter() {
+    let (setup, monitor, waiter) = setup().await;
+    *setup.port.next.lock().unwrap() = Some(crate::turns::routed::StartResult::Unknown);
+    setup.dispatch().await.unwrap();
+    let mut lease = setup
+        .journal()
+        .claim(&setup.plan, setup.target(), "timeout-observer")
+        .await
+        .unwrap();
+    let mut timed_out = lease.state.clone();
+    timed_out.timed_out = true;
+    setup.journal().commit(&mut lease, timed_out).await.unwrap();
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(lease.state.phase, Phase::Unknown);
+    assert_eq!(monitor.custom.waiters.len(), 1);
+    drop(waiter);
 }

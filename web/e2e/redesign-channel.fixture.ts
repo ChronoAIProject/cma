@@ -228,7 +228,13 @@ async function localStreams(page: Page) {
   });
 }
 
-export async function setupActivity(page: Page, baseURL: string, theme: 'dark' | 'light' = 'dark') {
+export async function setupChannelList(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+  definition: Record<string, unknown> = teamChannel.definition,
+) {
   await page.clock.install({ time: new Date('2026-11-22T02:26:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(
@@ -240,10 +246,12 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
   await boundary.route(page, baseURL);
   const diagnostics = await captureActivityErrors(page, baseURL);
   const state = {
-    snapshot: activityPage(),
+    snapshot,
+    followingSnapshots: [] as unknown[],
     reads: [] as string[],
     writes: [] as string[],
     status: 200,
+    transportFailure: false,
     hold: undefined as Promise<void> | undefined,
   };
   await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
@@ -264,20 +272,24 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
       return route.fulfill({ json: { items: [] } });
     if (path.endsWith('/activity/stream')) {
       state.reads.push(path);
-      const snapshot = structuredClone(state.snapshot),
-        status = state.status;
+      const snapshots = structuredClone([state.snapshot, ...state.followingSnapshots]),
+        status = state.status,
+        transportFailure = state.transportFailure;
       await state.hold;
+      if (transportFailure) return route.abort('failed');
       return route.fulfill({
         status,
         contentType: 'text/event-stream',
-        body: `event: activity\ndata: ${JSON.stringify(snapshot)}\n\n`,
+        body: snapshots
+          .map((frame) => `event: activity\ndata: ${JSON.stringify(frame)}\n\n`)
+          .join(''),
       });
     }
     if (path.endsWith('/v1/channels'))
       return route.fulfill({
         json: {
           items: [
-            { ...teamChannel, definition: { ...teamChannel.definition, name: 'Example team' } },
+            { ...teamChannel, definition: { ...definition, name: 'Example team' } },
             {
               ...teamChannel,
               channel_id: 'other-channel',
@@ -295,7 +307,17 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
   await diagnostics.setPhase('opening navigation');
   const showNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
   if (await showNavigation.isVisible()) await showNavigation.click();
-  await diagnostics.setPhase('selecting channel');
+  return { state, boundary, ...diagnostics };
+}
+
+export async function setupActivity(
+  page: Page,
+  baseURL: string,
+  theme: 'dark' | 'light' = 'dark',
+  snapshot = activityPage(),
+) {
+  const fixture = await setupChannelList(page, baseURL, theme, snapshot);
+  await fixture.setPhase('selecting channel');
   await page
     .getByRole('region', { name: 'Channels', exact: true })
     .getByRole('treeitem', { name: /^Example team/ })
@@ -312,14 +334,14 @@ export async function setupActivity(page: Page, baseURL: string, theme: 'dark' |
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
   );
-  await diagnostics.setPhase('opening Activity');
+  await fixture.setPhase('opening Activity');
   await page
     .getByRole('region', { name: 'Delivery map' })
     .getByRole('button', { name: 'Activity', exact: true })
     .click();
-  await diagnostics.setPhase('reading Activity');
+  await fixture.setPhase('reading Activity');
   const view = page.getByRole('dialog').locator('.channel-activity');
   await expect(view.getByText('demo-event-01')).toBeVisible();
   await expect(view.getByText('Live activity', { exact: true })).toBeVisible();
-  return { state, boundary, view, ...diagnostics };
+  return { ...fixture, view };
 }

@@ -28,7 +28,8 @@
   gap: 8px;
   align-items: center;
   width: 100%;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 0;
   text-align: left;
   background: transparent;
   border: none;
@@ -48,18 +49,15 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.profile__trigger:active {
+.profile__trigger:active,
+.profile__trigger[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-/* Open is a state of the row, not a shadow under it. */
-.profile__trigger[aria-expanded='true'] {
-  background: var(--dsw-alias-button-ghost-active-fill);
-}
-
-.profile__trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+[data-match-anchor]:has(> [role='menu'][aria-label='Account']) {
+  min-width: min(max(218px, var(--trigger-width, 0px)), 100vw - 24px);
+  max-width: min(360px, 100vw - 24px);
+  border-color: var(--dsw-alias-border-l1);
 }
 
 .profile__face {
@@ -74,8 +72,12 @@
   line-height: 14px;
   letter-spacing: 0.04em;
   background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+}
+
+.profile__face[data-initials]::before {
+  content: attr(data-initials);
 }
 
 .profile__avatar {
@@ -100,7 +102,8 @@
   overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
-  line-height: 18px;
+  font-weight: 550;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -112,7 +115,7 @@
 .profile__email {
   overflow: hidden;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,6 +136,12 @@
 .profile--collapsed .profile__trigger {
   justify-content: center;
   padding: 6px 0;
+}
+
+@media (max-width: 30rem), (pointer: coarse) {
+  .profile__trigger {
+    min-height: 44px;
+  }
 }
 
 .profile__build {

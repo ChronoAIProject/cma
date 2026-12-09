@@ -1,7 +1,7 @@
 //! Text and bounded media replies through the retained app/chat, with durable confirmed target receipts.
 use super::{
     intents::{DeliveryOutcome, IntentReceipt},
-    render::{LiteralText, Renderer},
+    render::{LarkText, Renderer},
     send::{unsupported, SendContext, SendEffects, Sender},
 };
 use crate::{
@@ -34,7 +34,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         let ReplyAddress::NativeLark(reply) = &event.reply else {
             return (unsupported(), effects);
         };
@@ -50,7 +50,6 @@ impl Sender {
         let media = !message.native_attachments.is_empty();
         let sticker = message.reply_with_received_sticker;
         if message.validate().is_err()
-            || (media && !self.relay.native_lark_outbound_media_enabled())
             || (sticker && !self.relay.native_lark_sticker_replies)
             || crate::interactions::has_controls(message)
             || message.whatsapp_template.is_some()
@@ -69,7 +68,7 @@ impl Sender {
         let Some(consumer) = ctx.channel.consumer(event.consumer.as_ref()) else {
             return (rejected("native_lark_consumer_unavailable"), effects);
         };
-        let (parts, rendering) = LiteralText.render(message, &Capabilities::native_lark());
+        let (parts, rendering) = LarkText.render(message, &Capabilities::native_lark());
         let editable = !media && !sticker && parts.len() == 1;
         let mut result = IntentReceipt {
             message_parts: vec![],
@@ -108,10 +107,15 @@ impl Sender {
             }
             Some(operations)
         };
-        let Ok(Some(mut operations)) = timeout_at(deadline, prepared).await else {
+        let Ok(Some(operations)) = timeout_at(deadline, prepared).await else {
             result.delivery = rejected("native_lark_media_invalid").delivery;
             return (result, effects);
         };
+        let mut operations: VecDeque<(u32, NativePart)> = operations
+            .into_iter()
+            .enumerate()
+            .map(|(index, part)| (index as u32, part))
+            .collect();
         let route = format!(
             "native-lark:{}:{}:{}:{}",
             reply.identity.region.as_str(),
@@ -133,7 +137,7 @@ impl Sender {
         let mut confirmed = 0;
         let mut first = None;
         let mut retained = None;
-        while let Some(operation) = operations.pop_front() {
+        while let Some((ordinal, operation)) = operations.pop_front() {
             let Ok(Some(_pace)) = timeout_at(deadline, self.pacing.acquire(&route)).await else {
                 result.delivery = rejected("pacing_capacity").delivery;
                 break;
@@ -174,18 +178,21 @@ impl Sender {
                 break;
             }
             let upload = matches!(&operation, NativePart::Upload(_));
+            let uuid = ctx
+                .wire
+                .map(|wire| super::wire_keys::lark_uuid(wire.operation, ordinal));
             let send = async {
                 match operation {
                     NativePart::ReceivedSticker(proved) => self
                         .relay
                         .native_lark
-                        .send_received_sticker(&token, proved)
+                        .send_received_sticker(&token, proved, uuid.as_deref())
                         .await
                         .map(Some),
                     NativePart::Text(text) => self
                         .relay
                         .native_lark
-                        .send_text(&token, reply, &text)
+                        .send_text(&token, reply, &text, uuid.as_deref())
                         .await
                         .map(Some),
                     NativePart::Upload(upload) => {
@@ -194,13 +201,13 @@ impl Sender {
                             .native_lark
                             .upload_media(&token, reply, upload)
                             .await?;
-                        operations.push_front(NativePart::Media(uploaded));
+                        operations.push_front((ordinal, NativePart::Media(uploaded)));
                         Ok(None)
                     }
                     NativePart::Media(uploaded) => self
                         .relay
                         .native_lark
-                        .send_media(&token, reply, uploaded)
+                        .send_media(&token, reply, uploaded, uuid.as_deref())
                         .await
                         .map(Some),
                 }
@@ -256,6 +263,7 @@ impl Sender {
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(id.clone());
                     if first.is_none() {
                         first = Some(id);
                         retained = Some(receipt);

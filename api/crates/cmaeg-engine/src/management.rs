@@ -7,7 +7,6 @@ use cmaeg_core::{
 };
 use serde::Serialize;
 use std::{future::Future, pin::Pin};
-use utoipa::ToSchema;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ManagementFailureStage {
@@ -31,7 +30,8 @@ impl ManagementFailure {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TestChannelResponse {
     pub accepted_after_ms: u64,
     pub first_text: String,

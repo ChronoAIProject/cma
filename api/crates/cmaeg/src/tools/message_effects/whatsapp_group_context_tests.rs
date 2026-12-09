@@ -19,12 +19,8 @@ async fn native_whatsapp_group_context_never_advertises_controls_for_any_consume
         app.activity.conversation.kind = cmaeg_core::activity::ConversationKind::Group;
         for enabled in [false, true] {
             app.state.native_whatsapp_interactions_enabled = enabled;
-            app.state.native_whatsapp_outbound_media_enabled = true;
-            app.state.native_whatsapp_media_controls_enabled = true;
             app.state.whatsapp_interactions_enabled = enabled;
             app.state.consumer_interactions_enabled = enabled;
-            app.state.native_whatsapp_groups_enabled = true;
-            app.state.native_whatsapp_templates_enabled = true;
             let consumer = channel.consumer(app.event.consumer.as_ref()).unwrap();
             let response = crate::tools::context::project(
                 &channel,

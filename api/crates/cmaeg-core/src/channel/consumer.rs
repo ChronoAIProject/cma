@@ -2,7 +2,6 @@
 //! one view of them downstream code reads.
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::OnceLock};
-use utoipa::ToSchema;
 
 use super::{ChannelDefinition, ProviderBinding, Secret};
 use crate::{
@@ -16,7 +15,8 @@ use crate::{
 ///
 /// Every optional field is omitted when absent or at its default, so a
 /// stored consumer keeps its bytes when read and written back.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Consumer {
     pub id: ConsumerId,
@@ -50,7 +50,8 @@ pub struct Consumer {
 /// The presentation and policy of the `default` consumer. Its binding,
 /// profile and agent key stay in the definition's top-level fields, so its
 /// storage, conversation ids and tokens never change when routing is added.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DefaultConsumer {
     pub name: ConsumerName,
@@ -70,7 +71,8 @@ pub struct DefaultConsumer {
 }
 
 /// A consumer's own reply policy, overriding the channel's.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConsumerReply {
     /// Absent means the channel's `reply.auto_final`.
@@ -89,7 +91,8 @@ impl ConsumerReply {
 
 /// Where a reply goes: back to the event's origin, or to the channel's
 /// default reply destination.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReplyChoice {
     #[default]
@@ -104,7 +107,8 @@ impl ReplyChoice {
 }
 
 /// Whether a consumer may publish hand-off events to other consumers.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PublishPolicy {
     pub enabled: bool,

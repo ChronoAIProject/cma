@@ -38,7 +38,6 @@ pub struct App {
     pub base: String,
     pub client: reqwest::Client,
     pub native: Option<cmaeg::telegram::TelegramClient>,
-    pub telegram_media_effects: bool,
     engine: Option<DeliveryEngine>,
     server: JoinHandle<()>,
 }
@@ -114,11 +113,8 @@ impl App {
             native_discord_media_card_sets_enabled: false,
             whatsapp_interactions_enabled: false,
             native_whatsapp_interactions_enabled: false,
-            native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             telegram_effects_issuance_enabled: false,
-            native_telegram_media_controls_enabled: false,
-            native_telegram_media_control_edits_enabled: false,
             native_media_edits: None,
             native_whatsapp_forms: None,
             native_typing: None,
@@ -127,21 +123,14 @@ impl App {
             lark_effects: None,
             telegram_effects: None,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
             native_lark_media_card_replacements_enabled: false,
-            native_media_presentations_enabled: false,
             native_discord_voice_enabled: false,
-            native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
-            native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
-            native_whatsapp_outbound_media_enabled: false,
+            native_lark_thread_start_ready: false,
             whatsapp_reactions: None,
-            native_whatsapp_templates_enabled: false,
-            native_whatsapp_groups_enabled: false,
             native_discord_edits_enabled: false,
             discord_effects_issuance_enabled: false,
             discord_effects: None,
@@ -164,7 +153,7 @@ impl App {
             media: None,
             downloads: Default::default(),
         };
-        let engine = engine(receiver, &state, &relay, None, false);
+        let engine = engine(receiver, &state, &relay, None);
         let (base, server) =
             serve(http::tools::router(state.clone()).merge(cmaeg::mcp::router(state.clone())))
                 .await;
@@ -180,7 +169,6 @@ impl App {
             base,
             client: reqwest::Client::new(),
             native: None,
-            telegram_media_effects: false,
             engine: Some(engine),
             server,
         }
@@ -200,7 +188,6 @@ impl App {
             &self.state,
             &self.relay,
             self.native.clone(),
-            self.telegram_media_effects,
         ));
         (self.base, self.server) = serve(
             http::tools::router(self.state.clone()).merge(cmaeg::mcp::router(self.state.clone())),
@@ -454,14 +441,12 @@ fn engine(
     state: &ToolsState,
     relay: &FakeReply,
     native: Option<cmaeg::telegram::TelegramClient>,
-    media_effects: bool,
 ) -> DeliveryEngine {
     let mut transport = RelayClient::new(&relay.base, Duration::from_millis(200)).unwrap();
     if let Some(native) = native {
         transport = transport
             .with_telegram(native)
-            .with_telegram_effects(state.telegram_effects_issuance_enabled)
-            .with_telegram_media_effects(media_effects);
+            .with_telegram_effects(state.telegram_effects_issuance_enabled);
     }
     DeliveryEngine::start(
         receiver,

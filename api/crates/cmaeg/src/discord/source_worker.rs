@@ -6,7 +6,7 @@ use super::{
 };
 use futures_util::future::BoxFuture;
 use std::{sync::Arc, time::Duration};
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 pub(super) trait SourcePort: Send + Sync {
     fn replica_mode(&self) -> bool {
@@ -17,6 +17,7 @@ pub(super) trait SourcePort: Send + Sync {
     fn connect<'a>(
         &'a self,
         record: &'a str,
+        recovery_revision: Option<&'a str>,
         stop: watch::Receiver<bool>,
         status: StatusAttempt,
     ) -> BoxFuture<'a, Attempt>;
@@ -24,6 +25,11 @@ pub(super) trait SourcePort: Send + Sync {
 pub(super) struct Attempt {
     pub result: Result<GatewayEnd, GatewayError>,
     pub cooldown: Duration,
+}
+struct IntentRecovery {
+    revision: String,
+    failures: u32,
+    check_at: Instant,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Timing {
@@ -51,6 +57,7 @@ pub(super) async fn run(
 ) {
     let mut status = statuses.begin(&record, None);
     let mut terminal_revision: Option<(String, NativeDiscordConnectionStatus)> = None;
+    let mut intent_recovery: Option<IntentRecovery> = None;
     let mut status_revision = None;
     // Resolution failure changes the current attempt, not the revision that
     // owns its history. Keep that tag until a successful read replaces it.
@@ -88,6 +95,12 @@ pub(super) async fn run(
             }
         };
         last_known_revision = Some(revision.clone());
+        if intent_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.revision != revision)
+        {
+            intent_recovery = None;
+        }
         if let Some((_, snapshot)) = terminal_revision
             .as_ref()
             .filter(|(saved, _)| saved == &revision)
@@ -103,10 +116,26 @@ pub(super) async fn run(
             }
             continue;
         }
+        if let Some(recovery) = &intent_recovery {
+            let wait = recovery.check_at.saturating_duration_since(Instant::now());
+            if !wait.is_zero() {
+                status.poll();
+                if stopped(&mut shutdown, wait.min(timing.poll)).await {
+                    break;
+                }
+                continue;
+            }
+        }
         status = statuses.begin(&record, Some(&revision));
         status_revision = Some(revision.clone());
         let (stop, receiver) = watch::channel(false);
-        let attempt = port.connect(&record, receiver, status.clone());
+        let recovering = intent_recovery.is_some();
+        let attempt = port.connect(
+            &record,
+            recovering.then_some(revision.as_str()),
+            receiver,
+            status.clone(),
+        );
         tokio::pin!(attempt);
         // Polling authority is independent of the socket future; neither blocks
         // the other. Routing removal is also an eligibility revocation.
@@ -144,7 +173,12 @@ pub(super) async fn run(
         let terminal = match &outcome.result {
             Ok(end) => {
                 !end.retryable()
-                    && !matches!(end.reason, EndReason::Stopped | EndReason::AuthorityRevoked)
+                    && !matches!(
+                        end.reason,
+                        EndReason::Stopped
+                            | EndReason::AuthorityRevoked
+                            | EndReason::DisallowedIntents
+                    )
             }
             Err(
                 GatewayError::InvalidConfiguration
@@ -154,8 +188,31 @@ pub(super) async fn run(
             ) => true,
             _ => false,
         };
+        let (disallowed, ready) = match &outcome.result {
+            Ok(end) => (
+                end.reason == EndReason::DisallowedIntents,
+                end.checkpoint.is_some(),
+            ),
+            Err(_) => (false, false),
+        };
+        let recheck =
+            disallowed || matches!(outcome.result, Err(GatewayError::MessageContentUnconfirmed));
+        if !recheck && (terminal || ready) {
+            intent_recovery = None;
+        }
         failures = failures.saturating_add(1);
-        let delay = if port.replica_mode()
+        let delay = if recheck {
+            let recovery = intent_recovery.get_or_insert_with(|| IntentRecovery {
+                revision: revision.clone(),
+                failures: 0,
+                check_at: Instant::now(),
+            });
+            recovery.failures = recovery.failures.saturating_add(1);
+            let delay = message_content_delay(recovery.failures).max(outcome.cooldown);
+            recovery.check_at = Instant::now() + delay;
+            delay
+        } else if port.replica_mode()
+            && !recovering
             && matches!(outcome.result, Err(GatewayError::Authority))
             && status.failure_code() == Some(FailureCode::LeaseContended)
         {
@@ -172,11 +229,21 @@ pub(super) async fn run(
             let snapshot = statuses.view(&record, Some(&revision));
             terminal_revision = Some((revision.clone(), snapshot));
         }
-        if stopped(&mut shutdown, delay).await {
+        // Continue checking eligibility while the Discord REST probe backs off.
+        let sleep = if recheck {
+            delay.min(timing.poll)
+        } else {
+            delay
+        };
+        if stopped(&mut shutdown, sleep).await {
             break;
         }
     }
     status.stopped();
+}
+
+fn message_content_delay(failures: u32) -> Duration {
+    Duration::from_secs((10u64 << failures.saturating_sub(1).min(5)).min(300))
 }
 
 async fn observed_revision(

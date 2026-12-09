@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from 'react';
+import { useRef, type ComponentProps, type MouseEventHandler, type Ref } from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -6,6 +6,8 @@ import {
   type AgentFileContent,
   type AgentFileEntry,
 } from '../../api/agentFiles';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { Button } from '../../ui/Button';
 import { IconDownloadOutline16, IconEditOutline16, IconTrashOutline16 } from '../../ui/icons';
 import { SelectedFilePath } from './FilePaths';
@@ -54,6 +56,7 @@ export function FilePreview({
   onDownload,
   onDelete,
   onRename,
+  renameForm,
   selectedNameRef,
   hideHeader = false,
 }: {
@@ -70,14 +73,13 @@ export function FilePreview({
   readonly onSave: () => void;
   readonly onReload: () => void;
   readonly onDownload: () => void;
-  readonly onDelete: () => void;
-  readonly onRename?: (file: AgentFileEntry, name: string) => void;
+  readonly onDelete: MouseEventHandler<HTMLButtonElement>;
+  readonly onRename?: MouseEventHandler<HTMLButtonElement>;
+  readonly renameForm?: ComponentProps<typeof FileCreateForm>;
   readonly selectedNameRef?: Ref<HTMLElement>;
   readonly hideHeader?: boolean;
 }) {
-  const [rename, setRename] = useState<{ path: string; name: string }>();
-  const restoreRenameFocus = useRef(false);
-  if (rename && (readOnly || !onRename || rename.path !== file?.path)) setRename(undefined);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
   return (
@@ -110,20 +112,14 @@ export function FilePreview({
                   disabled={busy}
                   onClick={onDownload}
                 />
-                {!readOnly && onRename && file.kind === 'file' && !rename ? (
+                {!readOnly && onRename && file.kind === 'file' ? (
                   <Button
-                    ref={(button) => {
-                      if (button && restoreRenameFocus.current) {
-                        restoreRenameFocus.current = false;
-                        button.focus();
-                      }
-                    }}
                     size="sm"
                     icon={<IconEditOutline16 />}
                     aria-label="Rename file"
                     title={dirty ? 'Save or reload your changes before renaming' : 'Rename file'}
-                    disabled={busy || dirty}
-                    onClick={() => setRename({ path: file.path, name: file.name })}
+                    disabled={busy || dirty || !!renameForm}
+                    onClick={onRename}
                   />
                 ) : null}
                 {!readOnly ? (
@@ -140,22 +136,9 @@ export function FilePreview({
             </header>
           ) : null}
           {!hideHeader ? <SelectedFilePath key={file.path} path={file.path} /> : null}
-          {rename && !readOnly && onRename ? (
-            <FileCreateForm
-              kind="file"
-              renameFrom={file.name}
-              name={rename.name}
-              busy={busy}
-              onName={(name) => setRename({ path: file.path, name })}
-              onCancel={() => {
-                restoreRenameFocus.current = true;
-                setRename(undefined);
-              }}
-              onCreate={() => onRename(file, rename.name)}
-            />
-          ) : null}
+          {renameForm && !readOnly && onRename ? <FileCreateForm {...renameForm} /> : null}
           {loading ? (
-            <p role="status">Opening file…</p>
+            <AsyncStatus kind="loading" message="Opening file…" />
           ) : imageSource && onExpandImage ? (
             <ImagePreview
               key={`image:${file.path}`}
@@ -167,10 +150,11 @@ export function FilePreview({
           ) : draft !== undefined ? (
             <>
               <textarea
+                ref={editor}
                 className="agent-files__editor"
                 aria-label={`Contents of ${file.name}`}
                 value={draft}
-                readOnly={readOnly || busy || !!rename}
+                readOnly={readOnly || busy || !!renameForm}
                 spellCheck={false}
                 onChange={(event) => onDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -185,23 +169,33 @@ export function FilePreview({
                   <Button size="sm" disabled={busy || !dirty} onClick={onReload}>
                     Reload file
                   </Button>
-                  <Button size="sm" variant="primary" disabled={busy || !dirty} onClick={onSave}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || !dirty}
+                    onClick={() => {
+                      focusTarget(editor.current);
+                      onSave();
+                    }}
+                  >
                     {busy ? 'Saving…' : 'Save'}
                   </Button>
                 </div>
               ) : null}
             </>
           ) : !content && canPreviewFile(file) ? (
-            <div role="status">
-              <p>File preview unavailable.</p>
+            <div>
+              <AsyncStatus kind="refresh" message="File preview unavailable." />
               <Button size="sm" disabled={busy} onClick={onReload}>
                 Retry preview
               </Button>
             </div>
           ) : (
-            <p className="agent-files__empty" role="status">
-              Preview unavailable. Download this file to view its contents.
-            </p>
+            <AsyncStatus
+              kind="empty"
+              className="agent-files__empty"
+              message="Preview unavailable. Download this file to view its contents."
+            />
           )}
         </>
       )}

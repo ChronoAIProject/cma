@@ -17,12 +17,7 @@ for (const theme of ['light', 'dark']) {
     }, info) => {
       const { boundary, metrics } = await setupUsageRedesign(page, baseURL!, { theme });
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-      await page.goto('/agents/agt_contract');
-      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-      if (width === 390)
-        await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
-      await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
-      await page.getByRole('menuitem', { name: 'Usage', exact: true }).press('Enter');
+      await page.goto('/usage');
 
       const dialog = page.getByRole('dialog', { name: 'Your usage' });
       const form = dialog.getByRole('form', { name: 'Usage filters' });
@@ -33,7 +28,7 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await form.getByRole('button', { name: 'Usage time range' }).press('Enter');
       await page
-        .getByRole('menuitemradio', { name: 'Custom (up to 30 days)', exact: true })
+        .getByRole('option', { name: 'Custom (up to 30 days)', exact: true })
         .press('Enter');
 
       const from = form.getByLabel('Usage range from');
@@ -119,3 +114,42 @@ for (const theme of ['light', 'dark']) {
     });
   }
 }
+
+test.describe('daylight-saving transition', () => {
+  test.use({ timezoneId: 'Europe/London' });
+
+  test('keeps a skipped local boundary visible until corrected', async ({ page, baseURL }) => {
+    const { metrics } = await setupUsageRedesign(page, baseURL!);
+    await page.goto('/usage');
+
+    const form = page.getByRole('form', { name: 'Usage filters' });
+    await expect.poll(() => metrics.creates.length).toBe(1);
+    await form.getByRole('button', { name: 'Usage time range' }).click();
+    await page.getByRole('option', { name: 'Custom (up to 30 days)', exact: true }).click();
+
+    const from = form.getByLabel('Usage range from');
+    const to = form.getByLabel('Usage range to');
+    const apply = form.getByRole('button', { name: 'Apply usage filters' });
+    await to.fill('2026-03-29T04:00');
+    await from.fill('2026-03-29T01:30');
+
+    await expect(from).toHaveValue('2026-03-29T01:30');
+    await expect(from).toHaveAttribute('aria-invalid', 'true');
+    await expect(from).toHaveAccessibleDescription(/does not exist in your time zone/i);
+    await expect(to).not.toHaveAttribute('aria-invalid');
+    await apply.click();
+    await expect(from).toBeFocused();
+    expect(metrics.creates).toHaveLength(1);
+
+    await from.fill('2026-03-29T02:30');
+    await expect(from).not.toHaveAttribute('aria-invalid');
+    await expect(to).toHaveValue('2026-03-29T04:00');
+    await apply.click();
+    await expect
+      .poll(() => metrics.creates.at(-1)?.input)
+      .toMatchObject({
+        from: Date.parse('2026-03-29T01:30Z') / 1000,
+        to: Date.parse('2026-03-29T03:00Z') / 1000,
+      });
+  });
+});

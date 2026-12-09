@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import {
   useCallback,
   useEffect,
@@ -28,7 +29,7 @@ export function DeliverablePreviewFrame({
     if (returnScroll.current?.element.isConnected)
       returnScroll.current.element.scrollTop = returnScroll.current.top;
     returnScroll.current = undefined;
-    returnFocus.current.focus({ preventScroll: true });
+    focusTarget(returnFocus.current, { preventScroll: true });
     returnFocus.current = undefined;
   }, [selected]);
   const [scope, setScope] = useState(previewScope);

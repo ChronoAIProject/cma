@@ -66,6 +66,14 @@ describe('the shared Agent display title', () => {
     ).toBe('Prepare this empty workspace and wait for the ow');
   });
 
+  it.each(['Untitled agent', 'agt_fixture', 'Agent agt_fixture'])(
+    'uses the shared fallback for placeholder title %s',
+    (title) => {
+      expect(agentDisplayTitle({ id: 'agt_fixture', title })).toBe('Untitled task');
+      expect(agentDisplayTitle({ id: 'agt_fixture', ownerTitle: title })).toBe(title);
+    },
+  );
+
   it('falls back to the configured name and then the existing unnamed label', () => {
     expect(agentDisplayTitle({ title: '  Research agent  ' })).toBe(configuredName);
     expect(agentDisplayTitle({ title: ' ', runtimeMetadata: { description: ' ' } })).toBe(

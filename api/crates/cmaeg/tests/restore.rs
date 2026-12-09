@@ -1,3 +1,5 @@
+#[path = "restore/current.rs"]
+mod current;
 #[path = "restore/routed.rs"]
 mod routed;
 #[path = "../../cmaeg-core/tests/routing_policy/fixture.rs"]

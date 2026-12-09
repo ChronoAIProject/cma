@@ -6,6 +6,22 @@ export const filterOwners = [
   { value: '4ef54d11-f781-44ad-a301-1b5f574ca012', name: 'Alex Chen', hint: 'Joined 2026-11-02' },
   { value: 'a9013ad5-2702-4a35-8fef-f001e5b10a31', name: 'Unnamed owner', hint: '' },
 ];
+
+export async function openUsageOwnerChoices(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Owner: Everyone' });
+  await trigger.scrollIntoViewIfNeeded();
+  // Scroll delivery can lag behind Playwright's automatic positioning. Finish it before opening
+  // the menu, which dismisses when its anchor's container scrolls.
+  await trigger.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await trigger.click();
+  return page.getByRole('menu', { name: 'Owner choices' });
+}
+
 export class LocalUsageFilterOptions {
   readonly reads: URL[] = [];
   failure = 0;

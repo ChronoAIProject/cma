@@ -42,6 +42,7 @@ pub(super) async fn send(
         channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     sender.reply(&ctx, event, message).await.0
 }
@@ -51,7 +52,6 @@ async fn voice_is_independent_default_off_and_exact_native_reply_without_effects
     let f = Fixture::new().await;
     let (mut sender, channel, mut event) = setup(&f);
     event.activity_sha256 = Some("a".repeat(64));
-    sender.relay = sender.relay.with_native_media_presentations(true);
     assert_eq!(
         send(&sender, &channel, &event, &message(), true)
             .await
@@ -62,7 +62,6 @@ async fn voice_is_independent_default_off_and_exact_native_reply_without_effects
     assert!(f.memory.calls.lock().unwrap().is_empty());
     sender.relay = sender
         .relay
-        .with_native_media_presentations(false)
         .with_native_discord_voice(true)
         .with_native_discord_effects(true)
         .with_native_discord_media_effects(true)

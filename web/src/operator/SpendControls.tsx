@@ -14,7 +14,7 @@ import {
   spendBudget,
   type SpendBudget,
 } from './spendBudget';
-import type { SpendErrors } from './spendValidation';
+import type { ChangeSpendBudget, SpendErrors } from './spendValidation';
 
 export type CancelableSpendSection =
   'spend_controls' | 'platform_period' | 'owner_overrides' | 'request_models';
@@ -28,7 +28,7 @@ function PlatformPeriodEditor({
   readonly budget: SpendBudget;
   readonly disabled: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
+  readonly onChange: ChangeSpendBudget;
 }) {
   const fieldsRef = useRef<HTMLDivElement>(null);
   const focusFields = useRef(false);
@@ -65,10 +65,10 @@ function PlatformPeriodEditor({
             error={errors[`platform.${key}`]}
             numeric
             onChange={(value) =>
-              onChange({
-                ...budget,
-                platform: { ...budget.platform!, [key]: exactAmount(value) },
-              })
+              onChange(
+                { ...budget, platform: { ...budget.platform!, [key]: exactAmount(value) } },
+                `platform.${key}`,
+              )
             }
           />
         );
@@ -83,7 +83,10 @@ function PlatformPeriodEditor({
           disabled={disabled}
           error={errors[`platform.${key}`]}
           onChange={(value) =>
-            onChange({ ...budget, platform: { ...budget.platform!, [key]: value } })
+            onChange(
+              { ...budget, platform: { ...budget.platform!, [key]: value } },
+              `platform.${key}`,
+            )
           }
         />
       ))}
@@ -98,6 +101,7 @@ export function spendEditors({
   writesAvailable,
   requestWritesAvailable,
   platformWritesAvailable,
+  showDayTimezoneHelp,
   errors,
   onChange,
   onCancelSection,
@@ -108,8 +112,9 @@ export function spendEditors({
   readonly writesAvailable: boolean;
   readonly requestWritesAvailable: boolean;
   readonly platformWritesAvailable: boolean;
+  readonly showDayTimezoneHelp?: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
+  readonly onChange: ChangeSpendBudget;
   readonly onCancelSection?: (section: CancelableSpendSection, budget: SpendBudget) => void;
 }): Record<string, SettingEditor> {
   const budget = spendBudget(value);
@@ -206,13 +211,16 @@ export function spendEditors({
                     error={errors[`platform.cloud.${key}`]}
                     numeric
                     onChange={(value) =>
-                      onChange({
-                        ...budget,
-                        platform: {
-                          ...budget.platform!,
-                          cloud: { ...budget.platform!.cloud!, [key]: exactAmount(value) },
+                      onChange(
+                        {
+                          ...budget,
+                          platform: {
+                            ...budget.platform!,
+                            cloud: { ...budget.platform!.cloud!, [key]: exactAmount(value) },
+                          },
                         },
-                      })
+                        `platform.cloud.${key}`,
+                      )
                     }
                   />
                 );
@@ -244,10 +252,11 @@ export function spendEditors({
         <>
           <OwnerPolicyFields
             value={budget.default_policy}
+            showDayTimezoneHelp={showDayTimezoneHelp}
             path="default_policy"
             disabled={disabled}
             errors={errors}
-            onChange={(default_policy) => onChange({ ...budget, default_policy })}
+            onChange={(default_policy, field) => onChange({ ...budget, default_policy }, field)}
           />
           <Button
             disabled={disabled}
@@ -279,6 +288,7 @@ export function spendEditors({
       editor: (
         <OwnerOverridesEditor
           budget={budget}
+          showDayTimezoneHelp={showDayTimezoneHelp}
           disabled={disabled}
           errors={errors}
           onChange={onChange}

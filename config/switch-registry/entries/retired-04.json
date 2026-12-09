@@ -1,0 +1,93 @@
+{
+  "entries": [
+    {
+      "id": "event_gateway:CMAEG_ACCEPT_BUDGET_MS",
+      "key": "CMAEG_ACCEPT_BUDGET_MS",
+      "service": "event_gateway",
+      "kind": "int",
+      "default": {
+        "dependent_rule": "application_parser"
+      },
+      "definition": {
+        "path": "api/crates/cmaeg/src/config/turns.rs",
+        "symbol": "module"
+      },
+      "read_sites": [],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "service_rollout",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [
+        4836
+      ],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [],
+        "boundary": "read"
+      },
+      "status": "retired",
+      "removed_revision": "bbbdcc60a5e94c5c54af6f0c2bc0ebdcdbc79715",
+      "removal_issue": 6019
+    },
+    {
+      "id": "event_gateway:CMAEG_CONTEXT_RETRY_ENABLED",
+      "key": "CMAEG_CONTEXT_RETRY_ENABLED",
+      "service": "event_gateway",
+      "kind": "bool",
+      "default": {
+        "literal": false
+      },
+      "definition": {
+        "path": "api/crates/cma-runtime-policy/src/registry.rs",
+        "symbol": "GatewayContextRetry"
+      },
+      "read_sites": [],
+      "owner_role": "application",
+      "lifecycle": "runtime",
+      "supported_environments": [
+        "development",
+        "staging",
+        "production"
+      ],
+      "restart": "none",
+      "allowed_values": [
+        false,
+        true
+      ],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [
+        1704
+      ],
+      "expiry_policy": "bounded_candidate",
+      "exposure": "safe",
+      "read_contract": {
+        "origin": "rust",
+        "default_sources": [
+          "runtime-registry"
+        ],
+        "boundary": "read"
+      },
+      "status": "retired",
+      "removed_revision": "c999acbb6fd4f0032c8a3ffb5ad392c2ee6b4e74",
+      "removal_issue": 6019,
+      "test_sites": [
+        {
+          "path": "api/crates/cma-runtime-policy/src/retired_tests.rs",
+          "symbol": "retired_context_value_preserves_stored_policy_and_projection_digests",
+          "reason": "validation_only",
+          "issue": 6019
+        }
+      ]
+    }
+  ]
+}

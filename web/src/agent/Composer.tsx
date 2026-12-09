@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -223,14 +224,11 @@ export function Composer({
     // History can finish after the owner has already focused a computer tab.
     // Initial readiness must not take keyboard input away from that control.
     if (usable && (!document.activeElement || document.activeElement === document.body))
-      inputRef.current?.focus({ preventScroll: true });
+      focusTarget(inputRef.current, { preventScroll: true });
   }, [usable]);
 
-  const inputPlaceholder = preparing
-    ? 'Message Agent'
-    : running && queueWhileRunning
-      ? "Add a follow-up — it'll be queued while the agent works"
-      : placeholder(status, onRestart !== undefined);
+  const queue = !preparing && running && queueWhileRunning ? !inputBlocked : undefined;
+  const inputPlaceholder = placeholder(status, onRestart !== undefined, queue);
   useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
@@ -394,8 +392,7 @@ export function Composer({
             aria-describedby={hasNotice ? noticeId : undefined}
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.open}
-            aria-controls={commands.open ? commands.id : undefined}
+            aria-controls={commands.listId}
             aria-activedescendant={commands.activeId}
             placeholder={inputPlaceholder}
             onChange={(event) => {

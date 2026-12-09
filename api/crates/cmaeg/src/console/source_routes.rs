@@ -17,7 +17,7 @@ use axum::{
 use cmaeg_core::channel::SourceId;
 
 use super::{
-    attach_form::{self, Submitted},
+    attach_form,
     authority::Authorized,
     channel_routes::{owned_channel, sources_tab},
     directory::ChannelView,
@@ -298,7 +298,7 @@ async fn refused_attach(
         .await
         .unwrap_or_else(|| view.clone());
     let signed_in = SignedIn::load(console, cell).await;
-    let submitted = Submitted::of(form);
+    let submitted = attach_form::submitted(form);
     let content = sources_tab(
         console,
         authorized,

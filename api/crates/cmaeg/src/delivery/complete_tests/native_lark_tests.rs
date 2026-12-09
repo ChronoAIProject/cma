@@ -18,15 +18,12 @@ pub(super) async fn media_setup(
     let (mut sender, _, mut channel, mut event) = setup();
     let server = Server::start_realtime().await;
     let io = Api::new(replies);
-    sender.relay = sender
-        .relay
-        .with_native_lark(
-            native_lark::Client::production()
-                .unwrap()
-                .with_transport(io.clone()),
-            Arc::new(Store::new(server.records.clone(), sender.keys.clone())),
-        )
-        .with_native_lark_outbound_media(true);
+    sender.relay = sender.relay.with_native_lark(
+        native_lark::Client::production()
+            .unwrap()
+            .with_transport(io.clone()),
+        Arc::new(Store::new(server.records.clone(), sender.keys.clone())),
+    );
     let definition = &mut Arc::make_mut(&mut channel).definition;
     definition.sources = vec![native::source()];
     definition.secrets.native_lark = Some(native::credentials());
@@ -157,9 +154,8 @@ async fn native_lark_media_confirms_each_message_and_checks_custody_and_gate_for
     }
 }
 #[tokio::test]
-async fn native_lark_preflight_and_independent_gate_refuse_without_platform_write() {
+async fn native_lark_preflight_and_authority_refuse_without_platform_write() {
     for defect in [
-        "disabled",
         "source",
         "credentials",
         "caption",
@@ -175,7 +171,6 @@ async fn native_lark_preflight_and_independent_gate_refuse_without_platform_writ
         let (mut sender, mut channel, mut event, io, _server) = media_setup(vec![]).await;
         let mut m = media_message();
         match defect {
-            "disabled" => sender.relay = sender.relay.with_native_lark_outbound_media(false),
             "source" => Arc::make_mut(&mut channel).definition.sources.clear(),
             "credentials" => Arc::make_mut(&mut channel).definition.secrets.native_lark = None,
             "caption" => m.native_attachments[0].caption = Some("unsupported".into()),

@@ -25,7 +25,11 @@ jobs:
       cancel-in-progress: false
     name: "Image (${{ matrix.component }})"
     runs-on: "ubuntu-24.04"
-    timeout-minutes: 95
+    # Keep the prior build and checks budget after the longer AM adoption wait.
+    timeout-minutes: >-
+      ${{ vars.CMA_STAGING_RELEASE_ARCHIVE_HANDOFF == 'true' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma' &&
+      matrix.component == 'api' && contains(fromJSON(inputs.changed_deployables), 'cma-agent-manager') && 127 || 95 }}
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +89,7 @@ jobs:
           github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma' &&
           ((matrix.component == 'api' && contains(fromJSON(inputs.changed_deployables), 'cma-agent-manager')) ||
            (matrix.component == 'runtime' && contains(fromJSON(inputs.changed_deployables), 'cma-runtime')))
-        timeout-minutes: 32
+        timeout-minutes: ${{ matrix.component == 'api' && 64 || 32 }}
         env:
           IMAGE_COMPONENT: "${{ matrix.component }}"
           GH_TOKEN: ${{ github.token }}

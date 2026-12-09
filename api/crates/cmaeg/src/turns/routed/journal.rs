@@ -1,3 +1,17 @@
+#[path = "journal_claim.rs"]
+mod claim;
+#[path = "journal_completion.rs"]
+mod completion;
+#[path = "journal_guard.rs"]
+mod guard;
+#[path = "journal_insert.rs"]
+mod insert;
+pub(super) use guard::VerifiedState;
+
+#[cfg(test)]
+#[path = "journal_renewal_tests.rs"]
+mod renewal_tests;
+
 use super::{model::*, storage};
 use crate::{
     ingress::routing_store::{AdmittedPlan, StoredTarget},
@@ -12,16 +26,34 @@ use std::{
 
 #[derive(Clone)]
 pub struct Journal {
+    pub(crate) start_fence: Arc<super::observability_fence::StartFence>,
+    pub(crate) external_outcomes: Option<Arc<crate::telemetry::external_outcome::Observer>>,
     pub(crate) accepted_answer_receipts: bool,
+    pub(crate) whatsapp_flow_cards: Option<Arc<crate::interactions::InteractionStore>>,
     pub(super) start_measurement: Option<crate::telemetry::provider_start::Measurement>,
     pub(super) partitions: Option<crate::replicas::partition::Partitions>,
     pub(super) activity: Option<Arc<crate::activity::ActivityStore>>,
+    pub(super) observer: Option<Arc<dyn crate::turns::observer::ActivityObserver>>,
     pub(super) execution_verifiers: Arc<ExecutionVerifiers>,
     pub(super) records: RecordClient,
     pub(super) keys: Arc<MasterKeyRing>,
-    pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(crate) clock_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(super) busy_retry_max: std::time::Duration,
+    pub(super) turn_timeout: std::time::Duration,
 }
 impl Journal {
+    pub(super) fn observe_external(
+        &self,
+        scope: &crate::telemetry::external_outcome::Scope<'_>,
+        observation: crate::telemetry::external_outcome::Observation,
+        attempt: Option<crate::telemetry::external_outcome::Attempt>,
+    ) {
+        if let Some(observer) = &self.external_outcomes {
+            observer.record(scope, (self.clock)(), observation, attempt);
+        }
+    }
+
     pub(super) fn receipts<'a>(
         &'a self,
         scope: &'a str,
@@ -39,11 +71,26 @@ impl Journal {
 
     pub fn new(records: RecordClient, keys: Arc<MasterKeyRing>) -> Self {
         Self {
+            start_fence: Arc::new(super::observability_fence::StartFence::new(
+                crate::TurnConfig::default().busy_retry_max
+                    + crate::config::MediaConfig::default().prepare_budget
+                    + std::time::Duration::from_secs(5),
+            )),
+            external_outcomes: None,
             accepted_answer_receipts: false,
+            whatsapp_flow_cards: None,
             partitions: None,
             start_measurement: None,
             activity: None,
+            observer: None,
             execution_verifiers: Arc::default(),
+            busy_retry_max: crate::TurnConfig::default().busy_retry_max,
+            turn_timeout: crate::TurnConfig::default().turn_timeout,
+            clock_ms: Arc::new(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |value| value.as_millis().try_into().unwrap_or(i64::MAX))
+            }),
             records: records.interactions(),
             keys,
             clock: Arc::new(|| {
@@ -54,8 +101,36 @@ impl Journal {
         }
     }
 
+    pub fn with_busy_retry_max(mut self, bound: std::time::Duration) -> Self {
+        self.busy_retry_max = bound;
+        self
+    }
+
+    pub fn with_turn_timeout(mut self, bound: std::time::Duration) -> Self {
+        self.turn_timeout = bound;
+        self
+    }
+
+    pub(crate) fn with_start_fence(mut self, bound: std::time::Duration) -> Self {
+        self.start_fence = Arc::new(super::observability_fence::StartFence::new(bound));
+        self
+    }
+
+    /// Share local admission order with dispatch when no replica queue owns ordering.
+    pub fn order_admission(&self, plans: &mut crate::ingress::routing_store::PlanStore) {
+        plans.start_fence = Some(self.start_fence.clone());
+    }
+
     pub fn with_activity(mut self, activity: Arc<crate::activity::ActivityStore>) -> Self {
         self.activity = Some(activity);
+        self
+    }
+    /// Attach lifecycle observation without replacing durable Activity storage.
+    pub fn with_observer(
+        mut self,
+        observer: Arc<dyn crate::turns::observer::ActivityObserver>,
+    ) -> Self {
+        self.observer = Some(observer);
         self
     }
     pub(super) async fn observe(
@@ -63,6 +138,11 @@ impl Journal {
         identity: &crate::ingress::routing_store::EventIdentity,
         change: crate::activity::Change,
     ) {
+        if let Some(observer) = &self.observer {
+            observer
+                .checkpoint(&identity.record_id, &identity.event_id, change.clone())
+                .await;
+        }
         if let Some(activity) = &self.activity {
             activity
                 .observe(
@@ -74,104 +154,23 @@ impl Journal {
         }
     }
 
-    pub(super) async fn claim(
-        &self,
-        plan: &AdmittedPlan,
-        target: &StoredTarget,
-        worker: &str,
-    ) -> Result<Lease, ExecutionError> {
-        if worker.is_empty() || worker.len() > 128 {
-            return Err(ExecutionError::Invalid);
+    pub(super) fn renewal_due(&self, lease: &Lease) -> bool {
+        if let Some(partition) = &lease.partition {
+            return partition
+                .deadline()
+                .saturating_duration_since(tokio::time::Instant::now())
+                <= crate::replicas::config::LEASE.saturating_sub(crate::replicas::config::RENEW);
         }
-        let now = (self.clock)();
-        if plan.retained_until <= now {
-            return Err(ExecutionError::Expired);
-        }
-        let partition = match &self.partitions {
-            Some(partitions) => Some(partitions.claim(plan, target).await?),
-            None => None,
-        };
-        let existing = self.read::<TargetState>(&target.id).await?;
-        let mut state = match existing {
-            Some((mut state, version)) => {
-                state.version = version;
-                state
-            }
-            None => TargetState {
-                kind: KIND.into(),
-                id: target.id.clone(),
-                root: plan.admission_id.clone(),
-                owner: plan.identity.owner.clone(),
-                request_hash: plan.request_hash.clone(),
-                retained_until: plan.retained_until,
-                event_expires_at: target.launch.event.expires_at,
-                phase: Phase::Pending,
-                binding_preparation: None,
-                delivery: None,
-                projection: None,
-                body: None,
-                ownership: Ownership {
-                    worker: worker.into(),
-                    claim: uuid::Uuid::new_v4().to_string(),
-                    epoch: 0,
-                    until: 0,
-                },
-                version: 0,
-            },
-        };
-        validate(&state, plan, target)?;
-        // Re-entry uses the opaque lease, not a worker name. Two concurrent
-        // invocations from one process must never both own the same target.
-        if partition.is_none() && state.version > 0 && state.ownership.until > now {
-            return Err(ExecutionError::Busy);
-        }
-        state.ownership = Ownership {
-            worker: worker.into(),
-            claim: uuid::Uuid::new_v4().to_string(),
-            epoch: state
-                .ownership
-                .epoch
-                .checked_add(1)
-                .ok_or(ExecutionError::Corrupt)?,
-            until: partition
-                .as_ref()
-                .map_or(now + LEASE_SECONDS, |token| token.until_seconds()),
-        };
-        state.version = self
-            .write_fenced(
-                &partition,
-                &state.id,
-                &state.owner,
-                state.retained_until,
-                &state,
-                (state.version > 0).then_some(state.version),
-            )
-            .await?;
-        Ok(Lease { state, partition })
+        self.partitions.is_some()
+            || lease.state.ownership.until.saturating_sub((self.clock)()) <= 20
     }
 
-    pub async fn guard(&self, lease: &Lease) -> Result<(), ExecutionError> {
-        self.guard_partition(&lease.partition).await?;
-        let now = (self.clock)();
-        if lease.state.retained_until <= now {
-            return Err(ExecutionError::Expired);
+    pub(super) async fn renew_if_needed(&self, lease: &mut Lease) -> Result<(), ExecutionError> {
+        if self.renewal_due(lease) {
+            self.renew(lease).await
+        } else {
+            self.guard(lease).await
         }
-        if lease.state.ownership.until <= now {
-            return Err(ExecutionError::LostLease);
-        }
-        let Some((stored, version)) = self.read::<TargetState>(&lease.state.id).await? else {
-            return Err(ExecutionError::LostLease);
-        };
-        if version != lease.state.version
-            || storage::bytes(&stored)? != storage::bytes(&lease.state)?
-        {
-            return Err(ExecutionError::LostLease);
-        }
-        // Read latency also counts against ownership.
-        if lease.state.ownership.until <= (self.clock)() {
-            return Err(ExecutionError::LostLease);
-        }
-        Ok(())
     }
 
     pub async fn renew(&self, lease: &mut Lease) -> Result<(), ExecutionError> {
@@ -192,7 +191,11 @@ impl Journal {
         next.ownership.until = (self.clock)();
         self.commit(lease, next).await?;
         if let (Some(partitions), Some(token)) = (&self.partitions, &lease.partition) {
-            if lease.state.phase.terminal() {
+            if lease.state.phase.terminal()
+                || (lease.state.timed_out
+                    && lease.state.timeout_settled
+                    && !matches!(lease.state.phase, Phase::Starting | Phase::Unknown))
+            {
                 partitions.complete(token).await?;
             } else {
                 partitions.release(token).await?;
@@ -217,17 +220,11 @@ impl Journal {
         lease: &mut Lease,
         mut next: TargetState,
     ) -> Result<(), ExecutionError> {
-        next.version = self
-            .write_fenced(
-                &lease.partition,
-                &next.id,
-                &next.owner,
-                next.retained_until,
-                &next,
-                Some(lease.state.version),
-            )
+        let verified = self
+            .write_state(&lease.partition, &mut next, Some(lease.state.version))
             .await?;
         lease.state = next;
+        *lease.verified.lock().unwrap() = verified;
         Ok(())
     }
 
@@ -266,42 +263,6 @@ impl Journal {
         )
         .await
     }
-
-    /// All provider events and platform effects must already be durably settled.
-    pub async fn complete(
-        &self,
-        lease: &mut Lease,
-        response_id: &str,
-    ) -> Result<(), ExecutionError> {
-        let Phase::Accepted {
-            response_id: expected,
-            durable_cursor,
-        } = &lease.state.phase
-        else {
-            return Err(ExecutionError::Invalid);
-        };
-        if expected != response_id
-            || !lease.state.delivery.as_ref().is_some_and(|checkpoint| {
-                checkpoint.status.settled()
-                    && Some(checkpoint.cursor) == *durable_cursor
-                    && checkpoint.terminal
-            })
-        {
-            return Err(ExecutionError::Invalid);
-        }
-        self.transition(
-            lease,
-            Phase::Completed {
-                response_id: response_id.into(),
-                durable_cursor: *durable_cursor,
-            },
-        )
-        .await?;
-        if let Some(measurement) = &self.start_measurement {
-            measurement.completed(&lease.state.root);
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn validate(
@@ -316,6 +277,7 @@ pub(super) fn validate(
         || state.request_hash != plan.request_hash
         || state.retained_until != plan.retained_until
         || state.event_expires_at != target.launch.event.expires_at
+        || (state.timeout_settled && !state.timed_out)
         || state.ownership.worker.is_empty()
         || state.ownership.worker.len() > 128
         || uuid::Uuid::parse_str(&state.ownership.claim).is_err()

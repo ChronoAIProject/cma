@@ -156,7 +156,8 @@ async fn mongo_legacy_read_is_owned_and_read_only() {
     let base = format!("http://{address}");
     let log = files.dir.join("trace.log");
     let database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
     let record = definition();
     let row = doc! {"_id":record.record_id.as_str(), "owner":"alice", "version":1_i64, "schema_version":1_i32,
     "blob":Binary { subtype:BinarySubtype::Generic, bytes:blob(&record) }};
@@ -166,7 +167,7 @@ async fn mongo_legacy_read_is_owned_and_read_only() {
         .collection::<Document>("eg_channel_records");
     collection.insert_one(row.clone()).await.unwrap();
     let mut command = files.command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
-    database.configure(&mut command);
+    database.configure_gateway(&mut command);
     let mut child = spawn_ready(command, &address, &log).await;
     // A successful read must use the independent Gateway store.
     fixture.cma.close().await;

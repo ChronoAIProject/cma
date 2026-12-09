@@ -232,7 +232,6 @@ impl App {
         );
         let mut relay = RelayClient::new("http://127.0.0.1:1", Duration::from_secs(1))
             .unwrap()
-            .with_native_whatsapp_groups(true)
             .with_whatsapp(
                 whatsapp::Client::production()
                     .unwrap()

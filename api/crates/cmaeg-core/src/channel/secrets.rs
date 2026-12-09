@@ -2,15 +2,15 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use std::fmt;
-use utoipa::ToSchema;
 
 use crate::ids::ConsumerId;
 
 use super::ChannelDefinition;
 
 /// A secret that only appears in the encrypted channel blob.
-#[derive(Clone, PartialEq, Eq, ToSchema)]
-#[schema(value_type = String)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
 pub struct Secret(String);
 
 impl Secret {
@@ -38,14 +38,15 @@ impl<'de> Deserialize<'de> for Secret {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSecrets {
     #[serde(default, skip_serializing)]
-    #[schema(ignore)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
     pub update_receipts: Vec<ChannelUpdateReceipt>,
     #[serde(default, skip_serializing)]
-    #[schema(ignore)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
     pub profile_revisions: Option<super::ProfileRevisions>,
     #[serde(default, skip_serializing)]
     pub native_lark: Option<super::NativeLarkCredentials>,

@@ -75,6 +75,9 @@ impl From<AdapterError> for AgentFileError {
             AdapterError::Rejected(detail) if detail.starts_with("file_not_found:") => {
                 Self::NotFound
             }
+            AdapterError::Rejected(detail) if detail.starts_with("file_name_taken:") => {
+                Self::NameTaken
+            }
             AdapterError::Rejected(detail) if detail.starts_with("file_too_large:") => {
                 Self::TooLarge
             }
@@ -109,6 +112,7 @@ pub struct AgentFileService {
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     rename_enabled: bool,
     computer_recovery: bool,
     recovery_desktop_admitted: bool,
@@ -122,6 +126,7 @@ impl AgentFileService {
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
+            runtime_policy: None,
             rename_enabled: false,
             computer_recovery: false,
             recovery_desktop_admitted: false,
@@ -157,6 +162,7 @@ impl AgentFileService {
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
+            runtime_policy: self.runtime_policy.clone(),
             rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,
@@ -171,6 +177,7 @@ impl AgentFileService {
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
+            runtime_policy: self.runtime_policy.clone(),
             rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,

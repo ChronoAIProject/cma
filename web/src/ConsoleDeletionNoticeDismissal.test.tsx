@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
@@ -7,6 +7,67 @@ import { persistDeletion, restoreDeletions } from './deletionRecovery';
 import type { AppRoute } from './routing/routes';
 import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
+
+it.each([
+  { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: true },
+  { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: false },
+  { status: 'retiring', title: 'Sandbox deletion stopped', dismiss: 'Close', remaining: true },
+] as const)('returns focus to deletion status when dismissing $title', async (receipt) => {
+  const actor = userEvent.setup();
+  const sandbox = sandboxFixture(receipt.status);
+  const viewer = `receipt-${receipt.dismiss}-${receipt.remaining}`;
+  for (const sandboxId of receipt.remaining ? [sandbox.id, 'sbx_other'] : [sandbox.id]) {
+    persistDeletion(viewer, {
+      key: `receipt-${sandboxId}`,
+      accepted: true,
+      action: { kind: 'delete_sandbox', sandboxId },
+    });
+  }
+  const client = agentClient({
+    readSandbox: async (id) =>
+      id !== sandbox.id
+        ? { ...sandbox, id, status: 'retiring' }
+        : receipt.status === 'retiring'
+          ? {
+              ...sandbox,
+              lifecycle: {
+                pause: { allowed: false },
+                revive: { allowed: false },
+                result: {
+                  state: 'failed',
+                  code: 'retirement_retry_exhausted',
+                  continuing: false,
+                  actions: ['observe'],
+                },
+              },
+            }
+          : sandbox,
+    listSandboxes: async () => ({ items: [] }),
+  });
+  render(
+    <CmaClientProvider client={client}>
+      <Console
+        user={{ id: viewer, handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        route={{ kind: 'home' }}
+        onNavigate={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  const openProgress = () => screen.getByRole('button', { name: 'View deletion status' });
+  await actor.click(openProgress());
+  const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
+  await actor.click(
+    within(progress).getByRole('button', { name: /Sandbox deletion status \(1\)/ }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: receipt.title });
+  const dismiss = within(dialog).getByText(receipt.dismiss, { selector: 'button' });
+  dismiss.focus();
+  await actor.keyboard('{Enter}');
+  await waitFor(() =>
+    expect(receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
+  );
+});
 
 it('remembers dismissal across navigation and reload while all progress remains reachable', async () => {
   const actor = userEvent.setup();

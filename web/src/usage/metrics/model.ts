@@ -27,7 +27,7 @@ type LegacyMetricsClient = Pick<
   | 'ownerAllocations'
 >;
 type InitialMetricsClient = Partial<
-  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial'>
+  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial' | 'receipt'>
 >;
 export type MetricsClient = LegacyMetricsClient & InitialMetricsClient;
 export type {
@@ -110,6 +110,14 @@ export function metricQuery(
     selection.range === 'custom'
       ? Math.floor(Date.parse(selection.from) / 1000)
       : to - durations[selection.range];
+  if (selection.range === 'custom' && from < 0) {
+    const earliest = new Intl.DateTimeFormat('en-SG', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    }).format(0);
+    throw new Error(`From must be on or after ${earliest} (local time).`);
+  }
   if (
     !Number.isFinite(from) ||
     !Number.isFinite(to) ||
@@ -150,9 +158,10 @@ export function displayQuantity(
   );
 }
 export function metricValue(value: UsageMetricQuantity | null | undefined, metric: Metric): string {
-  return value == null
-    ? 'Unavailable'
-    : `${displayQuantity(value, metric === 'cpu' ? 1 : 2 ** 30)} ${metric === 'cpu' ? 'cores' : 'GiB'}`;
+  if (value == null) return 'Unavailable';
+  if (metric !== 'cpu') return `${displayQuantity(value, 2 ** 30)} GiB`;
+  const cores = displayQuantity(value);
+  return `${cores} ${cores === '1' ? 'core' : 'cores'}`;
 }
 export function metricTime(value: UsageMetricQuantity | null | undefined): string {
   if (value == null) return 'Not observed';

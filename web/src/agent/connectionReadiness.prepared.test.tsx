@@ -81,7 +81,7 @@ it.each(['blur', 'visibilitychange'] as const)(
   'discards readiness handoff after %s',
   async (event) => {
     const view = await prepared();
-    fireEvent(event === 'blur' ? window : document, new Event(event));
+    fireEvent(event === 'blur' ? window : document, new Event(event, { bubbles: true }));
     expect(view.result.current.takePrepared()).toBeUndefined();
   },
 );

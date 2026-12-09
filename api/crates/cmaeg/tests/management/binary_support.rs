@@ -18,9 +18,10 @@ mod startup;
 
 /// The gateway owns its ephemeral listeners and reports their bound addresses.
 pub(super) struct EphemeralGateway {
-    child: Child,
+    pub(super) child: Child,
     logs: JoinHandle<io::Result<()>>,
     pub(super) base: String,
+    pub(super) log_path: PathBuf,
 }
 
 impl EphemeralGateway {
@@ -48,7 +49,19 @@ impl EphemeralGateway {
             child,
             logs,
             base: format!("http://{}", addresses.http),
+            log_path: log_path.to_owned(),
         }
+    }
+
+    pub(super) async fn kill(&mut self) -> io::Result<()> {
+        self.child.kill().await
+    }
+
+    pub(super) async fn finish_logs(&mut self) -> bool {
+        matches!(
+            tokio::time::timeout(Duration::from_secs(1), &mut self.logs).await,
+            Ok(Ok(Ok(())))
+        )
     }
 
     pub(super) async fn shutdown(mut self) {
@@ -124,7 +137,6 @@ impl MountedSecrets {
             .env_remove("CMAEG_JWKS_TTL_MS")
             .env_remove("CMAEG_INGRESS_MAX_BODY")
             .env_remove("CMAEG_INGRESS_INFLIGHT")
-            .env_remove("CMAEG_ACCEPT_BUDGET_MS")
             .env_remove("CMAEG_TURN_TIMEOUT_MS")
             .env_remove("CMAEG_DRAIN_SECONDS")
             .env_remove("CMAEG_BUSY_RETRY_MAX_MS")

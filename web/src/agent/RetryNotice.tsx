@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useState } from 'react';
 
 /** Countdown is presentation only; the read owner retains the actual deadline. */
@@ -9,5 +10,10 @@ export function RetryNotice({ at }: { readonly at: number }) {
     }, 1000);
     return () => clearInterval(timer);
   }, [at]);
-  return <p role="status">Busy, retrying in {Math.max(0, Math.ceil((at - now) / 1000))}s…</p>;
+  return (
+    <AsyncStatus
+      kind="refresh"
+      message={`Busy, retrying in ${Math.max(0, Math.ceil((at - now) / 1000))}s…`}
+    />
+  );
 }

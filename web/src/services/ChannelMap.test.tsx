@@ -55,15 +55,25 @@ const channel: Channel = {
 };
 function MapFixture() {
   const [selection, select] = useState<ChannelSelection>({ kind: 'channel' });
+  const [open, setOpen] = useState(false);
   return (
     <>
       <ChannelMap
         channel={channel}
         selection={selection}
-        onSelect={select}
+        onSelect={(next) => {
+          select(next);
+          setOpen(true);
+        }}
         inspectorId="node-inspector"
       />
-      <NodeInspector id="node-inspector" channel={channel} selection={selection}>
+      <NodeInspector
+        id="node-inspector"
+        channel={channel}
+        selection={selection}
+        open={open}
+        onClose={() => setOpen(false)}
+      >
         <p>Scoped settings</p>
       </NodeInspector>
     </>
@@ -73,14 +83,16 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const { container } = render(<MapFixture />);
-  const producers = screen.getByRole('region', { name: 'Delivery map' });
+  const producers = await screen.findByRole('region', { name: 'Delivery map' });
   const consumers = producers;
   expect(await within(producers).findAllByRole('button', { name: /^Producer:/ })).toHaveLength(5);
   expect(within(consumers).getAllByRole('button', { name: /^Consumer:/ })).toHaveLength(3);
   expect(
-    within(producers).getByRole('button', { name: 'Producer: Telegram (Direct webhook)' }),
+    within(producers).getByRole('button', { name: /^Producer: Telegram, Direct webhook,/ }),
   ).toBeVisible();
-  const relay = within(producers).getByRole('button', { name: 'Producer: Telegram (NyxID relay)' });
+  const relay = within(producers).getByRole('button', {
+    name: /^Producer: Telegram, NyxID relay,/,
+  });
   for (const identity of ['telegram', 'whatsapp', 'lark', 'discord'])
     expect(producers.querySelector(`[data-identity="${identity}"] svg`)).not.toBeNull();
   expect(consumers.querySelector('[data-identity="cma"] img')).not.toBeNull();
@@ -93,8 +105,10 @@ it('maps all producers and consumers with distinct identities and scoped facts w
   expect(within(inspector).getByText('telegram-route')).toBeVisible();
   expect(within(inspector).getByText('https://gateway.example/callback')).toBeVisible();
   expect(within(inspector).queryByText('https://gateway.example/telegram')).not.toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+  await screen.findByRole('region', { name: 'Delivery map' });
   await userEvent.click(
-    within(consumers).getByRole('button', { name: 'Consumer: Nyxbot reviewer (nyxbot)' }),
+    within(consumers).getByRole('button', { name: /^Consumer: Nyxbot reviewer, nyxbot,/ }),
   );
   expect(screen.getByText('binding-reviewer')).toBeVisible();
   expect(screen.queryByText('binding-default')).not.toBeInTheDocument();
@@ -104,7 +118,9 @@ it('maps all producers and consumers with distinct identities and scoped facts w
 });
 it('keeps keyboard navigation as normal buttons and leaves unknown identities explicit', async () => {
   render(<MapFixture />);
-  const unknown = await screen.findByRole('button', { name: 'Consumer: custom (internal-worker)' });
+  const unknown = await screen.findByRole('button', {
+    name: /^Consumer: custom, internal-worker,/,
+  });
   unknown.focus();
   await userEvent.keyboard('{Enter}');
   expect(unknown).toHaveAttribute('aria-pressed', 'true');
@@ -132,11 +148,11 @@ it('distinguishes a direct WhatsApp producer from its relay without loading cred
     />,
   );
   const direct = await screen.findByRole('button', {
-    name: 'Producer: WhatsApp (Direct WhatsApp webhook)',
+    name: /^Producer: WhatsApp, Direct WhatsApp webhook,/,
   });
   expect(within(direct).getByText('1200123456')).toBeVisible();
   expect(direct.querySelector('[data-identity="whatsapp"] svg')).not.toBeNull();
-  expect(screen.getByRole('button', { name: 'Producer: WhatsApp (NyxID relay)' })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Producer: WhatsApp, NyxID relay,/ })).toBeVisible();
   expect(screen.queryByText('hidden-value')).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });

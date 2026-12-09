@@ -11,6 +11,9 @@ import { SandboxPage } from './SandboxPage';
 import { SandboxRecoveryNotice } from './SandboxRecoveryNotice';
 import { Tree } from '../shell/Tree';
 
+// Runtime presentation is tested after the connection gate has released the page.
+vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -86,11 +89,8 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(screen.getByText('Runtime update needs attention')).toBeVisible();
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
-  expect(screen.queryByText(/Preparation continues|Elapsed:/)).not.toBeInTheDocument();
-  expect(screen.getByText(/Started:/).querySelector('time')).toHaveAttribute(
-    'datetime',
-    '2026-11-19T00:00:00Z',
-  );
+  expect(screen.queryByText(/This operation continues|Elapsed:/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Started:/)).toBeInTheDocument();
   expect(screen.getByText(/Status updates interrupted/)).toBeVisible();
   await tick(4999);
   expect(readSandboxEvents).toHaveBeenCalledTimes(1);

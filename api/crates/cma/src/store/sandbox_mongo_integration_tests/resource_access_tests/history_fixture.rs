@@ -79,6 +79,7 @@ pub(super) struct Fixture {
     pub store: MongoSandboxStore,
     pub agent: Agent,
     pub meter: Arc<meter::Meter>,
+    pub response_read_standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
 }
 impl Fixture {
     pub async fn new(rows: u64) -> Self {
@@ -227,6 +228,7 @@ impl Fixture {
             store,
             agent,
             meter,
+            response_read_standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
         }
     }
     pub fn reads(&self, access_session: bool) -> Arc<AgentReadService> {

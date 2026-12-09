@@ -57,7 +57,7 @@
   min-width: 0;
   overflow: hidden;
   background: var(--dsw-specific-sidebar-fill);
-  border-right: 1px solid var(--dsw-alias-border-l1);
+  border-inline-end: 1px solid var(--dsw-alias-border-l1);
 }
 
 .frame__center {
@@ -77,7 +77,7 @@
 
 /*
  * Below the centre's own floor, opening the sidebar cannot consume another
- * 280px without turning the work into a column a word wide. It is therefore a
+ * rail without turning the work into a column a word wide. It is therefore a
  * sheet over the still-mounted page, behind a scrim that closes it; the page
  * returns exactly as it was when the sheet closes.
  */
@@ -115,10 +115,42 @@
   flex: none;
   gap: 8px;
   align-items: center;
-  height: 48px;
+  height: 52px;
   padding: 0 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-base);
+}
+.frame__topbar:has(.frame__title--home) {
+  padding-inline: 4px 6px;
+}
+.frame__title--home {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+}
+.frame__topbar:has(.frame__title--home) > .frame__theme {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.frame__center:has([data-agent-toolbar]) {
+  position: relative;
+}
+.frame__center:has([data-agent-toolbar]) > .frame__topbar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
+  border: 0;
+  padding-inline-start: 4px;
+  background: transparent;
+}
+.frame__center:has([data-agent-toolbar]) .frame__title {
+  display: none;
 }
 
 .frame__menu {
@@ -309,5 +341,19 @@
   .frame__handle,
   .frame__handle[data-side='details']::after {
     transition: none;
+  }
+}
+
+@media print {
+  .frame:has([data-print-document]),
+  .frame__center:has([data-print-document]) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .frame:has([data-print-document]) > .frame__sidebar,
+  .frame:has([data-print-document]) > .frame__details,
+  .frame__center:has([data-print-document]) > .frame__topbar {
+    display: none;
   }
 }

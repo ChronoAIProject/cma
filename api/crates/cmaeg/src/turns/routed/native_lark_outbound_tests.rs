@@ -82,7 +82,6 @@ fn engine(
         Arc::new(fixture::keys()),
         RelayClient::new("https://nyx.example", Duration::from_secs(5))
             .unwrap()
-            .with_native_lark_outbound_media(true)
             .with_native_lark(
                 native_lark::Client::production()
                     .unwrap()

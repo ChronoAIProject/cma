@@ -3,6 +3,9 @@ import type { ConnectionReport } from '../connections/client';
 import { createPreparedConnectionHandoff, readAgentConnections } from '../connections/preparation';
 import { connectionReadWait } from '../connections/readCooldown';
 import type { useConnectionGate } from '../connections/useConnectionGate';
+import { subscribeToPageFocus } from '../data/pageFocus';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { AgentController } from './controllerTypes';
 
 /** Readiness can overlap loading, but belongs only to this authorized view generation. */
@@ -12,6 +15,8 @@ export function useAgentConnectionReadiness(
   context: object | undefined,
   enabled: boolean,
 ) {
+  const startRead = useTransientRead();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const [revision, setRevision] = useState(0);
   const identityScope = useMemo(() => ({ agentId, owner, context }), [agentId, owner, context]);
   const scope = useMemo(
@@ -58,10 +63,10 @@ export function useAgentConnectionReadiness(
     prepared.current = undefined;
   }, []);
   useEffect(() => {
-    document.addEventListener('visibilitychange', discardPrepared);
+    const unsubscribe = subscribeToPageFocus(discardPrepared);
     window.addEventListener('blur', discardPrepared);
     return () => {
-      document.removeEventListener('visibilitychange', discardPrepared);
+      unsubscribe();
       window.removeEventListener('blur', discardPrepared);
     };
   }, [discardPrepared]);
@@ -91,12 +96,15 @@ export function useAgentConnectionReadiness(
     [enabled, identityScope, owner, scope],
   );
   useEffect(() => {
-    if (!enabled) return;
-    const abort = new AbortController();
+    if (!enabled || !sessionReady) return;
+    let cancelled = false;
     const epoch = visibilityEpoch.current;
-    void readAgentConnections(readContext, agentId, owner, abort.signal)
+    const request = startRead(owner, (signal) =>
+      readAgentConnections(readContext, agentId, owner, signal),
+    );
+    void request.result
       .then((observation) => {
-        if (abort.signal.aborted || active.current !== scope) return;
+        if (cancelled || sessionSignal?.aborted || active.current !== scope) return;
         const { report } = observation;
         accept(report);
         if (
@@ -110,15 +118,22 @@ export function useAgentConnectionReadiness(
           prepared.current = { scope, report, take: createPreparedConnectionHandoff(observation) };
       })
       .catch((error: unknown) => {
-        if (!abort.signal.aborted && active.current === scope)
+        if (
+          !cancelled &&
+          !isTransientReadCancellation(error, sessionSignal) &&
+          active.current === scope
+        )
           setResult({
             scope,
             error:
               error instanceof Error ? error.message : 'The connections could not be verified.',
           });
       });
-    return () => abort.abort();
-  }, [accept, agentId, enabled, owner, readContext, scope]);
+    return () => {
+      cancelled = true;
+      request.cancel();
+    };
+  }, [accept, agentId, enabled, owner, readContext, scope, startRead, sessionReady, sessionSignal]);
   const current = result?.scope === scope && enabled ? result : undefined;
   const retryScheduled = retryScope === scope && current?.error !== undefined;
   useEffect(() => {

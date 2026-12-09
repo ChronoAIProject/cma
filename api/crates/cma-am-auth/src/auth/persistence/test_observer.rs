@@ -1,5 +1,6 @@
 //! Test-only store boundary for deterministic wait and identity-race injection.
 use super::*;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +16,9 @@ pub struct ObservedAuthStore {
     pub wrong_subject: bool,
     pub reads: Mutex<Vec<(&'static str, &'static str)>>,
     pub held_read: Mutex<Option<(&'static str, Arc<ReadGate>)>>,
+    pub held_browser_session_result: Mutex<Option<Arc<ReadGate>>>,
+    pub api_bearer_insertions: AtomicUsize,
+    pub fail_api_bearer_read: AtomicBool,
 }
 impl ObservedAuthStore {
     pub fn new(inner: Arc<dyn AuthStore>, wait: Duration) -> Self {
@@ -24,6 +28,9 @@ impl ObservedAuthStore {
             wrong_subject: false,
             reads: Mutex::new(Vec::new()),
             held_read: Mutex::new(None),
+            held_browser_session_result: Mutex::default(),
+            api_bearer_insertions: AtomicUsize::new(0),
+            fail_api_bearer_read: AtomicBool::new(false),
         }
     }
     async fn observe(&self, operation: &'static str) {
@@ -56,6 +63,11 @@ impl AuthStore for ObservedAuthStore {
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError> {
         self.observe("join").await;
         let mut result = self.inner.browser_session(id).await?;
+        let gate = self.held_browser_session_result.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         if self.wrong_subject {
             if let Some((_, Some(state))) = &mut result {
                 state.subject = SubjectId::new("crossed-fixture");
@@ -78,9 +90,16 @@ impl AuthStore for ObservedAuthStore {
         Ok(result)
     }
     async fn insert_api_bearer(&self, custody: ApiBearerCustody) -> Result<bool, StoreError> {
+        self.api_bearer_insertions.fetch_add(1, Ordering::Relaxed);
         self.inner.insert_api_bearer(custody).await
     }
     async fn api_bearer(&self, id: &SecretDigest) -> Result<Option<ApiBearerCustody>, StoreError> {
+        self.observe("api_bearer").await;
+        if self.fail_api_bearer_read.load(Ordering::Relaxed) {
+            return Err(StoreError::Unavailable(
+                "fixture custody read failed".into(),
+            ));
+        }
         self.inner.api_bearer(id).await
     }
     async fn put_login_attempt(&self, attempt: LoginAttempt) -> Result<(), StoreError> {

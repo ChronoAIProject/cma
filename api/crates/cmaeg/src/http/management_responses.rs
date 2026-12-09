@@ -21,9 +21,7 @@ pub(super) fn channel_response(
 ) -> Result<ChannelResponse, ManagementError> {
     Ok(ChannelResponse {
         native_discord_activation: crate::discord::activation::view(state, definition),
-        thread_contract_versions: if state.thread_contract_writes_enabled
-            && cmaeg_core::thread::supported(definition)
-        {
+        thread_contract_versions: if cmaeg_core::thread::supported(definition) {
             vec![1]
         } else {
             Vec::new()

@@ -1,14 +1,14 @@
-import { useState, type ReactNode } from 'react';
-import { BotManagement, canManageBots, isBotRoute } from '../BotManagement';
+import { QueryIdentity } from '../data/queryIdentity';
+import { useContext, useState, type ReactNode } from 'react';
+import { BotManagement, canManageBots } from '../BotManagement';
 import { useCmaClient } from '../api/context';
 import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
-import type { BotRoute } from '../bots/BotPage';
-import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
+import { RouteBoundary } from '../routing/RouteBoundary';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
-import { routePath, type AppRoute } from '../routing/routes';
+import { isBotRoute, routePath, type AppRoute, type BotRoute } from '../routing/routes';
 import { PortalFrame } from '../shell/PortalFrame';
 import { SIDEBAR_AUTO_COLLAPSE } from '../shell/columns';
 import { NavigationViews } from '../shell/NavigationViews';
@@ -37,6 +37,7 @@ export function EventGatewayPortal({
 }) {
   const { state, signIn, explicitlySignedOut } = useAuth();
   const client = useCmaClient();
+  const authority = useContext(QueryIdentity);
   const consumers = isBotRoute(route);
   const [visitedChannels, setVisitedChannels] = useState(!consumers);
   const [consumerRoute, setConsumerRoute] = useState<BotRoute | undefined>(
@@ -68,9 +69,10 @@ export function EventGatewayPortal({
       </div>
       {selected === 'channels' ? (
         channels
-      ) : client.botViews ? (
+      ) : canManage && client.botViews ? (
         <GatewayConsumers
-          key={state.status === 'authenticated' ? state.user.id : ''}
+          key={authority.epoch}
+          viewer={state.status === 'authenticated' ? state.user.id : undefined}
           client={client.botViews}
           selected={consumerRoute?.kind === 'bot' ? consumerRoute.botId : undefined}
           onNavigate={onNavigate}
@@ -91,20 +93,20 @@ export function EventGatewayPortal({
       {content}
     </PortalFrame>
   );
-  if (explicitlySignedOut) {
+  if (explicitlySignedOut || state.status === 'anonymous') {
     return (
       <ServiceBody visible={visible}>
-        {frame(
-          state.status === 'error' ? (
+        <RouteBoundary route={route} observeArrival={visible}>
+          {state.status === 'error' ? (
             <IdentityError state={state} />
           ) : (
             <SignInLanding
-              as="div"
+              destination={consumers ? 'Consumers' : 'Event Gateway'}
               legalTerms={state.status === 'anonymous' ? state.legalTerms : undefined}
               onSignIn={() => signIn(routePath(route))}
             />
-          ),
-        )}
+          )}
+        </RouteBoundary>
       </ServiceBody>
     );
   }
@@ -114,12 +116,11 @@ export function EventGatewayPortal({
         <ServiceBody visible={visible && !consumers}>
           <ServicePage
             service="event-gateway"
-            viewer={
+            viewer={state.status === 'authenticated' ? `user:${state.user.id}` : undefined}
+            authority={
               state.status === 'authenticated'
-                ? `user:${state.user.id}`
-                : state.status === 'anonymous'
-                  ? 'anonymous'
-                  : undefined
+                ? JSON.stringify([...state.user.capabilities].sort())
+                : undefined
             }
             renderStatus={(content) => frame(content)}
           >
@@ -185,20 +186,10 @@ function Consumers({
   readonly route: BotRoute;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const { state, signIn } = useAuth();
+  const { state } = useAuth();
   if (state.status === 'checking') return <ShellLoading label="Signing you in" />;
   if (state.status === 'error') return <p role="alert">{state.message}</p>;
-  if (state.status === 'anonymous')
-    return (
-      <SignInLanding
-        as="div"
-        legalTerms={state.legalTerms}
-        onSignIn={async () => {
-          retainFatherDraftForSignIn();
-          await signIn(routePath(route));
-        }}
-      />
-    );
+  if (state.status === 'anonymous') return null;
   return (
     <ReferenceProvider key={state.user.id} onNavigate={onNavigate}>
       <BotManagement user={state.user} route={route} onNavigate={onNavigate} />

@@ -1,3 +1,4 @@
+use layer2_core::budget::parent_certification::{debit_correction, pending_liability};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
@@ -151,8 +152,8 @@ fn uncertified(record: &TurnRecord) -> bool {
 fn pending(record: &TurnRecord, final_units: u64) -> bool {
     uncertified(record)
         && !record.reservation.settled
-        && record.reservation.reserved_units >= final_units
-        && record.reservation.observed <= final_units
+        && pending_liability(&record.reservation, final_units)
+            == Ok(record.reservation.reserved_units)
 }
 
 fn conflict(record: &TurnRecord, final_units: u64, debit: Option<&OriginalDebit>) -> bool {
@@ -182,7 +183,7 @@ fn applied(
         && (debit.source == BookingSource::Conservative
             || reservation.reserved_units >= final_units)
         && debit.valid(record, expected_units)
-        && i64::try_from(debit.units).is_ok_and(|units| final_units as i64 - units == correction)
+        && debit_correction(final_units, debit.units) == Ok(correction)
 }
 
 impl CertificationV1 {

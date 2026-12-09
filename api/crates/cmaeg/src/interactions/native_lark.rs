@@ -20,48 +20,8 @@ pub(crate) fn render(
     revision: u64,
     form: bool,
 ) -> Result<(Value, RenderingReport), Error> {
-    if message.reply_to.is_some() || message.native_media_update.is_some() {
-        return Err(Error::Denied);
-    }
-    // Only the caller's retained native thread can authorize this flag. Relay
-    // renderers retain their existing no-thread contract.
-    let mut wire = message.clone();
-    wire.thread_reply = false;
-    if form {
-        super::lark_form::schema(&wire)?;
-    }
-    let (mut value, report) = if form {
-        super::lark::render_form(&wire, id, revision)
-    } else {
-        super::lark::render(&wire, id, revision)
-    }?;
-    fn replace(value: &mut Value) {
-        match value {
-            Value::Object(values) => {
-                if let Some(Value::String(locator)) = values.get_mut("cma_action") {
-                    if let Some(rest) = locator.strip_prefix("clf1:") {
-                        *locator = format!("cnlf1:{rest}");
-                    } else if let Some(rest) = locator.strip_prefix("cl1:") {
-                        *locator = format!("cnl1:{rest}");
-                    }
-                }
-                for item in values.values_mut() {
-                    replace(item);
-                }
-            }
-            Value::Array(values) => {
-                for item in values {
-                    replace(item);
-                }
-            }
-            _ => {}
-        }
-    }
-    replace(&mut value);
-    if serde_json::to_vec(&value).map_err(|_| Error::Denied)?.len() > 28 * 1024 {
-        return Err(Error::Denied);
-    }
-    Ok((value, report))
+    cmaeg_lark::native_lark::controls::render_native(message, id, revision, form)
+        .map_err(|_| Error::Denied)
 }
 pub(crate) fn markup(card: &Card) -> Result<(Value, RenderingReport), Error> {
     let authority = card.native_lark.as_ref().ok_or(Error::Denied)?;

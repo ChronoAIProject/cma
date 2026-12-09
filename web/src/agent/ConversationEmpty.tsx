@@ -1,11 +1,32 @@
-import { CharacterAvatar } from '../character/CharacterAvatar';
-import { characterForStatus, type ResourceStatus } from '../character/status';
+import { AgentMascot } from '../brand/AgentMascot';
+import type { AgentVisualAction } from '../brand/agentVisual';
+import type { ResourceStatus } from '../character/status';
 import './ConversationEmpty.css';
 
-/**
- * A conversation before its first message (§28): the Agent's character, large and awake,
- * over the one line that says what to do. Held and failed Agents stay still.
- */
+const actions = {
+  provisioning: 'preparing',
+  installing: 'preparing',
+  preparing: 'preparing',
+  creating: 'preparing',
+  starting: 'preparing',
+  credential_rotating: 'preparing',
+  rotating: 'preparing',
+  active: 'ready',
+  ready: 'ready',
+  working: 'working',
+  waiting_approval: 'question',
+  pausing: 'rest',
+  paused: 'rest',
+  reviving: 'preparing',
+  failed: 'failed',
+  stopped: 'rest',
+  retiring: 'rest',
+  retired: 'rest',
+  removing: 'rest',
+  removed: 'rest',
+  deleted: 'rest',
+} satisfies Record<ResourceStatus, AgentVisualAction>;
+
 export function ConversationEmpty({
   message,
   status = 'ready',
@@ -13,16 +34,9 @@ export function ConversationEmpty({
   readonly message: string;
   readonly status?: ResourceStatus;
 }) {
-  const presence = characterForStatus(status);
   return (
     <div className="conversation-empty">
-      <CharacterAvatar
-        pose={presence.pose}
-        tone={presence.tone}
-        still={presence.pose === 'paused' || presence.pose === 'failed'}
-        shadow
-        size={120}
-      />
+      <AgentMascot visual={{ action: actions[status], label: message }} size={96} decorative />
       <p className="conversation-empty__message">{message}</p>
     </div>
   );

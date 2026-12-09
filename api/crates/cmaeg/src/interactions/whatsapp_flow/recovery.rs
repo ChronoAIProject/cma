@@ -35,6 +35,8 @@ struct RecoveryProbe<'a> {
     expires_at: Option<i64>,
     #[serde(default)]
     superseded: bool,
+    #[serde(default)]
+    whatsapp_flow_reply_pending: bool,
     #[serde(default, borrow)]
     native_whatsapp_flow: Option<WhatsappFlowProbe<'a>>,
 }
@@ -84,14 +86,16 @@ impl InteractionStore {
             let Some(flow) = probe.native_whatsapp_flow else {
                 continue;
             };
-            let confirmed_unbound = flow.phase.as_ref().and_then(|phase| phase.phase.as_deref())
-                == Some("confirmed_unbound");
+            let phase = flow.phase.as_ref().and_then(|phase| phase.phase.as_deref());
+            let confirmed_unbound = phase == Some("confirmed_unbound");
             let pending_unadmitted = flow.pending.and_then(|p| p.admitted) == Some(false);
+            let reply_pending =
+                probe.whatsapp_flow_reply_pending && matches!(phase, Some("bound" | "declined"));
             if probe.superseded
                 || probe
                     .expires_at
                     .is_none_or(|expires| expires <= super::super::now())
-                || (!confirmed_unbound && !pending_unadmitted)
+                || (!confirmed_unbound && !pending_unadmitted && !reply_pending)
             {
                 continue;
             }
@@ -108,6 +112,11 @@ impl InteractionStore {
                 && card.native_whatsapp_flow.as_ref().is_some_and(|a| {
                     matches!(a.phase, super::Phase::ConfirmedUnbound { .. })
                         || a.pending.as_ref().is_some_and(|p| !p.admitted)
+                        || (card.whatsapp_flow_reply_pending
+                            && matches!(
+                                a.phase,
+                                super::Phase::Bound { .. } | super::Phase::Declined { .. }
+                            ))
                 })
             {
                 result.cards.push((card.id, card.channel_id.to_string()));

@@ -11,12 +11,12 @@ pub(super) const DIAGRAMS: &[(&str, &str, &str)] = &[
         include_str!("../../../../cmaeg/assets/docs/protocol-1.svg"),
     ),
     (
-        "aa8bb587a3af5fe6b63ff434c71add0bbcd2840832ccac47d71d26a3f2c4e3cc",
+        "1f8e10fc6586fffb4bae76fb224d5d1c56dde14272d463d9c4c2aa2cd98a4dea",
         "protocol-2",
         include_str!("../../../../cmaeg/assets/docs/protocol-2.svg"),
     ),
     (
-        "b3573934ee93b8cd0c135d97527d21d97f7272184ad2f124f772292f4b401626",
+        "2155f889ad73a73199674102a201b7ab372157b1b3db279776667284b1f05647",
         "protocol-3",
         include_str!("../../../../cmaeg/assets/docs/protocol-3.svg"),
     ),

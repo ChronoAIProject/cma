@@ -37,6 +37,8 @@ const task = (page: Page) =>
   page.getByRole('tree', { name: 'Personal Agents' }).getByRole('treeitem').first();
 const headerStatus = (page: Page, label: string) =>
   page.locator('.agent-toolbar__status').getByText(label, { exact: true });
+const conversationStatus = (page: Page, label: string) =>
+  page.locator('.agent-surface').getByText(label, { exact: true });
 
 test('LOCAL completed-turn recovery agrees across task, header and tools after reload and reopen', async ({
   page,
@@ -56,7 +58,7 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
       'Inspect synthetic file - running',
     );
     fixture.gap(1);
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
     complete(fixture);
     await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
     await page.locator('.tool-calls__toggle').click();
@@ -69,14 +71,14 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     await expect(headerStatus(page, 'Ready')).toBeVisible();
     await expect(progress.getByText('Turn ended', { exact: true })).toHaveCount(0);
     await expect(progress.locator('.agent-mascot__artwork')).toHaveCount(0);
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
     await expect(page.locator('[data-streaming]')).toHaveCount(0);
     await page.reload();
     await expect.poll(() => fixture.streams.size).toBe(1);
     fixture.gap(null);
     await expect(task(page)).toHaveAccessibleName(/Turn ended/);
     await expect(headerStatus(page, 'Ready')).toBeVisible();
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
     await page.goto('/agent-manager');
     await task(page).click();
     await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
@@ -88,14 +90,14 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     );
     fixture.append({ type: 'status_changed', from: 'ready', to: 'working' });
     fixture.gap(next);
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
     fixture.append({ type: 'turn_completed', turn_sequence: 1 });
     await expect(task(page)).toHaveAccessibleName(/Working/);
     await expect(headerStatus(page, 'Working')).toBeVisible();
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(1);
     fixture.append({ type: 'turn_completed', turn_sequence: next });
     fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
-    await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+    await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
     await expect(task(page)).toHaveAccessibleName(/Turn ended/);
     noWrites(fixture);
   } finally {
@@ -120,12 +122,12 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
     await fixture.route(page, baseURL!);
     await page.goto('/agents/agt_contract');
     await expect.poll(() => fixture.snapshots).toBe(2);
-    await expect(page.getByText('Loading conversation activity.', { exact: true })).toBeVisible();
+    await expect(conversationStatus(page, 'Loading conversation activity.')).toBeVisible();
     await expect(task(page)).toHaveAccessibleName(/Loading activity/);
     await expect(headerStatus(page, 'Loading activity')).toBeVisible();
     await expect.poll(() => fixture.snapshotPending).toBe(true);
     fixture.releaseSnapshot();
-    await expect(page.getByText('Loading conversation activity.', { exact: true })).toHaveCount(0);
+    await expect(conversationStatus(page, 'Loading conversation activity.')).toHaveCount(0);
     await expect(task(page)).toHaveAccessibleName(/Working/);
     await expect(headerStatus(page, 'Working')).toBeVisible();
     const activity = page.getByRole('button', { name: 'View activity', exact: true });
@@ -137,7 +139,7 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
     fixture.holdSnapshot = true;
     await page.reload();
     await expect.poll(() => fixture.snapshots).toBe(4);
-    await expect(page.getByText('Loading conversation activity.', { exact: true })).toBeVisible();
+    await expect(conversationStatus(page, 'Loading conversation activity.')).toBeVisible();
     await expect(task(page)).toHaveAccessibleName(/Loading activity/);
     await expect.poll(() => fixture.snapshotPending).toBe(true);
     fixture.releaseSnapshot();
@@ -180,22 +182,18 @@ for (const failure of ['503', 'stream close']) {
       unavailable = failure === '503';
       fixture.endTails();
       await expect(
-        page.getByText('Live updates are reconnecting. Recorded activity is retained.', {
-          exact: true,
-        }),
+        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
       ).toBeVisible();
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+      await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
       unavailable = false;
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(null, 'reconnected');
       await expect(
-        page.getByText('Live updates are reconnecting. Recorded activity is retained.', {
-          exact: true,
-        }),
+        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
       ).toHaveCount(0);
       await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
+      await expect(conversationStatus(page, 'Refreshing live updates…')).toHaveCount(0);
       noWrites(fixture);
     } finally {
       await fixture.close(page);
@@ -240,9 +238,7 @@ for (const reportedStatus of ['pending', 'blocked']) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.endTails();
       await expect(
-        page.getByText('Live updates are reconnecting. Recorded activity is retained.', {
-          exact: true,
-        }),
+        conversationStatus(page, 'Live updates are reconnecting. Recorded activity is retained.'),
       ).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(null, 'reconnected');

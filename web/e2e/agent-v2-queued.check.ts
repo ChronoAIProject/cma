@@ -31,11 +31,16 @@ test('LOCAL: a parked message still needs review after reload without replay or 
     });
 
     await page.goto('/agents/agt_contract');
-    const review = page.getByText('Needs review', { exact: true });
+    const review = page
+      .getByRole('region', { name: 'Message status', exact: true })
+      .getByText('Needs review', { exact: true });
     await expect(review).toHaveCount(0);
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('An admitted message');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect(review).toBeVisible();
+    await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+      'Needs review',
+    );
     expect(commandReads).toEqual(['GET']);
 
     await page.reload();

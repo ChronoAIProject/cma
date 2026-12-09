@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from 'react';
+import { useState, type FocusEvent, type ReactNode } from 'react';
 import type { NavigationState } from '../shell/navigation';
 import type { AgentLifecycleOperationView } from '../api/client';
 import type { RuntimeAttention } from '../shell/runtimeAttention';
@@ -9,8 +9,12 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { DocsLink } from '../services/DocsLink';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
-import { TaskHomeDecorationContext } from './TaskHomeDecoration';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
+
+function revealTaskComposer({ target }: FocusEvent<HTMLElement>) {
+  if (target instanceof HTMLTextAreaElement)
+    target.closest('.task-home__composer')?.scrollIntoView?.({ block: 'nearest' });
+}
 
 export interface TaskHomeOverview {
   readonly navigation?: NavigationState;
@@ -46,11 +50,11 @@ export function TaskHomeLayout({
   readonly previews?: Readonly<Record<string, AssistantReplyPreview>>;
   readonly children: ReactNode;
 }) {
-  const decoration = useContext(TaskHomeDecorationContext);
   const [hour] = useState(() => new Date().getHours());
   const personal = !home?.scope;
   const navigation = personal ? home?.navigation : undefined;
   const overview = !contextual && !template && !submitted;
+  const personalOverview = personal && overview;
   const { empty, crew } = selectTaskHomePresentation({ navigation, contextual });
   const first = overview && empty;
   const templateHeadlines = {
@@ -75,9 +79,9 @@ export function TaskHomeLayout({
       data-task-home
       data-contextual={contextual || undefined}
       data-first-visit={first || undefined}
-      data-overview={(personal && overview) || undefined}
-      data-submitted={submitted || undefined}
+      data-overview={personalOverview || undefined}
       aria-labelledby={titleId}
+      onFocus={first ? revealTaskComposer : undefined}
     >
       {submitted ? null : contextual ? (
         <h2 className="sr-only" id={titleId}>
@@ -87,46 +91,39 @@ export function TaskHomeLayout({
         <header className="task-home__heading">
           {first ? (
             <div className="task-home__first-mascot" aria-hidden="true">
-              <div className="task-home__decoration" aria-hidden="true">
-                {decoration}
-              </div>
-              <span className="task-home__first-poster">
-                <AgentMascot visual={{ action: 'rest', label: '' }} size={96} decorative />
-              </span>
+              <span>Ready when you are</span>
+              <AgentMascot visual={{ action: 'rest', label: '' }} size={96} decorative />
             </div>
           ) : null}
           <h1 id={titleId}>{headline}</h1>
-          {template ? (
+          {template || first || (personalOverview && crew.length > 0) ? (
             <p className="task-home__intro">
-              Fill in a few details. Your free-text draft is kept separately.
+              {template
+                ? 'Fill in a few details. Your free-text draft is kept separately.'
+                : 'What should your Agent work on? It gets its own cloud computer.'}
             </p>
           ) : null}
-          <DocsLink view="start-a-task">Help starting a task</DocsLink>
+          {personalOverview ? null : <DocsLink view="start-a-task">Help starting a task</DocsLink>}
         </header>
       )}
-      {overview ? (
-        <>
-          {personal ? (
-            <>
-              <HomeRuntimeAttention attention={home?.attention} onReview={home?.onReviewRuntime} />
-              {!first ? (
-                <TaskCrew
-                  navigation={navigation}
-                  onRetry={home?.onRetry}
-                  onNavigate={onNavigate}
-                  previews={previews}
-                />
-              ) : null}
-            </>
-          ) : (
-            <p className="task-home__context">
-              Use the sidebar to browse Agents in the selected scope. New tasks use your personal
-              environment.
-            </p>
-          )}
-        </>
+      {personalOverview ? (
+        <HomeRuntimeAttention attention={home?.attention} onReview={home?.onReviewRuntime} />
+      ) : overview ? (
+        <p className="task-home__context">
+          Use the sidebar to browse Agents in the selected scope. New tasks use your personal
+          environment.
+        </p>
       ) : null}
       <div className="task-home__content">{children}</div>
+      {personalOverview && !first ? (
+        <TaskCrew
+          navigation={navigation}
+          onRetry={home?.onRetry}
+          onNavigate={onNavigate}
+          previews={previews}
+        />
+      ) : null}
+      {personalOverview ? <DocsLink view="start-a-task">Help starting a task</DocsLink> : null}
     </section>
   );
 }

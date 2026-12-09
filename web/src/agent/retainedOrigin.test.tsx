@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { AgentProvenance } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -30,7 +30,9 @@ function Probe({ enabled = true, owner = 'owner', id = 'agt_one' }) {
   );
 }
 function fixture() {
-  const readAgentProvenance = vi.fn(async () => provenance);
+  const readAgentProvenance = vi.fn<
+    NonNullable<ReturnType<typeof agentClient>['readAgentProvenance']>
+  >(async () => provenance);
   const client = agentClient({ readAgentProvenance });
   const draw = (
     show: boolean,
@@ -101,7 +103,10 @@ it('drops a retained category after failure and ignores the prior visit late rep
     .mockRejectedValue(new Error('Access removed'));
   view.rerender(f.draw(false));
   view.rerender(f.draw(true));
+  await waitFor(() => expect(f.readAgentProvenance).toHaveBeenCalledTimes(2));
+  const pendingSignal = f.readAgentProvenance.mock.calls[1]?.[1]?.signal;
   view.rerender(f.draw(false));
+  expect(pendingSignal?.aborted).toBe(true);
   view.rerender(f.draw(true));
   await screen.findByText('Creation origin unavailable');
   await act(async () => finish(provenance));

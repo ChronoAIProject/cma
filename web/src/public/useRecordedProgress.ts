@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError, type Launch } from '@cma/client';
+import { createRequestCancellation, ProtocolError, type Launch } from '@cma/client';
 import { refusalSentence } from '../vocabulary/errors';
 import { publicCopy } from '../vocabulary/needs';
 import type { PublicClient } from './client';
@@ -66,7 +66,7 @@ export function useRecordedProgress(client: PublicClient, id: string) {
     [scope, observe, setError, refresh],
   );
   useEffect(() => {
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cursor = observed.current?.record?.event_head ?? 0;
     let latest: Launch | undefined;

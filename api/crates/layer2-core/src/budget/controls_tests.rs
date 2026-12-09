@@ -34,6 +34,21 @@ fn next_reset_matches_the_accounting_window_boundary() {
             "2026-03-09T04:00:00Z",
         ),
         (
+            "America/New_York",
+            "2026-11-01T04:00:00Z",
+            "2026-11-02T05:00:00Z",
+        ),
+        (
+            "America/Havana",
+            "2026-03-08T04:59:59Z",
+            "2026-03-08T05:00:00Z",
+        ),
+        (
+            "America/Havana",
+            "2026-11-01T03:59:59Z",
+            "2026-11-01T04:00:00Z",
+        ),
+        (
             "Pacific/Apia",
             "2011-12-30T09:59:59Z",
             "2011-12-30T10:00:00Z",
@@ -48,6 +63,8 @@ fn next_reset_matches_the_accounting_window_boundary() {
             budget.day(reset).unwrap() > budget.day(now).unwrap(),
             "{zone}"
         );
+        assert_eq!(budget.day(reset), budget.day(reset + 1), "{zone}");
+        assert!(budget.next_reset_at(reset).unwrap() > reset, "{zone}");
     }
 }
 

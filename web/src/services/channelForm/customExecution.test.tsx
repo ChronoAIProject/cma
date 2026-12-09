@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
+import { enterChannelField } from './fields.test-support';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
-import { channelDraft, newChannelDraft, channelRequest, defaultSource } from './model';
+import { SetupPolicy, SetupReview } from './SetupSections';
+import { channelDraft, newChannelDraft, channelRequest, defaultSource, object } from './model';
 
 const ready: RelayDiscovery = {
   status: 'ready',
@@ -20,6 +22,35 @@ const ready: RelayDiscovery = {
 };
 const draft = { ...newChannelDraft('owner'), sources: [defaultSource('custom')] };
 afterEach(() => vi.unstubAllGlobals());
+
+it('protects automatic replies for a durable Custom channel targeting an existing Agent', () => {
+  const borrowed = {
+    ...draft,
+    provider: { slug: 'cma_codex', target: { type: 'existing_agent', agent_id: 'agt_fixture' } },
+  };
+  const manual = {
+    ...borrowed,
+    reply: { ...object(newChannelDraft('owner').reply), auto_final: false },
+  };
+  const view = (value: typeof borrowed) => (
+    <RelayCapabilitiesContext value={ready}>
+      <SetupPolicy value={value} onChange={vi.fn()} />
+      <SetupReview value={value} />
+    </RelayCapabilitiesContext>
+  );
+  const rendered = render(view(borrowed));
+  const toggle = screen.getByRole('checkbox', { name: 'Send final answers automatically' });
+  expect(toggle).toBeChecked();
+  expect(toggle).toBeDisabled();
+  rendered.rerender(view(manual));
+  expect(toggle).toBeEnabled();
+  expect(screen.queryByText('Explicit reply tool calls only')).not.toBeInTheDocument();
+  expect(() => customExecutionRequest(ready, manual)).toThrow(/require automatic final answers/);
+  expect(customExecutionRequest(ready, borrowed)).toEqual({ durable_custom_execution: true });
+  expect(customExecutionRequest(ready, { ...draft, reply: manual.reply })).toEqual({
+    durable_custom_execution: true,
+  });
+});
 
 it('opts eligible new Custom channels in without changing unsupported or non-Custom creates', () => {
   expect(customExecutionRequest(ready, draft)).toEqual({ durable_custom_execution: true });
@@ -61,18 +92,14 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
     </RelayCapabilitiesContext>
   );
   const rendered = render(view({ status: 'loading' }));
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Custom events' } });
-  fireEvent.change(screen.getByLabelText('Provider agent key'), {
-    target: { value: 'test-only-key' },
-  });
+  enterChannelField('Channel name', 'Custom events');
+  enterChannelField('Provider agent key', 'test-only-key');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
-  fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'test-key-id' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
+  enterChannelField('HMAC key ID', 'test-key-id');
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
-  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'test-key-id' } });
-  fireEvent.change(screen.getByLabelText('HMAC 1 secret'), {
-    target: { value: btoa('synthetic signing material') },
-  });
+  enterChannelField('HMAC 1 key ID', 'test-key-id');
+  enterChannelField('HMAC 1 secret', btoa('synthetic signing material'));
   expect(screen.getByRole('button', { name: 'Checking support…' })).toBeDisabled();
   expect(screen.queryByRole('checkbox', { name: /reliable delivery/i })).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
@@ -83,15 +110,17 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   expect(retry).toHaveBeenCalledOnce();
   expect(fetcher).not.toHaveBeenCalled();
   rendered.rerender(view(ready));
-  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  await screen.findByText('Unknown result');
+  enterChannelField('Model', 'gpt-fixture');
+  const create = screen.getByRole('button', { name: 'Create channel' });
+  await act(async () => fireEvent.click(create));
+  expect(screen.getByText('Unknown result')).toBeVisible();
   expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toMatchObject({
     durable_custom_execution: true,
   });
   rendered.rerender(view({ status: 'legacy' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
-  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  const retrySave = screen.getByRole('button', { name: 'Retry same request' });
+  await act(async () => fireEvent.click(retrySave));
+  expect(done).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[1]![1].body).toBe(fetcher.mock.calls[0]![1].body);
   expect(fetcher.mock.calls[1]![1].headers).toEqual(fetcher.mock.calls[0]![1].headers);
 });

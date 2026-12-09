@@ -1,3 +1,5 @@
+import { Form } from '../../ui/Form';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
 import { CustomRangeFields } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
@@ -24,6 +26,7 @@ export function OpsMetricFilters({
 }) {
   const {
     draft,
+    invalidSubmit,
     error,
     errorId,
     fromInput,
@@ -36,7 +39,8 @@ export function OpsMetricFilters({
   } = useMetricFilterDraft(selection, true);
   const update = (next: Partial<Selection>) => updateDraft((current) => ({ ...current, ...next }));
   return (
-    <form
+    <Form
+      invalidSubmit={invalidSubmit}
       className="usage-metric-filters"
       data-range={draft.range}
       data-admin="true"
@@ -107,9 +111,9 @@ export function OpsMetricFilters({
         errorId={errorId}
       />
       {selection.search && (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           This saved report has a legacy search. Choose a Sandbox and apply filters to replace it.
-        </p>
+        </AsyncStatus>
       )}
       <div className="usage-filter-submit">
         <Button
@@ -132,15 +136,15 @@ export function OpsMetricFilters({
         Clear filters
       </Button>
       {changed && (
-        <p className="usage-filter-notice" role="status">
+        <AsyncStatus as="p" live="polite" className="usage-filter-notice">
           Changes apply when you select Apply filters.
-        </p>
+        </AsyncStatus>
       )}
       {error && (
-        <p className="usage-filter-range-error" id={errorId} role="alert">
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={errorId}>
           {error}
-        </p>
+        </AsyncStatus>
       )}
-    </form>
+    </Form>
   );
 }

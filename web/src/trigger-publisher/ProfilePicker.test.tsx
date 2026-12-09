@@ -30,12 +30,12 @@ describe('publisher profile pagination', () => {
       'public',
     );
     await user.click(screen.getByRole('button', { name: 'agent profile' }));
-    await screen.findByRole('menuitemradio', { name: 'Public agent / Revision 4' });
+    await screen.findByRole('option', { name: 'Public agent / Revision 4' });
     await act(async () =>
       finish?.({ items: [{ ...profiles.agent, id: 'stale-agent', name: 'Stale agent' }] }),
     );
     expect(
-      screen.queryByRole('menuitemradio', { name: 'Stale agent / Revision 4' }),
+      screen.queryByRole('option', { name: 'Stale agent / Revision 4' }),
     ).not.toBeInTheDocument();
   });
   it('returns to own Workspace profiles when a different Sandbox has no references', async () => {

@@ -89,6 +89,10 @@ for (const viewportWidth of [390, 1600]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      let releaseLookup!: () => void;
+      const heldLookup = new Promise<void>((resolve) => {
+        releaseLookup = resolve;
+      });
       let releaseRetry!: () => void;
       const heldRetry = new Promise<void>((resolve) => {
         releaseRetry = resolve;
@@ -98,14 +102,21 @@ for (const viewportWidth of [390, 1600]) {
         await page.setViewportSize({ width: viewportWidth, height: 900 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((scheme) => localStorage.setItem('cma:appearance', scheme), theme);
-        await page.clock.install();
+        const now = Date.now();
+        await page.clock.install({ time: now - 60_000 });
         await fixture.route(page, baseURL!);
+        await page.route('**/responses/resp_followup/controls/lookup', async (route) => {
+          await heldLookup;
+          return route.fallback();
+        });
         const posts = await routeFollowupStop(page, fixture, async (attempt) => {
           if (attempt === 2) await heldRetry;
           return attempt <= 2;
         });
         await page.goto(agentUrl);
         await expect(stopButton(page)).toBeEnabled();
+        // Pause only after the lazy Agent route has finished mounting.
+        await page.clock.pauseAt(now);
         await stopButton(page).click();
         const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
@@ -121,7 +132,10 @@ for (const viewportWidth of [390, 1600]) {
         await page.clock.fastForward(1_001);
         await expect(retrying).toHaveCount(1);
         await expect(waiting).toHaveCount(0);
-        expect(posts).toHaveLength(2);
+        // Retry status can render while the receipt lookup still precedes the POST.
+        expect(posts).toHaveLength(1);
+        releaseLookup();
+        await expect.poll(() => posts.length).toBe(2);
         expect(posts[0]!.path).toContain('/responses/resp_followup/controls');
         expect(posts[0]!.key).toBeTruthy();
         expect(JSON.parse(posts[0]!.body!)).toMatchObject({
@@ -151,10 +165,19 @@ for (const viewportWidth of [390, 1600]) {
         fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
         await expect(statuses.filter({ hasText: /Response interrupted/ })).toBeVisible();
         await expect(recover).toHaveCount(0);
+        expect(posts).toHaveLength(3);
         expect(fixture.writes).toHaveLength(0);
+        expect(fixture.controlReceiptReads).toEqual(
+          [posts[0], posts[0]].map((post) => ({
+            ...post,
+            path: `${post!.path}/lookup`,
+            body: JSON.parse(post!.body!),
+          })),
+        );
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
       } finally {
+        releaseLookup();
         releaseRetry();
         await fixture.close(page);
       }
@@ -206,7 +229,9 @@ for (const viewportWidth of [390, 1600]) {
         fixture.append({ type: 'turn_completed', turn_sequence: 1 });
         await expect(pendingStop).toHaveCount(0);
         await expect(waitingNotice(page)).toHaveCount(0);
-        await expect(page.getByText(/^Response interrupted/)).toHaveCount(0);
+        const conversation = page.locator('[data-active-conversation]');
+        await expect(conversation).toBeVisible();
+        await expect(conversation.getByText(/^Response interrupted/)).toHaveCount(0);
         expect(fixture.writes).toHaveLength(1);
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
@@ -263,6 +288,9 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     }
     expect(posts).toHaveLength(2);
     expect(fixture.writes).toHaveLength(0);
+    expect(fixture.controlReceiptReads).toEqual([
+      { ...posts[0], path: `${posts[0]!.path}/lookup`, body: JSON.parse(posts[0]!.body!) },
+    ]);
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.errors).toEqual([]);
   } finally {

@@ -6,6 +6,7 @@ import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import { agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { metricsClient, reportFixture } from './usage/metrics/testFixtures';
 import './test/connectedAccounts';
 // These assertions exercise navigation and retention, with the real Usage view loaded.
@@ -43,24 +44,31 @@ it.each([false, true])(
         agents: { list: vi.fn(), read: vi.fn() },
       },
     });
-    render(
-      <AuthContextProvider
-        provider={createMockAuthProvider({
-          initiallyAuthenticated: true,
-          capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
-        })}
-      >
-        <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
-          <App />
-        </CmaClientProvider>
-      </AuthContextProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <AuthContextProvider
+          provider={createMockAuthProvider({
+            initiallyAuthenticated: true,
+            capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
+          })}
+        >
+          <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
+            <App />
+          </CmaClientProvider>
+        </AuthContextProvider>,
+      ),
     );
     const editor = await screen.findByRole('textbox', { name: 'Message' });
     const settings = await screen.findByRole('button', { name: /^Agent settings:/ });
     await waitFor(() =>
       expect(settings).toHaveAccessibleDescription(expect.stringContaining('120 input')),
     );
-    expect(settings).toHaveAttribute('title', expect.stringContaining('Context: 400 / 1,000'));
+    expect(settings).toHaveAccessibleDescription(expect.stringContaining('Context: 400 / 1,000'));
+    expect(settings).not.toHaveAttribute('title');
+    expect(settings).toHaveAttribute('aria-disabled', 'true');
+    act(() => settings.focus());
+    await actor.keyboard('{Enter}');
+    expect(settings).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Context usage' })).not.toBeInTheDocument();
     fireEvent.change(editor, { target: { value: 'Preserve this unsent draft' } });
     const trigger = screen.getByRole('button', { name: /Account menu for/ });

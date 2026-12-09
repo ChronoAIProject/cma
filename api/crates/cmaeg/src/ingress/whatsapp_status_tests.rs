@@ -18,7 +18,6 @@ impl StatusSetup {
         if group {
             Arc::make_mut(&mut setup.channel).definition.sources =
                 vec![crate::whatsapp::groups::tests::source_group()];
-            setup.state = setup.state.with_whatsapp_groups(true);
         }
         let activity = Arc::new(ActivityStore::new(
             setup.server.records.clone(),

@@ -47,10 +47,8 @@
 }
 
 .context-ring__tooltip {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
   z-index: 100;
+  overflow-y: auto;
   display: grid;
   gap: 4px;
   width: max-content;
@@ -65,10 +63,6 @@
   font-variant-numeric: tabular-nums;
   text-align: left;
   white-space: normal;
-}
-
-.context-ring__tooltip[hidden] {
-  display: none;
 }
 
 .context-ring__row {

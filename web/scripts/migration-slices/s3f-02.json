@@ -1,0 +1,1 @@
+[{ "source": "src/services/ChannelEditor.tsx", "rules": ["data", "state"] }]

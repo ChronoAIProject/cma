@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Channel } from './ChannelEditor';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
@@ -57,18 +58,26 @@ it('reviews and explicitly sends four typed media attachments with exact optiona
     .mockResolvedValueOnce(json(receipt('committed', { outcome: 'confirmed' })));
   vi.stubGlobal('fetch', fetch);
   render(content(true));
+  const media = within(screen.getByRole('group', { name: 'Media attachments' }));
+  const addAttachment = media.getByRole('button', { name: 'Add media attachment' });
   for (const [index, kind] of ['Image', 'File', 'Audio', 'Video'].entries()) {
-    add(`https://media.example/${kind.toLowerCase()}`);
-    fireEvent.click(screen.getByRole('button', { name: `Media type ${index + 1}` }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: kind }));
+    fireEvent.click(addAttachment);
+    const attachment = within(media.getByRole('group', { name: `Attachment ${index + 1}` }));
+    fireEvent.change(attachment.getByLabelText(`HTTPS URL ${index + 1}`), {
+      target: { value: `https://media.example/${kind.toLowerCase()}` },
+    });
+    fireEvent.click(attachment.getByRole('button', { name: `Media type ${index + 1}` }));
+    const options = within(screen.getByRole('listbox', { name: `Media type ${index + 1}` }));
+    fireEvent.click(options.getByRole('option', { name: kind }));
   }
-  fireEvent.change(screen.getByLabelText('Filename 2 (optional)'), {
+  const file = within(media.getByRole('group', { name: 'Attachment 2' }));
+  fireEvent.change(file.getByLabelText('Filename 2 (optional)'), {
     target: { value: 'report.pdf' },
   });
-  fireEvent.change(screen.getByLabelText('MIME type 2 (optional)'), {
+  fireEvent.change(file.getByLabelText('MIME type 2 (optional)'), {
     target: { value: 'application/pdf' },
   });
-  fireEvent.change(screen.getByLabelText('Caption 2 (optional)'), {
+  fireEvent.change(file.getByLabelText('Caption 2 (optional)'), {
     target: { value: 'Quarterly report' },
   });
   expect(screen.getByRole('button', { name: 'Add media attachment' })).toBeDisabled();
@@ -121,6 +130,59 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('describes the attachment URL byte limit and enables review after shortening the URL', () => {
+  render(content(true));
+  const atLimit = 'https://media.example/'.padEnd(8192, 'a');
+  add(atLimit);
+  const url = screen.getByRole('textbox', { name: 'HTTPS URL 1' });
+  const review = screen.getByRole('button', { name: 'Review message' });
+  expect(review).toBeEnabled();
+
+  fireEvent.change(url, { target: { value: atLimit + 'a' } });
+  expect(review).toBeDisabled();
+  expect(url).toHaveAttribute('aria-invalid', 'true');
+  expect(url).toHaveAccessibleDescription(/URL must be 8,192 bytes or fewer/);
+
+  fireEvent.change(url, { target: { value: atLimit.slice(0, -1) + 'é' } });
+  expect(review).toBeDisabled();
+  expect(url).toHaveAccessibleDescription(/URL must be 8,192 bytes or fewer/);
+
+  fireEvent.change(url, { target: { value: atLimit } });
+  expect(url).toHaveAccessibleDescription('Required.');
+  expect(url).not.toHaveAttribute('aria-invalid');
+  expect(review).toBeEnabled();
+});
+
+it('describes simultaneous media URL and caption errors on their own fields', () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(content(true));
+  add('http://media.example/image.png');
+  const url = screen.getByRole('textbox', { name: 'HTTPS URL 1' });
+  const caption = screen.getByRole('textbox', { name: 'Caption 1 (optional)' });
+  const review = screen.getByRole('button', { name: 'Review message' });
+  fireEvent.change(caption, { target: { value: '😀'.repeat(257) } });
+
+  expect(url).toHaveAttribute('aria-invalid', 'true');
+  expect(url).toHaveAccessibleDescription(/Enter an HTTPS URL/);
+  expect(url).not.toHaveAccessibleDescription(/Caption/);
+  expect(caption).toHaveAttribute('aria-invalid', 'true');
+  expect(caption).toHaveAccessibleDescription(/Caption must contain 1–1024 bytes/);
+  expect(review).toBeDisabled();
+
+  fireEvent.change(url, { target: { value: 'https://media.example/image.png' } });
+  expect(url).not.toHaveAttribute('aria-invalid');
+  expect(url).toHaveAccessibleDescription('Required.');
+  expect(caption).toHaveAttribute('aria-invalid', 'true');
+  expect(review).toBeDisabled();
+
+  fireEvent.change(caption, { target: { value: '😀'.repeat(256) } });
+  expect(caption).not.toHaveAttribute('aria-invalid');
+  expect(caption).not.toHaveAccessibleDescription();
+  expect(review).toBeEnabled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('removes an attachment without changing the other typed records', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(receipt(), 201)));
   render(content(true));
@@ -136,6 +198,40 @@ it('removes an attachment without changing the other typed records', async () =>
     JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string).message.native_attachments,
   ).toHaveLength(1);
 });
+
+it.each([
+  { count: 1, removed: 1 },
+  { count: 2, removed: 1 },
+  { count: 2, removed: 2 },
+  { count: 4, removed: 4 },
+])(
+  'keeps keyboard focus in the composer after removing attachment $removed of $count',
+  async ({ count, removed }) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(content(true));
+    const user = userEvent.setup();
+    fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'Draft message' } });
+    for (let index = 0; index < count; index++) add(`https://media.example/item-${index}`);
+
+    screen.getByLabelText(`Caption ${removed} (optional)`).focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: `Remove attachment ${removed}` })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: /^Remove attachment/ })).toHaveLength(count - 1);
+    if (count === 1) {
+      expect(screen.getByRole('button', { name: 'Add media attachment' })).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Review message' })).toHaveFocus();
+    } else {
+      const adjacent = Math.min(removed, count - 1);
+      expect(screen.getByRole('button', { name: `Media type ${adjacent}` })).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('textbox', { name: `HTTPS URL ${adjacent}` })).toHaveFocus();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 it('recovers an uncertain media review after reload with the exact request and idempotency key', async () => {
   const fetch = vi
@@ -326,3 +422,24 @@ it('refuses malformed retained media without discarding its journal or sending',
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBe(stored);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each(['测'.repeat(10922) + 'AB', '🌱'.repeat(8192)])(
+  'blocks outbound review above the UTF-8 limit and accepts the corrected text',
+  async (text) => {
+    const fetcher = vi.fn().mockResolvedValue(json(receipt(), 201));
+    vi.stubGlobal('fetch', fetcher);
+    render(content());
+    const message = screen.getByRole('textbox', { name: 'Message text' });
+    const review = screen.getByRole('button', { name: 'Review message' });
+    fireEvent.change(message, { target: { value: text + 'C' } });
+    expect(message).toHaveAccessibleDescription(/32,768 UTF-8 bytes/);
+    expect(review).toBeDisabled();
+    expect(fetcher).not.toHaveBeenCalled();
+
+    fireEvent.change(message, { target: { value: text } });
+    expect(message).toBeValid();
+    fireEvent.click(review);
+    await screen.findByRole('button', { name: 'Send message' });
+    expect(JSON.parse(fetcher.mock.calls[0]![1].body).message).toEqual({ text });
+  },
+);

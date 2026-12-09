@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { Form } from '../../ui/Form';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
 import { CustomRangeFields } from './CustomRangeFields';
@@ -27,16 +29,37 @@ export function MetricFilters({
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
 }) {
-  const { draft, error, errorId, fromInput, toInput, changed, update, resolveDraft, validate } =
-    useMetricFilterDraft(selection, admin);
+  const {
+    draft,
+    invalidSubmit,
+    error,
+    errorId,
+    fromInput,
+    toInput,
+    rejectSubmit,
+    changed,
+    update,
+    resolveDraft,
+    validate,
+  } = useMetricFilterDraft(selection, admin);
+  const searchId = useId();
+  const searchHintId = `${searchId}-hint`;
+  const searchErrorId = `${searchId}-error`;
+  const searchError =
+    draft.search.length > 128 ? 'Sandbox name or ID prefix must be 128 characters or fewer.' : '';
   return (
-    <form
+    <Form
+      invalidSubmit={invalidSubmit}
       className="usage-metric-filters"
       data-range={draft.range}
       data-admin={admin}
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
+        if (searchError) {
+          rejectSubmit();
+          return;
+        }
         const next = resolveDraft();
         if (validate(next)) onApply(next);
       }}
@@ -106,19 +129,36 @@ export function MetricFilters({
           />
         </label>
       )}
-      <label className="usage-filter-field">
-        <span>Sandbox name or ID starts with</span>
+      <div className="usage-filter-field">
+        <label className="usage-filter-label" htmlFor={searchId}>
+          Sandbox name or ID starts with
+        </label>
+        <span className="usage-filter-label" id={searchHintId}>
+          Copy the ID below the Sandbox name.
+        </span>
         <Input
+          id={searchId}
+          aria-invalid={searchError ? true : undefined}
+          aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
           placement="usage-filter-control"
           type="search"
           value={draft.search}
-          maxLength={200}
           onChange={(event) => {
             const search = event.target.value;
             update((current) => ({ ...current, search }));
           }}
         />
-      </label>
+        {searchError && (
+          <AsyncStatus
+            as="p"
+            live="assertive"
+            className="usage-filter-range-error"
+            id={searchErrorId}
+          >
+            {searchError}
+          </AsyncStatus>
+        )}
+      </div>
       <div className="usage-filter-discovery">
         <ReportSelector
           api={api}
@@ -144,15 +184,15 @@ export function MetricFilters({
         </Button>
       </div>
       {changed && (
-        <p className="usage-filter-notice" role="status">
+        <AsyncStatus as="p" live="polite" className="usage-filter-notice">
           Changes apply when you select Apply filters.
-        </p>
+        </AsyncStatus>
       )}
       {error && (
-        <p className="usage-filter-range-error" id={errorId} role="alert">
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={errorId}>
           {error}
-        </p>
+        </AsyncStatus>
       )}
-    </form>
+    </Form>
   );
 }

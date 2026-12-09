@@ -242,7 +242,7 @@ impl ControlPlaneComposition {
         })?;
         let (trigger_routes, launch_scheduler) = trigger.into_parts();
         let context = AgentContextService::new(
-            sandbox_service,
+            sandbox_service.clone(),
             workspace_service,
             projections.agents(),
             stores.sandbox_profiles.clone(),
@@ -321,7 +321,14 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let accounts = routes::accounts(config, &stores, deletions, standing, projections.reads());
+        let accounts = routes::accounts(
+            config,
+            &stores,
+            deletions,
+            standing,
+            projections.reads(),
+            sandbox_service,
+        );
         let resource_routes = rest::profiles_router(profiles)
             .merge(runtime_canary_routes)
             .merge(accounts)
@@ -363,7 +370,8 @@ impl ControlPlaneComposition {
             .merge(responses_v2)
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
-            .merge(layer1_public::rest::admin::router(admin));
+            .merge(layer1_public::rest::admin::router(admin))
+            .merge(runtime_switch_routes);
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
         let resource_routes = suggestion_control::routes(
@@ -421,6 +429,7 @@ impl ControlPlaneComposition {
             provider_verification: verification,
             creation_outcomes,
             activity_worker,
+            runtime_switch_refresh,
             workers,
             document_reclaimer,
             account_erasure,

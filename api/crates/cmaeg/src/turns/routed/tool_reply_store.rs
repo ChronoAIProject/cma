@@ -16,11 +16,13 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod close;
 mod delayed;
 mod legacy;
 mod replay;
 mod retained;
 mod settlement;
+pub(in crate::turns::routed) mod whatsapp_form;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolReplyStatus {
@@ -34,7 +36,7 @@ pub(super) enum Kind {
     Tool,
     Automatic,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Attempt {
     pub(super) claim: String,
@@ -46,7 +48,17 @@ pub(super) struct Attempt {
     pub(super) until: i64,
     pub(super) receipt: Option<StoredReceipt>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default)]
+pub(super) struct FormFlags {
+    pub(super) external_unknown: bool,
+    pub(super) confirmed_whatsapp_form: bool,
+}
+impl PartialEq for FormFlags {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub(super) kind: String,
@@ -68,6 +80,8 @@ pub(super) struct Record {
     pub(super) automatic: Option<Attempt>,
     #[serde(skip)]
     pub(super) version: u64,
+    #[serde(skip)]
+    pub(super) form_flags: FormFlags,
 }
 impl Record {
     fn keyed_attempt(&self, operation: &str) -> Result<&Attempt, ExecutionError> {
@@ -85,6 +99,12 @@ pub(super) struct ReplyClaim {
     pub(super) partition: Option<PartitionLease>,
 }
 impl ReplyClaim {
+    pub fn is_accepted_answer(&self) -> bool {
+        self.attempt().answer.is_some()
+    }
+    pub(super) fn operation_parts(&self) -> (&Option<PartitionLease>, &Record, &Attempt) {
+        (&self.partition, &self.record, self.attempt())
+    }
     pub fn live_partition(&self) -> bool {
         self.partition.as_ref().is_none_or(PartitionLease::live)
     }
@@ -130,7 +150,15 @@ impl ReplyStore {
         plan: &AdmittedPlan,
         target: &StoredTarget,
     ) -> Result<ToolReplyStatus, ExecutionError> {
-        self.observation(plan, target).await.map(|value| value.0)
+        let record = self.load_reconciled(plan, target).await?;
+        let now = (self.0.clock)();
+        Ok(self
+            .unsettled_at(&record, now)
+            .unwrap_or(if record.confirmed_tool {
+                ToolReplyStatus::Confirmed
+            } else {
+                ToolReplyStatus::None
+            }))
     }
     /// One validated snapshot for status and deadline, including already-saved
     /// receipts. No execution-lease check is required for this read-only view.
@@ -156,36 +184,6 @@ impl ReplyStore {
             });
         Ok((status, pending))
     }
-    /// The final cursor may advance only after this CAS excludes late tool
-    /// admissions. A failed close never discards an already settled receipt.
-    pub async fn close(
-        &self,
-        plan: &AdmittedPlan,
-        target: &StoredTarget,
-    ) -> Result<ToolReplyStatus, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
-        if let Some(status) = self.unsettled(&record) {
-            return Ok(status);
-        }
-        if !record.closed {
-            record.closed = true;
-            self.0
-                .write_fenced(
-                    &self.1,
-                    &record.id,
-                    &record.owner,
-                    record.retained_until,
-                    &record,
-                    (record.version > 0).then_some(record.version),
-                )
-                .await?;
-        }
-        Ok(if record.confirmed_tool {
-            ToolReplyStatus::Confirmed
-        } else {
-            ToolReplyStatus::None
-        })
-    }
     pub async fn admit(
         &self,
         plan: &AdmittedPlan,
@@ -193,7 +191,7 @@ impl ReplyStore {
         kind: Kind,
         operation: String,
     ) -> Result<Admission, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
+        let mut record = self.load_reconciled(plan, target).await?;
         if let Some(status) = self.unsettled(&record) {
             return Ok(match status {
                 ToolReplyStatus::Pending => Admission::Pending,
@@ -237,17 +235,7 @@ impl ReplyStore {
             Kind::Tool => record.tool = attempt,
             Kind::Automatic => record.automatic = attempt,
         }
-        record.version = self
-            .0
-            .write_fenced(
-                &self.1,
-                &record.id,
-                &record.owner,
-                record.retained_until,
-                &record,
-                (record.version > 0).then_some(record.version),
-            )
-            .await?;
+        record.version = self.save(&record).await?;
         Ok(Admission::Claimed(Box::new(ReplyClaim {
             record,
             kind,
@@ -337,7 +325,7 @@ impl ReplyStore {
         preserve_legacy: bool,
         allow_closed: bool,
     ) -> Result<Admission, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
+        let mut record = self.load_reconciled(plan, target).await?;
         let operations = OperationStore(self.0.clone());
         if let Some(answer) = answer {
             self.0
@@ -383,7 +371,18 @@ impl ReplyStore {
                 Admission::Unknown
             });
         }
-        if record.closed && !allow_closed {
+        if answer.is_some() && record.form_flags.confirmed_whatsapp_form {
+            return Ok(Admission::Suppressed);
+        }
+        if !allow_closed
+            && (record.closed
+                || (matches!(kind, Kind::Tool)
+                    && record
+                        .automatic
+                        .as_ref()
+                        .and_then(|a| a.receipt.as_ref())
+                        .is_some_and(|r| matches!(r.delivery, DeliveryOutcome::Confirmed { .. }))))
+        {
             return Ok(Admission::Closed);
         }
         if preserve_legacy {
@@ -405,25 +404,22 @@ impl ReplyStore {
             Kind::Tool => record.tool = Some(attempt),
             Kind::Automatic => record.automatic = Some(attempt),
         }
-        if storage::bytes(&record)?.len() > 40 * 1024 {
+        if serde_json::to_vec(&record)
+            .map_err(|_| ExecutionError::Invalid)?
+            .len()
+            > 40 * 1024
+        {
             return Err(ExecutionError::OperationLimit);
         }
-        record.version = self
-            .0
-            .write_fenced(
-                &self.1,
-                &record.id,
-                &record.owner,
-                record.retained_until,
-                &record,
-                (record.version > 0).then_some(record.version),
-            )
-            .await?;
+        record.version = self.save(&record).await?;
         // Only the CAS winner creates a retained key record; failed competing
         // admissions cannot consume records outside the 64-operation bound.
-        operations
-            .prepare(&self.1, &record, record.keyed_attempt(&operation)?)
-            .await?;
+        // Accepted-answer admissions defer Operation creation to dispatch arming.
+        if answer.is_none() {
+            operations
+                .prepare(&self.1, &record, record.keyed_attempt(&operation)?)
+                .await?;
+        }
         Ok(Admission::Claimed(Box::new(ReplyClaim {
             record,
             kind,

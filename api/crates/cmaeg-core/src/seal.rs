@@ -24,6 +24,7 @@ pub mod native_media_edit;
 pub mod pointer;
 pub mod received_reaction;
 pub mod reply_target;
+pub mod sender_stop;
 pub mod thread_ref;
 pub use thread_ref::{ThreadRef, ThreadRefPayload};
 mod telegram_thread_ref;
@@ -74,6 +75,7 @@ pub enum TokenKind {
     ConnectionSetup,
     MediaLink,
     ConsoleLogin,
+    SenderStop,
 }
 
 impl TokenKind {
@@ -93,6 +95,7 @@ impl TokenKind {
             Self::ConnectionSetup => "cs",
             Self::MediaLink => "md",
             Self::ConsoleLogin => "cl",
+            Self::SenderStop => "ss",
         }
     }
 }

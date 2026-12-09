@@ -33,14 +33,10 @@ pub fn routed_channel(value: &mut Value) {
 /// Use the same routing selection at N=1 and N>1. The harness supplies the
 /// replica switch separately, so its baseline cannot silently use legacy ingress.
 pub fn routed_env(record_id: &str) -> Vec<(String, String)> {
-    [
-        ("CMAEG_ROUTED_RECOVERY_ENABLED", "true"),
-        ("CMAEG_ROUTED_ADMISSION_ENABLED", "true"),
-        ("CMAEG_ROUTED_CHANNEL_RECORDS", record_id),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.into(), value.into()))
-    .collect()
+    [("CMAEG_ROUTED_CHANNEL_RECORDS", record_id)]
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect()
 }
 
 pub fn runner_keys() -> Arc<MasterKeyRing> {

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// One bounded checkpoint per target; hashes bind the exact frame and effect.
 /// Never stores a provider frame or message plaintext outside the sealed record.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliveryCheckpoint {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -21,7 +21,7 @@ pub struct DeliveryCheckpoint {
     pub custom: Option<CustomCheckpoint>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state", deny_unknown_fields)]
 pub enum DeliveryStatus {
     Intent,

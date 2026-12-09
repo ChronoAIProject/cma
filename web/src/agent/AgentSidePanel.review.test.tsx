@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { CmaClientProvider } from '../api/context';
@@ -89,7 +89,8 @@ it('preserves a requested Operations tab during loading and redirects only after
   await act(async () => {});
   expect(select).not.toHaveBeenCalled();
   expect(screen.getByRole('tab', { name: 'Operations' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByText('Loading recorded operations…')).toBeVisible();
+  const operations = within(screen.getByRole('tabpanel', { name: 'Operations' }));
+  expect(operations.getByText('Loading recorded operations…')).toBeVisible();
   view.rerender(
     draw(
       [{ id: 'command', kind: 'execute', title: 'pwd', status: 'completed' }],
@@ -113,22 +114,23 @@ it('clears fullscreen errors on tab changes, reconnect, and successful fullscree
     return draw([], false, panel, select);
   }
   render(<View />);
+  const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
   const refusal =
     'The browser declined full screen. Allow full screen in your browser and try again.';
   const fail = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
-    await screen.findByText(refusal);
+    expect(await computer.findByText(refusal)).toBeVisible();
   };
   await fail();
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
-  expect(screen.queryByText(refusal)).toBeNull();
+  expect(computer.queryByText(refusal)).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: 'Screen' }));
   await fail();
   fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
-  expect(screen.queryByText(refusal)).toBeNull();
+  expect(computer.queryByText(refusal)).toBeNull();
   await fail();
   fireEvent(document, new Event('fullscreenchange'));
-  expect(screen.queryByText(refusal)).toBeNull();
+  expect(computer.queryByText(refusal)).toBeNull();
 });
 
 it('uses native fullscreen when granted and retains the panel through Escape', async () => {

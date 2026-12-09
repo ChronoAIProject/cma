@@ -1,23 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useDesktopClock } from '../data/desktopClock';
 
 export function DesktopLocalTime() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => {
-      clearTimeout(timer);
-      if (document.visibilityState === 'hidden') return;
-      const current = Date.now();
-      setNow(current);
-      timer = setTimeout(refresh, 60_000 - (current % 60_000));
-    };
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
+  const now = useDesktopClock();
   // Resolve the device timezone again on refresh so an open panel follows changes.
   const formatter = new Intl.DateTimeFormat(undefined, {
     weekday: 'short',

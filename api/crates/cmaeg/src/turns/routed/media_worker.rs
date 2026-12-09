@@ -97,6 +97,7 @@ impl MediaWorker {
             return Err(ExecutionError::AuthorityChanged);
         }
         self.store.guard_effect(lease).await?;
+        self.store.0.require_turn_running(plan, target).await?;
         Ok(current)
     }
     async fn attachment(

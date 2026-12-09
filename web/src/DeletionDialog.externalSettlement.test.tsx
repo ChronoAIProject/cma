@@ -150,7 +150,7 @@ it.each([
       await f.externalRead();
     });
     expect(restoreDeletions('owner')).toEqual([]);
-    expect(screen.getByRole('button', { name: 'Reopen request' })).toBeDisabled();
+    expect(screen.getByText('Reopen request', { selector: 'button' })).toBeDisabled();
     const reads = [
       f.readAgent.mock.calls.length,
       f.readSandbox.mock.calls.length,

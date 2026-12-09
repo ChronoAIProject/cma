@@ -75,15 +75,27 @@ pub(super) async fn lookup(
         Ok(submission) => submission,
         Err(response) => return *response,
     };
-    let result = state
-        .commands
-        .lookup_admitted(
-            &auth.context,
-            credential.value(),
-            CommandSubmissionSource::Api,
-            submission,
-        )
-        .await;
+    let result = if state.read_only_input_receipts {
+        state
+            .commands
+            .lookup_admitted_read_only(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission,
+            )
+            .await
+    } else {
+        state
+            .commands
+            .lookup_admitted(
+                &auth.context,
+                credential.value(),
+                CommandSubmissionSource::Api,
+                submission,
+            )
+            .await
+    };
     match result {
         Ok(receipt) => Json(receipt.map(V2CommandStatus::from)).into_response(),
         Err(error) => error::admission(error),

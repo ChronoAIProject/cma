@@ -64,3 +64,38 @@ it('selects pinned public revisions and enforces the ordered reference limit', a
   await actor.click(screen.getByRole('button', { name: 'Remove agent profile 1' }));
   expect(screen.getByRole('button', { name: 'Add Second research' })).toBeEnabled();
 });
+
+it('keeps the first page and retries the same continuation after it stalls', async () => {
+  const actor = userEvent.setup();
+  const nextProfile = { ...AGENT_PROFILE, id: 'next-agent', name: 'Next agent' };
+  const listProfiles = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [AGENT_PROFILE], next: 'next-page' })
+    .mockResolvedValueOnce({ items: [nextProfile], next: 'next-page' })
+    .mockResolvedValueOnce({ items: [nextProfile] });
+  render(
+    <ProfileReferencePicker
+      kind="agent"
+      profiles={{ listProfiles }}
+      marketplace={marketplaceClient()}
+      value={[]}
+      onChange={vi.fn()}
+      maximum={2}
+      disabled={false}
+    />,
+  );
+
+  const more = await screen.findByRole('button', { name: 'More profiles' });
+  await actor.click(more);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Profiles could not be loaded.');
+  expect(screen.getByRole('button', { name: 'Add Research agent' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Add Next agent' })).not.toBeInTheDocument();
+
+  await actor.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Add Next agent' })).toBeVisible();
+  expect(listProfiles.mock.calls.map(([, options]) => options.cursor)).toEqual([
+    undefined,
+    'next-page',
+    'next-page',
+  ]);
+});

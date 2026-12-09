@@ -2,9 +2,9 @@
 use super::{AdmissionPolicy, Secret};
 use crate::ValidationError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LarkRegion {
     Lark,
@@ -24,7 +24,8 @@ impl LarkRegion {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeLarkIdentity {
     pub region: LarkRegion,
@@ -57,7 +58,8 @@ impl NativeLarkIdentity {
     }
 }
 /// Requires a separate single-tenant native app; never replace a NyxID webhook.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeLarkSource {
     /// Must be true: this source requires a separate native app and webhook.
@@ -91,7 +93,8 @@ impl NativeLarkSource {
         super::validation::validate_admission(&self.admission, "/sources/native_lark")
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeLarkCredentials {
     pub app_secret: Secret,
@@ -118,7 +121,8 @@ impl NativeLarkCredentials {
         serde_json::json!({"app_secret":self.app_secret.as_str(),"encrypt_key":self.encrypt_key.as_str(),"verification_token":self.verification_token.as_str()})
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeLarkReply {
     /// Retained exact receiving-bot mention proof from original admission.

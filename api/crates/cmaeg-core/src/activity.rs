@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
-use utoipa::ToSchema;
 
 use crate::{
     channel::{PartitionKey, PartitionRule, Platform},
@@ -36,7 +35,8 @@ pub use routing::{ActivityRouting, Causation, ConsumerTarget, RouteResolution, M
 
 pub const ACTIVITY_SCHEMA_VERSION: u16 = 1;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Activity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -54,7 +54,8 @@ pub struct Activity {
     pub routing: Option<ActivityRouting>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum ActivityKind {
     Message {
@@ -72,8 +73,8 @@ pub enum ActivityKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         album_id: Option<String>,
     },
-    #[schema(value_type = crate::schema::InteractionResult)]
-    Interaction(#[schema(inline)] InteractionResult),
+    #[cfg_attr(feature = "openapi", schema(value_type = crate::schema::InteractionResult))]
+    Interaction(#[cfg_attr(feature = "openapi", schema(inline))] InteractionResult),
     Command {
         name: String,
         args: String,
@@ -87,7 +88,8 @@ pub enum ActivityKind {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Actor {
     pub id: String,
@@ -96,7 +98,8 @@ pub struct Actor {
     pub kind: ActorKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ActorKind {
     Human,
@@ -105,7 +108,8 @@ pub enum ActorKind {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActivityConversation {
     pub id: String,
@@ -114,7 +118,8 @@ pub struct ActivityConversation {
     pub thread_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationKind {
     Private,
@@ -124,11 +129,12 @@ pub enum ConversationKind {
     Custom,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum SourceKind {
-    #[schema(value_type = crate::schema::NativeLarkIdentity)]
-    NativeLark(#[schema(inline)] crate::channel::NativeLarkIdentity),
+    #[cfg_attr(feature = "openapi", schema(value_type = crate::schema::NativeLarkIdentity))]
+    NativeLark(#[cfg_attr(feature = "openapi", schema(inline))] crate::channel::NativeLarkIdentity),
     Whatsapp {
         app_id: String,
         waba_id: String,
@@ -153,7 +159,8 @@ pub enum SourceKind {
     Custom,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
     pub block_id: String,

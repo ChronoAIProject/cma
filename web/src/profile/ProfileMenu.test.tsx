@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startAppearance } from '../theme/appearance';
+import { resetAsyncStatusAnnouncements } from '../ui/asyncStatus.fixture';
 import { BUILD_LOOKUP_TIMEOUT_MS } from './buildVersions';
 import { ProfileMenu, initialsFor } from './ProfileMenu';
 
@@ -18,11 +20,17 @@ vi.mock('../shell/build', async (importOriginal) => {
   };
 });
 
+const politeEntry = '[data-live-announcer] [aria-live="polite"] > div';
+
+async function serviceAuthorizationDialog() {
+  return within(await screen.findByRole('dialog', { name: 'Service authorization' }));
+}
+
 const amPath = '/api/v1/build-info';
 const egPath = '/event-gateway/v1/readyz';
 const amBuild = { version: '0.22.34', source_sha: 'b'.repeat(40) };
 const egBuild = { version: '0.11.16', source_sha: 'c'.repeat(40) };
-const buildLabel = 'Copy build version · Web 0.20.22 · AM 0.22.34 · EG 0.11.16';
+const buildLabel = 'Copy build version';
 const copiedBuilds = `Web 0.20.22 (${'a'.repeat(40)}) · AM 0.22.34 (${'b'.repeat(40)}) · EG 0.11.16 (${'c'.repeat(40)})`;
 
 function mockBuilds() {
@@ -47,6 +55,7 @@ const user = {
 } as const;
 
 afterEach(() => {
+  resetAsyncStatusAnnouncements();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -129,8 +138,10 @@ describe('account menu', () => {
     await screen.findByText(/Signing in again will not change that access/);
     expect(screen.queryByRole('link', { name: 'Sign in again' })).toBeNull();
     expect(
-      within(screen.getByRole('dialog', { name: 'Service authorization' })).getByRole('status'),
-    ).toHaveTextContent('The account grant status could not be verified.');
+      await screen.findByText('The account grant status could not be verified.', {
+        selector: politeEntry,
+      }),
+    ).toBeInTheDocument();
   });
   it('keeps the original tab when its query cannot be restored through ordinary sign-in', async () => {
     window.history.replaceState(null, '', '/event-gateway?unsupported=state');
@@ -166,7 +177,11 @@ describe('account menu', () => {
         expect(link).toHaveAttribute('href', '/auth/login?return_to=%2F');
         expect(link).toHaveAttribute('target', '_blank');
       } else {
-        await screen.findByText('The account grant status could not be verified.');
+        expect(
+          await (
+            await serviceAuthorizationDialog()
+          ).findByText('The account grant status could not be verified.'),
+        ).toBeVisible();
         expect(screen.queryByRole('link', { name: 'Sign in again' })).toBeNull();
       }
     },
@@ -218,23 +233,19 @@ describe('account menu', () => {
       render(<ProfileMenu user={{ ...user, serviceAuthorization: true }} onSignOut={vi.fn()} />);
       await actor.click(screen.getByRole('button', { name: /account menu/i }));
       await actor.click(screen.getByRole('menuitem', { name: 'Service authorization' }));
-      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(await (await serviceAuthorizationDialog()).findByText(text)).toBeVisible();
       expect(screen.queryByRole('link', { name: 'Manage authorized apps in NyxID' })).toBeNull();
     },
   );
+});
 
-  it('shows Operations only with an operator capability', async () => {
-    const actor = userEvent.setup();
-    render(
-      <ProfileMenu
-        user={{ ...user, capabilities: ['read_activity_log'] }}
-        onSignOut={vi.fn()}
-        onNavigate={vi.fn()}
-      />,
-    );
-    await actor.click(screen.getByRole('button', { name: /account menu/i }));
-    expect(screen.getByRole('menuitem', { name: 'Operations' })).toBeInTheDocument();
-  });
+it('includes the visible account identity in the menu name', () => {
+  const { rerender } = render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
+  expect(
+    screen.getByRole('button', { name: 'Account menu for Ada Lovelace ada@example.test' }),
+  ).toBeVisible();
+  rerender(<ProfileMenu user={user} onSignOut={vi.fn()} collapsed />);
+  expect(screen.getByRole('button', { name: 'Account menu for Ada Lovelace' })).toBeVisible();
 });
 
 it('derives stable initials from the display name', () => {
@@ -259,8 +270,7 @@ it('provides docs and explicit text sizes without the relocated Agent/trigger ac
   expect(screen.queryByRole('menuitem', { name: 'CMA Trigger' })).not.toBeInTheDocument();
   const menu = screen.getByRole('menu');
   const docs = within(menu).getByRole('menuitem', { name: 'Docs' });
-  const ops = within(menu).getByRole('menuitem', { name: 'Operations' });
-  expect(docs.compareDocumentPosition(ops) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(menu).queryByRole('menuitem', { name: 'Operations' })).not.toBeInTheDocument();
   const sizes = screen.getByRole('group', { name: 'System text size' });
   await actor.click(within(sizes).getByRole('menuitemradio', { name: 'Large' }));
   expect(within(sizes).getByRole('menuitemradio', { name: 'Large' })).toHaveAttribute(
@@ -306,8 +316,12 @@ it('copies all three serving build identities even when the Gateway is unready',
     );
   }
   expect(await screen.findByRole('menuitem', { name: 'Build version copied' })).toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Build version copied');
-  expect(screen.getByRole('menu')).not.toContainElement(screen.getByRole('status'));
+  expect(
+    await screen.findByText('Build version copied', { selector: politeEntry }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('menu')).not.toContainElement(
+    screen.getByText('Build version copied', { selector: politeEntry }),
+  );
 });
 
 it('keeps the three revisions readable and selected when the clipboard refuses them', async () => {
@@ -320,12 +334,14 @@ it('keeps the three revisions readable and selected when the clipboard refuses t
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
   expect(writeText).toHaveBeenCalledOnce();
-  expect(screen.getByRole('status')).toHaveTextContent('Could not copy');
+  expect(await screen.findByText(/Could not copy/, { selector: politeEntry })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(window.getSelection()?.toString()).toBe(copiedBuilds);
   writeText.mockResolvedValue(undefined);
   await actor.click(screen.getByRole('menuitem', { name: /Copy build version/ }));
-  expect(screen.getByRole('status')).toHaveTextContent('Build version copied');
+  expect(
+    await screen.findByText('Build version copied', { selector: politeEntry }),
+  ).toBeInTheDocument();
 });
 
 it('provides a selectable identity when the Clipboard API is absent', async () => {
@@ -335,7 +351,7 @@ it('provides a selectable identity when the Clipboard API is absent', async () =
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
   await actor.click(await screen.findByRole('menuitem', { name: buildLabel }));
-  expect(screen.getByRole('status')).toHaveTextContent('Could not copy');
+  expect(await screen.findByText(/Could not copy/, { selector: politeEntry })).toBeInTheDocument();
   expect(screen.getByText(copiedBuilds)).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: /Copy build version/ })).toHaveAttribute(
     'aria-disabled',
@@ -356,11 +372,9 @@ it.each([
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
-  await actor.click(
-    await screen.findByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM unavailable · EG 0.11.16',
-    }),
-  );
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  await waitFor(() => expect(copy).toHaveAttribute('aria-disabled', 'false'));
+  await actor.click(copy);
   expect(writeText).toHaveBeenCalledWith(
     `Web 0.20.22 (${'a'.repeat(40)}) · AM unavailable · EG 0.11.16 (${'c'.repeat(40)})`,
   );
@@ -373,13 +387,16 @@ it('accepts a matching Agent Manager git version when the Gateway proxy returns 
       : Response.json({ error: 'unavailable' }, { status: 503 }),
   );
   const actor = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   await actor.click(screen.getByRole('button', { name: /account menu/i }));
-  expect(
-    await screen.findByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM git-bbbbbbbbbbbb · EG unavailable',
-    }),
-  ).toHaveAttribute('aria-disabled', 'false');
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  await waitFor(() => expect(copy).toHaveAttribute('aria-disabled', 'false'));
+  await actor.click(copy);
+  expect(writeText).toHaveBeenCalledWith(
+    `Web 0.20.22 (${'a'.repeat(40)}) · AM git-bbbbbbbbbbbb (${'b'.repeat(40)}) · EG unavailable`,
+  );
 });
 
 it('bounds a slow Gateway lookup and preserves the healthy Agent Manager result', async () => {
@@ -393,16 +410,18 @@ it('bounds a slow Gateway lookup and preserves the healthy Agent Manager result'
   });
   render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
-  expect(screen.getByRole('menuitem', { name: /Copy build version.*checking/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  );
+  const copy = screen.getByRole('menuitem', { name: buildLabel });
+  expect(copy).toHaveAttribute('aria-disabled', 'true');
   await act(async () => vi.advanceTimersByTimeAsync(BUILD_LOOKUP_TIMEOUT_MS));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(copy).toHaveAttribute('aria-disabled', 'false');
+  Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  fireEvent.click(copy);
   expect(
-    screen.getByRole('menuitem', {
-      name: 'Copy build version · Web 0.20.22 · AM 0.22.34 · EG unavailable',
-    }),
-  ).toHaveAttribute('aria-disabled', 'false');
+    screen.getByText(
+      `Web 0.20.22 (${'a'.repeat(40)}) · AM 0.22.34 (${'b'.repeat(40)}) · EG unavailable`,
+    ),
+  ).toBeVisible();
 });
 
 it('replaces Settings with Usage and focuses the retained trigger before navigation', async () => {
@@ -419,7 +438,10 @@ it('replaces Settings with Usage and focuses the retained trigger before navigat
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'usage' });
   expect(focused).toBe(trigger);
 });
-it('offers one explicit Appearance group and synchronizes retained menus and storage', async () => {
+it('offers one explicit Appearance group and synchronizes retained menus and storage', async ({
+  onTestFinished,
+}) => {
+  onTestFinished(startAppearance());
   const actor = userEvent.setup();
   const one = render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
   const two = render(

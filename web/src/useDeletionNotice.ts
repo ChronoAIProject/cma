@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import type { DeletionRequest } from './deletion';
+import {
+  readDismissedDeletionNotices,
+  retainDismissedDeletionNotices,
+} from './state/deletionNotice';
+import { tabRecoveryGeneration } from './state/persisted';
 
 export interface DeletionNoticeContext {
   readonly view: string;
@@ -7,8 +12,6 @@ export interface DeletionNoticeContext {
   readonly agentId?: string;
 }
 
-const fallback = new Map<string, readonly string[]>();
-const storageKey = (viewerId: string) => `cma:deletion-notice:v1:${encodeURIComponent(viewerId)}`;
 const identity = (request: DeletionRequest) => {
   const action = request.action;
   return JSON.stringify([
@@ -22,37 +25,36 @@ const identity = (request: DeletionRequest) => {
   ]);
 };
 
-function readDismissed(viewerId: string): readonly string[] {
-  const memory = fallback.get(viewerId);
-  if (memory) return memory;
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(storageKey(viewerId)) ?? '[]');
-    return Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : [];
-  } catch {
-    return [];
-  }
-}
-
 export function useDeletionNotice(
   viewerId: string,
   requests: readonly DeletionRequest[],
   context: DeletionNoticeContext,
 ) {
+  const generation = tabRecoveryGeneration();
   const [scope, setScope] = useState(() => ({
+    generation,
     viewerId,
     view: context.view,
     origin: {},
     announced: undefined as string | undefined,
-    dismissed: readDismissed(viewerId),
+    dismissed: readDismissedDeletionNotices(viewerId),
     open: false,
   }));
-  if (scope.viewerId !== viewerId || scope.view !== context.view) {
+  if (
+    scope.generation !== generation ||
+    scope.viewerId !== viewerId ||
+    scope.view !== context.view
+  ) {
     setScope({
+      generation,
       viewerId,
       view: context.view,
       origin: {},
       announced: undefined,
-      dismissed: scope.viewerId === viewerId ? scope.dismissed : readDismissed(viewerId),
+      dismissed:
+        scope.generation === generation && scope.viewerId === viewerId
+          ? scope.dismissed
+          : readDismissedDeletionNotices(viewerId),
       open: false,
     });
   } else if (scope.open && requests.length === 0) {
@@ -73,13 +75,9 @@ export function useDeletionNotice(
         current.origin === origin ? { ...current, announced: identity(request) } : current,
       ),
     dismiss: () => {
+      if (generation !== tabRecoveryGeneration()) return;
       const dismissed = [...new Set([...scope.dismissed, ...requests.map(identity)])];
-      try {
-        sessionStorage.setItem(storageKey(viewerId), JSON.stringify(dismissed));
-        fallback.delete(viewerId);
-      } catch {
-        fallback.set(viewerId, dismissed);
-      }
+      retainDismissedDeletionNotices(viewerId, dismissed);
       setScope((current) => ({ ...current, dismissed }));
     },
   };

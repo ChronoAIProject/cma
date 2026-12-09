@@ -37,6 +37,16 @@ async fn each_consumer_turn_renders_attachments_for_its_own_audience() {
     assert!(input.contains("readEventAttachment"), "{input}");
     let mut turn = media.turn("reviewer-turn", items, add_nyxbot_reviewer);
     turn.consumer = Some(reviewer());
+    let mut event = turn
+        .event_ref
+        .open(
+            &media.fixture.keys,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        )
+        .unwrap()
+        .payload;
+    event.consumer = turn.consumer.clone();
+    turn.event_ref = cmaeg_core::seal::EventRef::seal(&event, &media.fixture.keys).unwrap();
     let input = media.input(turn).await;
     // The transcript is inline for every audience; the tool hint is not.
     assert!(input.contains(WORDS), "{input}");

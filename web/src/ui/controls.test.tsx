@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { parse } from 'postcss';
 import { describe, expect, it, vi } from 'vitest';
 import { Button } from './Button';
 import { Picker } from './Picker';
@@ -239,7 +240,7 @@ describe('the value picker', () => {
     const user = userEvent.setup();
     const onChange = renderPicker();
     await user.click(screen.getByRole('button', { name: 'Agent' }));
-    expect(screen.getByRole('menu', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('listbox', { name: 'Agent' })).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -252,10 +253,54 @@ describe('the value picker', () => {
 
     await user.click(screen.getByRole('button', { name: 'Agent' }));
     // Focus lands on the selected row, so arrows move from where you are.
-    expect(screen.getByRole('menuitemradio', { name: 'First option' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'First option' })).toHaveFocus();
 
     await user.keyboard('{ArrowDown}{Enter}');
     expect(onChange).toHaveBeenCalledWith('b');
+  });
+
+  it('focuses a matching option by typeahead before selection', async () => {
+    const user = userEvent.setup();
+    const onChange = renderPicker();
+    await user.tab();
+    const trigger = screen.getByRole('button', { name: 'Agent' });
+    expect(trigger).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('option', { name: 'First option' })).toHaveFocus());
+    await user.keyboard('s');
+    expect(screen.getByRole('option', { name: 'Second option' })).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('focuses search, keeps it separate from selection and clears it after dismissal', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Picker label="Agent" value="a" options={OPTIONS} onChange={onChange} searchable />);
+    const trigger = screen.getByRole('button', { name: 'Agent' });
+
+    await user.click(trigger);
+    const search = screen.getByRole('textbox', { name: 'Search agent' });
+    expect(search).toHaveFocus();
+    await user.keyboard('absent');
+    expect(screen.getByRole('status')).toHaveTextContent('No matching choices.');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(trigger);
+    const reopened = screen.getByRole('textbox', { name: 'Search agent' });
+    expect(reopened).toHaveValue('');
+    await user.keyboard('second{ArrowDown}');
+    const option = screen.getByRole('option', { name: 'Second option' });
+    expect(reopened).toHaveAttribute('aria-activedescendant', option.id);
+    expect(option).toHaveAttribute('data-focus-visible');
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('b');
   });
 
   it('wraps rather than stopping at the ends', async () => {
@@ -266,7 +311,7 @@ describe('the value picker', () => {
     await user.click(screen.getByRole('button', { name: 'Agent' }));
 
     await user.keyboard('{ArrowUp}');
-    expect(screen.getByRole('menuitemradio', { name: /Unavailable option/ })).toHaveFocus();
+    expect(screen.getByRole('option', { name: /Unavailable option/ })).toHaveFocus();
   });
 
   it('closes on Escape without choosing', async () => {
@@ -276,7 +321,7 @@ describe('the value picker', () => {
 
     await user.keyboard('{Escape}');
 
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -287,7 +332,7 @@ describe('the value picker', () => {
     renderPicker();
     await user.click(screen.getByRole('button', { name: 'Agent' }));
 
-    const unavailable = screen.getByRole('menuitemradio', { name: /Unavailable option/ });
+    const unavailable = screen.getByRole('option', { name: /Unavailable option/ });
     expect(unavailable).toHaveAttribute('aria-disabled', 'true');
     expect(unavailable.textContent).toContain('not available');
 
@@ -296,7 +341,7 @@ describe('the value picker', () => {
     unavailable.focus();
     expect(unavailable).toHaveFocus();
     await user.click(unavailable);
-    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
   it('marks the chosen option with a tick rather than a fill', () => {
@@ -305,17 +350,17 @@ describe('the value picker', () => {
     // following it.
     const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
     expect(css).toMatch(/\.menu__check\s*\{[^}]*color: var\(--/);
-    expect(css).not.toMatch(/\.menu__item\[aria-checked='true'\]\s*\{[^}]*background:/);
+    expect(css).not.toMatch(/\.react-aria-MenuItem\[data-selected\]\s*\{[^}]*background:/);
   });
 
   it('uses the shared menu geometry and keeps danger rows in their own tone', () => {
     const css = readFileSync(join(SRC, 'ui', 'Menu.css'), 'utf8');
-    expect(css).toMatch(/\.menu__item\s*\{[^}]*min-height: 40px[^}]*border-radius: 7px/);
+    expect(css).toMatch(/\.react-aria-MenuItem\s*\{[^}]*min-height: 40px[^}]*border-radius: 7px/);
     expect(css).toMatch(
-      /\.menu__item:hover:not\(\[aria-disabled='true'\]\)\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover\)/,
+      /\.react-aria-MenuItem\[data-hovered\]:not\(\[data-disabled\]\)\s*\{[^}]*color: var\(--dsw-alias-label-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover\)/,
     );
     expect(css).toMatch(
-      /\.menu__item--danger:hover:not\(\[aria-disabled='true'\]\)[^{]*\{[^}]*color: var\(--dsw-alias-state-error-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
+      /\.menu__item--danger\[data-hovered\]:not\(\[data-disabled\]\)[^{]*\{[^}]*color: var\(--dsw-alias-state-error-primary\)[^}]*background: var\(--dsw-alias-interactive-bg-hover-danger\)/,
     );
   });
 
@@ -330,5 +375,56 @@ describe('the value picker', () => {
     // Otherwise the row it sits in resizes every time the value changes.
     const css = readFileSync(join(SRC, 'ui', 'Picker.css'), 'utf8');
     expect(css).toMatch(/\.picker--filter \.picker__anchor\s*\{\s*min-width: 160px/);
+  });
+
+  it('renders selection as a tick and styles Picker options independently of Menu', async () => {
+    const user = userEvent.setup();
+    renderPicker();
+    await user.click(screen.getByRole('button', { name: 'Agent' }));
+    const selected = screen.getByRole('option', { name: 'First option' });
+    const other = screen.getByRole('option', { name: 'Second option' });
+    const disabled = screen.getByRole('option', { name: /Unavailable option/ });
+    expect(selected).toHaveClass('picker__option');
+    expect(selected).toHaveAttribute('aria-selected', 'true');
+    expect(selected.querySelector('.picker__check')).toBeInTheDocument();
+    expect(other.querySelector('.picker__check')).toBeNull();
+    expect(disabled).toHaveClass('picker__option');
+    expect(disabled).toHaveAttribute('aria-disabled', 'true');
+
+    const css = parse(readFileSync(join(SRC, 'ui', 'Picker.css'), 'utf8'));
+    const declarations = (selector: string) => {
+      const properties: Record<string, string> = {};
+      css.walkRules((rule) => {
+        if (rule.selectors.includes(selector))
+          rule.walkDecls((declaration) => {
+            properties[declaration.prop] = declaration.value;
+          });
+      });
+      return properties;
+    };
+    expect(declarations('.picker__option')).toMatchObject({
+      'min-height': '40px',
+      'border-radius': '7px',
+      'box-sizing': 'border-box',
+    });
+    expect(declarations('.picker__option')).not.toHaveProperty('background');
+    expect(declarations(".picker__option[data-hovered]:not([aria-disabled='true'])")).toMatchObject(
+      {
+        background: 'var(--dsw-alias-interactive-bg-hover)',
+      },
+    );
+    expect(declarations(".picker__option[aria-disabled='true']")).toMatchObject({
+      cursor: 'not-allowed',
+    });
+    expect(declarations('.picker__option[data-focus-visible]')).toMatchObject({
+      'box-shadow': 'var(--focus-ring)',
+    });
+    expect(declarations('.picker__check')).toMatchObject({ flex: 'none' });
+    css.walkRules((rule) => {
+      if (/\.picker__option[^,]*\[(?:data-selected|aria-selected)/.test(rule.selector))
+        expect(
+          rule.nodes.some((node) => node.type === 'decl' && node.prop.startsWith('background')),
+        ).toBe(false);
+    });
   });
 });

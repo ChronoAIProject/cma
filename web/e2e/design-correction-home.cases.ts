@@ -285,10 +285,9 @@ export function registerDesignCorrectionTaskCases() {
               await expect(
                 page.getByRole('button', { name: 'Context usage', exact: true }),
               ).toHaveCount(0);
-              await expect(page.getByRole('button', { name: /^Agent settings:/ })).toHaveAttribute(
-                'title',
-                /Context:/,
-              );
+              await expect(
+                page.getByRole('button', { name: /^Agent settings:/ }),
+              ).toHaveAccessibleDescription(/^Context:/);
               await composer.fill('Keep my unsent follow-up');
               const original = await composer.elementHandle();
               const plan = page.getByRole('region', { name: 'Plan', exact: true });
@@ -384,12 +383,12 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'background-color',
-          theme === 'dark' ? 'rgb(20, 20, 22)' : 'rgb(255, 255, 255)',
+          theme === 'dark' ? 'rgb(23, 32, 25)' : 'rgb(255, 255, 255)',
         );
-        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '20px');
+        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '18px');
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'border-color',
-          theme === 'dark' ? 'rgb(38, 38, 42)' : 'rgb(228, 228, 231)',
+          theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)',
         );
         await expect(page.locator('.task-home__panel')).toHaveCSS(
           'background-color',
@@ -398,21 +397,21 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.locator('.task-home__panel')).toHaveCSS('border-width', '0px');
         await expect(page.getByRole('button', { name: 'Start task' })).toHaveCSS(
           'background-color',
-          theme === 'dark' ? 'rgb(38, 38, 42)' : 'rgb(228, 228, 231)',
+          theme === 'dark' ? 'rgb(29, 40, 32)' : 'rgb(238, 243, 234)',
         );
         expect(await input.evaluate((node) => getComputedStyle(node, '::placeholder').color)).toBe(
-          theme === 'dark' ? 'rgb(133, 133, 142)' : 'rgb(82, 82, 91)',
+          theme === 'dark' ? 'rgb(143, 157, 143)' : 'rgb(94, 107, 96)',
         );
         await input.focus();
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'border-color',
-          theme === 'dark' ? 'rgb(200, 245, 66)' : 'rgb(77, 124, 15)',
+          theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)',
         );
 
-        await expect(input).toHaveCSS('min-height', '96px');
+        await expect(input).toHaveCSS('min-height', width === 1440 ? '96px' : '84px');
         await expect(
           page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
-        ).toHaveCSS('font-size', width === 1440 ? '36px' : '28px');
+        ).toHaveCSS('font-size', width === 1440 ? '32px' : '26px');
         await input.fill('Research a topic while retaining this independent task draft.');
         await selectHomeTemplate(page, 'Research a topic');
         await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
@@ -434,14 +433,15 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.getByRole('button', { name: 'Start task' })).toBeEnabled();
         await expect(page.getByRole('button', { name: 'Start task' })).toHaveCSS(
           'background-color',
-          'rgb(200, 245, 66)',
+          'rgb(200, 243, 76)',
         );
         const trigger = page.getByRole('button', { name: /^Cloud computer/ });
         await trigger.click();
         const menu = page.getByRole('menu', { name: 'Run this task on' });
-        await expect(menu).toHaveCSS('opacity', '1');
-        await expect(menu).toHaveCSS('border-radius', '18px');
-        await expect(menu).toHaveCSS('width', width < 352 ? `${width - 32}px` : '320px');
+        const menuSurface = page.locator('.react-aria-Popover').filter({ has: menu });
+        await expect(menuSurface).toHaveCSS('opacity', '1');
+        await expect(menuSurface).toHaveCSS('border-radius', '18px');
+        await expect(menuSurface).toHaveCSS('width', width < 352 ? `${width - 32}px` : '320px');
         await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeChecked();
         await expect(menu.getByRole('menuitemcheckbox', { name: 'Agent browser' })).toHaveCount(0);
         await page.keyboard.press('ArrowDown');
@@ -451,11 +451,12 @@ export function registerDesignCorrectionHomeCases() {
         await expect(trigger).toBeFocused();
         await page.getByRole('button', { name: 'Add git repo' }).click();
         const dialog = page.getByRole('dialog', { name: 'Add git repo' });
-        await expect(dialog).toHaveAttribute('aria-modal', 'true');
-        await expect(dialog.locator('..')).toHaveCSS('opacity', '1');
+        const overlay = page.locator('.react-aria-ModalOverlay').filter({ has: dialog });
+        await expect(page.locator('[inert] .task-home__composer')).toBeAttached();
+        await expect(overlay).toHaveCSS('opacity', '1');
         await expect(dialog).toHaveCSS('border-radius', '26px');
         await expect(dialog).toHaveCSS('width', width < 512 ? `${width - 32}px` : '480px');
-        await expect(page.locator('.modal__mask')).toHaveCSS('backdrop-filter', 'blur(8px)');
+        await expect(overlay).toHaveCSS('backdrop-filter', 'blur(8px)');
         const repo = dialog.getByLabel('GitHub repository');
         await expect(repo).toBeFocused();
         await repo.fill('owner/project.git/');
@@ -466,7 +467,7 @@ export function registerDesignCorrectionHomeCases() {
         await page.mouse.move(0, 0);
         await expect(dialog.getByRole('button', { name: 'Add repo' })).toHaveCSS(
           'background-color',
-          'rgb(200, 245, 66)',
+          'rgb(200, 243, 76)',
         );
         await dialog.getByRole('button', { name: 'Close repository dialog' }).focus();
         await page.keyboard.press('Tab');

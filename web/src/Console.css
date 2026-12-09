@@ -61,3 +61,11 @@
   overflow: auto;
   background: var(--dsw-specific-task-page);
 }
+
+@media print {
+  .console__surface:has([data-print-document]) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+}

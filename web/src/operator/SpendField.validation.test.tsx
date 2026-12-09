@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { PlatformSpend, StoredPlatformSettings } from '@cma/client';
@@ -46,6 +47,39 @@ function setupUnconfiguredSpend() {
 }
 
 describe('Platform Settings SpendField accessibility validation', () => {
+  it('validates an edited Platform period cap before Save and clears the error without writing', async () => {
+    const { client, user } = setupUnconfiguredSpend();
+    render(<PlatformSettings client={client} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Platform period' }));
+    await user.click(screen.getByRole('button', { name: 'Configure platform period' }));
+
+    const cap = screen.getByLabelText(platformAmounts.period_cap);
+    const warning = screen.getByLabelText(platformAmounts.warning_percent);
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    await user.type(cap, '-1');
+    expect(cap).toHaveAttribute('aria-invalid', 'true');
+    expect(cap).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+    expect(save).toBeDisabled();
+
+    await user.tab();
+    expect(warning).toHaveFocus();
+    expect(warning).toHaveAttribute('aria-invalid', 'false');
+    expect(cap).toHaveAttribute('aria-invalid', 'true');
+    expect(cap).toHaveAccessibleDescription(/^Enter a whole number from 1 to /);
+    expect(save).toBeDisabled();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+
+    await user.clear(cap);
+    await user.type(cap, '10000');
+    await user.tab();
+    expect(cap).toHaveAttribute('aria-invalid', 'false');
+    expect(cap).not.toHaveAccessibleDescription();
+    expect(save).toBeEnabled();
+    expect(screen.getByText('Revision 4')).toBeInTheDocument();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  });
+
   it('marks all seven Platform period fields aria-invalid with accessible errors when submitted empty and clears them when filled', async () => {
     const { client, user } = setupUnconfiguredSpend();
     render(<PlatformSettings client={client} />);
@@ -117,26 +151,29 @@ describe('Platform Settings SpendField accessibility validation', () => {
 
     await user.click(save);
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        model_budget: {
-          enabled: false,
-          owners: [],
-          request_models: [],
-          platform: {
-            period_cap: 10000,
-            warning_percent: 70,
-            stop_percent: 90,
-            protected_reserve: 500,
-            lag_allowance: 100,
-            period_start: '2026-12-01T00:00:00Z',
-            period_end: '2027-01-01T00:00:00Z',
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          model_budget: {
+            enabled: false,
+            owners: [],
+            request_models: [],
+            platform: {
+              period_cap: 10000,
+              warning_percent: 70,
+              stop_percent: 90,
+              protected_reserve: 500,
+              lag_allowance: 100,
+              period_start: '2026-12-01T00:00:00Z',
+              period_end: '2027-01-01T00:00:00Z',
+            },
           },
         },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('exposes aria-invalid="true" on empty cloud metering, owner policy, override, and request model SpendFields on click submit', async () => {

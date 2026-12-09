@@ -145,7 +145,7 @@ async fn native_whatsapp_sticker_unknown_upload_send_and_revocation_stop_the_bat
 }
 
 #[tokio::test]
-async fn sticker_requests_are_refused_before_native_or_relay_transports_other_than_whatsapp() {
+async fn sticker_requests_refuse_relay_discord_and_unauthorized_telegram() {
     let (mut sender, relay, channel, mut event) = setup();
     sender.relay = sender.relay.with_native_media(true);
     let mut message = message("Must not send".into());
@@ -157,6 +157,7 @@ async fn sticker_requests_are_refused_before_native_or_relay_transports_other_th
         channel: &channel,
         first_send_done: false,
         gate: &gate,
+        wire: None,
     };
     // Existing setup's NyxID route and a native Discord route both refuse before
     // credentials, uploads or any transport-specific side effect can be reached.
@@ -185,7 +186,10 @@ async fn sticker_requests_are_refused_before_native_or_relay_transports_other_th
         thread_id: None,
     };
     let (receipt, _) = sender.reply(&ctx, &event, &message).await;
-    assert!(matches!(receipt.delivery, DeliveryOutcome::Unsupported));
+    assert!(matches!(
+        receipt.delivery,
+        DeliveryOutcome::Rejected { reason } if reason == "native_destination_revoked"
+    ));
     assert!(relay.0.lock().unwrap().is_empty());
     assert!(gate.calls().is_empty());
 }

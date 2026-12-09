@@ -66,7 +66,7 @@ pub(crate) enum WorkKind {
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,
     observation: std::sync::OnceLock<observation::Observation>,
-    observation_open_trace: std::sync::OnceLock<()>,
+    observation_open_trace: std::sync::OnceLock<Option<Arc<cma_runtime_policy::SnapshotCell>>>,
     maintenance: std::sync::OnceLock<maintenance::Maintenance>,
     updates: Weak<DurableAgentUpdateRecorder>,
     authentication: authentication::Authentication,

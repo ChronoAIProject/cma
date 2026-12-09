@@ -11,6 +11,25 @@ fn change(response: &str, reference: &str) -> Change {
     )
 }
 
+#[test]
+fn execution_references_exclude_network_addresses_from_new_and_retained_receipts() {
+    for reference in ["executor.example.invalid", "192.0.2.1", "2001:db8::1"] {
+        assert!(ExecutionAttribution::new(
+            "fixture_provider".into(),
+            "fixture_response".into(),
+            reference.into(),
+        )
+        .is_none());
+        let retained: ExecutionAttribution = serde_json::from_value(serde_json::json!({
+            "provider": "fixture_provider",
+            "response_id": "fixture_response",
+            "reference": reference,
+        }))
+        .unwrap();
+        assert!(retained.public_reference().is_none());
+    }
+}
+
 #[tokio::test]
 async fn execution_receipt_is_durable_and_only_projected_for_the_matching_owner_and_response() {
     let (server, mut state, request, mut creator) = fixture_app().await;

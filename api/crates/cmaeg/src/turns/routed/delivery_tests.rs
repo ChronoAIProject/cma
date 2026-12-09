@@ -401,7 +401,9 @@ async fn ambiguous_intent_write_without_readback_never_enqueues() {
 
 #[tokio::test]
 async fn exact_cas_readback_resolves_lost_write_and_expiry_never_extends_authority() {
-    let setup = Setup::new(supported()).await;
+    let setup = Setup::new(supported())
+        .await
+        .with_turn_timeout(std::time::Duration::from_secs(3600));
     let mut lease = accepted(&setup).await;
     setup.server.fault(setup.target().id.clone(), true, false);
     acknowledge_no_effect(&setup, &mut lease, "resp_1", 0, false).await;

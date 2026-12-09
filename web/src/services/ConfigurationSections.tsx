@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import {
   createContext,
   useCallback,
@@ -57,5 +58,5 @@ export function scrollToConfiguration(id: string, animate = true, focus = true) 
         ? 'smooth'
         : 'instant',
   });
-  if (focus) target?.focus({ preventScroll: true });
+  if (focus) focusTarget(target, { preventScroll: true });
 }

@@ -1,4 +1,4 @@
-use super::answer_dispatch::{AnswerDispatch, DispatchBoundary};
+use super::answer_dispatch::{AnswerDispatch, ArmGuard, DispatchBoundary};
 use super::live_scope::Scope;
 use super::{dispatcher::current_target, Authority, ExecutionError, Journal, Lease};
 use crate::{
@@ -22,6 +22,7 @@ pub(super) struct DeliveryGate {
     deadline: Instant,
     boundary: DispatchBoundary,
     scope: Option<Arc<Scope>>,
+    acknowledgement_attempt: Option<AcknowledgementAttempt>,
 }
 impl DeliveryGate {
     pub fn new(
@@ -45,6 +46,7 @@ impl DeliveryGate {
             deadline: Instant::now() + SEND_WINDOW,
             boundary: DispatchBoundary::default(),
             scope: None,
+            acknowledgement_attempt: None,
         })
     }
     pub fn with_origin_webhook(
@@ -61,10 +63,30 @@ impl DeliveryGate {
         Arc::get_mut(&mut self).expect("unshared gate").scope = Some(scope);
         self
     }
+    pub(super) fn with_acknowledgement_attempt(
+        mut self: Arc<Self>,
+        id: String,
+        kind: &'static str,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("unshared gate")
+            .acknowledgement_attempt = Some(AcknowledgementAttempt {
+            id,
+            kind,
+            guard: ArmGuard::default(),
+        });
+        self
+    }
+    pub(super) fn boundary(&self) -> &DispatchBoundary {
+        &self.boundary
+    }
     pub(super) fn close_dispatch(&self) -> AnswerDispatch {
         self.boundary.close()
     }
-    fn live(&self) -> bool {
+    pub(super) fn close_deferred(&self) -> AnswerDispatch {
+        self.boundary.close_deferred()
+    }
+    pub(super) fn live(&self) -> bool {
         let lease = self
             .scope
             .as_ref()
@@ -127,13 +149,74 @@ impl SendGate for DeliveryGate {
     fn attempt<'a>(&'a self) -> BoxFuture<'a, Result<AttemptPermit, GateRefusal>> {
         Box::pin(async move {
             self.check().await?;
+            if let Some(attempt) = &self.acknowledgement_attempt {
+                attempt
+                    .guard
+                    .arm_once(refused, || async {
+                        if !self.live() {
+                            return Err(refused());
+                        }
+                        // A fresh nonce distinguishes a lost write receipt
+                        // from a marker already claimed by another worker.
+                        self.journal
+                            .write_fenced(
+                                &self.lease.partition,
+                                &attempt.id,
+                                &self.plan.identity.owner,
+                                self.plan.retained_until,
+                                &(attempt.kind, uuid::Uuid::new_v4()),
+                                None,
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| {
+                                tracing::debug!(
+                                    ?error,
+                                    "readiness acknowledgement attempt unavailable"
+                                );
+                                refused()
+                            })
+                    })
+                    .await?;
+                if !self.live() {
+                    return Err(refused());
+                }
+            }
             Ok(AttemptPermit::empty())
         })
     }
     fn commit(&self) -> bool {
-        self.live() && self.boundary.commit()
+        self.live()
+            && self
+                .acknowledgement_attempt
+                .as_ref()
+                .is_none_or(|attempt| attempt.guard.is_armed())
+            && self.boundary.commit()
     }
     fn progress(&self) {}
+
+    fn authorize_webhook<'a>(
+        &'a self,
+        url: &'a str,
+        secret: &'a cmaeg_core::channel::Secret,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.check().await.is_err() {
+                return false;
+            }
+            current_target(self.authority.as_ref(), &self.plan, &self.target)
+                .await
+                .is_ok_and(|current| {
+                    crate::delivery::local_stream::webhook_secret_authorized(&current, url, secret)
+                })
+        })
+    }
+}
+
+struct AcknowledgementAttempt {
+    id: String,
+    kind: &'static str,
+    guard: ArmGuard,
 }
 fn refused() -> GateRefusal {
     GateRefusal {

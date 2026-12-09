@@ -1,4 +1,5 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useAgentPanel } from './useAgentPanel';
 
@@ -64,22 +65,99 @@ it.each([
   expect(result.current.panel).toBeUndefined();
 });
 
-it('keeps the newest tab when an earlier open or automatic fallback is applied', () => {
+it('selects Screen explicitly and ignores a fallback for a different tab', () => {
   const { result } = renderHook(() => useAgentPanel('owner', 'agent-one'));
-  const { setComputerOpen, setPanel } = result.current;
-  act(() => setComputerOpen(true));
+  const opener = document.createElement('button');
+  const { setScreenOpen, setPanel } = result.current;
+  act(() => setScreenOpen(true, opener));
   expect(result.current.panel).toBe('browser');
   act(() => setPanel('files'));
-  act(() => setComputerOpen(true));
   act(() => setPanel('browser', 'activity'));
   expect(result.current.panel).toBe('files');
+  act(() => setScreenOpen(true, opener));
+  expect(result.current.panel).toBe('browser');
 
   act(() => setPanel('activity'));
   act(() => setPanel('browser', 'activity'));
   expect(result.current.panel).toBe('browser');
 
-  act(() => setComputerOpen(false));
+  act(() => setScreenOpen(false, opener));
   expect(result.current.panel).toBeUndefined();
-  act(() => setComputerOpen(true));
+  act(() => setScreenOpen(true, opener));
   expect(result.current.panel).toBe('browser');
 });
+
+it('returns to the toolbar when the invoking command is removed while Operations is open', () => {
+  function Conversation() {
+    const main = useRef<HTMLElement>(null);
+    const [showCommand, setShowCommand] = useState(true);
+    const { panel, openOperations, closePanel } = useAgentPanel('owner', 'agent', main);
+    return (
+      <main ref={main}>
+        <header className="agent-toolbar">
+          <button aria-controls="agent-files-panel">Computer</button>
+        </header>
+        {showCommand && (
+          <button onClick={(event) => openOperations(event.currentTarget)}>
+            View in Operations
+          </button>
+        )}
+        {panel === 'activity' && (
+          <>
+            <button onClick={() => setShowCommand(false)}>Remove command</button>
+            <button onClick={closePanel}>Close computer</button>
+          </>
+        )}
+      </main>
+    );
+  }
+  render(<Conversation />);
+  fireEvent.click(screen.getByRole('button', { name: 'View in Operations' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove command' }));
+  expect(screen.queryByRole('button', { name: 'View in Operations' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close computer' }));
+  expect(screen.getByRole('button', { name: 'Computer' })).toHaveFocus();
+});
+
+it.each([true, false])(
+  'returns focus after the Computer button disappears (toolbar menu=%s)',
+  (hasMenu) => {
+    function Conversation() {
+      const main = useRef<HTMLElement>(null);
+      const [showOpener, setShowOpener] = useState(true);
+      const { panel, closePanel, setScreenOpen } = useAgentPanel('owner', 'agent', main);
+      return (
+        <>
+          <main ref={main} tabIndex={-1}>
+            <header className="agent-toolbar">
+              <button aria-controls="agent-files-panel" hidden={panel === undefined}>
+                Computer
+              </button>
+              {hasMenu && <button aria-haspopup="menu">More Agent actions</button>}
+              {showOpener && (
+                <button
+                  onClick={(event) => {
+                    setScreenOpen(true, event.currentTarget);
+                    setShowOpener(false);
+                  }}
+                >
+                  Open Screen
+                </button>
+              )}
+            </header>
+          </main>
+          {panel && <button onClick={closePanel}>Close computer</button>}
+        </>
+      );
+    }
+    render(<Conversation />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Screen' }));
+    const close = screen.getByRole('button', { name: 'Close computer' });
+    close.focus();
+    fireEvent.click(close);
+    const fallback = hasMenu
+      ? screen.getByRole('button', { name: 'More Agent actions' })
+      : screen.getByRole('main');
+    expect(fallback).toHaveFocus();
+  },
+);

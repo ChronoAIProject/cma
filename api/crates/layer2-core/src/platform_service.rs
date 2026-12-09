@@ -46,6 +46,7 @@ pub struct PlatformSettingsService {
     model_budget_writes_enabled: bool,
     model_request_budget_writes_enabled: bool,
     platform_spend_writes_enabled: bool,
+    owner_day_timezone_catalog_enabled: bool,
 }
 
 impl PlatformSettingsService {
@@ -56,6 +57,7 @@ impl PlatformSettingsService {
             model_budget_writes_enabled: false,
             model_request_budget_writes_enabled: false,
             platform_spend_writes_enabled: false,
+            owner_day_timezone_catalog_enabled: false,
         }
     }
 
@@ -87,6 +89,16 @@ impl PlatformSettingsService {
 
     pub fn platform_spend_writes_enabled(&self) -> bool {
         self.model_budget_writes_enabled && self.platform_spend_writes_enabled
+    }
+
+    pub fn with_owner_day_timezone_catalog_enabled(mut self, enabled: bool) -> Self {
+        self.owner_day_timezone_catalog_enabled = enabled;
+        self
+    }
+
+    pub fn owner_day_timezones(&self) -> Option<&'static [String]> {
+        self.owner_day_timezone_catalog_enabled
+            .then(crate::budget::timezone::owner_day_timezones)
     }
 
     /// Read policy for another application service, without opening an

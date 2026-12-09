@@ -40,7 +40,7 @@ impl Sender {
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
         // Native sends do not consume or change a relay acknowledgement token.
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         if crate::whatsapp::forms::compile::requested(message) {
             return (rejected("whatsapp_form_preparation_required"), effects);
         }
@@ -71,8 +71,7 @@ impl Sender {
             _ => return (unsupported(), effects),
         };
         if group.is_some()
-            && (!self.relay.native_whatsapp_groups_enabled()
-                || crate::interactions::has_controls(message)
+            && (crate::interactions::has_controls(message)
                 || message
                     .native_attachments
                     .iter()
@@ -102,11 +101,7 @@ impl Sender {
             None => None,
         };
         let media = !message.native_attachments.is_empty();
-        if (media
-            && (!self.relay.native_whatsapp_outbound_media_enabled()
-                || crate::interactions::has_controls(message)))
-            || (message.whatsapp_template.is_some()
-                && !self.relay.native_whatsapp_templates_enabled())
+        if (media && crate::interactions::has_controls(message))
             || message.reply_to.is_some()
             || message.thread_reply
             || message.validate().is_err()
@@ -379,6 +374,7 @@ impl Sender {
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(platform_id.clone());
                     if first.is_none() {
                         first = Some(platform_id);
                     }

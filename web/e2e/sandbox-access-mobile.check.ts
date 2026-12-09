@@ -174,6 +174,7 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
 
   await page.goto('/sandboxes/sbx_route?tab=access');
   const access = page.getByRole('region', { name: 'Service access' });
+  const services = access.getByRole('list', { name: 'Services', exact: true });
   await expect(
     access.getByText('The Sandbox is paused. Saved access will be applied when you resume it.'),
   ).toBeVisible();
@@ -185,7 +186,9 @@ test('LOCAL paused Sandbox Access tab fits 375x812 on direct load and preserves 
 
   // Searching services filters rows without introducing horizontal overflow.
   await search.fill('EnterpriseAnalytics');
-  await expect(access.getByRole('listitem')).toHaveCount(1);
+  await expect(access.getByText('1 service matches your search', { exact: true })).toBeVisible();
+  await expect(services.getByRole('checkbox', { name: new RegExp(longServiceName) })).toBeVisible();
+  await expect(services.getByRole('checkbox', { name: /GitHub/ })).toHaveCount(0);
   await assertAccessFits375(page);
   await search.fill('');
 
@@ -221,6 +224,7 @@ test('LOCAL paused Sandbox Access tab stays within 375x812 immediately across de
   await page.goto('/sandboxes/sbx_route');
   await page.getByRole('tab', { name: 'Access' }).click();
   const access = page.getByRole('region', { name: 'Service access' });
+  const services = access.getByRole('list', { name: 'Services', exact: true });
   const search = access.getByRole('textbox', { name: 'Search services' });
   const github = access.getByRole('checkbox', { name: /GitHub/ });
   await expect(search).toBeEnabled();
@@ -240,7 +244,12 @@ test('LOCAL paused Sandbox Access tab stays within 375x812 immediately across de
 
     if (cycle === 0) {
       await search.fill('GitHub');
-      await expect(access.getByRole('listitem')).toHaveCount(1);
+      await expect(
+        access.getByText('1 service matches your search', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        services.getByRole('checkbox', { name: new RegExp(longServiceName) }),
+      ).toHaveCount(0);
       await github.check();
       await expect(access.getByRole('button', { name: 'Save scope' })).toBeEnabled();
       await search.fill('');

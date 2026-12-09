@@ -124,8 +124,9 @@ fn captioned_relay_photo_is_correlated_on_refusal_and_delivered_when_enabled() {
 #[tokio::test]
 #[ignore = "run by the enclosing telemetry test in its own process"]
 async fn captioned_relay_photo_is_correlated_on_refusal_and_delivered_when_enabled_child() {
+    use admission::callbacks;
     use axum::body::Body;
-    use cmaeg::{http::callbacks, turns::observer::ActivityObserver};
+    use cmaeg::turns::observer::ActivityObserver;
     use cmaeg_core::ids::{EventId, RecordId};
     use std::sync::{Arc, Mutex};
     use tower::ServiceExt;

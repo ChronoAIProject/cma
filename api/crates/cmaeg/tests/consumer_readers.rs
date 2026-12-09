@@ -35,7 +35,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "storage: definitions are built and patched here",
     ),
     (
-        "channels/resolver.rs",
+        "channels/resolver_fetch.rs",
         "storage: restore validates the stored profile digest",
     ),
     (

@@ -39,6 +39,42 @@ async function ready() {
   await waitFor(() => expect(screen.queryByText('Checking task creation…')).toBeNull());
 }
 
+it.each([true, false])(
+  'shows the standalone website prompt in saved drafts with website v3 support %s',
+  async (supported) => {
+    const draft = renderHook(() => useTaskDraft(owner));
+    act(() =>
+      draft.result.current.changeTemplate({
+        id: 'website',
+        version: 1,
+        fields: { project: 'Sample site' },
+      }),
+    );
+    draft.unmount();
+    const { create } = setup({ readWebsiteTemplateV3Support: async () => supported });
+    await ready();
+    const prompt =
+      'Build a one-page website for Sample site. Deliver a standalone index.html file that I can download and open directly in my browser.';
+    expect(await screen.findByText(prompt)).toBeVisible();
+    const start = screen.getByRole('button', { name: 'Start task' });
+    if (supported) {
+      await waitFor(() => expect(start).toBeEnabled());
+      fireEvent.click(start);
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        initial_message: prompt,
+        template: { id: 'website', version: 3, fields: { project: 'Sample site' } },
+      });
+    } else {
+      expect(
+        await screen.findByText('Template tasks are not available on this service.'),
+      ).toBeVisible();
+      fireEvent.submit(start.closest('form')!);
+      expect(create).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it.each(['off', 'unsupported', 'missing', 'checking', 'error'] as const)(
   'keeps v1 editable without promoting local metadata when v2 is %s',
   async (mode) => {

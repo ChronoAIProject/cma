@@ -9,6 +9,14 @@ use mongodb::{
 };
 use serde::Deserialize;
 
+pub use cmaeg_core::seal::sender_stop::SenderStopStage;
+#[path = "mongo_sender_stop_write.rs"]
+mod write;
+pub use write::{
+    AdmittedSenderStop, OriginalSenderStopBarrier, SenderStopEvidence, SenderStopReadGrant,
+    SenderStopRecovery, SenderStopWrite, SenderStopWriteError, VerifiedBarrier,
+};
+
 pub(super) const COLLECTION: &str = "eg_sender_stop_records";
 pub(crate) const MARKER: &str = "sender_stop_records";
 pub(super) const RUNTIME_ACTIONS: &[&str] = &["find", "insert", "update", "listIndexes"];
@@ -27,15 +35,19 @@ pub struct SenderStopRecordV1 {
     pub sealed_evidence: Binary,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SenderStopStage {
-    Requested,
-    BarrierRecorded,
-    ReceiptRecorded,
-}
-
 impl SenderStopRecords {
+    /// Absence is the only supported downgrade to local barriers. A marker
+    /// read failure, incompatible version or failed open must fail closed.
+    pub async fn open_if_installed(client: &RecordClient) -> Result<Option<Self>, RecordError> {
+        let Some(db) = client.database() else {
+            return Ok(None);
+        };
+        if !marker_installed(&db).await.map_err(failure)? {
+            return Ok(None);
+        }
+        Self::open(client).await.map(Some)
+    }
+
     pub async fn open(client: &RecordClient) -> Result<Self, RecordError> {
         let db = client.database().ok_or_else(|| {
             RecordError::Rejected("sender stop records are unsupported by HTTP storage".into())
@@ -73,11 +85,7 @@ impl SenderStopRecords {
     }
 
     pub async fn load(&self, key: &str) -> Result<Option<SenderStopRecordV1>, RecordError> {
-        if key.len() != 64
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !cmaeg_core::seal::sender_stop::valid_key(key) {
             return Err(RecordError::Malformed("invalid sender stop key".into()));
         }
         let row = self
@@ -231,3 +239,7 @@ fn validator() -> Document {
 #[cfg(test)]
 #[path = "mongo_sender_stop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mongo_sender_stop_write_tests.rs"]
+mod write_tests;

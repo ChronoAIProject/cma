@@ -1,8 +1,6 @@
 use super::{ConfigError, Secret};
-use std::env;
-
-pub const CMAEG_CMA_CLIENT_ID: &str = "CMAEG_CMA_CLIENT_ID";
-pub const CMAEG_CMA_CLIENT_SECRET: &str = "CMAEG_CMA_CLIENT_SECRET";
+use crate::effective_config::{conditional, masked, native, registry};
+use cma_effective_config::Origin;
 
 /// Optional renewable outbound CMA authentication. The separate configured
 /// service bearer continues to authenticate inbound gateway rekey requests.
@@ -14,15 +12,19 @@ pub struct ServiceAccountConfig {
 
 impl ServiceAccountConfig {
     pub(super) fn from_env() -> Result<Option<Self>, ConfigError> {
-        let id = env::var_os(CMAEG_CMA_CLIENT_ID);
-        let secret = env::var_os(CMAEG_CMA_CLIENT_SECRET);
+        let id = native(&registry::CMAEG_CMA_CLIENT_ID);
+        let secret = native(&registry::CMAEG_CMA_CLIENT_SECRET);
         let invalid = || {
             ConfigError::InvalidManagement {
             detail: "CMA service-account client ID and secret must both be printable, nonempty environment values".into(),
         }
         };
         let (id, secret) = match (id, secret) {
-            (None, None) => return Ok(None),
+            (None, None) => {
+                conditional(&registry::CMAEG_CMA_CLIENT_ID);
+                conditional(&registry::CMAEG_CMA_CLIENT_SECRET);
+                return Ok(None);
+            }
             (Some(id), Some(secret)) => (id, secret),
             _ => return Err(invalid()),
         };
@@ -36,6 +38,8 @@ impl ServiceAccountConfig {
                 return Err(invalid());
             }
         }
+        masked(&registry::CMAEG_CMA_CLIENT_ID, Origin::Env);
+        masked(&registry::CMAEG_CMA_CLIENT_SECRET, Origin::Env);
         Ok(Some(Self {
             client_id,
             client_secret: Secret::new(client_secret),

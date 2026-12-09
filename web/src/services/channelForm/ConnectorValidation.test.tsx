@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor } from '../ChannelEditor';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
@@ -118,7 +118,7 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   enter('Channel name', 'Lark channel');
   enter('Provider agent key', 'fixture-agent-key');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct Lark / Feishu app' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Direct Lark / Feishu app' }));
   const senders = within(screen.getByRole('group', { name: 'Allowed sender IDs' }));
   const add = senders.getByRole('button', { name: 'Add Allowed sender IDs' });
   const missingSender = 'Add at least one allowed sender ID.';
@@ -157,8 +157,8 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
 
   fireEvent.click(add);
   enter('Allowed sender IDs 1', 'ou_fixture_sender');
-  fireEvent.click(create);
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await act(async () => fireEvent.click(create));
+  expect(fetcher).toHaveBeenCalledOnce();
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).sources[0].admission).toEqual({
     type: 'allowlist',
     sender_ids: ['ou_fixture_sender'],

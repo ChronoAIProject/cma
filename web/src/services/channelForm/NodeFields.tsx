@@ -3,6 +3,7 @@ import { ValidationScope } from './ValidationPath';
 import { SetupPolicy, SetupReview, SetupSection } from './SetupSections';
 import type { Denied } from '../client';
 import {
+  modeUnavailable,
   nativeDiscordProviderUnavailable,
   nativeDiscordUnavailable,
   nativeLarkUnavailable,
@@ -13,6 +14,7 @@ import { NativeLarkCredentialsFields } from './NativeLarkSourceFields';
 import { WhatsappCredentialsFields } from './WhatsappSourceFields';
 import { ManagedConnectionFields } from './ManagedConnectionFields';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { CredentialsFields } from './CredentialsFields';
 import { fitPartition } from './authoringRules';
@@ -61,6 +63,8 @@ export function NodeFields({
 }) {
   const discovery = useRelayCapabilities();
   const sourceDrafts = useRef(new Map<number, Map<string, Fields>>());
+  const addProducer = useRef<HTMLButtonElement>(null);
+  const precedingRemove = useRef<HTMLButtonElement>(null);
   const sources = records(draft.sources);
   if (!create && section.kind === 'producer' && section.index === sources.length)
     sources.push(defaultSource('nyxid_relay'));
@@ -69,12 +73,42 @@ export function NodeFields({
     discovery,
     String(object(draft.provider).slug ?? ''),
   );
+  const larkUnavailable = nativeLarkUnavailable(discovery);
+  const whatsappUnavailable = nativeWhatsappUnavailable(discovery);
+  const discordUnavailable = nativeDiscordUnavailable(discovery);
+  const producerTypes = [
+    { value: 'custom', label: 'Custom event' },
+    { value: 'telegram', label: 'Direct Telegram bot' },
+    { value: 'nyxid_relay', label: 'NyxID messaging connection' },
+    ...(!larkUnavailable ? [{ value: 'native_lark', label: 'Direct Lark / Feishu app' }] : []),
+    ...(!whatsappUnavailable ? [{ value: 'whatsapp', label: 'Direct WhatsApp Business' }] : []),
+    ...(!discordUnavailable
+      ? [{ value: 'discord', label: 'Direct Discord bot', unavailable: providerUnavailable }]
+      : []),
+  ];
+  const nextType = producerTypes.find(
+    (option) => !option.unavailable && !sources.some((source) => source.type === option.value),
+  );
+  const nextRelay = discovery.authoring?.dynamic_sources_writes_enabled
+    ? ['telegram', 'lark', 'feishu'].find(
+        (platform) =>
+          !sources.some(
+            (source) => source.type === 'nyxid_relay' && source.platform === platform,
+          ) && !modeUnavailable(discovery, platform, 'native_event'),
+      )
+    : undefined;
+  const nextProducer = nextType
+    ? defaultSource(nextType.value)
+    : nextRelay && { ...defaultSource('nyxid_relay'), platform: nextRelay };
   const set = (key: string, next: unknown) => {
     const value = { ...draft, [key]: next };
     // A new channel's grouping follows its producers; saved channels are never rewritten.
     onChange(create && key === 'sources' ? fitPartition(discovery, value) : value);
   };
   function removeProducer(index: number) {
+    if (index === sources.length - 1) {
+      recoverFocus(precedingRemove.current ?? addProducer.current);
+    }
     const drafts = sourceDrafts.current;
     drafts.delete(index);
     for (let next = index + 1; next < sources.length; next++) {
@@ -129,39 +163,15 @@ export function NodeFields({
                     <Choice
                       label={`Producer ${index + 1} connection type`}
                       value={source.type}
-                      options={[
-                        { value: 'nyxid_relay', label: 'NyxID messaging connection' },
-                        { value: 'telegram', label: 'Direct Telegram bot' },
-                        {
-                          value: 'native_lark',
-                          label: 'Direct Lark / Feishu app',
-                          unavailable:
-                            nativeLarkUnavailable(discovery) ??
-                            (sources.some((other, i) => i !== index && other.type === 'native_lark')
-                              ? 'A channel can have only one direct Lark / Feishu producer.'
-                              : undefined),
-                        },
-                        {
-                          value: 'whatsapp',
-                          label: 'Direct WhatsApp Business',
-                          unavailable: nativeWhatsappUnavailable(discovery),
-                        },
-                        {
-                          value: 'discord',
-                          label: 'Direct Discord bot',
-                          unavailable: nativeDiscordUnavailable(discovery) ?? providerUnavailable,
-                        },
-                        { value: 'custom', label: 'Custom event' },
-                      ].filter((option) => {
-                        // Hide new setup until the gateway confirms activation. Existing
-                        // sources below remain inspectable when rollout gates are paused.
-                        if (option.value === 'native_lark')
-                          return !nativeLarkUnavailable(discovery);
-                        if (option.value === 'whatsapp')
-                          return !nativeWhatsappUnavailable(discovery);
-                        if (option.value === 'discord') return !nativeDiscordUnavailable(discovery);
-                        return true;
-                      })}
+                      options={producerTypes.map((option) => ({
+                        ...option,
+                        unavailable:
+                          option.unavailable ??
+                          (option.value !== 'nyxid_relay' &&
+                          sources.some((other, i) => i !== index && other.type === option.value)
+                            ? `A channel can have only one ${option.label} producer.`
+                            : undefined),
+                      }))}
                       onChange={(type) => {
                         const drafts = sourceDrafts.current.get(index) ?? new Map<string, Fields>();
                         drafts.set(String(source.type), source);
@@ -229,7 +239,10 @@ export function NodeFields({
                     />
                   ) : null}
                   {create && index > 0 ? (
-                    <Button onClick={() => removeProducer(index)}>
+                    <Button
+                      ref={index === sources.length - 2 ? precedingRemove : undefined}
+                      onClick={() => removeProducer(index)}
+                    >
                       Remove producer {index + 1}
                     </Button>
                   ) : null}
@@ -239,8 +252,11 @@ export function NodeFields({
           : null}
         {create && draft.connection_ref === undefined ? (
           <Button
-            disabled={sources.length >= 4}
-            onClick={() => set('sources', [...sources, defaultSource('custom')])}
+            ref={addProducer}
+            disabled={sources.length >= 4 || !nextProducer}
+            onClick={() => {
+              if (nextProducer) set('sources', [...sources, nextProducer]);
+            }}
           >
             Add producer
           </Button>

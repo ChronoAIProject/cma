@@ -1,6 +1,10 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useRef } from 'react';
+import { useForm } from 'react-hook-form';
 import { connectionCopy } from '../vocabulary/connect';
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
+import { Form } from '../ui/Form';
 import { Modal } from '../ui/Modal';
 import {
   subscriptionService,
@@ -8,9 +12,15 @@ import {
   type ConnectionTarget,
   type StartedConnection,
 } from './client';
-import { GitHubConnectionDetails, needsManualGitHubRepair } from './RepositoryConnectionRepair';
+import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
+import { GitHubConnectionCard } from './GithubConnectionCard';
+import { ConnectionRetryNotice } from './ConnectionRetryNotice';
+import type { useConnectionRetry } from './connectionRetry';
+
+type ConnectionAction = 'connect' | 'authorize';
 
 interface ViewProps {
+  retryFloor: ReturnType<typeof useConnectionRetry>;
   report: ConnectionReport | undefined;
   handoff: StartedConnection | undefined;
   running: boolean;
@@ -39,6 +49,7 @@ function connectionName(row: { readonly service: string; readonly display_name: 
 }
 
 export function ConnectionWizardView({
+  retryFloor,
   report,
   handoff,
   running,
@@ -60,9 +71,44 @@ export function ConnectionWizardView({
   resumeRequired,
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
+  const waiting = retryFloor.remaining() > 0;
   const connected = report?.services.filter((row) => row.state === 'satisfied').length ?? 0;
   const missing = report?.services.filter((row) => row.state !== 'satisfied') ?? [];
   const repositoryRepair = repositoryTarget && report && needsManualGitHubRepair(report);
+  const canConnect = !busy && !done && report !== undefined && !repositoryRepair;
+  const offersAuthorization =
+    !repositoryRepair &&
+    report?.service_authorization_recovery === true &&
+    !running &&
+    onCancel !== undefined &&
+    missing.some((row) => row.kind === 'nyxid');
+  const submitting = useRef(false);
+  const form = useForm<{ action: ConnectionAction }>({
+    defaultValues: { action: 'connect' },
+  });
+  const submit = (action: ConnectionAction) => {
+    if (submitting.current) return;
+    form.setValue('action', action);
+    const selected = form.getValues('action');
+    if (selected === 'authorize' ? !offersAuthorization || busy : !canConnect) {
+      form.setError('action', { message: 'Verify your connections and try again.' });
+      return;
+    }
+    form.clearErrors('action');
+    submitting.current = true;
+    // Keep the popup opening inside the originating keyboard or click event.
+    void (async () => {
+      if (selected === 'authorize') await authorize();
+      else connect();
+    })()
+      .catch(() => {
+        form.setError('action', { message: 'Sign-in could not start. Please try again.' });
+      })
+      .finally(() => {
+        submitting.current = false;
+      });
+  };
+  const actionError = error ?? form.formState.errors.action?.message;
   const content = (
     <section
       className="connection-wizard"
@@ -70,13 +116,20 @@ export function ConnectionWizardView({
       aria-busy={busy || report === undefined}
     >
       <p>{description}</p>
+      {waiting ? (
+        <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
+      ) : null}
       {report === undefined ? (
-        <p role="status">Checking your connections…</p>
+        waiting ? null : (
+          <AsyncStatus as="p" live="polite">
+            Checking your connections…
+          </AsyncStatus>
+        )
       ) : (
         <>
-          <p className="connection-wizard__count" role="status">
+          <AsyncStatus as="p" live="polite" className="connection-wizard__count">
             {connected} of {report.services.length} connections verified
-          </p>
+          </AsyncStatus>
           {(['nyxid', 'codex'] as const).map((kind) => (
             <div className="connection-wizard__group" key={kind}>
               <h3>{kind === 'nyxid' ? 'NyxID services' : 'Model subscription'}</h3>
@@ -100,7 +153,11 @@ export function ConnectionWizardView({
                         ? 'Connected'
                         : row.service === handoff?.service_id
                           ? 'Waiting for sign-in'
-                          : 'Connection needed'}
+                          : repositoryRepair && row.service === 'api-github'
+                            ? row.state === 'inactive'
+                              ? 'Inactive in NyxID'
+                              : 'Check GitHub access'
+                            : 'Connection needed'}
                     </small>
                   </div>
                 ))}
@@ -112,14 +169,7 @@ export function ConnectionWizardView({
         </>
       )}
       {repositoryRepair ? (
-        <>
-          <p>
-            Check your existing GitHub connection in NyxID. This task still needs verified
-            repository access. If you have no suitable connection, add one in NyxID and then verify
-            again.
-          </p>
-          <GitHubConnectionDetails owner={report.owner} target={repositoryTarget} />
-        </>
+        <GitHubConnectionCard owner={report.owner} target={repositoryTarget} repositoryRecovery />
       ) : handoff === undefined ? null : (
         <div className="connection-wizard__handoff">
           {handoff.user_code === undefined ? null : (
@@ -131,23 +181,23 @@ export function ConnectionWizardView({
               </p>
             </>
           )}
-          <p role="status">
+          <AsyncStatus as="p" live="polite">
             {sameTabUrl !== undefined
               ? connectionCopy.blocked
               : blocked
                 ? 'Open the sign-in window to continue. CMA will keep checking here.'
                 : 'Finish sign-in in the other window. CMA is checking automatically…'}
-          </p>
+          </AsyncStatus>
         </div>
       )}
       {resumeRequired ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           Sign-in was interrupted. Your original action is waiting for your confirmation.
-        </p>
+        </AsyncStatus>
       ) : null}
-      {error === undefined ? null : (
+      {actionError === undefined ? null : (
         <p role="alert" className="connection-wizard__error">
-          {error}
+          {actionError}
         </p>
       )}
       <div className="connection-wizard__actions">
@@ -166,7 +216,12 @@ export function ConnectionWizardView({
         ) : done ? (
           <p>All connections verified.</p>
         ) : (
-          <Button variant="primary" onClick={connect} disabled={busy || report === undefined}>
+          <Button
+            variant="primary"
+            type={presentation === 'dialog' ? 'submit' : 'button'}
+            onClick={presentation === 'inline' ? () => submit('connect') : undefined}
+            disabled={!canConnect}
+          >
             {busy
               ? 'Preparing sign-in…'
               : resumeRequired && report?.ready && !forceSubscription
@@ -180,15 +235,11 @@ export function ConnectionWizardView({
                       : 'Connect all'}
           </Button>
         )}
-        {error === undefined || repositoryRepair ? null : (
+        {(error === undefined && !waiting) || repositoryRepair ? null : (
           <Button onClick={onRetry}>Verify again</Button>
         )}
-        {!repositoryRepair &&
-        report?.service_authorization_recovery === true &&
-        !running &&
-        onCancel !== undefined &&
-        missing.some((row) => row.kind === 'nyxid') ? (
-          <Button onClick={() => void authorize()} disabled={busy}>
+        {offersAuthorization ? (
+          <Button onClick={() => submit('authorize')} disabled={busy}>
             Authorize required services
           </Button>
         ) : null}
@@ -204,13 +255,22 @@ export function ConnectionWizardView({
       open={
         !done &&
         (resumeRequired ||
+          waiting ||
           error !== undefined ||
           (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)))
       }
       title={dialogTitle}
       onClose={cancel}
     >
-      {content}
+      <Form
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          submit('connect');
+        }}
+      >
+        {content}
+      </Form>
     </Modal>
   );
 }

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
@@ -37,16 +38,16 @@ it('retains cohort disambiguators across the 200/201 page boundary in labels, to
   );
   await screen.findByText(/10 of 201 owners/);
   await userEvent.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: /^All$/ }));
+  await userEvent.click(screen.getByRole('option', { name: /^All$/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Load more owners' }));
   await screen.findByText(/201 of 201 owners loaded/);
   const scroll = screen.getByRole('region', { name: 'Scrollable owner allocations' });
   fireEvent.scroll(scroll, { target: { scrollTop: 199 * 48 } });
   for (const date of ['2026-01-01', '2026-02-01']) {
     const name = within(scroll).getByTitle(`Alex Chen · Joined ${date}`);
-    fireEvent.focus(name);
+    await userEvent.hover(name);
     expect(screen.getByRole('tooltip')).toHaveTextContent(`Alex Chen · Joined ${date}`);
-    fireEvent.blur(name);
+    await userEvent.unhover(name);
   }
   await userEvent.click(screen.getByText('View owner allocation chart data'));
   for (let index = 0; index < 9; index++)
@@ -72,7 +73,8 @@ it('portals full-name disclosure out of the clipping viewport and dismisses it w
   await userEvent.tab();
   expect(anchor).toHaveFocus();
   const tooltip = screen.getByRole('tooltip');
-  expect(tooltip.parentElement).toBe(document.body);
+  expect(document.body).toContainElement(tooltip);
+  expect(anchor.parentElement).not.toContainElement(tooltip);
   expect(anchor).toHaveAttribute('aria-describedby', tooltip.id);
   await userEvent.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());

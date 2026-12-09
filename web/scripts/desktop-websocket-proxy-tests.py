@@ -196,7 +196,7 @@ def docker(*arguments):
 def run_fixture():
     script = Path(__file__).resolve()
     web = script.parents[1]
-    image = re.search(r"^FROM (nginxinc/\S+) AS runtime$", (web / "Dockerfile").read_text(), re.M)[1]
+    image = re.search(r"^FROM (nginxinc/\S+) AS runtime-filesystem$", (web / "Dockerfile").read_text(), re.M)[1]
     network = f"web-desktop-proxy-{uuid.uuid4().hex}"
     backend = f"{network}-backend"
     proxy = f"{network}-nginx"

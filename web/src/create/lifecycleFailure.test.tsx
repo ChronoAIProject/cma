@@ -225,3 +225,39 @@ it.each(cases)(
     expect(result.current.intent?.key).toBe('original-key');
   },
 );
+
+it('retains the task and prevents early recovery after a typed request throttle', async () => {
+  vi.useFakeTimers();
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new AgentLifecycleCreateError(
+        'Throttled.',
+        429,
+        'rate_limited',
+        undefined,
+        undefined,
+        47_000,
+      ),
+    )
+    .mockResolvedValue({ id: 'operation' });
+  const { result } = observe({ createAgentLifecycle: create });
+  await act(() => result.current.submit(body));
+
+  expect(result.current.blocked).toBe(true);
+  expect(lifecycleFailureMessage(result.current.failure, recoverAction)).toMatch(
+    /Too many requests.*Try again after.*UTC.*Your original request is saved/,
+  );
+  expect(result.current.intent?.body).toEqual(body);
+  await act(async () => vi.advanceTimersByTimeAsync(46_999));
+  await act(() => result.current.submit());
+  expect(create).toHaveBeenCalledTimes(1);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(result.current.blocked).toBe(false);
+  expect(create).toHaveBeenCalledTimes(1);
+  await act(() => result.current.submit());
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[1]?.[0]).toEqual(create.mock.calls[0]?.[0]);
+  expect(create.mock.calls[1]?.[1].idempotencyKey).toBe(create.mock.calls[0]?.[1].idempotencyKey);
+});

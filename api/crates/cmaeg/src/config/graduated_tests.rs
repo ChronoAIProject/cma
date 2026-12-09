@@ -1,9 +1,21 @@
 use super::*;
-use std::process::Command;
+use std::ffi::OsStr;
+
+#[path = "graduated_probe.rs"]
+mod environment;
+
+#[path = "retired_telegram_tests.rs"]
+mod retired_telegram;
+
+#[path = "retired_shared_native_tests.rs"]
+mod retired_shared_native;
+
+#[path = "retired_lark_tests.rs"]
+mod retired_lark_tests;
 
 #[path = "graduated_observed.rs"]
 mod observed_settings;
-use observed_settings::check;
+use observed_settings::{check, RETIRED_DISCORD_SWITCHES};
 
 /// Gates left default-off: each needs a per-environment companion setting,
 /// an operator-run migration or an explicit operator attestation.
@@ -55,7 +67,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 66);
+    assert_eq!(GRADUATED.len(), 6);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -77,50 +89,13 @@ fn the_graduated_list_is_sorted_unique_and_its_prerequisites_are_graduated() {
     sorted.dedup();
     assert_eq!(listed, sorted);
     for (name, requires) in GRADUATED {
-        for prerequisite in *requires {
-            assert_ne!(name, prerequisite);
-            assert!(prerequisites(prerequisite).is_some(), "{prerequisite}");
-            assert!(!depends_on(prerequisite, name), "{name} is cyclic");
-        }
+        assert!(requires.is_empty(), "{name} has unexpected prerequisite");
     }
     for name in STILL_EXPLICIT {
         assert!(prerequisites(name).is_none(), "{name} must stay explicit");
         assert!(!read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
     }
-}
-
-#[test]
-fn switching_a_prerequisite_off_turns_off_only_its_unset_dependents() {
-    for off in [CMAEG_ROUTED_RECOVERY_ENABLED, CMAEG_NATIVE_DISCORD_ENABLED] {
-        let env = [(off, "false")];
-        for name in names() {
-            assert_eq!(read(name, &env).unwrap(), !depends_on(name, off), "{name}");
-            // An explicit value is still honoured as given.
-            let explicit = [(off, "false"), (name, "true")];
-            assert_eq!(read(name, &explicit).unwrap(), name != off, "{name}");
-        }
-    }
-    assert!(!read(
-        "CMAEG_ROUTED_ADMISSION_ENABLED",
-        &[(CMAEG_ROUTED_RECOVERY_ENABLED, "false")]
-    )
-    .unwrap());
-    assert!(!read(
-        "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
-        &[(CMAEG_NATIVE_DISCORD_ENABLED, "false")]
-    )
-    .unwrap());
-    // An invalid prerequisite keeps its own error.
-    assert_eq!(
-        read(
-            "CMAEG_ROUTED_ADMISSION_ENABLED",
-            &[(CMAEG_ROUTED_RECOVERY_ENABLED, "on")]
-        )
-        .unwrap_err()
-        .to_string(),
-        "management configuration is invalid: CMAEG_ROUTED_RECOVERY_ENABLED must be true or false"
-    );
 }
 
 /// The staging Event Gateway's deployed literal environment.
@@ -153,7 +128,6 @@ const STAGING: &[(&str, &str)] = &[
 /// The production Event Gateway's literal environment without the graduated
 /// gates. Identifiers are synthetic.
 const PRODUCTION: &[(&str, &str)] = &[
-    ("CMAEG_ACCEPT_BUDGET_MS", "20000"),
     ("CMAEG_ACK_TEXT", "Working on it…"),
     ("CMAEG_ADVERTISE_PUBLIC_API_URL", "true"),
     ("CMAEG_BINDING_PREPARATION_ENABLED", "true"),
@@ -364,6 +338,23 @@ fn secrets(names: &[&str]) -> Vec<(String, String)> {
 const PROBE: &str = "CMAEG_TEST_GRADUATION_PROBE";
 const PROBED: &str = "graduation probe loaded";
 
+fn probe_with_env<'a, V: AsRef<OsStr>>(
+    label: &str,
+    base: &[(&str, &str)],
+    secret_names: &[&str],
+    overrides: impl IntoIterator<Item = (&'a str, V)>,
+    mode: &str,
+) {
+    environment::probe_with_env(
+        label,
+        base,
+        secret_names,
+        overrides,
+        mode,
+        std::env::var_os("LLVM_PROFILE_FILE"),
+    );
+}
+
 /// Load every startup configuration in a child process holding exactly
 /// `base`, placeholders for `secret_names` and `overrides`, and check each
 /// graduated gate there.
@@ -374,31 +365,14 @@ fn probe(
     overrides: &[(&str, &str)],
     mode: &str,
 ) {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "config::graduated::tests::environment_probe",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env_clear();
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
-    }
-    let output = command
-        .envs(base.iter().copied())
-        .envs(secrets(secret_names))
-        .envs(overrides.iter().copied())
-        .env(PROBE, mode)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(PROBED),
-        "{label}: {stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
+    probe_with_env(
+        label,
+        base,
+        secret_names,
+        overrides
+            .iter()
+            .map(|&(key, value)| (key, OsStr::new(value))),
+        mode,
     );
 }
 
@@ -449,6 +423,43 @@ fn production_loads_without_its_graduated_entries() {
 }
 
 #[test]
+fn retired_discord_switches_are_ignored_during_startup_configuration() {
+    use crate::effective_config::registry::flags;
+
+    for name in RETIRED_DISCORD_SWITCHES {
+        assert!(flags::get(name).is_none(), "{name} still has a descriptor");
+        assert!(prerequisites(name).is_none(), "{name} is retired");
+    }
+    for active in names() {
+        assert!(flag(active, &mut |queried| {
+            assert!(
+                !RETIRED_DISCORD_SWITCHES.contains(&queried),
+                "{active} queried retired {queried}"
+            );
+            Err(VarError::NotPresent)
+        })
+        .unwrap());
+    }
+    probe(
+        "staging with retired Discord switches",
+        STAGING,
+        STAGING_SECRETS,
+        &[],
+        "retired-discord",
+    );
+    let providers = production_providers();
+    let mut prod_overrides: Vec<(&str, &str)> = vec![("CMAEG_PROVIDERS", &providers)];
+    prod_overrides.extend(RETIRED_DISCORD_SWITCHES.iter().map(|&name| (name, "true")));
+    probe(
+        "production with leftover retired Discord switches set to true",
+        PRODUCTION,
+        PRODUCTION_SECRETS,
+        &prod_overrides,
+        "on",
+    );
+}
+
+#[test]
 #[ignore = "runs only inside the environment probe child process"]
 fn environment_probe() {
     let Ok(mode) = std::env::var(PROBE) else {
@@ -456,6 +467,13 @@ fn environment_probe() {
     };
     match mode.as_str() {
         "on" => check(&[]),
+        "retired-discord" => observed_settings::check_retired_discord_inputs(),
+        "retired-routing" => observed_settings::check_retired_routing_inputs(),
+        "retired-whatsapp" => observed_settings::check_retired_whatsapp_inputs(),
+        "telegram-attestation-off" => {
+            check(&[]);
+            assert!(!crate::config::telegram_message_effects_from_env().unwrap());
+        }
         "off" => check(&names().collect::<Vec<_>>()),
         // The child is single-threaded, so it may change its own environment.
         "each" => {

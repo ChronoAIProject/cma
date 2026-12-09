@@ -1,6 +1,49 @@
 import { test, expect } from '@playwright/test';
 import './documents.autolink';
+import './documents.delete-revoke';
+import './documents.recipients';
 import { LocalDocuments, documentId } from './documents.fixture';
+
+test('LOCAL Font picker reports a mixed selection and applies one undoable change', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  fixture.markdown =
+    '[font family="serif"]ALPHA[/font]\n\n[font family="mono"]BETA[/font]\n\nGAMMA';
+  await fixture.route(page, baseURL!);
+  await page.goto(`/artifacts/${documentId}`);
+  const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+  const font = page.getByRole('button', { name: 'Font', exact: true });
+  const menu = page.getByRole('listbox', { name: 'Font', exact: true });
+  await expect(content.locator('[data-font="serif"]')).toHaveText('ALPHA');
+  await expect(content.locator('[data-font="mono"]')).toHaveText('BETA');
+  for (const [word, family] of [
+    ['ALPHA', 'Serif'],
+    ['BETA', 'Mono'],
+    ['GAMMA', 'Sans'],
+  ] as const) {
+    await content.getByText(word, { exact: true }).click();
+    await expect(font).toHaveText(family);
+    await font.press('Enter');
+    await expect(menu.getByRole('option', { name: family, selected: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(font).toBeFocused();
+  }
+  await content.focus();
+  await content.press('ControlOrMeta+A');
+  await expect(font).toHaveText('Mixed');
+  await font.click();
+  await expect(menu.getByRole('option')).toHaveText(['Sans', 'Serif', 'Mono']);
+  await expect(menu.getByRole('option', { selected: true })).toHaveCount(0);
+  await menu.getByRole('option', { name: 'Serif', exact: true }).click();
+  await expect(content).toBeFocused();
+  await expect(content.locator('[data-font="serif"]')).toHaveText(['ALPHA', 'BETA', 'GAMMA']);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(content.locator('[data-font="serif"]')).toHaveText('ALPHA');
+  await expect(content.locator('[data-font="mono"]')).toHaveText('BETA');
+});
+
 for (const width of [1600, 390]) {
   for (const theme of ['light', 'dark']) {
     test(`LOCAL document gallery, rich editing, comments and sharing at ${width}px ${theme}`, async ({
@@ -76,7 +119,7 @@ for (const width of [1600, 390]) {
       expect(fixture.markdown).toContain('mermaid');
       expect(fixture.markdown).toContain('[font family="serif"]');
       await page.getByRole('button', { name: 'Comments', exact: true }).click();
-      const comments = page.getByRole('complementary', { name: 'Document comments' });
+      const comments = page.getByRole('region', { name: 'Document comments' });
       await comments.getByRole('textbox', { name: 'Add a comment' }).fill('Looks ready to review.');
       await comments.getByRole('button', { name: 'Comment', exact: true }).click();
       await expect(comments.getByText('Looks ready to review.')).toBeVisible();
@@ -86,9 +129,9 @@ for (const width of [1600, 390]) {
       });
       await comments.getByRole('button', { name: 'Close comments' }).click();
       await page.getByRole('button', { name: 'Share', exact: true }).click();
-      const search = page.getByRole('textbox', { name: 'Find share recipients' });
+      const search = page.getByRole('combobox', { name: 'Find share recipients' });
       const add = page.getByRole('button', { name: 'Add person' });
-      const select = page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' });
+      const select = page.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ });
       await search.fill('unresolved');
       await expect(page.getByText('No matching people.')).toBeVisible();
       await expect(add).toBeDisabled();
@@ -123,51 +166,6 @@ for (const width of [1600, 390]) {
     });
   }
 }
-
-test('LOCAL unresolved document recipients leave sharing unchanged', async ({ page, baseURL }) => {
-  const fixture = new LocalDocuments();
-  fixture.markdown = '# Product brief';
-  await fixture.route(page, baseURL!);
-  await page.goto(`/artifacts/${documentId}`);
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
-  const search = page.getByRole('textbox', { name: 'Find share recipients' });
-  const add = page.getByRole('button', { name: 'Add person' });
-  const grants = page.getByRole('list', { name: 'People with access' }).getByRole('listitem');
-  for (const subject of ['missing.recipient@example.test', 'definitely-not-a-nyxid-user']) {
-    const lookup = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return url.pathname.endsWith('/share-recipients') && url.searchParams.get('q') === subject;
-    });
-    await search.fill(subject);
-    const response = await lookup;
-    expect(response.ok()).toBe(true);
-    expect(await response.json()).toEqual([]);
-    await expect(page.getByText('No matching people.')).toBeVisible();
-    await expect(search).toHaveValue(subject);
-    await expect(add).toBeDisabled();
-    await search.press('Enter');
-    await expect(grants).toHaveCount(0);
-  }
-  expect(fixture.writes).toEqual([]);
-
-  await search.fill('reviewer');
-  await page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' }).click();
-  await add.click();
-  await expect(grants).toHaveCount(1);
-  await expect(grants.first().getByText('Reviewer-A', { exact: true })).toBeVisible();
-  await expect(grants.first().getByText('Can view', { exact: true })).toBeVisible();
-  expect(fixture.writes).toEqual([
-    expect.objectContaining({
-      method: 'PUT',
-      path: `/api/v1/documents/${documentId}/shares/Reviewer-A`,
-    }),
-  ]);
-  await page.reload();
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
-  await expect(grants).toHaveCount(1);
-  await expect(grants.first()).toContainText('Reviewer-A');
-  expect(fixture.boundary.errors).toEqual([]);
-});
 
 test('LOCAL shared document keeps fragment in headers and disables content editing', async ({
   page,
@@ -219,16 +217,17 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     const back = page.getByRole('button', { name: 'Back to artifacts' });
     await expect(content).toBeVisible();
     await preview.click();
-    await expect(title).toBeDisabled();
+    const readingTitle = page.locator('header').getByRole('heading', { level: 1 });
+    await expect(title).toHaveCount(0);
     await expect(content).toHaveAttribute('contenteditable', 'false');
     await expect(save).toBeDisabled();
     await back.focus();
-    await title.evaluate((node: HTMLInputElement) => node.focus());
+    await readingTitle.evaluate((node: HTMLElement) => node.focus());
     await expect(back).toBeFocused();
     await page.keyboard.type('AccidentalTitle');
     await page.keyboard.press('Tab');
     await expect(edit).toBeFocused();
-    await expect(title).toHaveValue('Product brief');
+    await expect(readingTitle).toHaveText('Product brief');
     const cleanBody = await content.textContent();
     await content.click();
     await page.keyboard.type('Accidental body');
@@ -247,8 +246,8 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     await content.press('Enter');
     await page.keyboard.type('Retained draft body.');
     await preview.click();
-    await expect(title).toHaveValue('Draft title');
-    await expect(title).toBeDisabled();
+    await expect(readingTitle).toHaveText('Draft title');
+    await expect(title).toHaveCount(0);
     await expect(content).toContainText('Retained draft body.');
     await expect(status).toHaveText('Unsaved changes · Switch to Edit to save');
     await expect(save).toBeDisabled();
@@ -321,7 +320,8 @@ test('LOCAL Preview refuses an uncertain save retry and Edit retains its exact b
   const original = fixture.writes[0];
   expect(original?.key).toBeTruthy();
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expect(title).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Unconfirmed title', level: 1 })).toBeVisible();
+  await expect(title).toHaveCount(0);
   await expect(content).toHaveAttribute('contenteditable', 'false');
   await expect(retry).toBeDisabled();
   await retry.dispatchEvent('click');
@@ -363,7 +363,7 @@ test('LOCAL create, formatting commands and image paste survive save and reopen'
   await content.press('ControlOrMeta+A');
   await content.pressSequentially('Hello document');
   await page.getByRole('button', { name: 'Font', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Serif', exact: true }).click();
+  await page.getByRole('option', { name: 'Serif', exact: true }).click();
   await content.pressSequentially(' Serif text');
   await content.press('Enter');
   await page.getByRole('button', { name: 'Insert content', exact: true }).click();

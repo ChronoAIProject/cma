@@ -1,3 +1,4 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useId, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
@@ -171,7 +172,7 @@ export function OwnerWorkspacePage({
   const reasonId = useId();
   useDocumentTitle(state.status === 'ready' ? state.workspace.name : 'Workspace');
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [workspaceId, state.status]);
   if (state.status === 'loading')
     return (
@@ -236,7 +237,9 @@ export function OwnerWorkspacePage({
                 disabled={createReason !== undefined}
                 aria-describedby={createReason === undefined ? undefined : reasonId}
                 aria-label="New agent in this Workspace"
-                onClick={() => onAction({ kind: 'new_agent', workspaceId })}
+                onClick={() =>
+                  onAction({ kind: 'new_agent', workspaceId, workspaceLabel: workspace.name })
+                }
               >
                 New agent
               </Button>

@@ -20,7 +20,7 @@
 .queued-input-outcomes__list p {
   margin: 4px 0;
 }
-.queued-input-outcomes__list [role='status'] {
+.queued-input-outcomes__list .queued-input-outcomes__status {
   color: var(--dsw-alias-label-secondary);
 }
 .queued-input-outcomes__actions {

@@ -78,35 +78,41 @@ describe('Agent controller loading', () => {
     unmount();
   });
 
-  it.each([401, 403])(
+  const readDenials = [
+    [401, 'Your sign-in has expired. Reload the page to sign in again.'],
+    [403, 'You do not have access to this Agent.'],
+  ] as const;
+
+  it.each(readDenials)(
     'does not mask event-history denial %s behind the transcript',
-    async (status) => {
+    async (status, message) => {
       const client = readableClient({
         readAgentEvents: vi.fn().mockRejectedValue(new ApiError(status, 'Denied')),
       });
       const { result } = renderHook(() => useAgentController(client, 'agt_1'));
-      await waitFor(() =>
-        expect(result.current.state).toEqual({ status: 'error', message: 'Denied' }),
-      );
+      await waitFor(() => expect(result.current.state).toEqual({ status: 'error', message }));
     },
   );
 
-  it.each([401, 403])('fails closed when a recovery read changes to denial %s', async (status) => {
-    vi.useFakeTimers();
-    const client = readableClient({
-      readAgentEvents: vi
-        .fn()
-        .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
-        .mockRejectedValue(new ApiError(status, 'Denied')),
-    });
-    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(result.current.state).toMatchObject({ status: 'ready', historyUnavailable: true });
-    await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(result.current.state).toEqual({ status: 'error', message: 'Denied' });
-    expect(client.replayAgent).toHaveBeenCalledOnce();
-    expect(vi.mocked(client.replayAgent).mock.calls[0]![1].signal?.aborted).toBe(true);
-  });
+  it.each(readDenials)(
+    'fails closed when a recovery read changes to denial %s',
+    async (status, message) => {
+      vi.useFakeTimers();
+      const client = readableClient({
+        readAgentEvents: vi
+          .fn()
+          .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+          .mockRejectedValue(new ApiError(status, 'Denied')),
+      });
+      const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.state).toMatchObject({ status: 'ready', historyUnavailable: true });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.state).toEqual({ status: 'error', message });
+      expect(client.replayAgent).toHaveBeenCalledOnce();
+      expect(vi.mocked(client.replayAgent).mock.calls[0]![1].signal?.aborted).toBe(true);
+    },
+  );
 
   it('backs off repeated transient recovery failures and cancels retries on unmount', async () => {
     vi.useFakeTimers();

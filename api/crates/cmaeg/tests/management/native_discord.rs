@@ -1,6 +1,6 @@
 //! Self-service native authoring is explicit, recoverable and secret-safe.
 use super::*;
-use cmaeg::{discord::selection::Selection, NativeDiscordConfig};
+use cmaeg::discord::selection::Selection;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -35,16 +35,8 @@ fn native_state_with_slug(
         ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8).unwrap(),
     );
     state.native_discord_writes_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     state.native_discord_admission_enabled = true;
-    state.native_discord = Selection::new(&NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: BTreeSet::new(),
-    });
+    state.native_discord = Selection::discovering(BTreeSet::new());
     state
 }
 async fn post(base: &str, body: &Value) -> reqwest::Response {
@@ -119,7 +111,6 @@ async fn native_creation_seeds_only_default_routing_and_retries_preserve_identit
     task.await.unwrap();
     let mut restarted = state;
     restarted.native_discord_writes_enabled = false;
-    restarted.multi_consumer_writes_enabled = false;
     let (base, stop, task) = serve_app(restarted).await;
     let response = post(&base, &input).await;
     assert_eq!(response.status(), 201);
@@ -156,7 +147,7 @@ async fn native_creation_refuses_missing_stable_id_gates_and_nonrecoverable_prov
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
-    for case in 0..5 {
+    for case in 0..4 {
         let mut state = native_state(&provider, &cma, &nyxid);
         let mut input = body();
         match case {
@@ -165,7 +156,6 @@ async fn native_creation_refuses_missing_stable_id_gates_and_nonrecoverable_prov
             }
             1 => input["record_id"] = "00000000-0000-1000-8000-000000000001".into(),
             2 => state.native_discord_writes_enabled = false,
-            3 => state.multi_consumer_writes_enabled = false,
             _ => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
         }
         let (base, stop, task) = serve_app(state).await;
@@ -184,10 +174,7 @@ async fn canary_mode_and_existing_relay_creation_do_not_gain_implicit_routing() 
     for native in [false, true] {
         let mut state = native_state(&provider, &cma, &nyxid);
         let input = if native {
-            state.native_discord = Selection::new(&NativeDiscordConfig {
-                enabled: true,
-                ..Default::default()
-            });
+            state.native_discord = Selection::explicit(Default::default());
             body()
         } else {
             create_body()
@@ -215,14 +202,8 @@ async fn full_native_capacity_is_visible_in_saved_channel_and_source_check() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let mut state = native_state(&provider, &cma, &nyxid);
-    state.native_discord = Selection::new(&NativeDiscordConfig {
-        enabled: true,
-        discovery_enabled: true,
-        rich_content_enabled: false,
-        forwards_enabled: false,
-        authority_refused_backoff_enabled: false,
-        records: (0..64).map(|_| uuid::Uuid::new_v4().to_string()).collect(),
-    });
+    state.native_discord =
+        Selection::discovering((0..64).map(|_| uuid::Uuid::new_v4().to_string()).collect());
     let (base, stop, task) = serve_app(state).await;
     let saved: Value = post(&base, &body()).await.json().await.unwrap();
     assert_eq!(

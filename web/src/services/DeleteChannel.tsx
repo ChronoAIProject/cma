@@ -1,22 +1,26 @@
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { useState } from 'react';
+import { isServiceDenial } from '../data/services/adapter';
+import type { useDeleteChannel } from '../data/services/channels/delete';
 import { Button } from '../ui/Button';
 import type { Channel } from './channelTypes';
-import { segment, serviceRequest, ServiceError, type Denied } from './client';
+import type { Denied } from './client';
 export function DeleteChannel({
   channel,
+  deletion,
   allowed = true,
   onDone,
   denied,
 }: {
   readonly channel: Channel;
+  readonly deletion: ReturnType<typeof useDeleteChannel>;
   readonly allowed?: boolean;
   readonly onDone: () => void;
   readonly denied: Denied;
 }) {
   const canDelete = useChannelWriteGuard(allowed);
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = deletion;
   const [error, setError] = useState<string>();
   return (
     <div>
@@ -30,22 +34,19 @@ export function DeleteChannel({
             disabled={!allowed || busy}
             onClick={() => {
               if (!canDelete() || busy) return;
-              setBusy(true);
-              void serviceRequest(
-                'event-gateway',
-                `/v1/channels/${segment(channel.channel_id)}?expected_version=${channel.version}`,
-                { method: 'DELETE' },
-              )
-                .then(onDone)
-                .catch((e: unknown) => {
-                  if (e instanceof ServiceError && [401, 403].includes(e.status)) denied(e.status);
+              setError(undefined);
+              void run(
+                { channel_id: channel.channel_id, version: channel.version },
+                onDone,
+                (e) => {
+                  if (isServiceDenial(e)) denied(e.status);
                   setError(
                     e instanceof Error
                       ? e.message
                       : 'Deletion is unconfirmed. Refresh the channel before retrying.',
                   );
-                })
-                .finally(() => setBusy(false));
+                },
+              );
             }}
           >
             {busy ? 'Deleting…' : 'Confirm delete'}

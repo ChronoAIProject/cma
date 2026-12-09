@@ -129,7 +129,7 @@ it('always shares the whole Sandbox and requires explicit acknowledgement', asyn
   ).toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Share with organization' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Research' }));
+  await user.click(screen.getByRole('option', { name: 'Research' }));
   expect(screen.getByRole('button', { name: 'Create share' })).toBeDisabled();
   await user.click(screen.getByRole('checkbox', { name: /share the whole Sandbox/i }));
   await user.click(screen.getByRole('button', { name: 'Create share' }));
@@ -177,7 +177,7 @@ it('retains the idempotency key when retrying an unconfirmed create', async () =
   test.state.uncertain = true;
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Share with organization' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Research' }));
+  await user.click(screen.getByRole('option', { name: 'Research' }));
   await user.click(screen.getByRole('checkbox', { name: /share the whole Sandbox/i }));
   await user.click(screen.getByRole('button', { name: 'Create share' }));
   await screen.findByRole('alert');

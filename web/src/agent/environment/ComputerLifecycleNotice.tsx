@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import type { SandboxResourceAvailability } from '../sandboxInput';
 import { Button } from '../../ui/Button';
 
@@ -10,7 +11,7 @@ export function ComputerLifecycleNotice({
 }) {
   return (
     <>
-      <p role="status">{availability.notice}</p>
+      <AsyncStatus kind="empty" message={availability.notice} />
       {availability.state === 'paused' && onOpenSandbox ? (
         <Button size="sm" onClick={onOpenSandbox}>
           Open Sandbox to resume

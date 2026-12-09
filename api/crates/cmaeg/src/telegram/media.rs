@@ -12,7 +12,7 @@ use reqwest::{
     header::HeaderMap,
     multipart::{Form, Part},
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Fully encoded before the first platform write; no credentials or editable reference.
 pub(crate) struct MediaUpload {
@@ -60,15 +60,8 @@ impl TelegramClient {
         {
             return Err(Error::Rejected);
         }
-        let (method, field) = match kind {
-            NativeMediaKind::Image => ("sendPhoto", "photo"),
-            NativeMediaKind::File => ("sendDocument", "document"),
-            NativeMediaKind::Audio => ("sendAudio", "audio"),
-            NativeMediaKind::Video => ("sendVideo", "video"),
-            NativeMediaKind::Voice => ("sendVoice", "voice"),
-            NativeMediaKind::Animation => ("sendAnimation", "animation"),
-            NativeMediaKind::Sticker => ("sendSticker", "sticker"),
-        };
+        let protocol_kind = super::protocol::media_kind(kind);
+        let (method, field) = (protocol_kind.send_method(), protocol_kind.field());
         let part = Part::bytes(file.bytes)
             .file_name(file.filename)
             .mime_str(&file.mime)
@@ -160,22 +153,11 @@ impl TelegramClient {
             .map_err(|_| Error::Unconfirmed)?;
         let bytes = reply.body.map_err(|_| Error::Unconfirmed)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Unconfirmed)?;
-        if reply.status.as_u16() == 429 || value["error_code"] == 429 {
-            return Err(Error::RateLimited(
-                value["parameters"]["retry_after"]
-                    .as_u64()
-                    .unwrap_or(1)
-                    .clamp(1, 3600),
-            ));
-        }
-        if !reply.status.is_success() || value["ok"] != true {
-            return Err(if reply.status.is_client_error() {
-                Error::Rejected
-            } else {
-                Error::Unconfirmed
-            });
-        }
-        value.get("result").cloned().ok_or(Error::Unconfirmed)
+        cmaeg_telegram::classify_response(
+            reply.status.as_u16(),
+            value,
+            cmaeg_telegram::ResponseKind::Call,
+        )
     }
 
     pub(crate) async fn send_media(
@@ -201,10 +183,7 @@ impl TelegramClient {
         if !media_token_matches(token, bot) {
             return Err(Error::Rejected);
         }
-        let mut body = json!({"chat_id": chat, "text": text});
-        if let Some(thread) = thread {
-            body["message_thread_id"] = thread.into();
-        }
+        let body = cmaeg_telegram::message::text_body(chat, thread, text, None);
         let value = self.call(token, "sendMessage", &body).await?;
         message_identity(&value, chat, thread)
     }
@@ -217,20 +196,4 @@ pub(crate) fn media_token_matches(token: &Secret, bot: &str) -> bool {
             .split_once(':')
             .is_some_and(|(id, _)| id == bot)
 }
-pub(super) fn message_identity(
-    value: &Value,
-    chat: &str,
-    thread: Option<&str>,
-) -> Result<String, Error> {
-    let actual_chat = value["chat"]["id"].as_i64().map(|id| id.to_string());
-    let actual_thread = value.get("message_thread_id").map(positive).transpose()?;
-    // These individual send methods cannot produce albums. Telegram redirects
-    // album reactions to the first surviving message, so never accept that scope.
-    if actual_chat.as_deref() != Some(chat)
-        || actual_thread.as_deref() != thread
-        || value.get("media_group_id").is_some()
-    {
-        return Err(Error::Unconfirmed);
-    }
-    positive(&value["message_id"])
-}
+pub(super) use cmaeg_telegram::message::message_identity;
