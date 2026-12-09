@@ -149,6 +149,8 @@ async fn prepared_agent_status_works_across_cold_clients_is_readonly_and_rejects
     let replayed: OpenAgentCompleteResponse = fixture
         .receipt(OPEN_AGENT_COMPLETE_PATH, &replay_open, None)
         .await;
+    assert!(opened.receipt.provider_wait_ms.is_some());
+    assert_eq!(replayed.receipt.provider_wait_ms, None);
     assert_eq!(replayed.authority_fence, 5);
 
     // Every stale/mismatched dimension must fail closed with its exact typed refusal code.

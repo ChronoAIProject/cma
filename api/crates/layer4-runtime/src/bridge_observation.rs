@@ -67,7 +67,10 @@ pub(super) fn spawn_process(
             Ok(())
         });
     }
-    process.spawn()
+    let from = std::time::Instant::now();
+    let child = process.spawn()?;
+    crate::provider_startup_wait::spawn(from, std::time::Instant::now());
+    Ok(child)
 }
 
 pub(super) fn spawn_diagnostics(
@@ -193,6 +196,7 @@ async fn publish(
         let _ = observer
             .input
             .send(BridgeInput {
+                write_clock: None,
                 frame: reply,
                 authority: None,
                 stop: None,
@@ -201,10 +205,11 @@ async fn publish(
         return;
     }
     if let Some((reply, result)) = observer.startup.take_reply(&frame) {
+        let received = std::time::Instant::now();
         if let Some(observation) = &observer.native {
             observation.lock().await.output(&frame);
         }
-        let _ = reply.send(result);
+        let _ = reply.send((result, received));
         return;
     }
     publish_native(

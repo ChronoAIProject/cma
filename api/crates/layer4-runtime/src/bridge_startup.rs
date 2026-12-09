@@ -11,9 +11,11 @@ use tokio::sync::oneshot;
 use super::state::valid_conversation_id;
 use crate::bridge::{Bridge, StartupConversation};
 
+type StartupReply = (Value, std::time::Instant);
+
 struct StartupCall {
     id: &'static str,
-    reply: oneshot::Sender<Value>,
+    reply: oneshot::Sender<StartupReply>,
 }
 
 #[derive(Default)]
@@ -69,7 +71,7 @@ impl Startup {
     pub(in crate::bridge) fn take_reply(
         &self,
         frame: &[u8],
-    ) -> Option<(oneshot::Sender<Value>, Value)> {
+    ) -> Option<(oneshot::Sender<StartupReply>, Value)> {
         let mut pending = self.pending.lock().expect("startup state lock poisoned");
         let id = pending.as_ref()?.id;
         let value: Value = serde_json::from_slice(frame).ok()?;
@@ -231,10 +233,11 @@ impl Bridge {
             pending.replace(StartupCall { id, reply });
         }
         let pipe = |msg| io::Error::new(io::ErrorKind::BrokenPipe, msg);
-        if !self.send_input(frame, None).await {
+        let write_clock = crate::provider_startup_wait::write_clock();
+        if !self.send_input(frame, None, write_clock.clone()).await {
             return Err(pipe("native startup input was closed"));
         }
-        let mut response = receiver
+        let (mut response, received) = receiver
             .await
             .map_err(|_| pipe("native startup reply was lost"))?;
         if response.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
@@ -245,6 +248,9 @@ impl Bridge {
         let result = response["result"].take();
         if !result.is_object() {
             return Err(invalid("native startup returned no result"));
+        }
+        if let Some(from) = write_clock.as_ref().and_then(|clock| clock.get()) {
+            crate::provider_startup_wait::reply(method, *from, received);
         }
         Ok(result)
     }

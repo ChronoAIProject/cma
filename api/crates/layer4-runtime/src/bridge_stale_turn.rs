@@ -174,6 +174,7 @@ impl Bridge {
             discarded: Arc::clone(&discarded),
         });
         queued.send(BridgeInput {
+            write_clock: None,
             frame,
             authority: Some(authority),
             stop: Some(QueuedStop {

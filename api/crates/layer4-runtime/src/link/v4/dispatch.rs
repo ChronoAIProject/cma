@@ -58,6 +58,7 @@ pub(super) async fn dispatch<P, R>(
         sandbox_owner_for_slot,
         effect,
         checks,
+        attach_provider_wait,
     }: Action<P, R>,
 ) -> Fenced<FencedReceipt<R>>
 where
@@ -114,8 +115,9 @@ where
     // The task retains the observation and permit if the HTTP waiter disconnects.
     // Dropping an unfinished observation records an interruption even without a waiter.
     let result = tokio::spawn(async move {
-        let (result, replayed) = crate::supervisor::scope_mutation_replay(
-            STARTUP_ACCESS_TOOL.scope(request.startup_access_tool, async {
+        let dispatch = crate::supervisor::scope_mutation_replay(STARTUP_ACCESS_TOOL.scope(
+            request.startup_access_tool,
+            async {
                 // Validate both precheck permits before operation_gate and
                 // reacquire both live under operation_gate inside dispatch.
                 let prepared_slot = match &owner {
@@ -137,11 +139,22 @@ where
                         fence, mutation, payload, &sessions, effect, checks,
                     )
                     .await
-            }),
-        )
-        .await;
+            },
+        ));
+        let ((mut result, replayed), wait_ms) = if attach_provider_wait.is_some() {
+            crate::provider_startup_wait::measure(dispatch).await
+        } else {
+            (dispatch.await, None)
+        };
         observation.replayed = replayed;
         observation.record(&result);
+        // Timing belongs only to this response. The ledger and its replay digest
+        // always describe the same validated operation outcome.
+        if let (Some(attach), Some(ms), Ok(Ok(receipt))) =
+            (attach_provider_wait, wait_ms, &mut result)
+        {
+            attach(receipt, ms);
+        }
         result
     })
     .await

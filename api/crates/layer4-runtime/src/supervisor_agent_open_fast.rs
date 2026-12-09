@@ -53,6 +53,7 @@ impl Supervisor {
         let (wt_failed_tx, mut wt_failed_rx) = tokio::sync::watch::channel(false);
         let wt_failed_tx_ref = &wt_failed_tx;
         let worktree_fut = async {
+            let from = std::time::Instant::now();
             let outcome: Fenced<SlotBinding> = async {
                 let updated = match self
                     .prepare_worktree_stage(permit, binding.clone(), &worktree_guard, None)
@@ -70,6 +71,7 @@ impl Supervisor {
                 Ok(Ok(updated))
             }
             .await;
+            crate::provider_startup_wait::worktree(from, std::time::Instant::now());
             if !matches!(outcome, Ok(Ok(_))) {
                 let _ = wt_failed_tx_ref.send(true);
             }

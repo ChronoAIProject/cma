@@ -245,7 +245,7 @@ impl Bridge {
 
     #[cfg(test)]
     pub(crate) async fn send(&self, frame: Vec<u8>) -> bool {
-        self.send_input(frame, None).await
+        self.send_input(frame, None, None).await
     }
 
     pub(crate) async fn send_owned(
@@ -253,13 +253,14 @@ impl Bridge {
         frame: Vec<u8>,
         authority: crate::manager_ownership::OwnerSession,
     ) -> bool {
-        self.send_input(frame, Some(authority)).await
+        self.send_input(frame, Some(authority), None).await
     }
 
     async fn send_input(
         &self,
         frame: Vec<u8>,
         authority: Option<crate::manager_ownership::OwnerSession>,
+        write_clock: Option<crate::provider_startup_wait::WriteClock>,
     ) -> bool {
         if frame.len() > MAX_FRAME_BYTES || stale_turn::is_untrusted_stop(&frame) {
             return false;
@@ -276,6 +277,7 @@ impl Bridge {
             .input
             .send(BridgeInput {
                 frame,
+                write_clock,
                 authority,
                 stop: None,
             })

@@ -418,6 +418,7 @@ async fn writer_discards_stop_when_retained_output_has_a_gap() {
     spawn_writer(writer, queued);
     sender
         .send(BridgeInput {
+            write_clock: None,
             frame: b"stop".to_vec(),
             authority: None,
             stop: Some(QueuedStop {
@@ -430,6 +431,7 @@ async fn writer_discards_stop_when_retained_output_has_a_gap() {
         .unwrap();
     sender
         .send(BridgeInput {
+            write_clock: None,
             frame: b"ordinary".to_vec(),
             authority: None,
             stop: None,

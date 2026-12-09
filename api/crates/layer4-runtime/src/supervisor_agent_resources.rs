@@ -28,9 +28,10 @@ impl Supervisor {
     pub(crate) async fn open_agent_complete_effect(
         &self,
         permit: &MutationPermit,
-        _started: bool,
+        started: bool,
         request: OpenAgentCompletePayload,
     ) -> Fenced<OpenAgentCompleteReceipt> {
+        crate::provider_startup_wait::begin_open(started);
         let started = std::time::Instant::now();
         self.require_preparation().await?;
         self.validate_slot_launch_plan(&request.launch)?;

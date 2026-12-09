@@ -44,6 +44,7 @@ struct Action<P, R> {
     descendants: Descendants,
     home_bound: bool,
     sandbox_owner_for_slot: bool,
+    attach_provider_wait: Option<fn(&mut R, u64)>,
     effect: MutationExecutor<P, R>,
     checks: Option<MutationChecks<P, R>>,
 }
@@ -55,6 +56,7 @@ macro_rules! action {
             descendants: Descendants::$descendants,
             home_bound: $home_bound,
             sandbox_owner_for_slot: false,
+            attach_provider_wait: None,
             effect: |supervisor, permit, started, payload| {
                 Box::pin(supervisor.$effect(permit, started, payload))
             },
@@ -196,6 +198,7 @@ async fn open(
         open_agent_complete_effect
     );
     action.checks = Some(Supervisor::open_agent_checks());
+    action.attach_provider_wait = Some(|receipt, ms| receipt.provider_wait_ms = Some(ms));
     direct(supervisor, headers, request, target, fingerprint, action).await
 }
 
