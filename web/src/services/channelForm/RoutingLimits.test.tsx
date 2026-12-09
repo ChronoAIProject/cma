@@ -92,3 +92,36 @@ it('identifies invalid routing limits and submits only valid boundary values', a
     expect(screen.getByRole('spinbutton', { name: label })).toHaveValue(maximum);
   }
 });
+
+it.each([false, true])(
+  'offers a Telegram chat only with an attached direct source (%s)',
+  (direct) => {
+    const saved: Channel = {
+      ...channel,
+      definition: {
+        ...channel.definition,
+        sources: [
+          { type: 'nyxid_relay', platform: 'telegram', route_ids: ['fixture-route'] },
+          ...(direct ? [{ type: 'telegram' }] : []),
+        ],
+      },
+    };
+    render(<ChannelEditor channel={saved} onDone={vi.fn()} denied={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Default reply type' }));
+    const telegram = screen.getByRole('option', { name: /Telegram chat/ });
+    if (direct) {
+      fireEvent.click(telegram);
+      expect(screen.getByLabelText('Reply source ID')).toHaveValue('telegram');
+      expect(screen.getByLabelText('Reply chat ID')).toBeVisible();
+    } else {
+      expect(telegram).toHaveAttribute('aria-disabled', 'true');
+      expect(telegram).toHaveTextContent(
+        'Requires a Direct Telegram bot attached to this channel.',
+      );
+      fireEvent.click(telegram);
+      expect(screen.queryByLabelText('Reply chat ID')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('option', { name: 'NyxID conversation' }));
+      expect(screen.getByLabelText('Reply source ID')).toHaveValue('relay_telegram');
+    }
+  },
+);

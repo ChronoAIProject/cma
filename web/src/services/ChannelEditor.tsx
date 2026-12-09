@@ -422,7 +422,12 @@ export function ChannelEditor({
           >
             <ValidationMessageScope value={!pending && !busy ? channelForm.errors : {}}>
               {section.kind === 'channel' ? (
-                <RoutingFields value={routing} onChange={editRouting} limitErrors={limitErrors} />
+                <RoutingFields
+                  value={routing}
+                  sources={baseline?.definition.sources}
+                  onChange={editRouting}
+                  limitErrors={limitErrors}
+                />
               ) : activeConsumer ? (
                 <>
                   {additional ? (
