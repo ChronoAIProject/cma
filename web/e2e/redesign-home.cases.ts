@@ -78,7 +78,7 @@ export function registerRedesignHomeCases() {
             .boundingBox();
           expect(manage!.y + manage!.height).toBeLessThan(900);
           const templates = await page
-            .getByRole('button', { name: 'Research a topic', exact: true })
+            .getByRole('button', { name: 'Research', exact: true })
             .boundingBox();
           expect(templates!.y).toBeLessThan(900);
           await expect(
@@ -338,7 +338,7 @@ export function registerRedesignTemplateCases() {
         await page.getByLabel('Your task', { exact: true }).fill('Independent free-text draft');
         await page
           .getByRole('group', { name: 'Task templates', exact: true })
-          .getByRole('button', { name: 'Write a document', exact: true })
+          .getByRole('button', { name: 'Write a doc', exact: true })
           .click();
         await expect(page.getByLabel('Document type', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();

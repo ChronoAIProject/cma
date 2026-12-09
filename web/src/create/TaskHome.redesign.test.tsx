@@ -11,6 +11,7 @@ import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskCreationStatus } from './TaskCreationStatus';
 import { taskTemplates } from './taskTemplateModel';
 import { taskDraftStorageKey } from './taskDraft';
+import { starterTitle } from './taskTemplateLabels.test-support';
 
 const capacity: SandboxCapacity = {
   resource: 'sandbox',
@@ -55,7 +56,7 @@ it('uses the same catalog across first visit and daily Home without replacing th
     />,
   );
   for (const template of taskTemplates)
-    expect(screen.getByRole('button', { name: template.name })).toBeVisible();
+    expect(screen.getByRole('button', { name: starterTitle(template.name) })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Templates' })).toBeNull();
   const input = screen.getByLabelText('Your task');
   fireEvent.change(input, { target: { value: 'Keep my draft' } });
@@ -72,7 +73,7 @@ it('uses the same catalog across first visit and daily Home without replacing th
   expect(screen.getByLabelText('Your task')).toBe(input);
   expect(input).toHaveValue('Keep my draft');
   for (const template of taskTemplates)
-    expect(screen.getByRole('button', { name: template.name })).toBeVisible();
+    expect(screen.getByRole('button', { name: starterTitle(template.name) })).toBeVisible();
   const crew = screen.getByRole('region', { name: 'Your crew' });
   expect(input.compareDocumentPosition(crew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(sessionStorage.getItem(taskDraftStorageKey('owner'))).toBe(saved);

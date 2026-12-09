@@ -8,6 +8,7 @@ import { TaskTemplateFields } from './TaskTemplateFields';
 import { compileTaskTemplate, type TaskTemplate } from './taskTemplateModel';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { taskDraftStorageKey } from './taskDraft';
+import { starterTitle } from './taskTemplateLabels.test-support';
 
 const ERROR = 'Enter a complete HTTP or HTTPS link to your spreadsheet.';
 const VALID_LINK = ' https://example.com/synthetic.csv ';
@@ -44,7 +45,7 @@ function setup(context: Partial<TaskHomeProps> = {}, overrides: Partial<CmaWebCl
 }
 
 async function chooseTemplate(name: string) {
-  const button = screen.queryByRole('button', { name });
+  const button = screen.queryByRole('button', { name: starterTitle(name) });
   if (button) {
     fireEvent.click(button);
     return;

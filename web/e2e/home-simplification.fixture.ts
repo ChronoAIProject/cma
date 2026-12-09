@@ -1,9 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { redesignHomeFixture, redesignTime, type HomeState } from './redesign-home.fixture';
+import { starterTitle } from '../src/create/taskTemplateLabels.test-support';
 
 export async function selectHomeTemplate(page: Page, name: string) {
-  const button = page.getByRole('button', { name, exact: true });
-  if (await button.isVisible()) return button.click();
+  const button = page.getByRole('button', { name: starterTitle(name), exact: true });
+  if (await button.isVisible()) return button.press('Enter');
   await page.getByRole('button', { name: 'Templates', exact: true }).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
 }
