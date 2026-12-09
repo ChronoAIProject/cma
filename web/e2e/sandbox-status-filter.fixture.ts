@@ -4,7 +4,7 @@ import type { SandboxDetail } from '../src/api-client';
 
 export async function choose(page: Page, picker: string, option: string) {
   await page.getByRole('button', { name: picker, exact: true }).click();
-  await page.getByRole('menuitemradio', { name: option, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
 }
 
 export class LocalSandboxFilters {

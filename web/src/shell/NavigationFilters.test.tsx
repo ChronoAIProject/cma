@@ -48,10 +48,10 @@ it('offers each canonical Sandbox transition and names the selected state in the
     const picker = screen.getByRole('button', { name: 'Sandbox status filter' });
     await user.click(picker);
     const menu = within(screen.getByRole('listbox', { name: 'Sandbox status filter' }));
-    expect(menu.getAllByRole('option', { name: 'Provisioning' })).toHaveLength(1);
-    expect(menu.getAllByRole('option', { name: 'Installing' })).toHaveLength(1);
-    expect(menu.getAllByRole('option', { name: 'Updating runtime' })).toHaveLength(1);
-    expect(menu.getAllByRole('option', { name: 'Updating access' })).toHaveLength(1);
+    for (const transition of transitions)
+      expect(menu.getAllByRole('option', { name: transition })).toHaveLength(1);
+    expect(menu.queryByRole('option', { name: 'Updating access' })).not.toBeInTheDocument();
+    expect(menu.queryByRole('option', { name: 'Installing' })).not.toBeInTheDocument();
     expect(menu.queryByRole('option', { name: 'Starting' })).not.toBeInTheDocument();
     await user.click(menu.getByRole('option', { name: label }));
     expect(picker).toHaveTextContent(label);

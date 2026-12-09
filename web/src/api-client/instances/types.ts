@@ -50,6 +50,7 @@ const agentStatusValues = [
   'restarting',
   'deleting',
   'failed',
+  'deleted',
 ] as const;
 export const agentStatus = enumeration(...agentStatusValues);
 export const agentInventoryStatus = enumerationOrUnknown(...agentStatusValues);

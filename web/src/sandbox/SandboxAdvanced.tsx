@@ -60,6 +60,7 @@ export function SandboxAdvanced({
     return () => abort.abort();
   }, [client, sandbox, retry]);
   const operation = sandbox.lifecycle?.operation;
+  const startedAt = sandboxCurrentOperationResult(sandbox.lifecycle)?.startedAt;
   const eventStatus =
     error !== undefined
       ? undefined
