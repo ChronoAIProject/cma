@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_sandbox::pool::network_policy_tests;
+use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
 
 #[path = "native_resume_delayed_policy_tests.rs"]
 mod delayed_policy_tests;
@@ -95,9 +96,9 @@ async fn upgraded_native_runtime_retains_policy_after_original_definitions_are_r
         .await
         .unwrap();
     add_pod(&fixture);
-    let pod = runtime.pod_binding(&fixture.handle).await.unwrap();
+    let ready = ready_for_assignment(&runtime, &fixture.handle).await;
     runtime
-        .assign_pool_runtime(&fixture.handle, &pod, &fixture.next)
+        .assign_pool_runtime(&fixture.handle, &ready, &fixture.next)
         .await
         .unwrap()
         .unwrap();

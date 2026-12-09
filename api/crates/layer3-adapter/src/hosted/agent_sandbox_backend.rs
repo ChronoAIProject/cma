@@ -9,6 +9,7 @@ use crate::{
     wire::{RequestFrame, ResponseFrame},
     *,
 };
+use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use std::sync::Arc;
 use tokio::sync::mpsc;

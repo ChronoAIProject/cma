@@ -365,11 +365,15 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
         }
     });
 
-    let binding = v2_client
+    let (member, _, binding) = v2_client
         .wait_ready_for_create(&runtime_handle)
         .await
         .unwrap();
     pod_driver.await.unwrap();
+    assert_eq!(
+        member.metadata.uid.as_deref(),
+        Some(binding.sandbox_uid.as_str())
+    );
     assert_eq!(binding.pod_uid, "pod-uid-1");
     assert_eq!(binding.pod_ip.to_string(), "10.244.0.9");
 

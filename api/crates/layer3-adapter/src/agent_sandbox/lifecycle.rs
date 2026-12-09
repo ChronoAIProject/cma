@@ -6,6 +6,7 @@ use crate::{
     provider::ProviderSandboxRequest, Result, RuntimeFinalityReceipt, RuntimeHandle,
     RuntimeProviderIncarnation, RuntimeProvisionReceipt,
 };
+use k8s_openapi::api::core::v1::Pod;
 use kube::{
     api::{
         DeleteParams, DynamicObject, Patch, PatchParams, PostParams, Preconditions,
@@ -238,8 +239,21 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<super::PodBinding> {
-        match self.wait_ready_outcome(runtime, timeout).await? {
-            super::WaitReadyOutcome::Ready(binding) => Ok(binding),
+        self.wait_ready_objects(runtime, timeout)
+            .await
+            .map(|(_, _, binding)| binding)
+    }
+
+    pub(super) async fn wait_ready_objects(
+        &self,
+        runtime: &RuntimeHandle,
+        timeout: Duration,
+    ) -> Result<(DynamicObject, Pod, super::PodBinding)> {
+        match self
+            .wait_ready_for_target_generation(runtime, timeout, None, None)
+            .await?
+        {
+            super::WaitReadyOutcome::Ready(ready) => Ok(ready),
             super::WaitReadyOutcome::TargetStartupExited(exit) => {
                 Err(crate::AdapterError::RuntimeTargetStartupExited(exit))
             }
@@ -247,36 +261,6 @@ impl AgentSandboxClient {
                 "Sandbox runtime container is stuck in {reason}"
             ))),
         }
-    }
-
-    pub(crate) async fn wait_ready_outcome(
-        &self,
-        runtime: &RuntimeHandle,
-        timeout: Duration,
-    ) -> Result<super::WaitReadyOutcome> {
-        self.wait_ready_outcome_for_target(runtime, timeout, None)
-            .await
-    }
-
-    pub(crate) async fn wait_ready_outcome_for_target(
-        &self,
-        runtime: &RuntimeHandle,
-        timeout: Duration,
-        target: Option<&super::TargetStartupExpectation>,
-    ) -> Result<super::WaitReadyOutcome> {
-        self.wait_ready_outcome_for_target_generation(runtime, timeout, target, None)
-            .await
-    }
-
-    pub(crate) async fn wait_ready_outcome_for_target_generation(
-        &self,
-        runtime: &RuntimeHandle,
-        timeout: Duration,
-        target: Option<&super::TargetStartupExpectation>,
-        resumed_generation: Option<u64>,
-    ) -> Result<super::WaitReadyOutcome> {
-        self.wait_ready_for_target_generation(runtime, timeout, target, resumed_generation)
-            .await
     }
 
     /// The caller coordinates its Agent writers before changing operating mode.

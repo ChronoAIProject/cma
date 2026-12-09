@@ -269,12 +269,13 @@ async fn changed_template_refuses_adoption_assignment_and_resume_before_any_writ
                     runtime_restart_count: None,
                     runtime_generation: None,
                 };
+                let client = client.as_ref().unwrap();
+                let handle = runtime.as_ref().unwrap();
+                let member = client.get(handle).await.unwrap().unwrap();
                 assert!(client
-                    .as_ref()
-                    .unwrap()
                     .assign_pool_runtime(
-                        runtime.as_ref().unwrap(),
-                        &pod,
+                        handle,
+                        &(member, Default::default(), pod),
                         previous.as_ref().unwrap()
                     )
                     .await

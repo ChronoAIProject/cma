@@ -43,7 +43,7 @@ pub enum NativeClaimGuardReason {
 }
 
 pub(super) struct Sample {
-    binding: Option<PodBinding>,
+    binding: Option<(DynamicObject, Pod, PodBinding)>,
     pod_uid: String,
     restart_count: Option<i32>,
     waiting_failure: Option<NativeClaimGuardReason>,
@@ -125,7 +125,7 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         });
     let binding = if ready {
         match model::pod_binding(member, pod) {
-            Ok(binding) => Some(binding),
+            Ok(binding) => Some((member.clone(), pod.clone(), binding)),
             Err(AdapterError::Unavailable(_)) => None,
             Err(error) => return Err(error),
         }
@@ -173,22 +173,16 @@ where
         .try_with(|deadline| *deadline)
         .ok()
         .flatten();
-    wait_with_recheck("home", deadline, observe).await
-}
-
-async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<PodBinding>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Sample>>,
-{
-    wait_with_recheck(stage, None, observe).await
+    wait_with_recheck("home", deadline, observe)
+        .await
+        .map(|(_, _, binding)| binding)
 }
 
 async fn wait_with_recheck<F, Fut>(
     stage: &'static str,
     recheck_authority_deadline: Option<Instant>,
     mut observe: F,
-) -> Result<PodBinding>
+) -> Result<(DynamicObject, Pod, PodBinding)>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Sample>>,
@@ -257,7 +251,7 @@ where
 pub(super) fn validated_binding(
     observed: Sample,
     previous: &mut Option<(String, i32)>,
-) -> Result<Option<PodBinding>> {
+) -> Result<Option<(DynamicObject, Pod, PodBinding)>> {
     if let Some(reason) = observed.waiting_failure {
         return Err(AdapterError::NativeClaimNotReady(reason));
     }
@@ -337,14 +331,16 @@ impl AgentSandboxClient {
     pub(crate) async fn wait_ready_for_create(
         &self,
         runtime: &RuntimeHandle,
-    ) -> Result<PodBinding> {
+    ) -> Result<(DynamicObject, Pod, PodBinding)> {
         if !self.config.native_claim_guard_enabled {
-            return self.wait_ready(runtime, Duration::from_secs(180)).await;
+            return self
+                .wait_ready_objects(runtime, Duration::from_secs(180))
+                .await;
         }
         if self.has_reflector() {
             return self.watch_ready_for_create(runtime).await;
         }
-        wait("bind", || async {
+        wait_with_recheck("bind", None, || async {
             let (name, _) = model::parse_handle(runtime)?;
             let (member, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
             let member = member?.ok_or_else(|| super::unavailable("Sandbox no longer exists"))?;
