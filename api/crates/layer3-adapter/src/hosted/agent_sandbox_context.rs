@@ -186,20 +186,15 @@ impl AgentSandboxBackend {
             .metadata
             .get("cma/runtime-generation")
             .and_then(|value| value.parse::<u64>().ok());
-        let pod = self
-            .wait_ready_with_breaker_for_target(
-                handle,
-                Duration::from_secs(180),
-                target,
-                resumed_generation,
-            )
+        let ready = self
+            .wait_ready_with_breaker(handle, target, resumed_generation)
             .await?;
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
             // Readiness can consume the remaining window; never bind expired work.
             crate::agent_sandbox::funding::deadline(until)?;
         }
-        self.assign_and_bind(handle, &pod, request).await
+        self.assign_and_bind(handle, &ready, request).await
     }
 
     pub(super) async fn inspect_native_context(

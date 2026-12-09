@@ -22,7 +22,6 @@ pub(crate) fn nonzero_startup_exit(
     if expected.sandbox_uid.is_empty() || expected.generation == 0 {
         return None;
     }
-    let target_digest = target_image_digest(&expected.target_image)?;
     if object.metadata.deletion_timestamp.is_some()
         || object.uid().as_deref() != Some(expected.sandbox_uid.as_str())
         || object
@@ -52,27 +51,8 @@ pub(crate) fn nonzero_startup_exit(
         return None;
     }
     let pod_uid = pod.uid().filter(|uid| !uid.is_empty())?;
-    let spec_runtime_image = pod
-        .spec
-        .as_ref()?
-        .containers
-        .iter()
-        .find(|container| container.name == "runtime")?
-        .image
-        .as_deref()?;
-    if spec_runtime_image != expected.target_image {
-        return None;
-    }
-    let runtime = pod
-        .status
-        .as_ref()?
-        .container_statuses
-        .as_ref()?
-        .iter()
-        .find(|status| status.name == "runtime")?;
-    if runtime.ready
-        || !image_matches_target(&runtime.image_id, &expected.target_image, target_digest)
-    {
+    let runtime = runtime_for_image(pod, &expected.target_image)?;
+    if runtime.ready {
         return None;
     }
     let terminated = terminated_runtime_instance(runtime)?;
@@ -92,6 +72,28 @@ pub(crate) fn nonzero_startup_exit(
         exit_code: terminated.exit_code,
         reason: terminated.reason.clone(),
     })
+}
+
+pub(super) fn runtime_for_image<'a>(pod: &'a Pod, image: &str) -> Option<&'a ContainerStatus> {
+    let spec_runtime_image = pod
+        .spec
+        .as_ref()?
+        .containers
+        .iter()
+        .find(|container| container.name == "runtime")?
+        .image
+        .as_deref()?;
+    if spec_runtime_image != image {
+        return None;
+    }
+    let runtime = pod
+        .status
+        .as_ref()?
+        .container_statuses
+        .as_ref()?
+        .iter()
+        .find(|status| status.name == "runtime")?;
+    image_matches_target(&runtime.image_id, image, target_image_digest(image)?).then_some(runtime)
 }
 
 fn target_image_digest(target_image: &str) -> Option<&str> {

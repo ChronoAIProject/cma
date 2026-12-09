@@ -1,5 +1,6 @@
+use k8s_openapi::api::core::v1::Pod;
 use kube::{
-    api::{Patch, PatchParams},
+    api::{DynamicObject, Patch, PatchParams},
     ResourceExt,
 };
 use serde_json::json;
@@ -404,7 +405,7 @@ impl AgentSandboxClient {
     pub(crate) async fn assign_pool_runtime(
         &self,
         runtime: &RuntimeHandle,
-        expected: &PodBinding,
+        ready: &(DynamicObject, Pod, PodBinding),
         request: &ProviderSandboxRequest,
     ) -> Result<
         Option<(
@@ -413,23 +414,19 @@ impl AgentSandboxClient {
             Option<HomeVolumeAttachment>,
         )>,
     > {
-        let object = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Sandbox disappeared before runtime binding"))?;
-        if !object.annotations().contains_key(NATIVE_HOME_ANNOTATION) {
+        let (member, pod, expected) = ready;
+        let Some(encoded) = member.annotations().get(NATIVE_HOME_ANNOTATION) else {
             return Ok(None);
-        }
+        };
         let origin: NativePoolHomeOrigin =
-            serde_json::from_str(&object.annotations()[NATIVE_HOME_ANNOTATION])
-                .map_err(|_| rejected("invalid native runtime origin"))?;
+            serde_json::from_str(encoded).map_err(|_| rejected("invalid native runtime origin"))?;
         origin.validate_for(
             &self.config.namespace,
             &self.config.deployment,
             &origin.claim.request.home,
         )?;
         if !origin.claim.request.home.policy.is_native_vct() {
-            self.verify_explicit_runtime_policy(&object).await?;
+            self.verify_explicit_runtime_policy(member).await?;
         }
         let mut environment = request.env.clone();
         environment.insert(
@@ -461,9 +458,18 @@ impl AgentSandboxClient {
             staging_startup_confirmed: false,
         };
         let (receipt, native_home) = if origin.claim.request.home.policy.is_native_vct() {
-            let home = super::native_assignment::native_home_coordinates(&origin)?;
-            let receipt = self
-                .assign_native_runtime(runtime, expected, request, &bootstrap, &origin, &home)
+            // An image update remains pin-authorized even if it returns to the pool digest.
+            let pool_image = !member
+                .annotations()
+                .contains_key(pool::runtime_upgrade::UPGRADE_ANNOTATION)
+                && super::target_startup::runtime_for_image(
+                    pod,
+                    &origin.claim.request.pool.spec.image.uri,
+                )
+                .and_then(|container| container.state.as_ref()?.running.as_ref())
+                .is_some();
+            let (receipt, home) = self
+                .assign_native_runtime(runtime, ready, request, &bootstrap, &origin, pool_image)
                 .await?;
             (receipt, Some(home))
         } else {

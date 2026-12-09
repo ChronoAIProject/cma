@@ -97,7 +97,7 @@ const RUNTIME_LABEL: &str = "cma/runtime-name";
 const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
 pub(crate) enum WaitReadyOutcome {
-    Ready(PodBinding),
+    Ready((DynamicObject, Pod, PodBinding)),
     TargetStartupExited(crate::RuntimeTargetStartupExit),
     WaitingBlocked {
         reason: &'static str,

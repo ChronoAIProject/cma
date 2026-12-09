@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
 use crate::agent_sandbox::pool::runtime_upgrade::UPGRADE_ANNOTATION;
 
 fn target(
@@ -415,8 +416,14 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
 
 #[tokio::test]
 async fn native_upgrade_bootstrap_proves_exact_upgraded_request_before_delivering_authority() {
+    for digest in ['a', 'b'] {
+        assert_pinned_bootstrap(&image(digest)).await;
+    }
+}
+
+async fn assert_pinned_bootstrap(image: &str) {
     let fixture = Resume::new().await;
-    let next = target(&fixture.home, 2, &image('b'));
+    let next = target(&fixture.home, 2, image);
     upgrade(&fixture, &fixture.previous, &next).await.unwrap();
     {
         let mut state = fixture.fixture.state.lock().unwrap();
@@ -425,19 +432,29 @@ async fn native_upgrade_bootstrap_proves_exact_upgraded_request_before_deliverin
                 "labels":{"cma/control-plane":"cma-test",crate::agent_sandbox::pods::TRACKING_LABEL:crate::agent_sandbox::pods::name_hash("warm-member")},
                 "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]},
             "status":{"phase":"Running","podIP":"10.0.0.7","conditions":[{"type":"Ready","status":"True"}]}}));
+        let pod = state
+            .rows
+            .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
+            .unwrap();
+        pod["spec"] = json!({"containers":[{"name":"runtime","image":next.image.uri}]});
+        pod["status"]["containerStatuses"] = json!([{
+            "name":"runtime","image":next.image.uri,"imageID":next.image.uri,"ready":true,
+            "containerID":"containerd://upgraded","restartCount":0,"state":{"running":{}}
+        }]);
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["status"]["conditions"][0]["observedGeneration"] =
             member["metadata"]["generation"].clone();
     }
     let runtime = client(&fixture.fixture, true);
-    let pod = runtime.pod_binding(&fixture.handle).await.unwrap();
+    let ready = ready_for_assignment(&runtime, &fixture.handle).await;
     assert!(runtime
-        .assign_pool_runtime(&fixture.handle, &pod, &fixture.previous)
+        .assign_pool_runtime(&fixture.handle, &ready, &fixture.previous)
         .await
         .is_err());
     assert!(fixture.fixture.state.lock().unwrap().assignments.is_empty());
+    fixture.fixture.state.lock().unwrap().calls.clear();
     runtime
-        .assign_pool_runtime(&fixture.handle, &pod, &next)
+        .assign_pool_runtime(&fixture.handle, &ready, &next)
         .await
         .unwrap()
         .unwrap();
@@ -445,6 +462,16 @@ async fn native_upgrade_bootstrap_proves_exact_upgraded_request_before_deliverin
         let state = fixture.fixture.state.lock().unwrap();
         assert_eq!(state.assignments.len(), 1);
         assert_eq!(state.assignments[0].pod_uid, "upgraded-pod");
+        for graph_resource in ["/sandboxclaims/", "/persistentvolumeclaims/", "/pods/"] {
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|(call, _)| call.contains(graph_resource))
+                    .count(),
+                2
+            );
+        }
         assert_eq!(
             state.assignments[0].environment["CHRONO_RUNTIME_GENERATION"],
             "2"

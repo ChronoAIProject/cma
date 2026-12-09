@@ -282,7 +282,11 @@ impl AgentSandboxClient {
             model::pod_binding(object, &pod)
         };
         match binding {
-            Ok(binding) => Ok(Some(WaitReadyOutcome::Ready(binding))),
+            Ok(binding) => Ok(Some(WaitReadyOutcome::Ready((
+                object.clone(),
+                pod,
+                binding,
+            )))),
             Err(AdapterError::Unavailable(_)) => Ok(None),
             Err(error) => Err(error),
         }
@@ -310,7 +314,7 @@ impl AgentSandboxClient {
         self.evaluate_binding_outcome(&object, owned_pod, target, resumed_generation)
     }
 
-    pub(super) async fn wait_ready_for_target_generation(
+    pub(crate) async fn wait_ready_for_target_generation(
         &self,
         runtime: &RuntimeHandle,
         timeout: Duration,
@@ -362,7 +366,7 @@ impl AgentSandboxClient {
     pub(super) async fn watch_ready_for_create(
         &self,
         runtime: &RuntimeHandle,
-    ) -> Result<PodBinding> {
+    ) -> Result<(DynamicObject, Pod, PodBinding)> {
         let (name, uid) = parse_handle(runtime)?;
         let readiness = super::NativeReadinessObservation::default();
         let mut previous = None;
