@@ -279,9 +279,9 @@ mod b5_reopen_mongo {
     async fn issue_1164_peer_reopen_stops_when_the_original_claim_expires() {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
         use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+        use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::bind_reopen_fixture;
         use crate::store::MongoSandboxStore;
         use layer2_core::sandbox::agent_io::AgentCommandStore;
-        use layer3_adapter::wire::v4::RuntimeIdentity;
         use layer3_adapter::AdapterError;
         use mongodb::bson::{doc, Document};
 
@@ -295,6 +295,7 @@ mod b5_reopen_mongo {
         let db = peer.database(&name);
         let at = layer2_core::now_rfc3339();
         let (reviving, _, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
+        let runtime = bind_reopen_fixture(&store, &reviving).await;
         let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
         let ctx = readback
             .read_admitted_sandbox_operation(&reviving.id, shard)
@@ -319,14 +320,7 @@ mod b5_reopen_mongo {
         hydrated_agent.hydrate_operation_lease(expected_agent.operation_lease().cloned());
         assert_eq!(expected_agent, hydrated_agent);
         let retained = reviving.retained_runtime_binding().unwrap();
-        let home = reviving.retained_home_recovery().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
-        let runtime = RuntimeIdentity {
-            sandbox_id: reviving.id.to_string(),
-            generation: ctx.runtime_generation,
-            home_identity: home.home_identity.clone(),
-            boot_id: "b".repeat(32),
-        };
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
             runtime.clone(),
             false,
@@ -336,8 +330,8 @@ mod b5_reopen_mongo {
         let phases = store.sandbox_phases("reviving");
         let now_ms = phases.server_time_ms().await.unwrap();
         let batch = || {
-            SandboxWorker::retained_reopen_fixture_batch(
-                &ctx.lease,
+            SandboxWorker::bound_reopen_fixture_batch(
+                &ctx,
                 runtime.clone(),
                 &agent,
                 tombstones.clone(),

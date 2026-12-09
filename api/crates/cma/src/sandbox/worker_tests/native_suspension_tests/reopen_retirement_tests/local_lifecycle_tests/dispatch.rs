@@ -4,6 +4,7 @@ use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
 use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
 use crate::sandbox::worker::SandboxWorker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::bind_reopen_fixture;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
     retained_dispatch_fixture_scope, retained_dispatch_fixture_scope_with_validity,
 };
@@ -11,7 +12,6 @@ use crate::store::MongoSandboxStore;
 use futures_util::future::LocalBoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox};
-use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus};
 use mongodb::bson::{doc, Document};
 use std::future::Future;
@@ -29,6 +29,7 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     let readback = MongoSandboxStore::open(&peer, &name).await.unwrap();
     let at = layer2_core::now_rfc3339();
     let (reviving, _, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
+    let runtime = bind_reopen_fixture(&store, &reviving).await;
     let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
     let phases = readback.sandbox_phases("reviving");
     let now_ms = phases.server_time_ms().await.unwrap();
@@ -56,16 +57,6 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     let reviving = readback.get_sandbox(&reviving.id).await.unwrap().unwrap();
     assert_eq!(reviving.in_flight_operation(), Some(&ctx.lease));
     assert_eq!(ctx.lease.lease_until_ms, expires);
-    let runtime = RuntimeIdentity {
-        sandbox_id: reviving.id.to_string(),
-        generation: ctx.runtime_generation,
-        home_identity: reviving
-            .retained_home_recovery()
-            .unwrap()
-            .home_identity
-            .clone(),
-        boot_id: "b".repeat(32),
-    };
     let handle = RuntimeHandle::new(&reviving.retained_runtime_binding().unwrap().runtime_id);
     let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
         runtime.clone(),
@@ -73,9 +64,8 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     ));
     let worker = retained_worker(store.clone(), adapter.clone()).await;
     let observed = adapter.status().unwrap();
-    let batch = SandboxWorker::retained_reopen_fixture_batch(
-        &ctx.lease, runtime, &agent, tombstones, now_ms,
-    );
+    let batch =
+        SandboxWorker::bound_reopen_fixture_batch(&ctx, runtime, &agent, tombstones, now_ms);
     // Both race operands are boxed in synchronous frames before the boxed
     // timeout/join phase takes them, so this scenario keeps only pointers.
     let dispatch = dispatch_placed_for(
@@ -161,6 +151,7 @@ async fn exercise_peer_delete_ordering(peer: &mongodb::Client, reply_in_flight: 
     );
     let at = layer2_core::now_rfc3339();
     let (reviving, _, agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
+    let runtime = bind_reopen_fixture(&store, &reviving).await;
     seed_accepted_mint(
         &database,
         &reviving,
@@ -173,16 +164,6 @@ async fn exercise_peer_delete_ordering(peer: &mongodb::Client, reply_in_flight: 
         .await
         .unwrap()
         .unwrap();
-    let runtime = RuntimeIdentity {
-        sandbox_id: reviving.id.to_string(),
-        generation: ctx.runtime_generation,
-        home_identity: reviving
-            .retained_home_recovery()
-            .unwrap()
-            .home_identity
-            .clone(),
-        boot_id: "b".repeat(32),
-    };
     let handle = RuntimeHandle::new(&reviving.retained_runtime_binding().unwrap().runtime_id);
     let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
         runtime.clone(),
@@ -195,9 +176,8 @@ async fn exercise_peer_delete_ordering(peer: &mongodb::Client, reply_in_flight: 
         .server_time_ms()
         .await
         .unwrap();
-    let batch = SandboxWorker::retained_reopen_fixture_batch(
-        &ctx.lease, runtime, &agent, tombstones, now_ms,
-    );
+    let batch =
+        SandboxWorker::bound_reopen_fixture_batch(&ctx, runtime, &agent, tombstones, now_ms);
     let profiles = Arc::new(layer2_core::profiles::store::InMemoryProfileStore::default());
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let service = layer2_core::sandbox::SandboxService::new(

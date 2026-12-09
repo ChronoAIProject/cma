@@ -405,6 +405,27 @@ mod tests {
             )
         }
 
+        pub(in crate::sandbox) fn bound_reopen_fixture_batch(
+            claim: &crate::sandbox::worker::fenced_timeout::OperationContext,
+            runtime: RuntimeIdentity,
+            agent: &Agent,
+            requested: Vec<RetainedDirectoryTombstone>,
+            now_ms: i64,
+        ) -> RetainedReopenBatch {
+            batch(
+                ReopenAuthority {
+                    lease: &claim.lease,
+                    originating_fence: claim.lease.originating_fence(),
+                    owner_epoch: claim.owner_epoch,
+                    runtime,
+                    attempt: ReopenAttempt::Revive,
+                    now_ms,
+                },
+                agent,
+                requested,
+            )
+        }
+
         pub(in crate::sandbox) async fn verify_retained_batch_retry_fixture(
             agent: &Agent,
             reject_replacement_boot: bool,

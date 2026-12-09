@@ -130,42 +130,106 @@ pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope_wi
     valid_for: Duration,
     effect: F,
 ) -> F::Output {
+    if let Some(sandbox) = store.read_revive_unlaunched_source(claim).await.unwrap() {
+        record_resume_permit(store, claim, &sandbox).await;
+    }
+    retained_fixture_scope_with_validity(store, claim, "fixture-version", valid_for, effect).await
+}
+
+async fn record_resume_permit(
+    store: &MongoSandboxStore,
+    claim: &OperationContext,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
-    if let Some(sandbox) = store.read_revive_unlaunched_source(claim).await.unwrap() {
-        let source = sandbox.retained_runtime_binding().unwrap();
-        let native = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .receipt
-            .as_ref()
-            .unwrap()
-            .native_authority
-            .as_ref()
-            .unwrap();
-        let permit = RuntimeTransitionPermit {
-            runtime: RuntimeHandle(source.runtime_id.clone()),
-            generation: source.provision_generation.unwrap(),
-            controller_uid: native.sandbox_uid.clone(),
-            resource_version: "fixture-version".into(),
-            operation_id: claim
-                .keys()
-                .supervisor_operation_key("revive.resume")
-                .to_string(),
-            action: RuntimeTransitionAction::Resume,
-        };
-        assert_eq!(
-            store
-                .retained_transition_permit(claim, &sandbox, Some(&permit))
-                .await
-                .unwrap(),
-            Confirmed::Applied(Some(permit)),
-        );
-    }
-    retained_fixture_scope_with_validity(store, claim, "fixture-version", valid_for, effect).await
+    let source = sandbox.retained_runtime_binding().unwrap();
+    let native = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap();
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(source.runtime_id.clone()),
+        generation: source.provision_generation.unwrap(),
+        controller_uid: native.sandbox_uid.clone(),
+        resource_version: "fixture-version".into(),
+        operation_id: claim
+            .keys()
+            .supervisor_operation_key("revive.resume")
+            .to_string(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    assert_eq!(
+        store
+            .retained_transition_permit(claim, sandbox, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(permit)),
+    );
+}
+
+/// Complete the synthetic Resume before racing batch dispatch against a peer.
+/// The replacement authenticates the original owner on its retained Home.
+pub(in crate::sandbox::worker_tests) async fn bind_reopen_fixture(
+    store: &MongoSandboxStore,
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> RuntimeIdentity {
+    use crate::dependency_test_support::owner_epoch_contract::{owner, replacement};
+    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+    use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+
+    let claim = store
+        .read_admitted_sandbox_operation(
+            &sandbox.id,
+            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let source = sandbox.retained_runtime_binding().unwrap();
+    let previous = owner(sandbox, &claim.lease.owner_member, 1, source);
+    let receiver = replacement(&previous, claim.owner_epoch, claim.runtime_generation).runtime;
+    let reservation = store
+        .reserve_receiver_incarnation(
+            &claim,
+            ReceiverIncarnationTarget {
+                revision: sandbox.revision,
+                runtime_id: &source.runtime_id,
+                generation: receiver.generation,
+                home_identity: &receiver.home_identity,
+            },
+        )
+        .await
+        .unwrap();
+    record_resume_permit(store, &claim, sandbox).await;
+    let watermark = SandboxOwnerWatermark {
+        receiver: receiver.clone(),
+        record: SandboxOwnerRecord::Present {
+            owner: previous,
+            retired: false,
+        },
+    };
+    let bound = store
+        .bind_receiver_incarnation(
+            &claim,
+            &reservation,
+            &source.runtime_id,
+            &receiver,
+            Some(&watermark),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bound.runtime, receiver);
+    assert!(bound.epoch > 1);
+    receiver
 }
 
 pub(super) struct RetainedFixtureReceiver {
