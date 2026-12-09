@@ -87,7 +87,7 @@ impl AgentSandboxClient {
                 "metric runtime assignment does not match persisted authority",
             ));
         }
-        let Some(pod) = self.pod_get_opt(&name).await.map_err(api_error)? else {
+        let Some(pod) = self.pods.get_opt(&name).await.map_err(api_error)? else {
             return Err(unavailable("metric runtime Pod absent"));
         };
         if !model::owned_pod(&pod, &self.config, &name, &origin.sandbox_uid) {

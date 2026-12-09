@@ -36,9 +36,9 @@ impl AttachmentReader {
         prior: &PauseNode,
     ) -> Result<Option<String>> {
         let claim_name = origin.storage_reference()?;
-        let use_watch = client.has_reflector();
         let Some(claim) = client
-            .pvc_get_opt(&claim_name)
+            .claims
+            .get_opt(&claim_name)
             .await
             .map_err(super::api_error)?
         else {
@@ -55,7 +55,9 @@ impl AttachmentReader {
         let Some(pv_name) = claim.spec.and_then(|spec| spec.volume_name) else {
             return Ok(None);
         };
-        let Some(pv) = super::watch_read::get_opt(&self.volumes, &pv_name, use_watch)
+        let Some(pv) = self
+            .volumes
+            .get_opt(&pv_name)
             .await
             .map_err(super::api_error)?
         else {
@@ -78,7 +80,9 @@ impl AttachmentReader {
         }
         let Some(csi) = spec.csi else { return Ok(None) };
         let name = attachment_name(&csi.volume_handle, &csi.driver, &prior.node);
-        let Some(attachment) = super::watch_read::get_opt(&self.attachments, &name, use_watch)
+        let Some(attachment) = self
+            .attachments
+            .get_opt(&name)
             .await
             .map_err(super::api_error)?
         else {
@@ -295,7 +299,7 @@ impl AgentSandboxClient {
             return Ok(());
         }
         let name = member.name_any();
-        let pod = match tokio::time::timeout(READ_TIMEOUT, self.pod_get_opt(&name)).await {
+        let pod = match tokio::time::timeout(READ_TIMEOUT, self.pods.get_opt(&name)).await {
             Ok(Ok(Some(pod))) => pod,
             Ok(Ok(None)) => return Ok(()),
             _ => {

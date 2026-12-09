@@ -49,7 +49,6 @@ mod termination;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
 pub(crate) use target_startup::TargetStartupExpectation;
 mod upgrade;
-mod watch_read;
 mod watch_ready;
 pub use crate::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
 
@@ -241,33 +240,6 @@ impl AgentSandboxClient {
         self.pools.has_reflector()
     }
 
-    pub(super) async fn sandbox_get_opt(&self, name: &str) -> kube::Result<Option<DynamicObject>> {
-        watch_read::get_opt(&self.sandboxes, name, self.has_reflector()).await
-    }
-
-    pub(super) async fn sandbox_get(&self, name: &str) -> kube::Result<DynamicObject> {
-        watch_read::get(&self.sandboxes, name, self.has_reflector()).await
-    }
-
-    pub(super) async fn pod_get_opt(&self, name: &str) -> kube::Result<Option<Pod>> {
-        watch_read::get_opt(&self.pods, name, self.has_reflector()).await
-    }
-
-    pub(super) async fn pod_get(&self, name: &str) -> kube::Result<Pod> {
-        watch_read::get(&self.pods, name, self.has_reflector()).await
-    }
-
-    pub(super) async fn pvc_get_opt(
-        &self,
-        name: &str,
-    ) -> kube::Result<Option<PersistentVolumeClaim>> {
-        watch_read::get_opt(&self.claims, name, self.has_reflector()).await
-    }
-
-    pub(super) async fn pvc_get(&self, name: &str) -> kube::Result<PersistentVolumeClaim> {
-        watch_read::get(&self.claims, name, self.has_reflector()).await
-    }
-
     fn selector(&self) -> String {
         format!("{OWNER_LABEL}={}", self.config.deployment)
     }
@@ -288,7 +260,7 @@ impl AgentSandboxClient {
 
     pub async fn get(&self, runtime: &RuntimeHandle) -> Result<Option<DynamicObject>> {
         let (name, uid) = parse_handle(runtime)?;
-        let Some(object) = self.sandbox_get_opt(name).await.map_err(api_error)? else {
+        let Some(object) = self.sandboxes.get_opt(name).await.map_err(api_error)? else {
             return Ok(None);
         };
         self.owned(&object)?;
@@ -373,7 +345,7 @@ impl AgentSandboxClient {
         let (name, _) = parse_handle(runtime)?;
         // The handle already supplies the Pod name (1:1 with Sandbox name).
         // Both reads remain fresh; consume Sandbox authority and readiness before any Pod result.
-        let (object, pod) = tokio::join!(self.get(runtime), self.pod_get_opt(name));
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
         let allow_started = model::is_resumed_native_vct_running(&object);
         if object.metadata.deletion_timestamp.is_some()
@@ -386,7 +358,7 @@ impl AgentSandboxClient {
         } else {
             // Preserve discovery from the returned object's name even for a
             // misaddressed API response; a speculative name is not proof.
-            self.pod_get_opt(&object.name_any()).await
+            self.pods.get_opt(&object.name_any()).await
         }
         .map_err(api_error)?;
         let pod = self.owned_pod_from_opt(&object, pod)?;

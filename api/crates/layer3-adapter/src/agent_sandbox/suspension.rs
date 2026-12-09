@@ -442,7 +442,7 @@ impl AgentSandboxClient {
                 let recheck_sandbox = verified.is_none()
                     || last_sandbox_check.elapsed() >= SUSPENDED_SANDBOX_RECHECK_INTERVAL;
                 let (actual, fresh_on_iter, pod) = if recheck_sandbox {
-                    let (actual, pod) = tokio::join!(self.get(runtime), self.pod_get_opt(name));
+                    let (actual, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
                     let actual =
                         actual?.ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
                     self.matches(&actual, desired)?;
@@ -455,7 +455,7 @@ impl AgentSandboxClient {
                     (
                         actual,
                         fresh,
-                        self.pod_get_opt(name).await.map_err(api_error)?,
+                        self.pods.get_opt(name).await.map_err(api_error)?,
                     )
                 };
                 let still_owned = pod.as_ref().is_some_and(|pod| {

@@ -164,10 +164,9 @@ impl AgentSandboxPools {
         let desired_template = model::template(&self.config, spec)?;
         let template_name = desired_template.name_any();
         let pool_name = model::pool_name(&model::digest(&self.config, spec)?);
-        let use_watch = self.has_reflector();
         let (template, pool) = tokio::join!(
-            crate::agent_sandbox::watch_read::get_opt(&self.templates, &template_name, use_watch),
-            crate::agent_sandbox::watch_read::get_opt(&self.pools, &pool_name, use_watch),
+            self.templates.get_opt(&template_name),
+            self.pools.get_opt(&pool_name),
         );
         let template = template.map_err(api_error)?;
         if let Some(template) = &template {
@@ -194,20 +193,17 @@ impl AgentSandboxPools {
 
     /// Create a cold template without ever changing an administrator's replica target.
     async fn ensure_cold_pool(&self, spec: &NativePoolSpec) -> Result<NativePoolStatus> {
-        let use_watch = self.has_reflector();
         let desired = model::template(&self.config, spec)?;
-        let template = super::ensure_observed(&self.templates, &desired, use_watch).await?;
+        let template = super::ensure_observed(&self.templates, &desired).await?;
         let desired = model::pool(&self.config, spec, &template, 0)?;
-        let pool = match crate::agent_sandbox::watch_read::get_opt(
-            &self.pools,
-            &desired.name_any(),
-            use_watch,
-        )
-        .await
-        .map_err(api_error)?
+        let pool = match self
+            .pools
+            .get_opt(&desired.name_any())
+            .await
+            .map_err(api_error)?
         {
             Some(actual) => actual,
-            None => super::create_observed(&self.pools, &desired, use_watch).await?,
+            None => super::create_observed(&self.pools, &desired).await?,
         };
         let status = self.discover(&pool).await?;
         super::binding_resources::admitting(&pool)?;
@@ -369,13 +365,11 @@ impl AgentSandboxPools {
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {
-                match crate::agent_sandbox::watch_read::get_opt(
-                    &self.pools,
-                    &actual.name_any(),
-                    self.has_reflector(),
-                )
-                .await
-                .map_err(api_error)?
+                match self
+                    .pools
+                    .get_opt(&actual.name_any())
+                    .await
+                    .map_err(api_error)?
                 {
                     Some(recovered)
                         if recovered.uid() == actual.uid()

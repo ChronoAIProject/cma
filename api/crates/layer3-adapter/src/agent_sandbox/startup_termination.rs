@@ -56,7 +56,7 @@ impl AgentSandboxClient {
         sandbox_name: &str,
         sandbox_uid: &str,
     ) -> Option<Pod> {
-        let pod = self.pod_get(pod_name).await.ok()?;
+        let pod = self.pods.get(pod_name).await.ok()?;
         if pod.name_any() != pod_name
             || pod.uid().as_deref() != Some(pod_uid)
             || !model::owned_pod(&pod, &self.config, sandbox_name, sandbox_uid)
@@ -88,7 +88,7 @@ impl AgentSandboxClient {
                 .uid
                 .as_deref()
                 .filter(|uid| !uid.is_empty())?;
-            let candidate = self.pod_get_opt(sandbox_name).await.ok()?;
+            let candidate = self.pods.get_opt(sandbox_name).await.ok()?;
             let candidate = self.owned_pod_from_opt(member, candidate).ok()?;
             let pod_name = candidate
                 .metadata
@@ -131,7 +131,7 @@ impl AgentSandboxClient {
         &self,
         object: &DynamicObject,
     ) -> Option<(String, Option<PodBinding>)> {
-        let pod = self.pod_get_opt(&object.name_any()).await.ok()?;
+        let pod = self.pods.get_opt(&object.name_any()).await.ok()?;
         let pod = self.owned_pod_from_opt(object, pod).ok()?;
         let boot = pod.uid().filter(|uid| !uid.is_empty())?;
         let binding = (object.metadata.deletion_timestamp.is_none() && model::ready(object))
@@ -145,7 +145,7 @@ impl AgentSandboxClient {
         runtime: &crate::RuntimeHandle,
     ) -> Option<(String, Option<StartupTermination>)> {
         let object = self.get(runtime).await.ok()??;
-        let pod = self.pod_get_opt(&object.name_any()).await.ok()?;
+        let pod = self.pods.get_opt(&object.name_any()).await.ok()?;
         let pod = self.owned_pod_from_opt(&object, pod).ok()?;
         let boot = pod.uid().filter(|uid| !uid.is_empty())?;
         Some((boot, termination(&pod)))

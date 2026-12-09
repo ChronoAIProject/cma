@@ -71,7 +71,7 @@ impl AgentSandboxClient {
                     && o.controller == Some(true)
             })
             .ok_or_else(|| rejected("metric Pod native controller absent"))?;
-        let member = self.sandbox_get(&owner.name).await.map_err(api_error)?;
+        let member = self.sandboxes.get(&owner.name).await.map_err(api_error)?;
         if member.uid().as_deref() != Some(&owner.uid)
             || !model::owned_pod(pod, &self.config, &owner.name, &owner.uid)
         {
@@ -92,7 +92,7 @@ impl AgentSandboxClient {
             .and_then(|v| v.persistent_volume_claim.as_ref())
             .map(|v| v.claim_name.clone())
             .ok_or_else(|| rejected("metric home absent"))?;
-        let volume = self.pvc_get(&pvc_name).await.map_err(api_error)?;
+        let volume = self.claims.get(&pvc_name).await.map_err(api_error)?;
         let refs = volume
             .metadata
             .owner_references

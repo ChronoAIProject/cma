@@ -3,7 +3,6 @@ use kube::{
     ResourceExt,
 };
 
-use super::super::watch_read;
 use super::create_rollback::ClaimRollbackGuard;
 
 use super::{
@@ -13,10 +12,11 @@ use super::{
 
 impl AgentSandboxPools {
     pub(crate) async fn wait_claim_absent(&self, original: &NativePoolClaim) -> Result<()> {
-        let use_watch = self.has_reflector();
         tokio::time::timeout(std::time::Duration::from_secs(120), async {
             loop {
-                let Some(claim) = watch_read::get_opt(&self.claims, &original.name, use_watch)
+                let Some(claim) = self
+                    .claims
+                    .get_opt(&original.name)
                     .await
                     .map_err(api_error)?
                 else {
@@ -58,10 +58,9 @@ impl AgentSandboxPools {
         };
         let desired = model::claim_named(&self.config, request, sandbox_id)?;
         let name = desired.name_any();
-        let use_watch = self.has_reflector();
         // Speculate only for native homes. Replay must not wait for policy:
         // dropping its pending read is safe because neither branch can write.
-        let observed = watch_read::get_opt(&self.claims, &name, use_watch);
+        let observed = self.claims.get_opt(&name);
         let binding = self.verify_binding(&request.pool);
         tokio::pin!(observed, binding);
         let (observed, policy) = if request.home.policy.is_native_vct() {
@@ -115,13 +114,12 @@ impl AgentSandboxPools {
                         &self.claims,
                         &desired,
                         post,
-                        use_watch,
                         async |desired| allocation_dispatch::send_once(&self.claims, desired).await,
                         verify_claim,
                     )
                     .await?
                 } else {
-                    create_observed(&self.claims, &desired, use_watch).await?
+                    create_observed(&self.claims, &desired).await?
                 }
             }
         };
@@ -144,7 +142,9 @@ impl AgentSandboxPools {
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }
-        let actual = watch_read::get_opt(&self.claims, &original.name, self.has_reflector())
+        let actual = self
+            .claims
+            .get_opt(&original.name)
             .await
             .map_err(api_error)?
             .ok_or_else(|| unavailable("native claim no longer exists"))?;
@@ -175,7 +175,9 @@ impl AgentSandboxPools {
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }
-        let Some(actual) = watch_read::get_opt(&self.claims, &original.name, self.has_reflector())
+        let Some(actual) = self
+            .claims
+            .get_opt(&original.name)
             .await
             .map_err(api_error)?
         else {

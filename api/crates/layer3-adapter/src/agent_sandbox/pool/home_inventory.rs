@@ -75,11 +75,12 @@ impl InventoryCursor<HomeVolumeAttachment> for Cursor {
         }
         self.store.native(&original.request.home)?;
         let pools = &self.store.pools;
-        let use_watch = pools.has_reflector();
         if self.origin.is_none() {
             let desired = pools.native_recovery_claim(original)?;
             let claim = request(Child::ClaimRead, async {
-                crate::agent_sandbox::watch_read::get_opt(&pools.claims, &original.name, use_watch)
+                pools
+                    .claims
+                    .get_opt(&original.name)
                     .await
                     .map_err(api_error)
             })
@@ -108,13 +109,7 @@ impl InventoryCursor<HomeVolumeAttachment> for Cursor {
                 if member.is_none() {
                     *member = Some(
                         request(Child::AttachmentRead, async {
-                            crate::agent_sandbox::watch_read::get_opt(
-                                &pools.members,
-                                name,
-                                use_watch,
-                            )
-                            .await
-                            .map_err(api_error)
+                            pools.members.get_opt(name).await.map_err(api_error)
                         })
                         .await?,
                     );
@@ -125,13 +120,7 @@ impl InventoryCursor<HomeVolumeAttachment> for Cursor {
                 if volume.is_none() {
                     *volume = Some(
                         request(Child::AttachmentRead, async {
-                            crate::agent_sandbox::watch_read::get_opt(
-                                &pools.volumes,
-                                &storage,
-                                use_watch,
-                            )
-                            .await
-                            .map_err(api_error)
+                            pools.volumes.get_opt(&storage).await.map_err(api_error)
                         })
                         .await?,
                     );

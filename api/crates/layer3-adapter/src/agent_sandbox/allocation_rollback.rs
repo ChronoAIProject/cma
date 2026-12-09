@@ -111,7 +111,11 @@ impl AgentSandboxClient {
                 .finalize_refused_create(rollback, journal, record, bound_runtime)
                 .await;
         }
-        let actual = self.sandbox_get_opt(&post.name).await.map_err(api_error)?;
+        let actual = self
+            .sandboxes
+            .get_opt(&post.name)
+            .await
+            .map_err(api_error)?;
         if let Some(actual) = actual {
             let object = allocation_dispatch::observe(post, &actual)?;
             self.owned(&actual)?;
@@ -199,7 +203,7 @@ impl AgentSandboxClient {
         if self.absent_allocation_name(name).await?.is_none() {
             return Ok(None);
         }
-        let pod = self.pod_get_opt(name).await.map_err(api_error)?;
+        let pod = self.pods.get_opt(name).await.map_err(api_error)?;
         let tracking = super::pods::name_hash(name);
         if pod.as_ref().is_some_and(|pod| {
             pod.namespace().as_deref() != Some(self.config.namespace.as_str())
@@ -259,7 +263,8 @@ impl AgentSandboxClient {
 
     async fn absent_allocation_name(&self, name: &str) -> Result<Option<String>> {
         if self
-            .sandbox_get_opt(name)
+            .sandboxes
+            .get_opt(name)
             .await
             .map_err(api_error)?
             .is_some()

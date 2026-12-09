@@ -15,7 +15,7 @@ use super::{
     NativePoolCleanup, NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
 
-use super::super::{model::dns_label, pods, watch_read};
+use super::super::{model::dns_label, pods};
 
 impl AgentSandboxPools {
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
@@ -44,10 +44,7 @@ impl AgentSandboxPools {
         member_uid: &str,
         captured_uid: Option<&str>,
     ) -> Result<Option<String>> {
-        let Some(pod) = watch_read::get_opt(&self.pods, name, self.has_reflector())
-            .await
-            .map_err(api_error)?
-        else {
+        let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
             return Ok(Some("absent-get".into()));
         };
         if pod.namespace().as_deref() != Some(&self.config.namespace) {
@@ -71,10 +68,7 @@ impl AgentSandboxPools {
         member_uid: &str,
         predecessor_uid: &str,
     ) -> Result<k8s_openapi::api::core::v1::Pod> {
-        let Some(pod) = watch_read::get_opt(&self.pods, name, self.has_reflector())
-            .await
-            .map_err(api_error)?
-        else {
+        let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
             return Err(unavailable("Revive successor Pod is absent"));
         };
         if pod.namespace().as_deref() != Some(&self.config.namespace) {
@@ -99,12 +93,8 @@ impl AgentSandboxPools {
         let mut candidates = BTreeSet::new();
         candidates.insert(home.receipt.storage_reference.clone());
         candidates.insert(format!("home-{member_name}"));
-        let use_watch = self.has_reflector();
         for pvc_name in candidates {
-            let Some(volume) = watch_read::get_opt(&self.volumes, &pvc_name, use_watch)
-                .await
-                .map_err(api_error)?
-            else {
+            let Some(volume) = self.volumes.get_opt(&pvc_name).await.map_err(api_error)? else {
                 continue;
             };
             if volume.namespace().as_deref() != Some(&self.config.namespace) {
@@ -177,24 +167,18 @@ impl AgentSandboxPools {
         let candidates: BTreeSet<&str> = std::iter::once(claim.name.as_str())
             .chain(claim.sandbox_name.as_deref())
             .collect();
-        let use_watch = self.has_reflector();
         let mut owned = Vec::new();
         for candidate in candidates {
-            let Some(member) = watch_read::get_opt(&self.members, candidate, use_watch)
-                .await
-                .map_err(api_error)?
-            else {
+            let Some(member) = self.members.get_opt(candidate).await.map_err(api_error)? else {
                 continue;
             };
             self.cleanup_member(&member, claim)?;
             let pvc_uid = if claim.request.home.policy.is_native_vct() {
-                let volume = watch_read::get_opt(
-                    &self.volumes,
-                    &format!("home-{}", member.name_any()),
-                    use_watch,
-                )
-                .await
-                .map_err(api_error)?;
+                let volume = self
+                    .volumes
+                    .get_opt(&format!("home-{}", member.name_any()))
+                    .await
+                    .map_err(api_error)?;
                 if let Some(volume) = volume {
                     let uid = volume
                         .uid()
@@ -249,13 +233,9 @@ impl AgentSandboxPools {
             .iter()
             .map(|name| pods::name_hash(name))
             .collect();
-        let use_watch = self.has_reflector();
         let mut version: Option<String> = None;
         for candidate in &member_names {
-            let Some(pod) = watch_read::get_opt(&self.pods, candidate, use_watch)
-                .await
-                .map_err(api_error)?
-            else {
+            let Some(pod) = self.pods.get_opt(candidate).await.map_err(api_error)? else {
                 continue;
             };
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
@@ -300,7 +280,9 @@ impl AgentSandboxPools {
                         "native member Pods remain present",
                     ));
                 }
-                if let Some(live) = watch_read::get_opt(&self.members, &owner.name, use_watch)
+                if let Some(live) = self
+                    .members
+                    .get_opt(&owner.name)
                     .await
                     .map_err(api_error)?
                     .filter(|member| member.uid().as_deref() == Some(&owner.uid))

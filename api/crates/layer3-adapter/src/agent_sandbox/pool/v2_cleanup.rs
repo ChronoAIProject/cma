@@ -7,7 +7,6 @@
 use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
-use super::super::watch_read;
 use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint};
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxPools, Result, DIGEST_ANNOTATION,
@@ -67,12 +66,8 @@ impl AgentSandboxPools {
             }
         }
         let mut next = recorded.clone();
-        let use_watch = self.has_reflector();
 
-        if let Some(claim) = watch_read::get_opt(&self.claims, claim_name, use_watch)
-            .await
-            .map_err(api_error)?
-        {
+        if let Some(claim) = self.claims.get_opt(claim_name).await.map_err(api_error)? {
             if claim.namespace().as_deref() != Some(&self.config.namespace)
                 || claim.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
                 || claim
@@ -155,9 +150,9 @@ impl AgentSandboxPools {
         }
         let volume_name = format!("home-{target_sbx}");
         let (member_res, pod_res, volume_res) = tokio::join!(
-            watch_read::get_opt(&self.members, target_sbx, use_watch),
-            watch_read::get_opt(&self.pods, target_sbx, use_watch),
-            watch_read::get_opt(&self.volumes, &volume_name, use_watch)
+            self.members.get_opt(target_sbx),
+            self.pods.get_opt(target_sbx),
+            self.volumes.get_opt(&volume_name)
         );
         let member = member_res.map_err(api_error)?;
         let pod = pod_res.map_err(api_error)?;
@@ -313,10 +308,7 @@ impl AgentSandboxPools {
         // Direct cold-member check without issuing any Sandbox LIST call.
         // Warm members not yet published in status.sandbox.name are collected by
         // Kubernetes GC before the Foreground-deleted SandboxClaim disappears.
-        if let Some(member) = watch_read::get_opt(&self.members, claim_name, self.has_reflector())
-            .await
-            .map_err(api_error)?
-        {
+        if let Some(member) = self.members.get_opt(claim_name).await.map_err(api_error)? {
             if owner_ref_uid(&member, super::API_VERSION, "SandboxClaim", claim_name)
                 == Some(claim_uid)
             {
@@ -337,10 +329,9 @@ impl AgentSandboxPools {
         next: &mut AbortedClaimCheckpoint,
     ) -> Result<()> {
         let volume_name = format!("home-{sbx}");
-        let use_watch = self.has_reflector();
         let (member_res, volume_res) = tokio::join!(
-            watch_read::get_opt(&self.members, sbx, use_watch),
-            watch_read::get_opt(&self.volumes, &volume_name, use_watch)
+            self.members.get_opt(sbx),
+            self.volumes.get_opt(&volume_name)
         );
         let member = member_res.map_err(api_error)?;
         let volume = volume_res.map_err(api_error)?;

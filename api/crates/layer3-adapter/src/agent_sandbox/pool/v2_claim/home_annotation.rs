@@ -8,7 +8,6 @@ use serde_json::json;
 
 use crate::AdapterError;
 
-use super::super::super::watch_read;
 use super::super::OWNER_LABEL;
 use super::{
     api_error, rejected, unavailable, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
@@ -105,7 +104,6 @@ pub(super) async fn patch_home_origin(
     encoded: &str,
     origin: &NativePoolHomeOrigin,
     target: HomeAnnotationTarget<'_>,
-    use_watch: bool,
     verify: impl Fn(&DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
     let mut retries_left = 2;
@@ -207,9 +205,7 @@ pub(super) async fn patch_home_origin(
                 if response.code == 409 && response.reason == "Conflict" && retries_left > 0 =>
             {
                 retries_left -= 1;
-                current = watch_read::get(api, &name, use_watch)
-                    .await
-                    .map_err(api_error)?;
+                current = api.get(&name).await.map_err(api_error)?;
             }
             Err(error) => return Err(api_error(error)),
         }
@@ -246,7 +242,6 @@ pub(super) async fn watch_object_until<T>(
     initial: DynamicObject,
     timeout: Duration,
     messages: WatchMessages,
-    use_watch: bool,
     check: impl Fn(&DynamicObject) -> Result<Option<T>>,
 ) -> Result<T> {
     let name = initial.name_any();
@@ -297,10 +292,7 @@ pub(super) async fn watch_object_until<T>(
                 Err(_) => {}
             }
             // Single-object reconciliation before re-opening the field-selected Watch.
-            let Some(current) = watch_read::get_opt(api, &name, use_watch)
-                .await
-                .map_err(api_error)?
-            else {
+            let Some(current) = api.get_opt(&name).await.map_err(api_error)? else {
                 return Err(unavailable(messages.disappeared));
             };
             verify_binding_uid(&current, &expected_uid, messages)?;

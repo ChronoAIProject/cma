@@ -1,12 +1,10 @@
-//! Contract tests verifying WatchList single-object reads and event-driven Watch readiness
-//! waits issue ZERO Kubernetes `GET` or `LIST` calls under Warm Pool v2 reflector mode.
+//! Named reads and event-driven readiness with the Warm Pool v2 reflector.
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 
 use super::fixture::{prefix, Fixture};
-use super::fixture_watch::WatchScript;
 use super::home_tests::{MEMBER, VOLUME};
 use super::tests::{request, spec};
 use super::{
@@ -14,7 +12,7 @@ use super::{
     PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReconcileTrace, PoolReflectorCache,
     V2ClaimFence, V2ClaimRequest,
 };
-use crate::{AdapterError, HomeVolumeMode, RuntimeHandle};
+use crate::{HomeVolumeMode, RuntimeHandle};
 
 fn v2_spec() -> NativePoolSpec {
     let mut s = spec();
@@ -29,7 +27,7 @@ fn v2_spec() -> NativePoolSpec {
 }
 
 #[tokio::test]
-async fn watchlist_single_object_reads_existing_and_absent_with_zero_gets() {
+async fn reflector_mode_reads_each_named_sandbox_with_one_get() {
     let fixture = Fixture::new().await;
     fixture.reject_forbidden_lists();
     let cache = Arc::new(PoolReflectorCache::from_projection(PoolProjection {
@@ -41,14 +39,11 @@ async fn watchlist_single_object_reads_existing_and_absent_with_zero_gets() {
     let client = runtime_tests::client(&fixture, false).with_warm_pool_v2_reflector(cache);
     assert!(client.has_reflector());
 
-    let sandboxes_path = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
     let target_handle = RuntimeHandle("agent-sandbox:warm-member:member-uid".into());
     fixture.state.lock().unwrap().calls.clear();
 
-    // 1. Absent object returns Ok(None) immediately upon k8s.io/initial-events-end bookmark.
     assert!(client.get(&target_handle).await.unwrap().is_none());
 
-    // 2. Existing object returns Ok(Some(obj)) immediately upon WatchEvent::Added.
     fixture.state.lock().unwrap().rows.insert(
         MEMBER.into(),
         json!({
@@ -68,59 +63,18 @@ async fn watchlist_single_object_reads_existing_and_absent_with_zero_gets() {
         .get(&target_handle)
         .await
         .unwrap()
-        .expect("existing Sandbox should be returned by WatchList read");
+        .expect("existing Sandbox should be returned");
     assert_eq!(found.metadata.uid.as_deref(), Some("member-uid"));
 
-    // 3. Premature EOF before initial-events-end bookmark fails closed instead of false 404.
-    fixture
-        .state
-        .lock()
-        .unwrap()
-        .watch
-        .push_script(sandboxes_path, WatchScript::Events(vec![]));
-    let missing_handle = RuntimeHandle("agent-sandbox:unconfirmed-member:other-uid".into());
-    assert!(matches!(
-        client.get(&missing_handle).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-
-    // 4. Unexpected metadata.name in WatchList stream fails closed.
-    fixture.state.lock().unwrap().watch.push_script(
-        sandboxes_path,
-        WatchScript::Events(vec![json!({
-            "type": "ADDED",
-            "object": {
-                "apiVersion": "agents.x-k8s.io/v1beta1",
-                "kind": "Sandbox",
-                "metadata": {
-                    "name": "spoofed-member",
-                    "namespace": "cma-test",
-                    "uid": "other-uid",
-                    "resourceVersion": "43",
-                    "labels": { super::OWNER_LABEL: "cma-test" },
-                },
-            }
-        })]),
-    );
-    assert!(matches!(
-        client.get(&missing_handle).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-
     let state = fixture.state.lock().unwrap();
-    assert!(
-        state
-            .calls
-            .iter()
-            .all(|(call, _)| !call.starts_with("GET ")),
-        "expected ZERO HTTP GET calls in reflector WatchList mode, got {:?}",
-        state.calls
-    );
+    let expected = format!("GET {MEMBER}");
+    let calls: Vec<_> = state.calls.iter().map(|(call, _)| call.as_str()).collect();
+    assert_eq!(calls, [expected.as_str(), expected.as_str()]);
     assert!(state.list_queries.is_empty());
 }
 
 #[tokio::test]
-async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero_gets() {
+async fn reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness() {
     let fixture = Fixture::new().await;
     fixture.reject_forbidden_lists();
     let s = v2_spec();
@@ -157,11 +111,9 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
     let v2_pools = fixture.client.clone().with_reflector_cache(cache.clone());
     let v2_client = runtime_tests::client(&fixture, false).with_warm_pool_v2_reflector(cache);
 
-    // Clear startup sync calls; everything from here on must emit ZERO GETs and ZERO LISTs!
     fixture.state.lock().unwrap().calls.clear();
     fixture.state.lock().unwrap().list_queries.clear();
 
-    // Verify fence bump with unchanged target_replicas (startup steady-state reconcile) emits 0 GETs!
     v2_pools
         .reconcile_pool_target_v2(
             &PoolReconcileSpec {
@@ -266,8 +218,7 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        // Delay PVC creation slightly after Sandbox binding so WatchList read sees initial 404
-        // bookmark and `wait_volume_created(..., use_watch_only = true)` resolves via WatchList!
+        // The PVC can appear after its Sandbox has bound.
         tokio::time::sleep(Duration::from_millis(15)).await;
         let mut locked = state_bg.lock().unwrap();
         locked.rows.insert(VOLUME.into(), volume);
@@ -289,6 +240,21 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
         .unwrap();
     binder.await.unwrap();
     assert!(authority.sandbox_ready);
+    {
+        let state = fixture.state.lock().unwrap();
+        for path in [MEMBER, VOLUME] {
+            let expected = format!("GET {path}");
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|(call, _)| call == &expected)
+                    .count(),
+                1,
+                "{expected}"
+            );
+        }
+    }
 
     let runtime_req = runtime_tests::request_with_spec(&authority.attachment, 1, &s);
     let runtime_handle = v2_client
@@ -365,6 +331,7 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
         }
     });
 
+    fixture.state.lock().unwrap().calls.clear();
     let (member, _, binding) = v2_client
         .wait_ready_for_create(&runtime_handle)
         .await
@@ -383,21 +350,24 @@ async fn wpv2_reflector_mode_claim_adopt_prove_and_slow_pod_readiness_issue_zero
         .unwrap();
     assert_eq!(lifecycle_binding, binding);
 
+    {
+        let state = fixture.state.lock().unwrap();
+        assert!(state
+            .calls
+            .iter()
+            .all(|(call, _)| !call.starts_with("GET ")));
+        assert!(state
+            .calls
+            .iter()
+            .any(|(call, _)| call == "WATCH /api/v1/namespaces/cma-test/pods"));
+    }
+
     let proof = v2_client
         .native_runtime_proof(&runtime_handle, &runtime_req, &authority.attachment)
         .await
         .unwrap();
     assert_eq!(proof.pod().pod_uid, "pod-uid-1");
 
-    let calls = fixture.state.lock().unwrap().calls.clone();
-    let get_calls: Vec<_> = calls
-        .iter()
-        .filter(|(call, _)| call.starts_with("GET "))
-        .collect();
-    assert!(
-        get_calls.is_empty(),
-        "WPv2 reflector mode must issue ZERO HTTP GETs across reconcile, claim, adopt, prove, and slow Pod readiness; got {get_calls:?}"
-    );
     assert!(fixture.state.lock().unwrap().list_queries.is_empty());
     handle.shutdown();
 }

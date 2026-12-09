@@ -6,7 +6,6 @@ use kube::{
 };
 use serde_json::json;
 
-use super::super::watch_read;
 use super::{
     api_error, rejected, AgentSandboxPools, NativePoolClaim, NativePoolCleanup,
     NativePoolHomeOrigin, NativePoolMember, Result, NATIVE_HOME_ANNOTATION,
@@ -31,7 +30,9 @@ impl AgentSandboxPools {
     /// Caller has freshly established that this request has no live database
     /// owner. Freeze discovered member identities on the original claim first.
     pub async fn reclaim_claim(&self, original: &NativePoolClaim) -> Result<()> {
-        let Some(actual) = watch_read::get_opt(&self.claims, &original.name, self.has_reflector())
+        let Some(actual) = self
+            .claims
+            .get_opt(&original.name)
             .await
             .map_err(api_error)?
         else {
@@ -105,13 +106,11 @@ impl AgentSandboxPools {
             };
             return self.cleanup(&plan).await;
         }
-        let Some(volume) = watch_read::get_opt(
-            &self.volumes,
-            &home.receipt.storage_reference,
-            self.has_reflector(),
-        )
-        .await
-        .map_err(api_error)?
+        let Some(volume) = self
+            .volumes
+            .get_opt(&home.receipt.storage_reference)
+            .await
+            .map_err(api_error)?
         else {
             return Ok(());
         };

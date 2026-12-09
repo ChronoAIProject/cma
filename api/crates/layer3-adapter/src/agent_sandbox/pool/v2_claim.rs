@@ -14,7 +14,6 @@ use std::time::Duration;
 use kube::api::{DynamicObject, PostParams};
 use kube::ResourceExt;
 
-use super::super::watch_read;
 use super::{
     api_error, claims, home_origin, model, rejected, static_netpol, unavailable, AgentSandboxPools,
     NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
@@ -140,14 +139,12 @@ impl AgentSandboxPools {
             )?,
             None => None,
         };
-        let use_watch = self.has_reflector();
         let created_or_existing = match recorded {
             Some(post) => {
                 super::super::allocation_dispatch::create(
                     &self.claims,
                     &desired,
                     post,
-                    use_watch,
                     async |desired| {
                         super::super::allocation_dispatch::send_once(&self.claims, desired).await
                     },
@@ -158,15 +155,15 @@ impl AgentSandboxPools {
             None => {
                 let obj = match self.claims.create(&PostParams::default(), &desired).await {
                     Ok(obj) => obj,
-                    Err(error) => {
-                        match watch_read::get_opt(&self.claims, &req.fence.claim_name, use_watch)
-                            .await
-                            .map_err(api_error)?
-                        {
-                            Some(existing) => existing,
-                            None => return Err(api_error(error)),
-                        }
-                    }
+                    Err(error) => match self
+                        .claims
+                        .get_opt(&req.fence.claim_name)
+                        .await
+                        .map_err(api_error)?
+                    {
+                        Some(existing) => existing,
+                        None => return Err(api_error(error)),
+                    },
                 };
                 verify_v2_claim(&obj, &desired, &req.fence.claim_key)?;
                 obj
@@ -213,16 +210,21 @@ impl AgentSandboxPools {
             .ok_or_else(|| unavailable("native v2 claim has no assigned Sandbox"))?;
         let volume_name = format!("home-{sandbox_name}");
         let (member_res, volume_res) = tokio::join!(
-            watch_read::get(&self.members, sandbox_name, use_watch),
-            watch_read::get(&self.volumes, &volume_name, use_watch)
+            self.members.get(sandbox_name),
+            self.volumes.get(&volume_name)
         );
         let member = member_res.map_err(api_error)?;
         self.verify_v2_member_owner(&member, &current)?;
         let volume = match volume_res {
             Ok(volume) => volume,
             Err(kube::Error::Api(ref status)) if status.code == 404 => {
-                wait_volume_created(&self.volumes, &volume_name, req.bind_timeout, use_watch)
-                    .await?
+                wait_volume_created(
+                    &self.volumes,
+                    &volume_name,
+                    req.bind_timeout,
+                    self.has_reflector(),
+                )
+                .await?
             }
             Err(error) => return Err(api_error(error)),
         };
@@ -274,7 +276,6 @@ impl AgentSandboxPools {
             &encoded,
             &origin,
             HomeAnnotationTarget::Claim,
-            use_watch,
             |claim| {
                 verify_v2_claim(claim, &desired, &req.fence.claim_key)?;
                 let observed = claims::receipt(&req.claim, claim)?;
@@ -304,7 +305,6 @@ impl AgentSandboxPools {
             HomeAnnotationTarget::Sandbox {
                 deployment: &self.config.deployment,
             },
-            use_watch,
             |member| {
                 self.verify_v2_member_owner(member, &current)?;
                 static_view.member_spec(member, &origin, false)?;
@@ -385,7 +385,6 @@ impl AgentSandboxPools {
             initial,
             bind_timeout,
             CLAIM_WATCH_MESSAGES,
-            self.has_reflector(),
             |obj| {
                 verify_v2_claim(obj, desired, expected_claim_key)?;
                 let receipt = claims::receipt(request, obj)?;
@@ -413,7 +412,6 @@ impl AgentSandboxPools {
             initial,
             timeout,
             MEMBER_WATCH_MESSAGES,
-            self.has_reflector(),
             |obj| {
                 if obj.metadata.deletion_timestamp.is_some() {
                     return Err(unavailable(

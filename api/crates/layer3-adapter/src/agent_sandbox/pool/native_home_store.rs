@@ -1,5 +1,4 @@
 //! Native homes are created/deleted by CRDs; legacy receipts retain their original store.
-use super::super::watch_read;
 use super::{
     api_error, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolCleanup,
     NativePoolHomeOrigin, PoolReflectorCache, Result,
@@ -84,21 +83,29 @@ impl NativeHomeVolumes {
             &self.pools.config.deployment,
             &origin.claim.request.home,
         )?;
-        let use_watch = self.pools.has_reflector();
         let member_name = origin
             .claim
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
-        if watch_read::get_opt(&self.pools.claims, &origin.claim.name, use_watch)
+        if self
+            .pools
+            .claims
+            .get_opt(&origin.claim.name)
             .await
             .map_err(api_error)?
             .is_some()
-            || watch_read::get_opt(&self.pools.members, member_name, use_watch)
+            || self
+                .pools
+                .members
+                .get_opt(member_name)
                 .await
                 .map_err(api_error)?
                 .is_some()
-            || watch_read::get_opt(&self.pools.volumes, &origin.storage_reference()?, use_watch)
+            || self
+                .pools
+                .volumes
+                .get_opt(&origin.storage_reference()?)
                 .await
                 .map_err(api_error)?
                 .is_some()
@@ -139,7 +146,10 @@ impl HomeVolumeStore for NativeHomeVolumes {
             .sandbox_name
             .as_deref()
             .ok_or_else(|| rejected("native Sandbox identity missing"))?;
-        if watch_read::get_opt(&self.pools.pods, name, self.pools.has_reflector())
+        if self
+            .pools
+            .pods
+            .get_opt(name)
             .await
             .map_err(api_error)?
             .is_some()

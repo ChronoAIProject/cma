@@ -73,7 +73,8 @@ impl AgentSandboxClient {
         let desired = model::desired_at(&self.config, request, &self.control_token(name), name)?;
         for volume in &request.volumes {
             let claim = self
-                .pvc_get(&volume.pvc.claim_name)
+                .claims
+                .get(&volume.pvc.claim_name)
                 .await
                 .map_err(api_error)?;
             if let Some(origin) = self.pools.volume_origin(&claim).await? {
@@ -185,7 +186,6 @@ impl AgentSandboxClient {
                 &self.sandboxes,
                 &desired,
                 post,
-                self.has_reflector(),
                 async |desired| {
                     super::allocation_dispatch::send_once(&self.sandboxes, desired).await
                 },
@@ -201,7 +201,7 @@ impl AgentSandboxClient {
             let identity = crate::hosted::provider_request_identity(request)?;
             model::allocation_sandbox_id(key, &identity.sandbox_id)?;
         }
-        let object = match self.sandbox_get_opt(&name).await.map_err(api_error)? {
+        let object = match self.sandboxes.get_opt(&name).await.map_err(api_error)? {
             Some(object) => object,
             None => match self
                 .sandboxes
@@ -210,7 +210,8 @@ impl AgentSandboxClient {
             {
                 Ok(object) => object,
                 Err(error) => self
-                    .sandbox_get_opt(&name)
+                    .sandboxes
+                    .get_opt(&name)
                     .await
                     .map_err(api_error)?
                     .ok_or_else(|| api_error(error))?,
@@ -332,7 +333,8 @@ impl AgentSandboxClient {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
         if self
-            .sandbox_get_opt(&name)
+            .sandboxes
+            .get_opt(&name)
             .await
             .map_err(api_error)?
             .is_some()
@@ -425,7 +427,7 @@ impl AgentSandboxClient {
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
             loop {
-                let observed = self.sandbox_get_opt(name).await.map_err(api_error)?;
+                let observed = self.sandboxes.get_opt(name).await.map_err(api_error)?;
                 let original_exists = observed
                     .as_ref()
                     .is_some_and(|object| object.uid().as_deref() == Some(uid));

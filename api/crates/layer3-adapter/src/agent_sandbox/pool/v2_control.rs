@@ -14,7 +14,6 @@ use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 use tokio::sync::Notify;
 
-use super::super::watch_read;
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
 use super::v2_claim::{
     AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimRequest,
@@ -175,14 +174,15 @@ impl NativePoolControlV2 for AgentSandboxPools {
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
         let template_name = desired_template.name_any();
-        let use_watch = self.has_reflector();
         let existing_template = match self
             .reflector
             .as_deref()
             .and_then(|cache| cache.synced_template(&template_name))
         {
             Some(cached) => cached,
-            None => watch_read::get_opt(&self.templates, &template_name, use_watch)
+            None => self
+                .templates
+                .get_opt(&template_name)
                 .await
                 .map_err(api_error)?,
         };
@@ -197,7 +197,9 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 trace.create_answered(ProviderWrite::TemplateCreate, &created);
                 match created {
                     Ok(created) => created,
-                    Err(error) => watch_read::get_opt(&self.templates, &template_name, use_watch)
+                    Err(error) => self
+                        .templates
+                        .get_opt(&template_name)
                         .await
                         .map_err(api_error)?
                         .ok_or_else(|| api_error(error))?,
@@ -221,9 +223,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         {
             Some(cached) => (cached, true),
             None => (
-                watch_read::get_opt(&self.pools, &pool_name, use_watch)
-                    .await
-                    .map_err(api_error)?,
+                self.pools.get_opt(&pool_name).await.map_err(api_error)?,
                 false,
             ),
         };
@@ -256,7 +256,9 @@ impl NativePoolControlV2 for AgentSandboxPools {
                         created
                     }
                     Err(error) => {
-                        let existing = watch_read::get_opt(&self.pools, &pool_name, use_watch)
+                        let existing = self
+                            .pools
+                            .get_opt(&pool_name)
                             .await
                             .map_err(api_error)?
                             .ok_or_else(|| api_error(error))?;

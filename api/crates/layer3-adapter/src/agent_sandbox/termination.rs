@@ -16,7 +16,7 @@ impl AgentSandboxClient {
         let uid = object
             .uid()
             .ok_or_else(|| unavailable("Sandbox UID missing"))?;
-        let Some(pod) = self.pod_get_opt(&name).await.map_err(api_error)? else {
+        let Some(pod) = self.pods.get_opt(&name).await.map_err(api_error)? else {
             return Ok(None);
         };
         if !model::owned_pod(&pod, &self.config, &name, &uid) {

@@ -11,12 +11,34 @@ use serde::de::DeserializeOwned;
 
 use super::{
     api_error, claim_guard, model, parse_handle, rejected, startup_termination, target_startup,
-    unavailable, watch_read, AgentSandboxClient, PodBinding, TargetStartupExpectation,
-    WaitReadyOutcome,
+    unavailable, AgentSandboxClient, PodBinding, TargetStartupExpectation, WaitReadyOutcome,
 };
 use crate::{AdapterError, Result, RuntimeHandle};
 
 type BoxWatchStream<K> = Pin<Box<dyn Stream<Item = kube::Result<WatchEvent<K>>> + Send>>;
+
+fn validate_field_selector_name(name: &str) -> kube::Result<()> {
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|ch| matches!(ch, ',' | '=' | '\\' | '/') || ch.is_control())
+    {
+        return Err(kube::Error::BuildRequest(
+            kube::core::request::Error::Validation(
+                "invalid resource name for field-selected watch".into(),
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_initial_events_end(bm: &kube::core::watch::Bookmark) -> bool {
+    bm.metadata
+        .annotations
+        .get("k8s.io/initial-events-end")
+        .map(String::as_str)
+        == Some("true")
+}
 
 enum WatchStep {
     Changed,
@@ -132,7 +154,7 @@ where
                 if !bm.metadata.resource_version.is_empty() {
                     self.last_rv = bm.metadata.resource_version.clone();
                 }
-                if self.waiting_initial && watch_read::is_initial_events_end(&bm) {
+                if self.waiting_initial && is_initial_events_end(&bm) {
                     self.waiting_initial = false;
                     let cleared = if !self.saw_in_initial {
                         self.current.take().is_some()
@@ -184,7 +206,7 @@ async fn watch_sandbox_and_pod<T>(
     mut on_backoff: impl FnMut(),
     mut on_state: impl FnMut(Option<&DynamicObject>, bool, Option<&Pod>, bool) -> Result<Option<T>>,
 ) -> Result<T> {
-    watch_read::validate_field_selector_name(name).map_err(api_error)?;
+    validate_field_selector_name(name).map_err(api_error)?;
     let timeout_secs = timeout_hint.as_secs().clamp(1, 290) as u32;
     let mut sbx_watch = SingleObjectWatch::new(&client.sandboxes, name, timeout_secs);
     let mut pod_watch = SingleObjectWatch::new(&client.pods, name, timeout_secs);
@@ -299,14 +321,14 @@ impl AgentSandboxClient {
         resumed_generation: Option<u64>,
     ) -> Result<Option<WaitReadyOutcome>> {
         let (name, _) = parse_handle(runtime)?;
-        let (object, pod) = tokio::join!(self.get(runtime), self.pod_get_opt(name));
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let Some(object) = object? else {
             return Ok(None);
         };
         let pod = if object.name_any() == name {
             pod
         } else {
-            self.pod_get_opt(&object.name_any()).await
+            self.pods.get_opt(&object.name_any()).await
         };
         let owned_pod = pod
             .map_err(api_error)

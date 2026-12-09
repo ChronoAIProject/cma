@@ -6,7 +6,7 @@ use super::{
     api_error, claims, cleanup::CleanupObservation, model, rejected, unavailable,
     AgentSandboxPools, NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
 };
-use crate::agent_sandbox::{allocation_dispatch, parse_handle, watch_read};
+use crate::agent_sandbox::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
     AllocationObject, AllocationResource, AllocationRollbackJournal, CreateAllocationClaim,
     CreateAllocationFinality, CreateAllocationRollback, PreparedClaimRollbackJournal,
@@ -78,51 +78,52 @@ impl AgentSandboxPools {
                 .finalize_refused_claim(rollback, target, journal, &record, bound_runtime)
                 .await;
         }
-        let fresh_claim =
-            match watch_read::get_opt(&self.claims, &record.post.name, self.has_reflector())
-                .await
-                .map_err(api_error)?
-            {
-                Some(mut actual) => {
-                    let object = allocation_dispatch::observe(&record.post, &actual)?;
-                    actual.metadata.deletion_timestamp = None;
-                    claims::verify_claim(&actual, &desired)?;
-                    let claim = claims::receipt(&target.request, &actual)?;
-                    if record
+        let fresh_claim = match self
+            .claims
+            .get_opt(&record.post.name)
+            .await
+            .map_err(api_error)?
+        {
+            Some(mut actual) => {
+                let object = allocation_dispatch::observe(&record.post, &actual)?;
+                actual.metadata.deletion_timestamp = None;
+                claims::verify_claim(&actual, &desired)?;
+                let claim = claims::receipt(&target.request, &actual)?;
+                if record
+                    .object
+                    .as_ref()
+                    .is_some_and(|original| original.uid != object.uid)
+                    || target.recorded.as_ref().is_some_and(|original| {
+                        original.request != claim.request
+                            || original.name != claim.name
+                            || original.uid != claim.uid
+                            || original
+                                .sandbox_name
+                                .as_ref()
+                                .is_some_and(|name| claim.sandbox_name.as_ref() != Some(name))
+                    })
+                {
+                    return Err(rejected("Create rollback Claim identity changed"));
+                }
+                journal.observe_post(&record.post, &object).await?;
+                let custody_lost = || unavailable("Create rollback Claim custody changed");
+                let current = journal
+                    .fenced_post(rollback, AllocationResource::Claim)
+                    .await?
+                    .ok_or_else(custody_lost)?;
+                if current.post != record.post
+                    || current
                         .object
                         .as_ref()
-                        .is_some_and(|original| original.uid != object.uid)
-                        || target.recorded.as_ref().is_some_and(|original| {
-                            original.request != claim.request
-                                || original.name != claim.name
-                                || original.uid != claim.uid
-                                || original
-                                    .sandbox_name
-                                    .as_ref()
-                                    .is_some_and(|name| claim.sandbox_name.as_ref() != Some(name))
-                        })
-                    {
-                        return Err(rejected("Create rollback Claim identity changed"));
-                    }
-                    journal.observe_post(&record.post, &object).await?;
-                    let custody_lost = || unavailable("Create rollback Claim custody changed");
-                    let current = journal
-                        .fenced_post(rollback, AllocationResource::Claim)
-                        .await?
-                        .ok_or_else(custody_lost)?;
-                    if current.post != record.post
-                        || current
-                            .object
-                            .as_ref()
-                            .is_none_or(|original| original.uid != object.uid)
-                    {
-                        return Err(custody_lost());
-                    }
-                    record = current;
-                    Some(claim)
+                        .is_none_or(|original| original.uid != object.uid)
+                {
+                    return Err(custody_lost());
                 }
-                None => None,
-            };
+                record = current;
+                Some(claim)
+            }
+            None => None,
+        };
         let Some(claim_object) = record.object.as_ref() else {
             return Ok(None);
         };
@@ -201,12 +202,8 @@ impl AgentSandboxPools {
             )
             .chain(next.members.iter().map(|original| original.name.as_str()))
             .collect();
-        let use_watch = self.has_reflector();
         for candidate in member_names {
-            if let Some(member) = watch_read::get_opt(&self.members, candidate, use_watch)
-                .await
-                .map_err(api_error)?
-            {
+            if let Some(member) = self.members.get_opt(candidate).await.map_err(api_error)? {
                 if member.namespace().as_deref() != Some(self.config.namespace.as_str())
                     || member.name_any() == claim_name
                     || next
@@ -332,10 +329,7 @@ impl AgentSandboxPools {
         if self.absent_create_claim(name).await?.is_none() {
             return Ok(None);
         }
-        if let Some(member) = watch_read::get_opt(&self.members, name, self.has_reflector())
-            .await
-            .map_err(api_error)?
-        {
+        if let Some(member) = self.members.get_opt(name).await.map_err(api_error)? {
             if member.namespace().as_deref() != Some(self.config.namespace.as_str())
                 || member.name_any() == *name
                 || member
@@ -407,7 +401,9 @@ impl AgentSandboxPools {
     }
 
     async fn absent_create_claim(&self, name: &str) -> Result<Option<String>> {
-        if watch_read::get_opt(&self.claims, name, self.has_reflector())
+        if self
+            .claims
+            .get_opt(name)
             .await
             .map_err(api_error)?
             .is_some()

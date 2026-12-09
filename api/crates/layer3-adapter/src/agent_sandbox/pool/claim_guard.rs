@@ -1,5 +1,4 @@
 //! Health checks precede home adoption; the original Claim always remains pinned.
-use super::super::watch_read;
 use super::{api_error, AgentSandboxPools, NativePoolClaim};
 use crate::{agent_sandbox::claim_guard, Result};
 use k8s_openapi::api::core::v1::Pod;
@@ -17,11 +16,7 @@ impl AgentSandboxPools {
                 .sandbox_name
                 .as_deref()
                 .ok_or_else(|| super::unavailable("native claim has no assigned Sandbox"))?;
-            let use_watch = self.has_reflector();
-            let (member, pod) = tokio::join!(
-                watch_read::get(&self.members, name, use_watch),
-                watch_read::get_opt(&self.pods, name, use_watch)
-            );
+            let (member, pod) = tokio::join!(self.members.get(name), self.pods.get_opt(name));
             let member = member.map_err(api_error)?;
             self.member_owned(&member, &current)?;
             let Some(value) = pod.map_err(api_error)? else {

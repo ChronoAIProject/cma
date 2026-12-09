@@ -28,10 +28,7 @@ impl AgentSandboxPools {
         if original.name != desired_claim.name_any() {
             return Err(rejected("native claim receipt is invalid"));
         }
-        let use_watch = self.has_reflector();
-        let claim = crate::agent_sandbox::watch_read::get(&self.claims, &original.name, use_watch)
-            .await
-            .map_err(api_error)?;
+        let claim = self.claims.get(&original.name).await.map_err(api_error)?;
         claims::verify_claim(&claim, &desired_claim)?;
         if claim.uid().as_deref() != Some(&original.uid) {
             return Err(rejected("native claim UID changed"));
@@ -45,17 +42,13 @@ impl AgentSandboxPools {
             .as_deref()
             .ok_or_else(|| unavailable("native claim has no assigned Sandbox"))?;
         self.verify_seed(&original.request.home.policy).await?;
-        let member = crate::agent_sandbox::watch_read::get(&self.members, name, use_watch)
+        let member = self.members.get(name).await.map_err(api_error)?;
+        self.member_owned(&member, &current)?;
+        let volume = self
+            .volumes
+            .get(&format!("home-{name}"))
             .await
             .map_err(api_error)?;
-        self.member_owned(&member, &current)?;
-        let volume = crate::agent_sandbox::watch_read::get(
-            &self.volumes,
-            &format!("home-{name}"),
-            use_watch,
-        )
-        .await
-        .map_err(api_error)?;
         let origin = if let Some(encoded) = claim.annotations().get(NATIVE_HOME_ANNOTATION) {
             let origin: NativePoolHomeOrigin = serde_json::from_str(encoded)
                 .map_err(|_| rejected("native home adoption record is invalid"))?;
@@ -165,9 +158,7 @@ impl AgentSandboxPools {
         if receipt.storage_generation != origin.pvc_uid {
             return Err(rejected("native pool PVC was replaced during adoption"));
         }
-        let after = crate::agent_sandbox::watch_read::get(&self.members, name, use_watch)
-            .await
-            .map_err(api_error)?;
+        let after = self.members.get(name).await.map_err(api_error)?;
         self.member_owned(&after, &current)?;
         if !self.member_spec(&after, &origin, true)? || !super::super::model::ready(&after) {
             return Err(unavailable("native pool changed during home adoption"));

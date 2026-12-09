@@ -6,7 +6,6 @@ use kube::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::super::watch_read;
 use super::create_rollback::ClaimRollbackGuard;
 
 use super::{
@@ -98,8 +97,9 @@ impl AgentSandboxPools {
                 return Err(rejected("native cleanup has an invalid claim identity"));
             }
         }
-        let use_watch = self.has_reflector();
-        if let Some(mut actual) = watch_read::get_opt(&self.claims, &desired.name_any(), use_watch)
+        if let Some(mut actual) = self
+            .claims
+            .get_opt(&desired.name_any())
             .await
             .map_err(api_error)?
         {
@@ -144,13 +144,11 @@ impl AgentSandboxPools {
         if next.request.home.policy.is_native_vct() {
             if let Some(claim) = &next.claim {
                 for member in &mut next.members {
-                    let Some(mut volume) = watch_read::get_opt(
-                        &self.volumes,
-                        &format!("home-{}", member.name),
-                        use_watch,
-                    )
-                    .await
-                    .map_err(api_error)?
+                    let Some(mut volume) = self
+                        .volumes
+                        .get_opt(&format!("home-{}", member.name))
+                        .await
+                        .map_err(api_error)?
                     else {
                         continue;
                     };
@@ -199,11 +197,12 @@ impl AgentSandboxPools {
                 "native cleanup identities must be persisted first",
             ));
         }
-        let use_watch = self.has_reflector();
         if let Some(claim) = &original.claim {
             self.delete_claim_after_confirmation(claim, guard).await?;
             for member in &original.members {
-                let Some(actual) = watch_read::get_opt(&self.members, &member.name, use_watch)
+                let Some(actual) = self
+                    .members
+                    .get_opt(&member.name)
                     .await
                     .map_err(api_error)?
                 else {
@@ -245,7 +244,9 @@ impl AgentSandboxPools {
             Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
             None => model::claim(&self.config, &original.request)?,
         };
-        if watch_read::get_opt(&self.claims, &desired.name_any(), use_watch)
+        if self
+            .claims
+            .get_opt(&desired.name_any())
             .await
             .map_err(api_error)?
             .is_some()
@@ -268,13 +269,9 @@ impl AgentSandboxPools {
         let Some(claim) = &original.claim else {
             return Ok(());
         };
-        let use_watch = self.has_reflector();
         for member in &original.members {
             let name = format!("home-{}", member.name);
-            let Some(volume) = watch_read::get_opt(&self.volumes, &name, use_watch)
-                .await
-                .map_err(api_error)?
-            else {
+            let Some(volume) = self.volumes.get_opt(&name).await.map_err(api_error)? else {
                 continue;
             };
             if original.request.home.policy.is_native_vct() {
@@ -352,7 +349,9 @@ impl AgentSandboxPools {
                     Err(error) => return Err(api_error(error)),
                 }
             }
-            if watch_read::get_opt(&self.volumes, &name, use_watch)
+            if self
+                .volumes
+                .get_opt(&name)
                 .await
                 .map_err(api_error)?
                 .is_some()

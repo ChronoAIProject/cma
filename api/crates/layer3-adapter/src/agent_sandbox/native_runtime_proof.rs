@@ -133,7 +133,7 @@ impl AgentSandboxClient {
         let (name, _) = parse_handle(runtime)?;
         let (member, pod) = tokio::join!(
             self.pools.prove_native_home_version(home, prior),
-            self.pod_get_opt(name)
+            self.pods.get_opt(name)
         );
         let (member, home_revision, home_reused) = member?;
         let desired = self
