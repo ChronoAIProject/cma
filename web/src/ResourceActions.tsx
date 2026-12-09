@@ -15,7 +15,7 @@ import {
   type DeletionRequest,
   type AgentDeletionPermissions,
 } from './deletion';
-import { restoreDeletions } from './deletionRecovery';
+import { restoreDeletions, sameDeletionRequest } from './deletionRecovery';
 import {
   reconcileDeletionRequests,
   type DeletionSettlements,
@@ -91,9 +91,15 @@ export function useResourceActions(
   };
   const settled =
     settlements?.client === client && settlements.viewerId === viewerId ? settlements.requests : [];
-  const [deletionScope, setDeletionScope] = useState({ viewerId, settlements });
-  if (deletionScope.viewerId !== viewerId || deletionScope.settlements !== settlements) {
-    setDeletionScope({ viewerId, settlements });
+  const [stoppedDeletions, setStoppedDeletions] = useState<readonly DeletionRequest[]>([]);
+  const [deletionScope, setDeletionScope] = useState({ client, viewerId, enabled, settlements });
+  const sameAuthority =
+    deletionScope.client === client &&
+    deletionScope.viewerId === viewerId &&
+    deletionScope.enabled === enabled;
+  if (!sameAuthority || deletionScope.settlements !== settlements) {
+    setDeletionScope({ client, viewerId, enabled, settlements });
+    if (!sameAuthority) setStoppedDeletions([]);
     setDeletionRequests((current) =>
       reconcileDeletionRequests(
         deletionScope.viewerId === viewerId ? current : [],
@@ -102,6 +108,8 @@ export function useResourceActions(
       ),
     );
   }
+  const isStopped = (request: DeletionRequest) =>
+    stoppedDeletions.some((item) => sameDeletionRequest(item, request));
   const refreshDeletions = () => {
     setDeletionRequests((current) =>
       reconcileDeletionRequests(current, restoreDeletions(viewerId), settled),
@@ -277,6 +285,7 @@ export function useResourceActions(
   const summary = (
     <DeletionNotice
       requests={deletionRequests.filter((request) => request !== agentDeletion)}
+      isStopped={isStopped}
       disabled={noticeDisabled}
       onViewStatus={openDeletionList}
       onDismiss={notice.dismiss}
@@ -343,6 +352,7 @@ export function useResourceActions(
         {notice.open && !noticeDisabled && deletionRequests.length > 0 ? (
           <DeletionProgress
             requests={deletionRequests}
+            isStopped={isStopped}
             onClose={notice.closeList}
             onViewStatus={(request) => {
               notice.closeList();
@@ -412,7 +422,15 @@ export function useResourceActions(
                 refreshDeletions();
                 changed.current(deletion.request.action);
               }}
-              onRequestChanged={(request) => {
+              onRequestChanged={(request, stopped) => {
+                if (request && stopped !== undefined) {
+                  setStoppedDeletions((current) => {
+                    const rest = current.filter((item) => !sameDeletionRequest(item, request));
+                    if (stopped === rest.length < current.length) return current;
+                    return stopped ? [...rest, request] : rest;
+                  });
+                  return;
+                }
                 if (request && deletion.origin) notice.started(request, deletion.origin);
                 setDeletionRequests((current) => [
                   ...current.filter((item) => item.key !== deletion.request.key),
