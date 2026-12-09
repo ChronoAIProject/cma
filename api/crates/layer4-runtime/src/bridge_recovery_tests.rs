@@ -66,7 +66,6 @@ done
         conversation
     );
     let receipt = OpenAgentCompleteReceipt {
-        provider_wait_ms: None,
         rt_op_id: launch.operation_id.clone(),
         resources: PreparedAgentResources {
             agent_id: launch.agent_id.clone(),

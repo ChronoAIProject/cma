@@ -112,7 +112,6 @@ impl Supervisor {
             total_ms,
         );
         let receipt = OpenAgentCompleteReceipt {
-            provider_wait_ms: None,
             rt_op_id: request.rt_op_id,
             resources,
             conversation_id: conversation,

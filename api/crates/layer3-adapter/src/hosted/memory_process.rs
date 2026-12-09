@@ -35,7 +35,6 @@ pub(super) fn open(
         fence,
     );
     Ok(OpenAgentCompleteReceipt {
-        provider_wait_ms: None,
         rt_op_id: request.rt_op_id.clone(),
         resources,
         conversation_id,

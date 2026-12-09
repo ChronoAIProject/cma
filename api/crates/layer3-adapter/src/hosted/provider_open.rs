@@ -451,7 +451,6 @@ pub(super) fn open_fixture() -> (
     let response = FencedReceipt::new(
         7,
         OpenAgentCompleteReceipt {
-            provider_wait_ms: None,
             rt_op_id,
             resources: PreparedAgentResources {
                 agent_id,
