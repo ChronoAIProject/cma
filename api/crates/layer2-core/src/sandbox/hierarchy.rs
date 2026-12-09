@@ -122,6 +122,14 @@ pub trait HierarchyReadStore: Send + Sync {
             .map(|record| record.map(SandboxDetailRecord::Complete))
     }
 
+    async fn read_sandbox_detail_with_projection(
+        &self,
+        id: &SandboxId,
+        _projection: bool,
+    ) -> Result<Option<SandboxDetailRecord>, SandboxStoreError> {
+        self.read_sandbox_detail(id).await
+    }
+
     /// Read projected detail records for a bounded page of Sandboxes under one
     /// consistent snapshot. `None` retains the per-Sandbox detail path; errors
     /// never select fallback.
