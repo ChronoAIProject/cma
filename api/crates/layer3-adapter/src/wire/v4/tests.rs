@@ -208,6 +208,10 @@ fn open_complete_requires_a_conversation_and_purge_names_the_slot() {
     assert_receipt::<OpenAgentCompleteResponse>(json!({
         "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
     }));
+    assert_receipt::<OpenAgentCompleteResponse>(json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1",
+        "provider_wait_ms": 123
+    }));
     assert!(serde_json::from_value::<OpenAgentCompleteReceipt>(json!({
         "rt_op_id": OP, "resources": prepared_resources()
     }))

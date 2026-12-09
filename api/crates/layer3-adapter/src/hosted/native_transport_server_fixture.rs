@@ -22,6 +22,7 @@ fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
     FencedReceipt::new(
         request.authority_fence,
         OpenAgentCompleteReceipt {
+            provider_wait_ms: None,
             rt_op_id: request.request.rt_op_id,
             conversation_id: crate::ConversationId::new(format!("conversation-{slot}")),
             resources: PreparedAgentResources {

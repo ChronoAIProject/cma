@@ -73,6 +73,9 @@ pub struct OpenAgentCompletePayload {
 #[serde(deny_unknown_fields)]
 pub struct OpenAgentCompleteReceipt {
     pub rt_op_id: String,
+    /// Exclusive provider startup wait measured for this fresh Open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_wait_ms: Option<u64>,
     pub resources: PreparedAgentResources,
     pub conversation_id: ConversationId,
 }
