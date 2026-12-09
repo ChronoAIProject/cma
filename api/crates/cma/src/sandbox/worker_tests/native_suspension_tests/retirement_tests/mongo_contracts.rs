@@ -150,7 +150,7 @@ async fn retirement_refuses_quarantined_and_inconsistent_parent_rows() {
     let source = retirement_snapshot(&database, &parent).await;
     for damage in [
         doc! { (quarantine): &fault },
-        doc! { "work_pending": !source.parent.get_bool("work_pending").unwrap() },
+        doc! { "work_ready_at": "1970-01-01T00:00:00Z" },
     ] {
         parents
             .update_one(filter.clone(), doc! { "$set": damage })
