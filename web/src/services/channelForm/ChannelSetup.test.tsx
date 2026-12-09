@@ -8,6 +8,17 @@ import { available } from './NativeLarkSourceFields.fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('shows the required Agent ID in Review for empty and whitespace-only drafts', () => {
+  render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Agent target' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Use an existing agent' }));
+  const review = within(screen.getByRole('group', { name: 'Review' }));
+  for (const value of ['', '   ', '\u3000', ' agt_fixture ', '']) {
+    enterChannelField('Agent ID', value);
+    expect(review.getByText(`Existing Agent: ${value.trim() || 'ID required'}`)).toBeVisible();
+  }
+});
+
 it.each([
   [2, 'Add producer'],
   [3, 'Remove producer 2'],

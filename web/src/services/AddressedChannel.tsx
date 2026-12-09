@@ -42,7 +42,9 @@ export function AddressedChannel({
   const deletion = useDeleteChannel(session);
   const [inspecting, setInspecting] = useState(false);
   const [sendAvailable, setSendAvailable] = useState(false);
-  const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity'>('overview');
+  const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity' | 'send'>(
+    'overview',
+  );
   const [selection, setSelection] = useState<ChannelSelection>({ kind: 'channel' });
   const [editorSelection, setEditorSelection] = useState<
     Exclude<ChannelSelection, { kind: 'toolsets' }>
@@ -71,12 +73,15 @@ export function AddressedChannel({
   const retainedEditorSelection = currentSelection(current, editorSelection);
   const canRead = can(session, 'channels:read');
   const consumers = canRead ? recoveryConsumers(current) : [];
-  const selectNode = useCallback((next: ChannelSelection) => {
-    setInspectorSection('overview');
-    setSelection(next);
-    if (next.kind !== 'toolsets') setEditorSelection(next);
-    setInspecting(true);
-  }, []);
+  const selectNode = useCallback(
+    (next: ChannelSelection, section: 'overview' | 'send' = 'overview') => {
+      setInspectorSection(section);
+      setSelection(next);
+      if (next.kind !== 'toolsets') setEditorSelection(next);
+      setInspecting(true);
+    },
+    [],
+  );
   const openActivity = () => {
     setSelection({ kind: 'channel' });
     setEditorSelection({ kind: 'channel' });
@@ -111,6 +116,10 @@ export function AddressedChannel({
             channel={current}
             selection={selected}
             denied={denied}
+            onOpenProducer={(index) => {
+              const producer = nodes.producers[index];
+              if (producer) selectNode(producer.selection, 'send');
+            }}
           />
         ) : undefined
       }
@@ -186,7 +195,7 @@ export function AddressedChannel({
         <ChannelEditor
           key={editorLayout.generation}
           active={active && inspecting}
-          resumeDraftOnOpen={inspectorSection === 'overview' && selected.kind !== 'toolsets'}
+          resumeDraftOnOpen={inspectorSection !== 'activity' && selected.kind !== 'toolsets'}
           writable={writable}
           channel={current}
           section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}

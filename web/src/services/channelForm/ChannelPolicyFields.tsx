@@ -147,11 +147,11 @@ export function ChannelPolicyFields({
                   {
                     value: '',
                     label: 'Use the same grouping',
-                    unavailable: partitionKeyUnavailable(
+                    unavailable: partitionIssue(
                       discovery,
-                      text(partition.key),
-                      records(value.sources).filter((source) => source.type === 'custom'),
-                    ),
+                      optional(partition, 'custom_key', undefined),
+                      value.sources,
+                    )?.message,
                   },
                   ...customPartitionKeys.map((option) => ({
                     ...option,

@@ -131,7 +131,7 @@ export function SetupReview({ value }: { value: Fields }) {
           <dt>Agent destination</dt>
           <dd>
             {target.type === 'existing_agent'
-              ? `Existing Agent: ${text(target.agent_id) || 'ID required'}`
+              ? `Existing Agent: ${text(target.agent_id).trim() || 'ID required'}`
               : 'Conversation Agents created from these settings'}
           </dd>
         </div>
