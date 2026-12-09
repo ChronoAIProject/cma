@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cma_am_mongo_primitives::transactions::is_transient;
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
@@ -20,7 +21,7 @@ use super::{
     synthetic_detached_authority, synthetic_op_ctx,
 };
 use crate::store::{
-    outbox_debts::{ClaimOutcome, GuardOutcome, WriteDisposition},
+    outbox_debts::{ClaimOutcome, GuardOutcome, WriteDisposition, WriterError},
     warm_pools_v2::{
         documents::encode_target, Op1BClaimGuardInput, PoolStatusTransitionInput,
         PreparedRefillGuardInput, PromoteLaneCandidateInput, StageLaneCandidateInput,
@@ -459,41 +460,32 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
             panic!("expected to claim pending PoolClaimCleanup");
         };
 
-        let s_adopt = Arc::clone(&store);
-        let s_clean = Arc::clone(&store);
-        let ck1 = receipt.claim_key.clone();
-        let dk1 = receipt.debt_key.clone();
-        let ck2 = receipt.claim_key.clone();
         let settle_now = claim_now + 1;
         let evidence = format!("ev-race-{round}");
-
-        let (adopt_res, clean_res) = tokio::join!(
-            s_adopt.tx_commit_prepared_adoption(&ck1, &dk1, settle_now),
-            s_clean.outbox().settle_pool_claim_cleanup_tx(
+        let settle = || {
+            store.outbox().settle_pool_claim_cleanup_tx(
                 &claim_token,
-                &ck2,
+                &receipt.claim_key,
                 &evidence,
                 settle_now,
-            ),
+            )
+        };
+        let (adopt, cleanup) = tokio::join!(
+            store.tx_commit_prepared_adoption(&receipt.claim_key, &receipt.debt_key, settle_now),
+            settle(),
         );
-
-        // Cleanup always wins the Pending row; adoption sees Superseded on the activated guard.
-        // Regardless of transaction interleaving, active_claims MUST be exactly 0!
-        let mut decrements = 0_u32;
-        if let Ok(Some(_)) = adopt_res {
-            decrements += 1;
-        }
-        if let Ok(settled) = clean_res {
-            if settled.disposition == WriteDisposition::Applied(OutboxStatus::Settled)
-                && settled.decremented_pool_id.is_some()
-            {
-                decrements += 1;
-            }
-        }
-        assert_eq!(
-            decrements, 1,
-            "round {round}: exactly one decrement must win"
+        assert!(
+            matches!(adopt, Ok(None) | Err(WarmPoolV2StoreError::Outbox(WriterError::Superseded))),
+            "round {round}: unexpected adoption outcome {adopt:?}"
         );
+        // The other transaction has finished. Retry only a known-aborted settlement.
+        let settled = match cleanup {
+            Err(WriterError::Mongo(error)) if is_transient(&error) => settle().await,
+            other => other,
+        }
+        .unwrap_or_else(|error| panic!("round {round}: cleanup failed: {error:?}"));
+        assert_eq!(settled.disposition, WriteDisposition::Applied(OutboxStatus::Settled));
+        assert_eq!(settled.decremented_pool_id.as_deref(), Some("pool-race"));
         assert_eq!(
             store
                 .get_target("pool-race")

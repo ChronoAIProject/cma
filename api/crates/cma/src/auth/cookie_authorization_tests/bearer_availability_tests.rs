@@ -34,7 +34,7 @@ async fn request(app: &Router) -> Response {
 
 #[tokio::test]
 async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without_login() {
-    for stage in ["discovery", "userinfo", "introspection"] {
+    for stage in ["discovery", "introspection"] {
         for status in [
             StatusCode::TOO_MANY_REQUESTS,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -42,7 +42,6 @@ async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without
             let fixture = Fixture::new().await;
             let reply = match stage {
                 "discovery" => &fixture.control.discovery,
-                "userinfo" => &fixture.control.userinfo,
                 _ => &fixture.control.introspection,
             };
             reply.write().await.status = status;
@@ -61,6 +60,12 @@ async fn bearer_provider_rate_limits_and_outages_return_503_then_recover_without
             assert_eq!(body["retryable"], true);
             assert!(!String::from_utf8_lossy(&bytes).contains("fixture-token"));
             reply.write().await.status = StatusCode::OK;
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                // A 429 without Retry-After retains a one-second negative backoff.
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(2)).await;
+                tokio::time::resume();
+            }
             assert_eq!(request(&app).await.status(), StatusCode::OK);
         }
     }
@@ -71,19 +76,15 @@ async fn bearer_refusal_stays_unauthenticated_and_missing_permission_stays_forbi
     let fixture = Fixture::new().await;
     let app = application(&fixture);
     for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
-        fixture.control.userinfo.write().await.status = status;
+        fixture.control.introspection.write().await.status = status;
         assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
     }
-    fixture.control.userinfo.write().await.status = StatusCode::OK;
     *fixture.control.introspection.write().await = Reply::json(json!({"active": false}));
     assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
     *fixture.control.introspection.write().await = Reply::json(json!({
         "active": true, "sub": "owner", "permissions": [],
     }));
     assert_eq!(request(&app).await.status(), StatusCode::FORBIDDEN);
-    // Any explicit identity-boundary refusal rejects without retry or fallback.
-    fixture.control.introspection.write().await.status = StatusCode::UNAUTHORIZED;
-    assert_eq!(request(&app).await.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -95,13 +96,13 @@ async fn bearer_transport_failure_and_timeout_return_unavailable() {
             .build()
             .unwrap(),
     );
-    fixture.control.userinfo.write().await.delay = Duration::from_secs(1);
+    fixture.control.introspection.write().await.delay = Duration::from_secs(1);
     let app = application(&fixture);
     assert_eq!(
         request(&app).await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
-    fixture.control.userinfo.write().await.delay = Duration::ZERO;
+    fixture.control.introspection.write().await.delay = Duration::ZERO;
     assert_eq!(request(&app).await.status(), StatusCode::OK);
     fixture.server.abort();
     tokio::task::yield_now().await;

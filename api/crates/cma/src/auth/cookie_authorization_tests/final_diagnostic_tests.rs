@@ -149,9 +149,7 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
     let f = Fixture::new().await;
     f.auth.metadata().await.unwrap();
     let gate = Arc::new(Gate::default());
-    let introspection_gate = Arc::new(Gate::default());
-    f.control.introspection.write().await.gate = Some(introspection_gate.clone());
-    let mut reply = f.control.userinfo.write().await;
+    let mut reply = f.control.introspection.write().await;
     reply.body = "must-not-leak-invalid-json".into();
     reply.gate = Some(gate.clone());
     drop(reply);
@@ -171,16 +169,14 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
             )),
             async {
                 gate.reached.notified().await;
-                introspection_gate.reached.notified().await;
                 gate.release.notify_one();
-                introspection_gate.release.notify_one();
             }
         )
     })
     .await;
     assert_failure(first.unwrap(), None).await;
     assert_failure(second.unwrap(), None).await;
-    assert_eq!(f.control.requests.load(Ordering::SeqCst) - before, 2);
+    assert_eq!(f.control.requests.load(Ordering::SeqCst) - before, 1);
     assert_eq!(events.len(), 2);
     for event in &events {
         assert_eq!(event["fields"]["dependency"], "identity_provider");
@@ -192,7 +188,6 @@ async fn shared_provider_failure_keeps_each_callers_request_hash() {
     );
     // The same request ID maps to the same process-salted hash, independently
     // of which caller led the provider flight.
-    f.control.userinfo.write().await.gate = None;
     f.control.introspection.write().await.gate = None;
     let (_, repeated) = capture(app.oneshot(request(
         "must-not-leak-first",
@@ -247,7 +242,7 @@ async fn recovered_provider_attempt_emits_no_final_failure() {
     let f = Fixture::new().await;
     f.auth.metadata().await.unwrap();
     let gate = Arc::new(Gate::default());
-    let mut reply = f.control.userinfo.write().await;
+    let mut reply = f.control.introspection.write().await;
     reply.status = StatusCode::SERVICE_UNAVAILABLE;
     reply.gate = Some(gate.clone());
     drop(reply);
@@ -261,7 +256,7 @@ async fn recovered_provider_attempt_emits_no_final_failure() {
             )),
             async {
                 gate.reached.notified().await;
-                let mut reply = f.control.userinfo.write().await;
+                let mut reply = f.control.introspection.write().await;
                 reply.status = StatusCode::OK;
                 reply.gate = None;
                 drop(reply);
@@ -271,6 +266,6 @@ async fn recovered_provider_attempt_emits_no_final_failure() {
     })
     .await;
     assert_eq!(response.unwrap().status(), StatusCode::OK);
-    assert_eq!(f.control.requests.load(Ordering::SeqCst) - before, 4);
+    assert_eq!(f.control.requests.load(Ordering::SeqCst) - before, 2);
     assert!(events.is_empty());
 }
