@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ProtocolError } from '@cma/client';
 import type { UsageClient } from './client';
 import { Button } from '../ui/Button';
@@ -8,7 +8,6 @@ import { useUsageAgentPage } from '../data/usageMembers';
 import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';
 import { IconChevronDownOutline14 } from '../ui/icons';
-import { focusElement } from '../ui/focus/focusElement';
 import { resourceLabelKey, useSelectedResourceLabel } from './metrics/selectedResourceLabel';
 
 export function UsageAgentPicker(props: {
@@ -38,7 +37,6 @@ function AgentChoices({
   readonly onChange: (agent: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
   const visible = useUsageVisible(active && open);
@@ -67,7 +65,6 @@ function AgentChoices({
     <div className="usage-metric-selector">
       <span className="usage-filter-label">Agent</span>
       <Button
-        ref={toggle}
         size="md"
         variant="outline"
         placement="usage-discovery-control"
@@ -121,9 +118,7 @@ function AgentChoices({
                       resourceLabelKey('agent', agent, sandbox),
                       choice.name.trim() || 'Untitled Agent',
                     );
-                  focusElement(toggle.current, { preventScroll: true });
                   onChange(agent);
-                  setOpen(false);
                 }}
               />
               {page.data.items.length === 0 && <p>No Agents in this Sandbox.</p>}
