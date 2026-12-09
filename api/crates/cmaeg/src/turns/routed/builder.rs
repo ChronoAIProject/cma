@@ -68,7 +68,7 @@ impl ProductionFrozenTurnBuilder {
         target: &StoredTarget,
         current: &ResolvedChannel,
         generation: Option<u64>,
-    ) -> Result<PrepareOutcome<FrozenTurn>, ExecutionError> {
+    ) -> Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError> {
         if !plan.targets.contains(target) {
             return Err(ExecutionError::Invalid);
         }
@@ -134,14 +134,9 @@ impl ProductionFrozenTurnBuilder {
                     generation,
                 )
                 .await
-                .map_err(|error| {
-                    crate::telemetry::provider_failure::start_failed(
-                        target.launch.provider.slug.as_str(),
-                        crate::telemetry::provider_failure::ProviderCall::Conversation,
-                        &error,
-                    );
-                    provider_error(error)
-                })?;
+            {
+                return preparation_failure(target.launch.provider.slug.as_str(), error);
+            }
             let media = preparation::prepare_or_empty(
                 self.media.as_deref(),
                 &self.prepare,
@@ -195,7 +190,7 @@ impl ProductionFrozenTurnBuilder {
                 &self.keys,
                 time::OffsetDateTime::now_utc().unix_timestamp(),
             )?;
-            Ok(PrepareOutcome::ready(body))
+            Ok(PrepareOutcome::Ready(Box::new(body)))
         })
         .await
         .unwrap_or(Err(ExecutionError::Unavailable))
@@ -230,11 +225,26 @@ impl FrozenTurnBuilder for ProductionFrozenTurnBuilder {
         target: &'a StoredTarget,
         current: &'a ResolvedChannel,
         generation: Option<u64>,
-    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
         Box::pin(self.build(plan, target, current, generation))
     }
 }
-pub(super) fn terminal_preparation_refusal(error: &ProviderError) -> Option<String> {
+pub(super) fn preparation_failure<T>(
+    provider: &str,
+    error: ProviderError,
+) -> Result<PrepareOutcome<T>, ExecutionError> {
+    crate::telemetry::provider_failure::start_failed(
+        provider,
+        crate::telemetry::provider_failure::ProviderCall::Conversation,
+        &error,
+    );
+    match terminal_preparation_refusal(&error) {
+        Some(code) => Ok(PrepareOutcome::Refused { code }),
+        None => Err(provider_error(error)),
+    }
+}
+
+fn terminal_preparation_refusal(error: &ProviderError) -> Option<String> {
     match error {
         ProviderError::Rejected {
             status: 404 | 410,
