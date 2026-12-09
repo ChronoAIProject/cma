@@ -14,6 +14,7 @@ use crate::{
     auth::AgentCaller,
     channels::resolver::ResolvedChannel,
     delivery::intents::{DeliveryCommand, IntentReceipt, ReplySource},
+    turns::routed::FormReplyError,
 };
 use cmaeg_core::{
     channel::{Secret, Source},
@@ -176,13 +177,30 @@ impl ToolsState {
         // Recheck after durable admission; rotation/deletion during the store call must refuse dispatch.
         let channel = self.authorize_target(caller, &target).await?;
         if let Some(routed) = &self.routed_replies {
-            if let Some(result) = routed
-                .reply(caller, &channel, &target.event, message.clone(), true)
+            match routed
+                .reply_core(
+                    caller,
+                    &target.event,
+                    message.clone(),
+                    true,
+                    Some(request_id),
+                    None,
+                    None,
+                )
                 .await
-                .map_err(super::routed_reply_error)?
             {
-                store.finish(claim, &result).await?;
-                return Ok(result);
+                Ok(Some(result)) => {
+                    store.finish(claim, &result).await?;
+                    return Ok(result);
+                }
+                Ok(None) => {}
+                Err(FormReplyError::PresendBusy) => {
+                    store.retry_presend(claim).await?;
+                    return Err(super::routed_reply_error(
+                        FormReplyError::PresendBusy.into_execution_error(),
+                    ));
+                }
+                Err(error) => return Err(super::routed_reply_error(error.into_execution_error())),
             }
         }
         let (receipt, received) = oneshot::channel();

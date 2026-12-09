@@ -164,9 +164,7 @@ impl ToolsState {
                 .map_err(|error| match error {
                     crate::turns::routed::FormReplyError::Form(error) => problem(error),
                     crate::turns::routed::FormReplyError::Timeout => timeout(),
-                    crate::turns::routed::FormReplyError::Routed(error) => {
-                        super::routed_reply_error(error)
-                    }
+                    error => super::routed_reply_error(error.into_execution_error()),
                 })?
             {
                 return Ok(receipt);

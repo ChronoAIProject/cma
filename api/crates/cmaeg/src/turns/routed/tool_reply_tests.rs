@@ -1,3 +1,6 @@
+#[path = "tool_reply_tests/delayed.rs"]
+mod delayed;
+
 use super::{
     delivery_tests::*,
     test_support::*,

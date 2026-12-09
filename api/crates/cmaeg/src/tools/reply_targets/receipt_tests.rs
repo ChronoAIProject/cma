@@ -123,7 +123,8 @@ async fn split_text_target_receipt_replays_exactly_after_restart_and_fails_on_mi
         .unwrap()
         .clone();
     server.memory.rows.lock().unwrap().remove(&page);
-    let root = server.memory.rows.lock().unwrap()[&id].blob.clone();
+    let url = store.records.record_url(&id).unwrap();
+    let root = store.records.get(url.as_str()).await.unwrap();
     let expected = Store::scoped_claim(
         "reply_delivery_v1",
         "cmaeg.reply-delivery.v1",
@@ -133,7 +134,7 @@ async fn split_text_target_receipt_replays_exactly_after_restart_and_fails_on_mi
         "user-1",
         fixture::NOW + 600,
     );
-    assert!(restarted.replay(&expected, &root).await.is_err());
+    assert!(restarted.replay(&expected, &root, None).await.is_err());
 }
 
 #[tokio::test]

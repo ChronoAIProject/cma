@@ -1,11 +1,11 @@
-//! A durable claim precedes every external send. An abandoned claim is never resent.
+//! A durable claim precedes every send. Only a proven pre-send refusal can reopen it.
 use super::unavailable;
 use crate::{
     delivery::{
         intents::{DeliveryOutcome, IntentReceipt},
         retained_receipt::{ReceiptStore, StoredReceipt},
     },
-    records::{RecordClient, RecordError},
+    records::{RecordClient, RecordError, RecordValue},
 };
 use cmaeg_core::{
     ids::RecordId,
@@ -34,6 +34,8 @@ pub(crate) struct Claim {
     request_hash: String,
     expires_at: i64,
     receipt: Option<StoredReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_fence_version: Option<u64>,
     #[serde(skip)]
     version: u64,
     #[serde(skip)]
@@ -99,20 +101,22 @@ impl Store {
     ) -> Result<Admission, Problem> {
         // Exclude randomized token ciphertext and issuance time so reminting cannot bypass dedupe.
         let scope = target_scope(target);
-        let admission = self
-            .claim_scoped(
-                "reply_delivery_v1",
-                "cmaeg.reply-delivery.v1",
-                scope,
-                request_id,
-                hash(message),
-                owner,
-                target.event.expires_at.saturating_add(REPLY_TARGET_TTL),
-            )
-            .await?;
+        let claim = Self::scoped_claim(
+            "reply_delivery_v1",
+            "cmaeg.reply-delivery.v1",
+            scope,
+            request_id,
+            hash(message),
+            owner,
+            target.event.expires_at.saturating_add(REPLY_TARGET_TTL),
+        );
+        let admission = self.admit(claim, Some(target)).await?;
         let Admission::Claimed(mut claim) = admission else {
             return Ok(admission);
         };
+        if claim.fence.is_some() {
+            return Ok(Admission::Claimed(claim));
+        }
         match super::fence::Fence::acquire(&self.records, &self.keys, target, owner).await? {
             Some(fence) => {
                 claim.fence = Some(Box::new(fence));
@@ -140,7 +144,7 @@ impl Store {
         owner: &str,
         expires_at: i64,
     ) -> Result<Admission, Problem> {
-        let mut claim = Self::scoped_claim(
+        let claim = Self::scoped_claim(
             kind,
             namespace,
             scope,
@@ -149,12 +153,19 @@ impl Store {
             owner,
             expires_at,
         );
+        self.admit(claim, None).await
+    }
+    async fn admit(
+        &self,
+        mut claim: Claim,
+        target: Option<&ReplyTargetPayload>,
+    ) -> Result<Admission, Problem> {
         let url = self
             .records
             .record_url(&claim.id)
             .map_err(|_| unavailable())?;
         match self.records.get(url.as_str()).await {
-            Ok(value) => return self.replay(&claim, &value.blob).await,
+            Ok(value) => return self.replay(&claim, &value, target).await,
             Err(RecordError::NotFound) => {}
             Err(_) => return Err(unavailable()),
         }
@@ -169,7 +180,7 @@ impl Store {
                     .get(url.as_str())
                     .await
                     .map_err(|_| unavailable())?;
-                self.replay(&claim, &value.blob).await
+                self.replay(&claim, &value, target).await
             }
             Err(_) => Err(unavailable()),
         }
@@ -197,6 +208,7 @@ impl Store {
             // Retain through every target that can be minted from this original event.
             expires_at,
             receipt: None,
+            retry_fence_version: None,
             version: 0,
             fence: None,
         }
@@ -227,7 +239,7 @@ impl Store {
             .record_url(&claim.id)
             .map_err(|_| unavailable())?;
         match self.records.get(url.as_str()).await {
-            Ok(value) => match self.replay(&claim, &value.blob).await? {
+            Ok(value) => match self.replay(&claim, &value, None).await? {
                 Admission::Replay(receipt) => Ok(Some(receipt)),
                 Admission::Claimed(_) => unreachable!("replay never claims"),
             },
@@ -235,9 +247,16 @@ impl Store {
             Err(_) => Err(unavailable()),
         }
     }
-    async fn replay(&self, expected: &Claim, blob: &[u8]) -> Result<Admission, Problem> {
-        let opened = open_interaction(&self.keys, &expected.id, blob).map_err(|_| unavailable())?;
-        let saved: Claim = serde_json::from_slice(&opened.payload).map_err(|_| unavailable())?;
+    async fn replay(
+        &self,
+        expected: &Claim,
+        value: &RecordValue,
+        target: Option<&ReplyTargetPayload>,
+    ) -> Result<Admission, Problem> {
+        let opened =
+            open_interaction(&self.keys, &expected.id, &value.blob).map_err(|_| unavailable())?;
+        let mut saved: Claim =
+            serde_json::from_slice(&opened.payload).map_err(|_| unavailable())?;
         if saved.kind != expected.kind
             || saved.id != expected.id
             || saved.owner != expected.owner
@@ -264,6 +283,25 @@ impl Store {
                 },
             ));
         }
+        if let (Some(target), Some(fence_version), None) =
+            (target, saved.retry_fence_version.take(), &saved.receipt)
+        {
+            // Consume the proof before dispatch. A lost write or a dropped retry
+            // therefore leaves the ordinary uncertain claim if the CAS applied.
+            match self.save(&saved, Some(value.version)).await {
+                Ok(version) => {
+                    saved.version = version;
+                    saved.fence = Some(Box::new(super::fence::Fence::resume(
+                        target,
+                        &saved.owner,
+                        fence_version,
+                    )));
+                    return Ok(Admission::Claimed(saved));
+                }
+                Err(RecordError::Conflict { .. }) => {}
+                Err(_) => return Err(unavailable()),
+            }
+        }
         let receipt = match &saved.receipt {
             Some(receipt) => self
                 .parts(&saved)
@@ -273,6 +311,16 @@ impl Store {
             None => uncertain("delivery_in_progress_or_uncertain"),
         };
         Ok(Admission::Replay(receipt))
+    }
+    pub(super) async fn retry_presend(&self, mut claim: Claim) -> Result<(), Problem> {
+        // Keep the exact event fence while a same-key retry owns the only path
+        // to dispatch. No observer can infer this proof from an elapsed time.
+        claim.retry_fence_version = Some(claim.fence.as_ref().ok_or_else(unavailable)?.version());
+        self.save(&claim, Some(claim.version))
+            .await
+            .map_err(|_| unavailable())?;
+        tracing::debug!("delayed reply blocked before sending and may be retried");
+        Ok(())
     }
     pub async fn finish(&self, mut claim: Claim, receipt: &IntentReceipt) -> Result<(), Problem> {
         let fence = claim.fence.take();

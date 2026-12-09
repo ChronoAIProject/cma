@@ -24,6 +24,17 @@ pub(super) struct Fence {
 }
 
 impl Fence {
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub(super) fn resume(target: &ReplyTargetPayload, owner: &str, version: u64) -> Self {
+        Self {
+            version,
+            ..Self::initial(target, owner)
+        }
+    }
+
     pub(super) async fn acquire(
         records: &RecordClient,
         keys: &MasterKeyRing,

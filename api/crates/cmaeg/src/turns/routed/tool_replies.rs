@@ -26,34 +26,8 @@ use cmaeg_core::{
 use std::sync::Arc;
 use tokio::time::Instant;
 
-pub(crate) enum FormReplyError {
-    Form(forms::Error),
-    Routed(ExecutionError),
-    Timeout,
-}
-impl From<forms::Error> for FormReplyError {
-    fn from(error: forms::Error) -> Self {
-        Self::Form(error)
-    }
-}
-impl From<ExecutionError> for FormReplyError {
-    fn from(error: ExecutionError) -> Self {
-        Self::Routed(error)
-    }
-}
-impl FormReplyError {
-    pub(super) fn into_execution_error(self) -> ExecutionError {
-        match self {
-            Self::Routed(error) => error,
-            Self::Timeout => ExecutionError::Uncertain,
-            Self::Form(forms::Error::Conflict) => ExecutionError::IdempotencyConflict,
-            Self::Form(forms::Error::Revoked) => ExecutionError::AuthorityChanged,
-            Self::Form(forms::Error::Pending) => ExecutionError::Busy,
-            Self::Form(forms::Error::Invalid | forms::Error::Missing) => ExecutionError::Invalid,
-            Self::Form(forms::Error::Unavailable) => ExecutionError::Unavailable,
-        }
-    }
-}
+mod error;
+pub(crate) use error::FormReplyError;
 
 #[derive(Clone)]
 pub struct RoutedToolReplies {
@@ -224,7 +198,12 @@ impl RoutedToolReplies {
             None => {
                 let op = match idempotency_key {
                     Some(key) => {
-                        storage::hash(&storage::bytes(&("reply-operation-v1", &target.id, key))?)
+                        let namespace = if delayed {
+                            "reply-target-operation-v1"
+                        } else {
+                            "reply-operation-v1"
+                        };
+                        storage::hash(&storage::bytes(&(namespace, &target.id, key))?)
                     }
                     None => storage::hash(&storage::bytes(&(&target.id, &message))?),
                 };
@@ -319,6 +298,7 @@ impl RoutedToolReplies {
         let mut claim = match admission {
             Admission::Claimed(claim) => claim,
             Admission::Replay(receipt) => return Ok(Some(receipt)),
+            Admission::Pending if delayed => return Err(FormReplyError::PresendBusy),
             Admission::Pending => return Err(ExecutionError::Busy.into()),
             Admission::Unknown => {
                 return Ok(Some(receipt_for(DeliveryOutcome::Unknown {
