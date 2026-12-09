@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
 import { fixtureProfile } from './model.fixtures';
-import { consumerNameError, consumerNameErrorMessage, consumerNamePattern } from './RoutingFields';
+import {
+  consumerNameError,
+  consumerNameErrorMessage,
+  consumerNamePattern,
+} from '../studio/contracts/routing';
 
 // Mirrors the backend ConsumerName grammar boundary table in
 // api/crates/cmaeg-core/tests/consumer_view.rs (`^[a-z][a-z0-9_-]{1,31}$`).

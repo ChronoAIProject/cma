@@ -1,6 +1,6 @@
-import type { RelayDiscovery } from '../RelayCapabilities';
-import { canonical } from './relayAuthoring';
-import { object, records, text, without, type Fields } from './model';
+import type { RelayDiscovery } from '../../RelayCapabilities';
+import { canonical } from './sources';
+import { object, records, text, without, type Fields } from '../../channelForm/model';
 
 /** Partition keys in the gateway's order; labels follow the channel form. */
 export const partitionKeys = [
@@ -19,7 +19,6 @@ const legacyRelaySources = ['nyxid_relay', 'telegram', 'whatsapp', 'discord'];
 const gateIgnoredSources = ['native_lark', 'discord', 'whatsapp'];
 const customKeyMessage = 'custom sources require fixed, event_subject, or per_event';
 const whatsappThreadMessage = 'Direct WhatsApp does not support thread grouping.';
-export const synchronousReplyUnavailable = 'Synchronous response requires a Custom event producer.';
 
 export interface AuthoringIssue {
   readonly path: string;

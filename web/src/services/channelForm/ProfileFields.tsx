@@ -3,7 +3,7 @@ import { AdvancedFields } from './AdvancedFields';
 import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
 import { Choice, NumberField, Section, StringList, TextField } from './Fields';
-import { maxMcpServerUrlBytes, mcpServerUrlError } from './mcpServerUrl';
+import { maxMcpServerUrlBytes, mcpServerUrlError } from '../studio/contracts/profile';
 import {
   maxModelIdentifierBytes,
   maxProfileNameBytes,
@@ -17,10 +17,10 @@ import {
   skillIdError,
   skillIdPattern,
   skillVersionError,
-} from './profileIdentifiers';
+} from '../studio/contracts/profile';
 import { object, optional, records, strings, type Fields } from './model';
 import { ValueBuilder } from './ValueBuilder';
-import { providerSlugMessage } from './connectorValidation';
+import { agentIdError, providerSlugMessage } from '../studio/contracts/fields';
 export function ProviderFields({
   value,
   onChange,
@@ -76,7 +76,9 @@ export function ProviderFields({
       />
       {target.type === 'existing_agent' ? (
         <TextField
+          path="target/agent_id"
           label="Agent ID"
+          validationMessage={agentIdError(target.agent_id)}
           value={target.agent_id}
           onChange={(agent_id) => onChange({ ...value, target: { ...target, agent_id } })}
           required

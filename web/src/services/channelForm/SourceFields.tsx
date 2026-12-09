@@ -1,5 +1,6 @@
+import { relayPlatforms, relayPlatformUnavailable } from '../studio/contracts/sources';
 import { CustomSourceFields } from './CustomSourceFields';
-import { botIdMessage, telegramUsernameMessage } from './connectorValidation';
+import { botIdMessage, telegramUsernameMessage } from '../studio/contracts/fields';
 import { AdvancedFields } from './AdvancedFields';
 import { LarkMessageEffectsFields } from './LarkMessageEffectsFields';
 import { LarkResourceFields } from './LarkResourceFields';
@@ -12,7 +13,6 @@ import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { TelegramMemberJoinFields } from './TelegramMemberJoinFields';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
 import { optional, strings, without, type Fields } from './model';
-const platforms = ['telegram', 'lark', 'feishu', 'discord', 'whatsapp', 'slack'];
 export function SourceFields({
   value,
   onChange,
@@ -20,6 +20,7 @@ export function SourceFields({
   managedIdentity = false,
   guided = false,
   attachmentDescription,
+  otherSources = [],
 }: {
   hideAdmission?: boolean;
   value: Fields;
@@ -27,6 +28,7 @@ export function SourceFields({
   managedIdentity?: boolean;
   guided?: boolean;
   attachmentDescription?: string;
+  otherSources?: readonly Fields[];
 }) {
   const discovery = useRelayCapabilities();
   const rawUnavailable = modeUnavailable(discovery, String(value.platform), 'raw_event');
@@ -70,13 +72,10 @@ export function SourceFields({
             <Choice
               label="Messaging platform"
               value={value.platform}
-              options={platforms.map((platform) => ({
+              options={relayPlatforms.map((platform) => ({
                 value: platform,
                 label: platform,
-                ...(discovery.authoring &&
-                !discovery.authoring.platforms.some((v) => v.id === platform)
-                  ? { unavailable: 'Not supported by this gateway.' }
-                  : {}),
+                unavailable: relayPlatformUnavailable(discovery, otherSources, platform),
               }))}
               onChange={(platform) => {
                 const updated = {

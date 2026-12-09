@@ -1,4 +1,11 @@
-import { object, records, text, type Fields } from './model';
+import {
+  object,
+  records,
+  text,
+  without,
+  type EditorSection,
+  type Fields,
+} from '../../channelForm/model';
 
 export const maxRoutingRules = 32;
 export const maxRuleIdLength = 32;
@@ -230,4 +237,156 @@ export function hasInvalidRoutingRules(routing: Fields): boolean {
 
 export function hasInvalidRouting(routing: Fields): boolean {
   return defaultTargetsValidation(routing).hasErrors || routingRulesValidation(routing).hasErrors;
+}
+
+export const consumerNamePattern = '[a-z][a-z0-9_-]{1,31}';
+const consumerNameRegex = new RegExp(`^${consumerNamePattern}$`);
+export const consumerNameErrorMessage =
+  'Use 2 to 32 characters: start with a lowercase letter, followed by lowercase letters, digits, _ or -.';
+
+export function consumerNameError(value: unknown): string | undefined {
+  return typeof value === 'string' && consumerNameRegex.test(value)
+    ? undefined
+    : consumerNameErrorMessage;
+}
+
+export function selectedConsumer(
+  routing: Fields,
+  section: EditorSection,
+): { consumer?: Fields; path?: string } {
+  if (section.kind !== 'consumer') return {};
+  if (section.id === 'default')
+    return { consumer: object(routing.default_consumer), path: '/routing/default_consumer' };
+  const consumers = records(routing.consumers);
+  const index = consumers.findIndex((v) => v.id === section.id);
+  return index >= 0 ? { consumer: consumers[index], path: `/routing/consumers/${index}` } : {};
+}
+
+export const routingLimits = {
+  max_targets: 8,
+  max_hops: 4,
+  per_consumer_per_minute: 30,
+  per_channel_per_minute: 60,
+} as const;
+
+export function routingLimitErrors(value: Fields) {
+  const events = object(value.agent_events);
+  const invalid = (candidate: unknown, maximum: number) =>
+    typeof candidate !== 'number' ||
+    !Number.isInteger(candidate) ||
+    candidate < 1 ||
+    candidate > maximum
+      ? `Enter a whole number from 1 to ${maximum}.`
+      : undefined;
+  return {
+    max_targets: invalid(value.max_targets ?? 4, routingLimits.max_targets),
+    max_hops: invalid(events.max_hops ?? 2, routingLimits.max_hops),
+    per_consumer_per_minute: invalid(
+      events.per_consumer_per_minute ?? 10,
+      routingLimits.per_consumer_per_minute,
+    ),
+    per_channel_per_minute: invalid(
+      events.per_channel_per_minute ?? 30,
+      routingLimits.per_channel_per_minute,
+    ),
+  };
+}
+
+export const initialRouting = (): Fields => ({
+  version: 1,
+  default_consumer: { name: 'default' },
+  consumers: [],
+  rules: [],
+  default_targets: ['default'],
+  max_targets: 4,
+  reply_label: 'auto',
+});
+export function routingRequest(value: Fields): Fields {
+  return {
+    ...value,
+    consumers: records(value.consumers).map((v) =>
+      without(v, [
+        'profile',
+        'profile_digest',
+        'provider',
+        'agent_key_hash',
+        'pending',
+        'created_at',
+      ]),
+    ),
+  };
+}
+
+export function wildcardError(value: string) {
+  if (!value || new TextEncoder().encode(value).length > 512) return 'Enter 1–512 UTF-8 bytes.';
+  const star = value.indexOf('*');
+  if (star !== -1 && star !== value.length - 1)
+    return 'Use a single trailing asterisk for a prefix match, such as qa.order.*.';
+}
+
+export function replyLabelError(value: unknown) {
+  if (value == null) return;
+  if (
+    typeof value !== 'string' ||
+    [...value].length < 1 ||
+    [...value].length > 64 ||
+    /[\p{Cc}\p{Bidi_Control}]/u.test(value)
+  )
+    return 'Use 1–64 characters without control or bidirectional formatting characters.';
+}
+
+export function routingIssues(value: Fields, section: EditorSection) {
+  const issues: { path: string; message: string }[] = [];
+  const add = (path: string, message?: string) => {
+    if (message) issues.push({ path: `/routing${path}`, message });
+  };
+  if (section.kind === 'consumer') {
+    const { consumer, path } = selectedConsumer(value, section);
+    if (!consumer || !path) return [{ path: '/routing', message: 'Select an attached consumer.' }];
+    add(path.slice('/routing'.length) + '/name', consumerNameError(consumer.name));
+    add(path.slice('/routing'.length) + '/label', replyLabelError(consumer.label));
+    return issues;
+  }
+  const defaults = defaultTargetsValidation(value);
+  add('/default_targets', defaults.error);
+  defaults.itemErrors.forEach((message, i) => add(`/default_targets/${i}`, message));
+  const rules = routingRulesValidation(value);
+  add('/rules', rules.rulesError);
+  rules.rules.forEach((rule, i) => {
+    const path = `/rules/${i}`;
+    add(`${path}/id`, rule.id);
+    add(`${path}/when/kinds`, rule.kinds);
+    add(`${path}/targets`, rule.targets);
+    rule.targetItems.forEach((message, j) => add(`${path}/targets/${j}`, message));
+    const when = object(records(value.rules)[i]?.when);
+    for (const key of ['event_types', 'event_sources'])
+      (Array.isArray(when[key]) ? when[key] : []).forEach((entry: unknown, j: number) =>
+        add(`${path}/when/${key}/${j}`, wildcardError(text(entry))),
+      );
+  });
+  for (const [key, message] of Object.entries(routingLimitErrors(value)))
+    add(key === 'max_targets' ? '/max_targets' : `/agent_events/${key}`, message);
+  return issues;
+}
+
+export function telegramReplyUnavailable(sources: unknown) {
+  if (!records(sources).some((source) => source.type === 'telegram'))
+    return 'Requires a Direct Telegram bot attached to this channel.';
+}
+
+export function defaultReplyIssue(routing: Fields, sources: unknown) {
+  const reply = object(routing.default_reply);
+  if (reply.type === 'telegram_chat')
+    return (
+      telegramReplyUnavailable(sources) ??
+      (reply.source_id === 'telegram' ? undefined : 'Choose the attached Direct Telegram bot.')
+    );
+  if (
+    reply.type === 'relay_conversation' &&
+    !records(sources).some(
+      (source) =>
+        source.type === 'nyxid_relay' && reply.source_id === `relay_${text(source.platform)}`,
+    )
+  )
+    return 'Choose an attached NyxID producer.';
 }

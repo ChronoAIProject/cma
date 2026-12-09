@@ -1,5 +1,7 @@
+import { sourceDefaults as defaultSource } from '../studio/contracts/sources';
+export { defaultSource };
 import type { Channel } from '../ChannelEditor';
-import { validateHmacCredentials } from './hmacCredentials';
+import { validateHmacCredentials } from '../studio/contracts/credentials';
 
 export type Fields = Record<string, unknown>;
 export type EditorSection =
@@ -56,40 +58,6 @@ export function newChannelDraft(owner: string): Fields {
     partition: { version: 1, key: 'conversation_and_sender' },
     reply: { auto_final: true, ack_after_ms: 1500, sinks: [{ type: 'source' }] },
   };
-}
-export function defaultSource(type: string): Fields {
-  if (type === 'native_lark')
-    return {
-      type,
-      separate_app: false,
-      identity: { region: 'lark', app_id: '', tenant_key: '', bot_open_id: '' },
-      admission: { type: 'allowlist', sender_ids: [] },
-    };
-  if (type === 'whatsapp')
-    return { type, app_id: '', waba_id: '', phone_number_id: '', admission: { type: 'all' } };
-  if (type === 'discord')
-    return {
-      type,
-      bot_id: '',
-      intents: 37377,
-      admission: {
-        type: 'scoped',
-        senders: { type: 'open' },
-        chats: { type: 'open' },
-        groups: 'mention',
-      },
-    };
-  if (type === 'telegram') return { type, bot_id: '', admission: { type: 'all' } };
-  if (type === 'nyxid_relay')
-    return {
-      type,
-      issuer: '',
-      key_id: '',
-      route_ids: [''],
-      platform: 'telegram',
-      admission: { type: 'all' },
-    };
-  return { type: 'custom', auth: { type: 'hmac', key_id: '' } };
 }
 /** Retain every writable field, including fields introduced by newer servers.
  * Server-owned identities, digests, receipts and secrets never become write input. */

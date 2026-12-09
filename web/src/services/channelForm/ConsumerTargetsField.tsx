@@ -6,7 +6,7 @@ import {
   formatConsumerOption,
   type ChannelConsumerOption,
   type ConsumerTargetsValidation,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 import { useServerFieldError } from './ValidationPath';
 
 export function ConsumerTargetsField({

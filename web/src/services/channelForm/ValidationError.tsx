@@ -1,4 +1,4 @@
-import { fieldError } from './fieldErrors';
+import { fieldError } from '../studio/fieldRegistry';
 import { useId, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Button } from '../../ui/Button';
 import { revealInvalidField } from './AdvancedFields';

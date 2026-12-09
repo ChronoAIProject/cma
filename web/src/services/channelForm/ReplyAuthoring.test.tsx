@@ -1,6 +1,6 @@
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { available } from './NativeLarkSourceFields.fixtures';
-import { ackDelayHint, validateReplyFields } from './replyValidation';
+import { ackDelayHint, validateReplyFields } from '../studio/contracts/replies';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelPolicyFields } from './ChannelPolicyFields';

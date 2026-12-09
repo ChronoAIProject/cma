@@ -2,14 +2,8 @@ import { useRef } from 'react';
 import { ValidationScope } from './ValidationPath';
 import { SetupPolicy, SetupReview, SetupSection } from './SetupSections';
 import type { Denied } from '../client';
-import {
-  modeUnavailable,
-  nativeDiscordProviderUnavailable,
-  nativeDiscordUnavailable,
-  nativeLarkUnavailable,
-  nativeWhatsappUnavailable,
-  useRelayCapabilities,
-} from '../RelayCapabilities';
+import { nativeDiscordProviderUnavailable, useRelayCapabilities } from '../RelayCapabilities';
+import { nextSource, sourceChoices } from '../studio/contracts/sources';
 import { NativeLarkCredentialsFields } from './NativeLarkSourceFields';
 import { WhatsappCredentialsFields } from './WhatsappSourceFields';
 import { ManagedConnectionFields } from './ManagedConnectionFields';
@@ -17,7 +11,7 @@ import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { CredentialsFields } from './CredentialsFields';
-import { fitPartition } from './authoringRules';
+import { fitPartition } from '../studio/contracts/grouping';
 import { Choice, Section } from './Fields';
 import { ProfileFields, ProviderFields } from './ProfileFields';
 import { SourceFields } from './SourceFields';
@@ -28,10 +22,9 @@ import {
 } from './customExecution';
 import {
   customUsesHmac,
-  defaultSource,
   object,
-  records,
   producerCredentialKeys,
+  records,
   usesHmacCredentials,
   type EditorSection,
   type Fields,
@@ -66,40 +59,19 @@ export function NodeFields({
   const addProducer = useRef<HTMLButtonElement>(null);
   const precedingRemove = useRef<HTMLButtonElement>(null);
   const sources = records(draft.sources);
-  if (!create && section.kind === 'producer' && section.index === sources.length)
-    sources.push(defaultSource('nyxid_relay'));
   const producer = section.kind === 'producer' ? section.index : -1;
-  const providerUnavailable = nativeDiscordProviderUnavailable(
-    discovery,
-    String(object(draft.provider).slug ?? ''),
-  );
-  const larkUnavailable = nativeLarkUnavailable(discovery);
-  const whatsappUnavailable = nativeWhatsappUnavailable(discovery);
-  const discordUnavailable = nativeDiscordUnavailable(discovery);
-  const producerTypes = [
-    { value: 'custom', label: 'Custom event' },
-    { value: 'telegram', label: 'Direct Telegram bot' },
-    { value: 'nyxid_relay', label: 'NyxID messaging connection' },
-    ...(!larkUnavailable ? [{ value: 'native_lark', label: 'Direct Lark / Feishu app' }] : []),
-    ...(!whatsappUnavailable ? [{ value: 'whatsapp', label: 'Direct WhatsApp Business' }] : []),
-    ...(!discordUnavailable
-      ? [{ value: 'discord', label: 'Direct Discord bot', unavailable: providerUnavailable }]
-      : []),
-  ];
-  const nextType = producerTypes.find(
-    (option) => !option.unavailable && !sources.some((source) => source.type === option.value),
-  );
-  const nextRelay = discovery.authoring?.dynamic_sources_writes_enabled
-    ? ['telegram', 'lark', 'feishu'].find(
-        (platform) =>
-          !sources.some(
-            (source) => source.type === 'nyxid_relay' && source.platform === platform,
-          ) && !modeUnavailable(discovery, platform, 'native_event'),
-      )
-    : undefined;
-  const nextProducer = nextType
-    ? defaultSource(nextType.value)
-    : nextRelay && { ...defaultSource('nyxid_relay'), platform: nextRelay };
+  const provider = String(object(draft.provider).slug ?? '');
+  const providerUnavailable = nativeDiscordProviderUnavailable(discovery, provider);
+  const nextProducer = nextSource(discovery, sources, provider);
+  if (!create && producer === sources.length && nextProducer) sources.push(nextProducer);
+  const othersHaveRelay = (source: Fields, index: number) =>
+    sources.some(
+      (other, position) =>
+        position !== index &&
+        other.type === 'nyxid_relay' &&
+        (discovery.authoring?.dynamic_sources_writes_enabled !== true ||
+          other.platform === source.platform),
+    );
   const set = (key: string, next: unknown) => {
     const value = { ...draft, [key]: next };
     // A new channel's grouping follows its producers; saved channels are never rewritten.
@@ -163,23 +135,24 @@ export function NodeFields({
                     <Choice
                       label={`Producer ${index + 1} connection type`}
                       value={source.type}
-                      options={producerTypes.map((option) => ({
-                        ...option,
-                        unavailable:
-                          option.unavailable ??
-                          (option.value !== 'nyxid_relay' &&
-                          sources.some((other, i) => i !== index && other.type === option.value)
-                            ? `A channel can have only one ${option.label} producer.`
-                            : undefined),
-                      }))}
+                      options={sourceChoices(discovery, sources, provider, index)}
                       onChange={(type) => {
+                        const choice = sourceChoices(discovery, sources, provider, index).find(
+                          (option) => option.value === type && !option.unavailable,
+                        );
+                        if (!choice) return;
                         const drafts = sourceDrafts.current.get(index) ?? new Map<string, Fields>();
                         drafts.set(String(source.type), source);
                         sourceDrafts.current.set(index, drafts);
+                        const retained = drafts.get(type);
                         set(
                           'sources',
                           sources.map((v, i) =>
-                            i === index ? (drafts.get(type) ?? defaultSource(type)) : v,
+                            i === index
+                              ? retained?.type === 'nyxid_relay' && othersHaveRelay(retained, index)
+                                ? choice.source
+                                : (retained ?? choice.source)
+                              : v,
                           ),
                         );
                       }}
@@ -187,6 +160,7 @@ export function NodeFields({
                   ) : null}
                   <ValidationScope value={`/sources/${index}`}>
                     <SourceFields
+                      otherSources={sources.filter((_, i) => i !== index)}
                       guided={create}
                       hideAdmission={create}
                       value={source}
@@ -253,7 +227,7 @@ export function NodeFields({
         {create && draft.connection_ref === undefined ? (
           <Button
             ref={addProducer}
-            disabled={sources.length >= 4 || !nextProducer}
+            disabled={!nextProducer}
             onClick={() => {
               if (nextProducer) set('sources', [...sources, nextProducer]);
             }}
@@ -336,14 +310,4 @@ export function NodeFields({
       ) : null}
     </>
   );
-}
-export function nodeCredentials(values: Fields, section: EditorSection, draft: Fields): Fields {
-  if (section.kind === 'producer' && draft.connection_ref) return {};
-  const keys =
-    section.kind === 'consumer'
-      ? ['agent_key']
-      : section.kind === 'channel'
-        ? ['replace_hmac', 'hmac_secrets']
-        : producerCredentialKeys(object(records(draft.sources)[section.index]));
-  return Object.fromEntries(Object.entries(values).filter(([key]) => keys.includes(key)));
 }

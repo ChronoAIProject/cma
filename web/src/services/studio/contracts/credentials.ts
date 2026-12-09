@@ -1,4 +1,12 @@
-import { customUsesHmac, object, records, text, type Fields } from './model';
+import {
+  customUsesHmac,
+  object,
+  producerCredentialKeys,
+  records,
+  text,
+  type EditorSection,
+  type Fields,
+} from '../../channelForm/model';
 
 export function hmacSecretMessage(value: unknown): string | undefined {
   const secret = text(value);
@@ -97,4 +105,15 @@ export function validateHmacCredentials(
   }
   const error = hmacReferenceErrors(draft, values, create, saved).entries().next().value;
   if (error) throw new Error(`${error[0]}: ${error[1]}`);
+}
+
+export function nodeCredentials(values: Fields, section: EditorSection, draft: Fields): Fields {
+  if (section.kind === 'producer' && draft.connection_ref) return {};
+  const keys =
+    section.kind === 'consumer'
+      ? ['agent_key']
+      : section.kind === 'channel'
+        ? ['replace_hmac', 'hmac_secrets']
+        : producerCredentialKeys(object(records(draft.sources)[section.index]));
+  return Object.fromEntries(Object.entries(values).filter(([key]) => keys.includes(key)));
 }

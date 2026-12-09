@@ -1,24 +1,9 @@
+import { attachmentPathError, validateAttachmentOrigin } from '../studio/contracts/fields';
 import { Button } from '../../ui/Button';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
 import { object, optional, strings, text, type Fields } from './model';
 import { useValidationPath } from './ValidationPath';
 import { useHmacReferenceError } from './HmacCredentialsScope';
-
-const attachmentOriginError = 'Enter an HTTPS origin without a path, such as https://example.org.';
-
-function validateAttachmentOrigin(value: string): string | undefined {
-  try {
-    const { protocol, origin, hostname } = new URL(value);
-    // The Gateway matches the stored string against the serialized attachment origin.
-    if (protocol !== 'https:' || origin !== value || hostname.length > 253) {
-      return attachmentOriginError;
-    }
-    const validHost = hostname.startsWith('[') || /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(hostname);
-    return validHost ? undefined : attachmentOriginError;
-  } catch {
-    return attachmentOriginError;
-  }
-}
 
 export function CustomSourceFields({
   value,
@@ -99,13 +84,7 @@ export function CustomSourceFields({
               onChange={(pointer) => set('attachments', { ...attachments, pointer })}
               required
               hint="Path inside event data, for example /attachments."
-              validationMessage={
-                !attachmentPointer
-                  ? 'Enter an attachment list path.'
-                  : !attachmentPointer.startsWith('/')
-                    ? 'Start the attachment list path with /.'
-                    : undefined
-              }
+              validationMessage={attachmentPathError(attachmentPointer)}
             />
             <StringList
               path="attachments/origins"
