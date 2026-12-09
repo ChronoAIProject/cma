@@ -1,4 +1,8 @@
 {
+  "store::sandbox_usage_export::shadow_drill::real_receiver_child": {
+    "kind": "helper",
+    "reason": "Invoked only by .github/scripts/acceptance/usage_shadow_drill.py with an isolated MongoDB replica set and the pinned receiver fixture."
+  },
   "agent_manager::drain::drain_sigterm_child": {
     "kind": "helper",
     "reason": "Invoked only by sigterm_publishes_draining_before_handoff_and_exits_within_25s with its disposable Mongo fixture."

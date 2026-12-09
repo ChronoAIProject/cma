@@ -266,7 +266,7 @@ impl HierarchyReadService {
             let result = timer
                 .scope(tokio::time::timeout(
                     std::time::Duration::from_secs(15),
-                    self.store.read_sandbox_detail(id),
+                    self.read_detail(id),
                 ))
                 .await
                 .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 pub mod atomic_lifecycle;
 mod effects;
 mod ledger;
+pub mod mongodb_authority;
 mod receipts;
 mod reconcile;
 pub use receipts::{completed_attempt_matches, completion_link};
