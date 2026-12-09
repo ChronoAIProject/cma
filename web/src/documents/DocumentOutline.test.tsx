@@ -65,6 +65,34 @@ it.each([true, false])(
 );
 
 it.each([true, false])(
+  'keeps a word boundary around heading line breaks (editable=%s)',
+  (editable) => {
+    const props = { source: '', editable, onChange: vi.fn(), onSave: vi.fn() };
+    render(<RichDocumentEditor {...props} />);
+    act(() => {
+      contentEditor().editor.commands.setContent({
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2 },
+            content: [
+              { type: 'text', text: 'Untitled' },
+              { type: 'hardBreak' },
+              { type: 'text', text: 'Billing report' },
+            ],
+          },
+        ],
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'On this page' }));
+    const outline = screen.getByRole('navigation', { name: 'On this page' });
+    const target = within(outline).getByRole('button', { name: 'Untitled Billing report' });
+    expect(target).toHaveAttribute('title', 'Untitled Billing report');
+  },
+);
+
+it.each([true, false])(
   'names empty and Unicode whitespace headings in the outline, including after reload (editable=%s)',
   (editable) => {
     expect('\u3000'.trim()).toBe('');
