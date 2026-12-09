@@ -130,7 +130,6 @@ api/crates/
   layer2-core/       Layer 2: sandbox model and events     (control plane pod)
   layer3-adapter/    Layer 3: sandbox adapter              (control plane pod)
   layer4-runtime/    Layer 4: sandbox supervisor           (sandbox pod)
-  cma-codex-acp/     standalone Codex ACP bridge           (sandbox pod)
   cma/               binary: composition, persistence and production adapters
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
@@ -198,10 +197,9 @@ separate from immutable environments. Always keep alive prevents inactivity
 pause; explicit manual pause remains available. Normal portal authoring does
 not expose legacy Profile policies.
 
-New warm capacity uses native agent-sandbox pools. Warm Pool v2 records the
-released image for each lane in `lane_releases`, the target image and Pod
-policy in `warm_pool_targets_v2`, and claim leases in `pool_claim_leases`.
-Each owned Sandbox persists its selected
+New warm capacity uses native agent-sandbox pools. Durable targets live in
+`native_warm_pool_targets`, pin the deployment runtime image and original Pod
+policy, and use leases and revisions. Each owned Sandbox persists its selected
 pool, original claim/member identities and adopted home before subsequent
 effects. Cleanup proves claim, member and Pod finality before releasing a disk.
 Legacy `warm_sandboxes` records remain for already-claimed runtime recovery and
@@ -323,16 +321,16 @@ split or deployment complete; live continuity remains mandatory.
 
 ### CMAEG crates
 
-CMAEG lives in `api/crates/cmaeg` and its `cmaeg-*` libraries. The service
-composes the protocol, ingress, execution, storage, delivery and provider
-crates. The pure protocol library `cmaeg-core` has no workspace dependencies.
-CI enforces the allowed edges for each gateway crate. The std-only
+CMAEG lives in this repository: `api/crates/cmaeg-core` (pure protocol library,
+depends on no other crate of this workspace) and `api/crates/cmaeg` (the service
+binary, depends only on `cmaeg-core`, the technical `cma-service-auth` and
+`cma-allocator-qualification` libraries, and third-party crates). The std-only
 allocator qualification library is also used by CMA; it owns no service or
 domain state and exercises each executable's selected allocator. It is a separate
 deployment with privately maintained manifests.
-The production dependency boundary separates CMAEG from `layer1-public`,
-`layer2-core`, `layer3-adapter`, `layer4-runtime`, `cma-codex-acp` and `cma`.
-CMA integration tests may exercise the compiled gateway through dev-dependencies.
+Nothing in `layer1-public`, `layer2-core`, `layer3-adapter`, `layer4-runtime` or
+`cma` may depend on the CMAEG crates, and CMAEG crates may not depend on them;
+CI enforces both directions.
 
 CMAEG owns event ingress, channel configuration and delivery; CMA exposes the
 provider binding contract and owner Bot management. Every admitted Activity uses
