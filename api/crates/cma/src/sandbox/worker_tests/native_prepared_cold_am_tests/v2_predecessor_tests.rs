@@ -84,6 +84,7 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         .unwrap();
     let authority = adapter
         .claim_and_adopt_once(&V2ClaimRequest {
+            wait_for_member_ready: true,
             sandbox_id: sandbox.as_str().to_owned(),
             pool_id: pool_id.clone(),
             template_name: adapter.binding.template_name.clone(),

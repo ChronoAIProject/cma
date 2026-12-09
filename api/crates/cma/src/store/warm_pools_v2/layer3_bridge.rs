@@ -241,6 +241,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         let mut fence = req.authority.fence.clone();
         fence.claim_name = normalize_k8s_claim_name(&fence.claim_name);
         let l3_req = L3V2ClaimRequest {
+            wait_for_member_ready: req.wait_for_member_ready,
             claim: NativePoolClaimRequest {
                 pool: binding,
                 home: req.home_volume_request.clone(),

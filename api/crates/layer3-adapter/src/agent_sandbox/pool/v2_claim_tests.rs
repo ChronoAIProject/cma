@@ -402,6 +402,7 @@ fn ownership_test_claim(fixture: &Fixture) -> (V2ClaimRequest, Value) {
         claim.runtime_generation,
     );
     let req = V2ClaimRequest {
+        wait_for_member_ready: true,
         claim,
         fence: V2ClaimFence {
             op_id: "op-claim".into(),
@@ -460,6 +461,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         fixture
             .client
             .claim_and_adopt_once(&V2ClaimRequest {
+                wait_for_member_ready: true,
                 claim: bad_req,
                 fence: V2ClaimFence {
                     op_id: "op-bad".into(),
@@ -535,6 +537,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
 
     fixture.state.lock().unwrap().calls.clear();
     let req = V2ClaimRequest {
+        wait_for_member_ready: true,
         claim: claim_req,
         fence: V2ClaimFence {
             op_id: "op-claim-2".into(),
@@ -1191,6 +1194,7 @@ async fn claim_and_adopt_once_waits_for_cold_fallback_member_ready_and_admits_ru
     });
 
     let req = V2ClaimRequest {
+        wait_for_member_ready: true,
         claim: claim_req,
         fence: V2ClaimFence {
             op_id: "op-cold-claim".into(),
@@ -1220,6 +1224,117 @@ async fn claim_and_adopt_once_waits_for_cold_fallback_member_ready_and_admits_ru
         .await
         .unwrap();
     assert_eq!(handle.as_str(), "agent-sandbox:warm-member:member-uid");
+}
+
+#[tokio::test]
+async fn foreground_adopts_an_unready_member_while_refill_waits_for_readiness() {
+    const CREATED: &str = "2026-11-17T00:00:00Z";
+    const MEMBERS: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
+
+    let fixture = Fixture::new().await;
+    let (mut req, mut claim) = ownership_test_claim(&fixture);
+    let name = req.fence.claim_name.clone();
+    claim["metadata"]["creationTimestamp"] = json!(CREATED);
+    claim["status"] = json!({"sandbox": {"name": name}});
+
+    let template = model::template_v2(&fixture.client.config, &req.claim.pool.spec).unwrap();
+    let mut spec = model::sandbox_spec_v2(&template);
+    spec["operatingMode"] = json!("Running");
+    let mut pvc = spec["volumeClaimTemplates"][0].clone();
+    pvc["apiVersion"] = json!("v1");
+    pvc["kind"] = json!("PersistentVolumeClaim");
+    pvc["metadata"]["name"] = json!(format!("home-{name}"));
+    pvc["metadata"]["namespace"] = json!("cma-test");
+    pvc["metadata"]["uid"] = json!("pvc-uid");
+    pvc["metadata"]["resourceVersion"] = json!("51");
+    pvc["metadata"]["ownerReferences"] = json!([{
+        "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": name,
+        "uid": "member-uid", "controller": true, "blockOwnerDeletion": true
+    }]);
+    let member = json!({
+        "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+        "metadata": {
+            "name": name, "namespace": "cma-test", "uid": "member-uid",
+            "resourceVersion": "50", "generation": 1, "creationTimestamp": CREATED,
+            "ownerReferences": [{
+                "apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": name,
+                "uid": claim["metadata"]["uid"], "controller": true, "blockOwnerDeletion": true
+            }]
+        },
+        "spec": spec,
+        "status": {"conditions": [{"type": "Ready", "status": "False", "observedGeneration": 1}]}
+    });
+    let pod = json!({
+        "apiVersion": "v1", "kind": "Pod",
+        "metadata": {
+            "name": name, "namespace": "cma-test", "uid": "pod-uid", "creationTimestamp": CREATED,
+            "labels": {
+                "cma/control-plane": "cma-test",
+                "agents.x-k8s.io/sandbox-name-hash": super::super::pods::name_hash(&name)
+            },
+            "ownerReferences": [{
+                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+                "name": name, "uid": "member-uid", "controller": true
+            }]
+        },
+        "status": {"containerStatuses": [{
+            "name": "runtime", "image": "runtime", "imageID": "image", "ready": false, "restartCount": 2,
+            "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+            "lastState": {"terminated": {
+                "containerID": "containerd://last", "exitCode": 2, "finishedAt": "2026-11-17T00:00:02Z"
+            }}
+        }]}
+    });
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .rows
+            .insert(format!("{}/sandboxclaims/{name}", prefix()), claim);
+        state.rows.insert(format!("{MEMBERS}/{name}"), member);
+        state
+            .rows
+            .insert(format!("/api/v1/namespaces/cma-test/pods/{name}"), pod);
+        state.rows.insert(
+            format!("/api/v1/namespaces/cma-test/persistentvolumeclaims/home-{name}"),
+            pvc,
+        );
+    }
+
+    req.wait_for_member_ready = false;
+    let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+    assert!(!authority.sandbox_ready);
+    let runtime =
+        super::runtime_tests::request_with_spec(&authority.attachment, 1, &req.claim.pool.spec);
+    let error = super::runtime_tests::client(&fixture, false)
+        .admit_pool_runtime(&authority.origin.claim, &authority.attachment, &runtime)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
+            crate::RuntimeStartupFailureClass::ExitedBeforeServing,
+            3,
+        ))
+    );
+    let member_watch = format!("WATCH {MEMBERS}");
+    let watched = || {
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(call, _)| call == &member_watch)
+    };
+    assert!(!watched());
+
+    req.wait_for_member_ready = true;
+    req.bind_timeout = Duration::from_millis(250);
+    assert_eq!(
+        fixture.client.claim_and_adopt_once(&req).await.unwrap_err(),
+        AdapterError::Unavailable("native v2 Sandbox timed out waiting for readiness".into())
+    );
+    assert!(watched());
 }
 
 #[tokio::test]
@@ -1313,6 +1428,7 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
     let claim_key = "d".repeat(64);
     let auth = mock
         .claim_and_adopt_once(&V2ClaimRequest {
+            wait_for_member_ready: true,
             claim: claim_req,
             fence: V2ClaimFence {
                 op_id: "op-c".into(),

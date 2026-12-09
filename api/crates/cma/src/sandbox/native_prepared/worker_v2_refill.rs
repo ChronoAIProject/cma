@@ -42,6 +42,7 @@ impl NativePreparedWorkerV2 {
             claim_name: r.claim_name.clone(),
         };
         let claim_req = V2ClaimRequest {
+            wait_for_member_ready: true,
             sandbox_id: sid.as_str().to_owned(),
             pool_id: r.pool_id.clone(),
             template_name: template_name.to_owned(),

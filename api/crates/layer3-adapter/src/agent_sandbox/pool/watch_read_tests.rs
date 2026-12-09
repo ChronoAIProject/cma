@@ -227,6 +227,7 @@ async fn reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness() 
 
     let authority = v2_pools
         .claim_and_adopt_once(&V2ClaimRequest {
+            wait_for_member_ready: true,
             claim: claim_req,
             fence: V2ClaimFence {
                 op_id: "op-wpv2-claim".into(),

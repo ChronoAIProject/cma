@@ -254,6 +254,7 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
         state.rows.insert(VOLUME.into(), volume);
     }
     let request = V2ClaimRequest {
+        wait_for_member_ready: true,
         claim: claim_req,
         fence,
         bind_timeout: Duration::from_secs(2),

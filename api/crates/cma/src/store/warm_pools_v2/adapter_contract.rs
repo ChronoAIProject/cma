@@ -29,6 +29,7 @@ pub(crate) struct V2ClaimRequest {
     pub authority: ClaimAuthority,
     pub home_volume_request: HomeVolumeRequest,
     pub runtime_generation: u64,
+    pub wait_for_member_ready: bool,
 }
 
 /// Detached native runtime and storage authority returned by `claim_and_adopt_once`.

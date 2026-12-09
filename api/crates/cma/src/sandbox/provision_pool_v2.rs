@@ -326,6 +326,7 @@ async fn select_and_adopt_with_initial(
         failpoints::after_txn1(&*deps.store, &guard_input, &selectors, holder).await;
 
         let claim_req = V2ClaimRequest {
+            wait_for_member_ready: false,
             sandbox_id: req.ctx.sandbox_id.as_str().to_owned(),
             pool_id: receipt.pool_id.clone(),
             template_name: selected.template_name.clone(),

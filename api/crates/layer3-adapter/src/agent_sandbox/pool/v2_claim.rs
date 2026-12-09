@@ -14,6 +14,7 @@ use std::time::Duration;
 use kube::api::{DynamicObject, PostParams};
 use kube::ResourceExt;
 
+use super::super::model::ready;
 use super::{
     api_error, claims, home_origin, model, rejected, static_netpol, unavailable, AgentSandboxPools,
     NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
@@ -60,6 +61,8 @@ pub struct V2ClaimRequest {
     pub fence: V2ClaimFence,
     /// Bounded wait for upstream `ClaimController` to populate `status.sandbox.name`.
     pub bind_timeout: Duration,
+    /// Wait for member Ready before returning the fenced home to a prepared-buffer refill.
+    pub wait_for_member_ready: bool,
 }
 
 /// Complete detached home authority returned in one pass for the adoption transaction
@@ -312,7 +315,7 @@ impl AgentSandboxPools {
             },
         )
         .await?;
-        let member_updated = if super::super::model::ready(&member_updated) {
+        let member_updated = if !req.wait_for_member_ready || ready(&member_updated) {
             member_updated
         } else {
             self.wait_member_ready(
@@ -337,7 +340,7 @@ impl AgentSandboxPools {
         let member_resource_version = member_updated
             .resource_version()
             .ok_or_else(|| rejected("native Sandbox resourceVersion missing"))?;
-        let sandbox_ready = super::super::model::ready(&member_updated);
+        let sandbox_ready = ready(&member_updated);
 
         Ok(DetachedHomeAuthority {
             origin,

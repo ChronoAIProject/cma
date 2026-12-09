@@ -106,6 +106,7 @@ async fn terminating_template_holds_zero_target_while_claim_is_active() {
     assert!(claims.get_cached(&pool_id).is_none());
     let key = DeterministicKeyTree::new("sbx-test", "claim-op", 1);
     let request = V2ClaimRequest {
+        wait_for_member_ready: true,
         sandbox_id: "sbx-test".into(),
         pool_id: pool_id.clone(),
         template_name: binding.template_name,

@@ -274,6 +274,7 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     assert!(full_claim_name.starts_with("cma-claim-"));
 
     let mut request = V2ClaimRequest {
+        wait_for_member_ready: true,
         sandbox_id: "sbx-bridge-1".into(),
         pool_id: cfg.config_sha256.clone(),
         template_name: binding.template_name.clone(),
