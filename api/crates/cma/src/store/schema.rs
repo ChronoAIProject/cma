@@ -172,7 +172,7 @@ pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
     }
 }
 
-fn unknown_version_filter(collection: &str) -> Document {
+pub(super) fn unknown_version_filter(collection: &str) -> Document {
     let versions = if collection == "sandboxes" {
         super::work_schema::SANDBOX_VERSIONS.to_vec()
     } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
