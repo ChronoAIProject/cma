@@ -70,6 +70,17 @@ export function ReviewPanel({
     ['Agent', agent],
     ['Reply', reply],
   ];
+  const details = facts && [
+    ['Channel name', facts.name],
+    ['Sources', source],
+    ...(filters ?? []),
+    ['Agent target', agent],
+    [
+      'Grouping',
+      partitionKeys.find(({ value }) => value === facts.grouping)?.label ?? facts.grouping,
+    ],
+    ['Replies', reply],
+  ];
   return (
     <>
       {facts && (
@@ -93,36 +104,14 @@ export function ReviewPanel({
           </p>
         </div>
       </section>
-      {facts && (
+      {details && (
         <dl className="studio-review-details">
-          <div>
-            <dt>Channel name</dt>
-            <dd>{facts.name}</dd>
-          </div>
-          <div>
-            <dt>Sources</dt>
-            <dd>{source}</dd>
-          </div>
-          {filters?.map(([label, value]) => (
+          {details.map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>{value}</dd>
             </div>
           ))}
-          <div>
-            <dt>Agent target</dt>
-            <dd>{agent}</dd>
-          </div>
-          <div>
-            <dt>Grouping</dt>
-            <dd>
-              {partitionKeys.find(({ value }) => value === facts.grouping)?.label ?? facts.grouping}
-            </dd>
-          </div>
-          <div>
-            <dt>Replies</dt>
-            <dd>{reply}</dd>
-          </div>
         </dl>
       )}
       <div className="service-actions">

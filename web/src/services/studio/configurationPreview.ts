@@ -7,6 +7,7 @@ import {
   type Fields,
 } from '../channelForm/model';
 import type { ChannelSelection } from '../channelTopology';
+import { selectedConsumer } from './contracts/routing';
 import type { previewChannelSave } from './compile';
 import { canonical } from './contracts/sources';
 import type { ChannelFormValues } from './types';
@@ -144,10 +145,10 @@ function consumerPreview(value: unknown) {
 }
 
 function consumer(draft: Fields, id: string) {
-  const routing = object(draft.routing);
+  const { consumer } = selectedConsumer(object(draft.routing), { kind: 'consumer', id });
   return id === 'default'
-    ? { ...object(routing.default_consumer), provider: draft.provider, profile: draft.profile }
-    : records(routing.consumers).find((entry) => entry.id === id);
+    ? { ...consumer, provider: draft.provider, profile: draft.profile }
+    : consumer;
 }
 
 export function configurationPreview(draft: Fields, selection: ChannelSelection) {
