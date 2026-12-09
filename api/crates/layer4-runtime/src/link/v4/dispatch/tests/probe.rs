@@ -50,7 +50,6 @@ async fn probe_route(
         },
     };
     let action = Action {
-        attach_provider_wait: None,
         name: "bootstrap_observation_probe",
         descendants: Descendants::Preserve,
         home_bound: true,

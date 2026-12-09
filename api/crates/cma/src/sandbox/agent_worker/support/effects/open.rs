@@ -330,7 +330,6 @@ impl AgentOperationClaim {
         })?;
         drop(open_permits);
         timing.completed("open_runtime");
-        let provider_wait_ms = reply.receipt.provider_wait_ms;
         let verified = self.verify_open_reply(
             reply,
             &expected,
@@ -339,16 +338,6 @@ impl AgentOperationClaim {
         )?;
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
-        }
-        if let Some(provider_wait_ms) = provider_wait_ms {
-            tracing::info!(
-                event = "agent_start_provider_wait",
-                agent_id = %startup.agent.id,
-                rt_op_id = %key,
-                boot_id = %boot_id,
-                provider_wait_ms,
-                "Fresh Agent Open provider wait"
-            );
         }
         // Desktop preparation happens inside the same custody and timeout
         // boundary as Open, before Ready can release the original command.

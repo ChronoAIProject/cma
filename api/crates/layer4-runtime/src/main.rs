@@ -47,7 +47,6 @@ mod mutation_store;
 mod paths;
 mod persistent_home;
 mod pool_bootstrap;
-mod provider_startup_wait;
 mod publication_qualification;
 mod relay;
 mod repository_snapshot;

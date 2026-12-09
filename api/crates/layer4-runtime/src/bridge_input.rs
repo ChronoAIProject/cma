@@ -10,7 +10,6 @@ use super::{OpenDiagnostics, OutputRetention};
 
 pub(super) struct BridgeInput {
     pub frame: Vec<u8>,
-    pub write_clock: Option<crate::provider_startup_wait::WriteClock>,
     pub authority: Option<OwnerSession>,
     pub stop: Option<QueuedStop>,
 }
@@ -63,9 +62,6 @@ pub(super) fn spawn_writer_with_diagnostics(
                 diagnostics.input(&input.frame);
             }
             let write = async {
-                if let Some(clock) = &input.write_clock {
-                    let _ = clock.set(std::time::Instant::now());
-                }
                 stdin.write_all(&input.frame).await?;
                 stdin.write_all(b"\n").await?;
                 stdin.flush().await
