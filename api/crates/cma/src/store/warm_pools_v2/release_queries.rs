@@ -342,17 +342,15 @@ impl MongoWarmPoolV2Store {
             // Physical pool IDs omit the lane (pod_policy.rs:42), so count retired generations
             // and other-lane LaneDefault rows across BOTH lanes before filtering live candidates.
             if doc.target.status == WarmPoolStatus::Retired {
-                max_occupied_or_retired_gen = Some(
-                    max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)),
-                );
+                max_occupied_or_retired_gen =
+                    Some(max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)));
                 continue;
             }
             if doc.target.mode == WarmPoolMode::LaneDefault
                 && doc.target.lane_machine != lane.is_machine()
             {
-                max_occupied_or_retired_gen = Some(
-                    max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)),
-                );
+                max_occupied_or_retired_gen =
+                    Some(max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)));
                 continue;
             }
             let rank = if active_default_id.as_deref() == Some(doc.target.pool_id.as_str()) {
@@ -367,7 +365,10 @@ impl MongoWarmPoolV2Store {
             match doc.target.status {
                 WarmPoolStatus::Active => {
                     let cand = (rank, generation, doc.target.pool_id);
-                    if best_active.as_ref().is_none_or(|b| (cand.0, cand.1) > (b.0, b.1)) {
+                    if best_active
+                        .as_ref()
+                        .is_none_or(|b| (cand.0, cand.1) > (b.0, b.1))
+                    {
                         best_active = Some(cand);
                     }
                 }

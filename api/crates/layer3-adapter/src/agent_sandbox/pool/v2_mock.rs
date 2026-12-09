@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
-use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimRequest};
+use super::v2_claim::{
+    AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimRequest,
+};
 use super::v2_control::{NativePoolControlV2, PoolReconcileSpec, PoolRemovalStatus};
 use super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::{
@@ -418,7 +420,9 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
             };
         }
         let Some(entry) = state.claims.get_mut(claim_name) else {
-            return Ok(AbortedClaimAbsence::ConfirmedAbsent { observed_claim_uid: checkpoint.claim_uid.clone() });
+            return Ok(AbortedClaimAbsence::ConfirmedAbsent {
+                observed_claim_uid: checkpoint.claim_uid.clone(),
+            });
         };
         if entry.claim_key != expected_claim_key {
             return Err(rejected("mock aborted claim cleanup key mismatch"));
@@ -429,7 +433,9 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
         }
         let uid = entry.authority.origin.claim.uid.clone();
         state.claims.remove(claim_name);
-        Ok(AbortedClaimAbsence::ConfirmedAbsent { observed_claim_uid: Some(uid) })
+        Ok(AbortedClaimAbsence::ConfirmedAbsent {
+            observed_claim_uid: Some(uid),
+        })
     }
 
     async fn retire_pool_v2(

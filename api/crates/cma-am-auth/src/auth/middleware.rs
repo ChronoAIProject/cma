@@ -133,11 +133,11 @@ async fn attach_subject_inner(
         layer2_core::diagnostic_context::DiagnosticContext::current()
             .with_phase("identity")
             .scope(diagnostics::capture(
-                super::identity_lifetime::scope_with_receipts(
-                    &auth,
-                    resolution,
-                    || layer2_core::StoreError::Unavailable("authentication evidence expired or changed".into()),
-                ),
+                super::identity_lifetime::scope_with_receipts(&auth, resolution, || {
+                    layer2_core::StoreError::Unavailable(
+                        "authentication evidence expired or changed".into(),
+                    )
+                }),
             )),
     )
     .await;
@@ -429,8 +429,6 @@ pub fn store_failure() -> Response {
     )
         .into_response()
 }
-
-
 
 #[cfg(test)]
 mod tests;

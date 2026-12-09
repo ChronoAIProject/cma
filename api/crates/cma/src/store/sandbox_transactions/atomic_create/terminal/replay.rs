@@ -281,8 +281,7 @@ pub(super) fn validate_cleanup<'a>(
     kind: MajorOpKind,
     cleanup: Option<&NativePoolCleanup>,
 ) -> Result<Option<(&'static str, &'a Document)>, SandboxStoreError> {
-    let detached_v2 =
-        kind == MajorOpKind::ProvisionSandbox && row.contains_key(DETACHED_AUTHORITY);
+    let detached_v2 = kind == MajorOpKind::ProvisionSandbox && row.contains_key(DETACHED_AUTHORITY);
     let Some(cleanup) = cleanup else {
         return if kind == MajorOpKind::ClaimPreparedSandbox || detached_v2 {
             Err(SandboxStoreError::Conflict)

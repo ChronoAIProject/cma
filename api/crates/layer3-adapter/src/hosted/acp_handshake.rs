@@ -169,9 +169,9 @@ impl Bridge {
                     if hello.pointer("/agentCapabilities/mcpCapabilities/http")
                         == Some(&serde_json::Value::Bool(true)) => {}
                 Greeting::Existing
-                    if resume.as_deref().is_some_and(|id| {
-                        binding.retained_for(id) || reopening || completed
-                    }) => {}
+                    if resume
+                        .as_deref()
+                        .is_some_and(|id| binding.retained_for(id) || reopening || completed) => {}
                 Greeting::Existing => return Err(unconfirmed_setup()),
                 _ => {
                     return Err(AdapterError::Unsupported(text(

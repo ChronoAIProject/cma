@@ -263,7 +263,11 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         let k8s_claim_name = normalize_k8s_claim_name(claim_name);
         match self
             .inner
-            .delete_aborted_claim_and_confirm_absent(&k8s_claim_name, expected_claim_key, checkpoint)
+            .delete_aborted_claim_and_confirm_absent(
+                &k8s_claim_name,
+                expected_claim_key,
+                checkpoint,
+            )
             .await?
         {
             L3AbortedClaimAbsence::ConfirmedAbsent { observed_claim_uid } => {

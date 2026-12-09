@@ -204,7 +204,10 @@ impl<'a> RetainedAgentPublication<'a> {
 // Revive after a rolled-back Revive, keep and revalidate the original parking
 // operation (PauseSandbox / UpdateSandboxImage) so paused children and
 // owner-stopped closure proofs still match on retry.
-fn revive_predecessor(row: &Document, source: &Sandbox) -> Result<Option<ActiveOpLease>, ApplyError> {
+fn revive_predecessor(
+    row: &Document,
+    source: &Sandbox,
+) -> Result<Option<ActiveOpLease>, ApplyError> {
     let predecessor = source.operation_lease().filter(|previous| {
         source.status == SandboxStatus::Paused
             && matches!(

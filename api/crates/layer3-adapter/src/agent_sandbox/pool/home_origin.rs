@@ -258,10 +258,14 @@ mod tests {
     fn pool_generation_zero_is_omitted_and_higher_generations_get_distinct_valid_digests() {
         let config = crate::agent_sandbox::tests::config();
         let gen0 = pool_tests::spec();
-        assert!(!serde_json::to_string(&gen0).unwrap().contains("\"generation\":"));
+        assert!(!serde_json::to_string(&gen0)
+            .unwrap()
+            .contains("\"generation\":"));
         let gen1 = gen0.with_generation(1);
         assert!(gen0.same_logical_shape(&gen1));
-        assert!(serde_json::to_string(&gen1).unwrap().contains("\"generation\":1"));
+        assert!(serde_json::to_string(&gen1)
+            .unwrap()
+            .contains("\"generation\":1"));
         let d0 = model::digest(&config, &gen0).unwrap();
         let d1 = model::digest(&config, &gen1).unwrap();
         assert_ne!(d0, d1);

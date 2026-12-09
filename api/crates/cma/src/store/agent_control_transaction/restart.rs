@@ -83,7 +83,9 @@ pub(in crate::store) async fn schedule_restart(
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) if !fresh => continue,
             CommitOutcome::Unknown(error) => {
-                let at = session.operation_time().ok_or_else(|| unknown_control(&error))?;
+                let at = session
+                    .operation_time()
+                    .ok_or_else(|| unknown_control(&error))?;
                 let reconcile_store = store.clone();
                 let (reconciled, reconciled_wake) =
                     wait_for_reconciliation("agent restart admission", async move {
@@ -336,7 +338,12 @@ async fn apply(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    Ok((acceptance, publication, true, Some(current.agent.sandbox_id)))
+    Ok((
+        acceptance,
+        publication,
+        true,
+        Some(current.agent.sandbox_id),
+    ))
 }
 
 fn validate_replay(
@@ -426,8 +433,8 @@ async fn reconcile(
     if let Some(publication) = publication {
         publication.verify(store, &mut session).await?;
     }
-    let wake = (snapshot.agent.status == AgentStatus::Restarting)
-        .then_some(snapshot.agent.sandbox_id);
+    let wake =
+        (snapshot.agent.status == AgentStatus::Restarting).then_some(snapshot.agent.sandbox_id);
     Ok((recorded, wake))
 }
 

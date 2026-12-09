@@ -66,8 +66,14 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        self.prepare_with_custody(context, credential, source, submission, CustodyUse::Admission)
-            .await
+        self.prepare_with_custody(
+            context,
+            credential,
+            source,
+            submission,
+            CustodyUse::Admission,
+        )
+        .await
     }
 
     pub(super) async fn prepare_with_custody(
@@ -150,8 +156,12 @@ impl AgentCommandService {
                 &authorized,
                 capability,
                 match custody {
-                    CustodyUse::Admission => self.authority.command_admission_authority(context, credential, &owner),
-                    CustodyUse::Receipt => self.authority.input_receipt_authority(context, credential, &owner),
+                    CustodyUse::Admission => self
+                        .authority
+                        .command_admission_authority(context, credential, &owner),
+                    CustodyUse::Receipt => self
+                        .authority
+                        .input_receipt_authority(context, credential, &owner),
                 },
             )
             .await;

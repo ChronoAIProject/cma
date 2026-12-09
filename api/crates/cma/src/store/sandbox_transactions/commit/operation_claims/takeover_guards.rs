@@ -1,9 +1,7 @@
 //! Takeover guard verification and candidate-owner termination lookup.
 
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, RollbackCause,
-};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
@@ -125,7 +123,8 @@ impl MongoSandboxPhases<'_> {
             .store
             .client
             .database(&self.store.sandboxes.namespace().db);
-        let intents = db.collection::<Document>(crate::store::sandbox_credentials::issuance::COLLECTION);
+        let intents =
+            db.collection::<Document>(crate::store::sandbox_credentials::issuance::COLLECTION);
         let Some(intent_row) = intents
             .find_one(doc! { "_id": ctx.sandbox_id.as_str() })
             .session(&mut *session)
@@ -220,7 +219,8 @@ impl MongoSandboxPhases<'_> {
         {
             return Ok(Confirmed::Superseded);
         }
-        let creds = db.collection::<Document>(crate::store::sandbox_credentials::SANDBOX_CREDENTIALS);
+        let creds =
+            db.collection::<Document>(crate::store::sandbox_credentials::SANDBOX_CREDENTIALS);
         let cred_id = crate::store::sandbox_credentials::credential_id(&ctx.sandbox_id, 1);
         if creds
             .find_one(doc! { "_id": cred_id })

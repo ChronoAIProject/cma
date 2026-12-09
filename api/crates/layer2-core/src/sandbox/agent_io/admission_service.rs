@@ -432,8 +432,6 @@ impl AgentCommandService {
             .await?;
         self.lookup_prepared(&authorized, &request, None).await
     }
-
-
 }
 
 struct AdmitOptions {

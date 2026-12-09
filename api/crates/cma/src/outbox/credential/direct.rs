@@ -152,7 +152,8 @@ impl QuiescenceClock for NoQuiescenceClock {
     }
 }
 
-pub(super) type AttemptRevocations = std::collections::BTreeMap<(String, String), DirectDisposition>;
+pub(super) type AttemptRevocations =
+    std::collections::BTreeMap<(String, String), DirectDisposition>;
 
 pub(super) struct DirectContext<'a> {
     pub owner: &'a SubjectId,
@@ -208,7 +209,13 @@ impl CredentialRetirement<'_> {
                     None => None,
                 };
                 let revoked = self
-                    .revoke_issued(provider_identity, mint_op_id, grant, attempt_revoked, is_current)
+                    .revoke_issued(
+                        provider_identity,
+                        mint_op_id,
+                        grant,
+                        attempt_revoked,
+                        is_current,
+                    )
                     .await?;
                 let mut watch = None;
                 if revoked.is_empty() {
@@ -244,7 +251,13 @@ impl CredentialRetirement<'_> {
                 provider_key_id, ..
             } => {
                 let disposition = self
-                    .revoke_key(provider_identity, provider_key_id, grant, attempt_revoked, is_current)
+                    .revoke_key(
+                        provider_identity,
+                        provider_key_id,
+                        grant,
+                        attempt_revoked,
+                        is_current,
+                    )
                     .await?;
                 (
                     serde_json::to_vec(&(
