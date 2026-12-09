@@ -154,7 +154,6 @@ impl MongoSandboxStore {
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
         if attempt != Some(u64::from(ctx.attempt))
-            || numeric("owner_epoch") != Some(ctx.owner_epoch)
             || numeric("runtime_generation") != Some(ctx.runtime_generation)
             || target.as_ref() != Some(&ctx.quiescence_target)
         {
