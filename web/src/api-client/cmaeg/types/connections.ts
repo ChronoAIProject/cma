@@ -109,6 +109,13 @@ export const ConnectionViewSchema = object({
 });
 export type ConnectionView = Output<typeof ConnectionViewSchema>;
 
+export const OwnerCensusSchema = object({
+  connections: integer,
+  channels: integer,
+  complete: boolean,
+});
+export type OwnerCensus = Output<typeof OwnerCensusSchema>;
+
 export const ConnectionPageSchema = object({
   items: array(ConnectionViewSchema),
   next_after: optional(nullable(text)),
