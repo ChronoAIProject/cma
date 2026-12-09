@@ -127,7 +127,7 @@ pub(super) async fn fenced_stalled(
     SystemTime,
 ) {
     let f = FencedNativeFixture::new().await;
-    let created = f.create().await;
+    let created = f.create_without_bootstrap_agents().await;
     let active = f
         .drive(&created.id, SandboxStatus::Active, &runtime_image())
         .await;
