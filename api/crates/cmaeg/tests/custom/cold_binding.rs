@@ -1,7 +1,44 @@
 //! Conversation preparation precedes one immutable routed submission.
 use super::{fake_provider::FakeProviderConfig, support::App};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::time::Duration;
+
+#[tokio::test]
+async fn ordinary_custom_stream_completes_for_an_existing_agent_on_a_fixed_partition() {
+    let mut app = App::new(
+        |channel| {
+            channel["provider"]["target"] = json!({"type":"existing_agent","agent_id":"agt_test"});
+            channel["partition"]["key"] = "fixed".into();
+            channel["reply"] =
+                json!({"auto_final":true,"ack_after_ms":0,"sinks":[{"type":"sync"}]});
+        },
+        Default::default(),
+        Default::default(),
+        0,
+    )
+    .await;
+    let event = json!({
+        "specversion": "1.0", "id": "delivery-1", "type": "chrono.message.created",
+        "source": "urn:example:test", "subject": "thread-1", "data": {"text": "hello"}
+    });
+    let response = app
+        .request(&format!("{}?mode=stream", app.url), event.to_string())
+        .header("accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let stream = response.text().await.unwrap();
+    assert_eq!(
+        stream.matches("event: cmaeg.completed").count(),
+        1,
+        "{stream}"
+    );
+    assert!(!stream.contains("event: cmaeg.failed"), "{stream}");
+    let requests = app.provider.requests();
+    assert_eq!(requests.iter().filter(|r| r.method == "POST").count(), 1);
+    app.drain().await;
+}
 
 #[tokio::test]
 async fn cold_binding_keeps_the_first_custom_event_and_admits_it_once() {
