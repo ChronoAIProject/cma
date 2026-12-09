@@ -128,15 +128,19 @@ impl RoutedDelivery {
             .iter()
             .find(|target| target.id == target_id)
             .ok_or(ExecutionError::Invalid)?;
-        let status = match code {
-            "binding_resources_unavailable" => 409,
-            "binding_not_found" => 404,
-            _ => 502,
-        };
         custom.refuse_local(
             &delivery_event(&plan, target),
-            Problem::new(ProblemCode::ProviderRejected, status, code),
+            provider_refusal_problem(code),
         );
         Ok(())
     }
+}
+
+pub(super) fn provider_refusal_problem(code: &str) -> Problem {
+    let status = match code {
+        "binding_resources_unavailable" => 409,
+        "binding_not_found" => 404,
+        _ => 502,
+    };
+    Problem::new(ProblemCode::ProviderRejected, status, code)
 }
