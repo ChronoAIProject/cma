@@ -4033,6 +4033,7 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `GET /v1/whatsapp/{channel_id}` | `verifyNativeWhatsappWebhook` |
 | `POST /v1/whatsapp/{channel_id}` | `receiveNativeWhatsappWebhook` |
 | `GET /v1/channel-capabilities` | `getChannelCapabilities` |
+| `GET /v1/channel-connection-census` | `getChannelConnectionCensus` |
 | `POST /v1/channel-connections` | `createChannelConnection` |
 | `GET /v1/channel-connections` | `listChannelConnections` |
 | `GET /v1/channel-connections/{connection_ref}` | `getChannelConnection` |

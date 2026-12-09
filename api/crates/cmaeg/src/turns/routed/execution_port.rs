@@ -52,11 +52,12 @@ pub trait ExecutionPort: Send + Sync {
         target: &'a StoredTarget,
         current: &'a ResolvedChannel,
         generation: Option<u64>,
-    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
         Box::pin(async move {
             self.prepare_at_generation(plan, target, current, generation)
                 .await
-                .map(PrepareOutcome::ready)
+                .map(Box::new)
+                .map(PrepareOutcome::Ready)
         })
     }
     fn inspect_binding_outcome<'a>(
@@ -68,7 +69,7 @@ pub trait ExecutionPort: Send + Sync {
         Box::pin(async move {
             self.inspect_binding(plan, target, current)
                 .await
-                .map(PrepareOutcome::ready)
+                .map(PrepareOutcome::Ready)
         })
     }
     fn reserve_binding_outcome<'a>(
@@ -80,7 +81,7 @@ pub trait ExecutionPort: Send + Sync {
         Box::pin(async move {
             self.reserve_binding(target, current, intent)
                 .await
-                .map(PrepareOutcome::ready)
+                .map(PrepareOutcome::Ready)
         })
     }
     fn start<'a>(
@@ -116,6 +117,12 @@ pub trait ExecutionPort: Send + Sync {
     ) -> ContinuationPreparation<'a> {
         ContinuationPreparation::NoWork
     }
+}
+
+/// An authoritative refusal during preparation prevents any provider submission.
+pub enum PrepareOutcome<T> {
+    Ready(T),
+    Refused { code: String },
 }
 
 /// Whether this exact frozen body requires separately durable work before submission.
