@@ -34,19 +34,22 @@ export function DocumentTitle({
       {reading ? (
         <h1 className="document-title document-page__title">{title}</h1>
       ) : (
-        <input
-          ref={ref}
-          className="document-title document-page__title"
-          aria-label="Document title"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          value={title}
-          maxLength={240}
-          disabled={!editable}
-          readOnly={saving}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => handleDocumentSaveShortcut(event, onSave)}
-        />
+        <>
+          <h1 className="sr-only">{title}</h1>
+          <input
+            ref={ref}
+            className="document-title document-page__title"
+            aria-label="Document title"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            value={title}
+            maxLength={240}
+            disabled={!editable}
+            readOnly={saving}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => handleDocumentSaveShortcut(event, onSave)}
+          />
+        </>
       )}
       {error ? (
         <p className="document-page__title-error" id={errorId} role="alert">
