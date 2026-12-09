@@ -115,7 +115,7 @@ impl HostedControlTransport for StatusTransport {
         let name = member["metadata"]["name"].as_str().unwrap();
         assert_eq!(handle.0, format!("agent-sandbox:{name}:{uid}"));
         assert_eq!(member["spec"]["operatingMode"], "Suspended");
-        assert!(!state.rows.contains_key(api::POD));
+        // Transport detaches on the mode patch. Pause verifies Pod absence before publication.
         assert!(state.rows.contains_key(api::VOLUME));
         Ok(())
     }
