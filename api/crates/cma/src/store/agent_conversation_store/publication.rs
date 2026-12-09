@@ -3,6 +3,7 @@ use super::*;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 use mongodb::bson::{Bson, Document, Timestamp};
+use mongodb::options::ReadConcern;
 
 #[cfg(test)]
 pub(super) async fn apply_mutation(

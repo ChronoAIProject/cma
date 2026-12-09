@@ -321,6 +321,9 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
     assert_eq!(store.keys("get").len(), before_sweep3);
 }
 
+#[path = "reconciliation_binding_policy_tests.rs"]
+mod policy_tests;
+
 #[tokio::test(start_paused = true)]
 async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
     use super::home_inventory::{reconciler, ConfirmedLeader};

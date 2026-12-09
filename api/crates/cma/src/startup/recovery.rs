@@ -38,6 +38,22 @@ pub(super) async fn serve(
     .await
 }
 
+#[cfg(test)]
+pub(crate) async fn supervise_fixture(
+    config: &Config,
+    listener: TcpListener,
+) -> Result<(), String> {
+    serve_on(
+        listener,
+        config.clone(),
+        telemetry::task_cohort::Cache::default(),
+        Instant::now(),
+        #[cfg(feature = "qualification-hooks")]
+        None,
+    )
+    .await
+}
+
 async fn serve_on(
     listener: TcpListener,
     config: Config,

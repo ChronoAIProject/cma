@@ -14,6 +14,7 @@ pub(super) fn actions_for(collection: &str) -> &'static [&'static str] {
     match collection {
         // Startup reads completion receipts. The migration runner owns ledger writes.
         LIFECYCLE_MIGRATION_LEDGER => &["find"],
+        super::super::legacy_answer::COLLECTION => &["find", "remove", "listIndexes"],
         COLD_POOL_RETIREMENTS => &["find", "insert", "update"],
         _ => ACTIONS,
     }

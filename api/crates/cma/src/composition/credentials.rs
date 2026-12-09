@@ -171,40 +171,34 @@ pub(super) fn authentication(
     activity: &Arc<layer2_core::ActivityService>,
     settings: Arc<layer2_core::PlatformSettingsService>,
 ) -> Result<Arc<crate::auth::AuthState>, String> {
-    let auth = Authentication {
-        mode: &config.auth_mode,
-        nyxid_public_url: &config.nyxid_public_url,
-        origins: &config.cors_origins,
-        service_id: &config.nyxid_service_id,
-        oauth_resource: &config.nyxid_oauth_api_resource,
-        resource_request: config.features.nyxid_resource_request,
-        silent_sign_in: config.features.silent_sign_in,
-        browser_session_join: config.browser_session_join_enabled,
-        identity_proxy: config.features.nyxid_proxy,
-        proxy_require_request_proof: config.features.nyxid_proxy_require_request_proof,
-        proxy_issuer: &config.nyxid_proxy_issuer,
-        proxy_jwks: &config.nyxid_proxy_jwks_url,
-        proxy_audience: &config.nyxid_proxy_audience,
-    }
-    .build(stores.auth.clone(), users, activity, settings)?
-    .with_binding_store(stores.sandbox_model.clone())
-    .with_platform_spend(stores.sandbox_model.clone())
-    .with_service_authorization(
-        config.features.service_authorization,
-        config.service_authorization.as_ref(),
-    )
-    .with_proxy_replay_principal(config.features.nyxid_proxy_replay_principal)
-    .with_account_deletion_enabled(config.account_deletion_enabled)
-    .with_privacy_export_enabled(config.features.privacy_export_enabled)
-    .with_binding_diagnostics(config.features.binding_diagnostics)
-    .with_legal_terms(config.legal_terms.clone())
-    .with_registration_capacity(stores.registration_capacity.clone())
-    .with_bot_father_username(
-        config
-            .bot_father
-            .as_ref()
-            .map(|father| father.username.clone()),
-    )?;
+    let auth = Authentication::for_agent_manager(config)
+        .build(stores.auth.clone(), users, activity, settings)?
+        .with_runtime_policy(config.runtime_policy())
+        .with_binding_store(stores.sandbox_model.clone())
+        .with_platform_spend(stores.sandbox_model.clone())
+        .with_service_authorization(
+            config.features.service_authorization,
+            config.service_authorization.as_ref(),
+        )
+        .with_proxy_replay_principal(config.features.nyxid_proxy_replay_principal)
+        .with_account_deletion_enabled(config.account_deletion_enabled)
+        .with_privacy_export_enabled(config.features.privacy_export_enabled)
+        .with_binding_diagnostics(config.features.binding_diagnostics)
+        .with_legal_terms(config.legal_terms.clone())
+        .with_registration_capacity(stores.registration_capacity.clone())
+        .with_bot_father_username(
+            config
+                .bot_father
+                .as_ref()
+                .map(|father| father.username.clone()),
+        )?;
+    // This service identity is already assigned to the Gateway. The
+    // projection separately verifies its audience and narrow read grant.
+    let auth = runtime_switch_reader(
+        auth,
+        config.activity_gateway_audit_subject.as_ref(),
+        config.nyxid_oauth_api_resource.as_ref(),
+    );
     Ok(auth)
 }
 
