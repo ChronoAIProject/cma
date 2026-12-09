@@ -11,6 +11,7 @@ import { registerChannelAdmissionCases } from './channel-admission.cases';
 import { registerChannelDefaultTargetsCases } from './channel-default-targets.cases';
 import { registerChannelExecutorReceiptCases } from './channel-executor-receipt.cases';
 import { registerChannelPartitionRecoveryCases } from './channel-partition-recovery.cases';
+import { registerChannelStudioRecoveryCases } from './channel-studio-recovery.cases';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 registerRedesignChannelCases();
@@ -19,6 +20,7 @@ registerChannelAdmissionCases();
 registerChannelDefaultTargetsCases();
 registerChannelPartitionRecoveryCases();
 registerChannelExecutorReceiptCases();
+registerChannelStudioRecoveryCases();
 
 async function completeRequiredFields(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Validation draft');

@@ -36,6 +36,7 @@ export function LarkConnectionSelector({
     [platform],
   );
   const { read: list, retry } = useStudioRead(started, load, retainBinding);
+  const loading = list.status === 'loading';
   const items = list.status === 'ready' ? list.value : [];
   const message =
     list.status === 'failed' || list.status === 'denied'
@@ -47,14 +48,17 @@ export function LarkConnectionSelector({
   );
   return (
     <>
-      <Button disabled={list.status === 'loading'} onClick={started ? retry : () => start(true)}>
+      <Button
+        aria-disabled={loading || undefined}
+        onClick={loading ? undefined : started ? retry : () => start(true)}
+      >
         {message
           ? 'Retry connections'
           : list.status === 'ready'
             ? 'Refresh connections'
             : 'Load my bot connections'}
       </Button>
-      {list.status === 'loading' && <p role="status">Loading your existing connections…</p>}
+      {loading && <p role="status">Loading your existing connections…</p>}
       {message && (
         <p className="channel-field-hint" role="status">
           {message}
