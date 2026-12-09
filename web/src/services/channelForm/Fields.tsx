@@ -38,7 +38,7 @@ export function Section({
   focusItemRef?: RefCallback<HTMLFieldSetElement>;
 }) {
   const validationPath = useValidationPath(path);
-  const { id, ref, navigable, depth } = useConfigurationSection(title, navigation);
+  const { id, ref, navigable, depth } = useConfigurationSection(navigation);
   const attach = useCallback(
     (element: HTMLFieldSetElement | null) => {
       ref.current = element;
@@ -302,6 +302,7 @@ export function StringList({
   validationMessage,
   itemValidationMessage,
   itemMaxLength,
+  select,
 }: {
   path?: string;
   label: string;
@@ -312,6 +313,11 @@ export function StringList({
   validationMessage?: string;
   itemValidationMessage?: (item: string, index: number) => string | undefined;
   itemMaxLength?: number;
+  select?: {
+    options: (value: string, index: number) => NonNullable<Parameters<typeof Choice>[0]['options']>;
+    next?: string;
+    exhausted: string;
+  };
 }) {
   const errorId = useId();
   const serverError = useServerFieldError(useValidationPath(path));
@@ -333,30 +339,46 @@ export function StringList({
           {error}
         </p>
       ) : null}
-      {list.keys.map((key, index) => (
-        <div className="channel-form-row" key={key} ref={itemRef(key)}>
-          <TextField
-            path={path ? `${path}/${index}` : undefined}
-            required={requiredItems}
-            label={`${label} ${index + 1}`}
-            value={value[index] ?? ''}
-            maxLength={itemMaxLength}
-            validationMessage={itemValidationMessage?.(value[index] ?? '', index)}
-            onChange={(next) => list.update(index, next)}
-          />
-          <Button onClick={() => list.remove(index)} aria-label={`Remove ${label} ${index + 1}`}>
-            Remove
-          </Button>
-        </div>
-      ))}
+      {list.keys.map((key, index) => {
+        const item = value[index] ?? '';
+        const binding = {
+          path: path ? `${path}/${index}` : undefined,
+          label: `${label} ${index + 1}`,
+          value: item,
+          validationMessage: itemValidationMessage?.(item, index),
+          onChange: (next: string) => list.update(index, next),
+        };
+        return (
+          <div className="channel-form-row" key={key} ref={itemRef(key)}>
+            {select ? (
+              <Choice
+                {...binding}
+                options={select.options(item, index)}
+                wrapOptionLabels
+                groupErrorId={
+                  error && (index >= max || (serverError && index === 0)) ? errorId : undefined
+                }
+              />
+            ) : (
+              <TextField {...binding} required={requiredItems} maxLength={itemMaxLength} />
+            )}
+            <Button onClick={() => list.remove(index)} aria-label={`Remove ${binding.label}`}>
+              Remove
+            </Button>
+          </div>
+        );
+      })}
       <Button
         ref={addButton}
         aria-describedby={error ? errorId : undefined}
-        disabled={value.length >= max}
-        onClick={() => list.add('')}
+        disabled={value.length >= max || (select !== undefined && select.next === undefined)}
+        onClick={() => list.add(select?.next ?? '')}
       >
         Add {label}
       </Button>
+      {select && !select.next && value.length > 0 && value.length < max && (
+        <p className="channel-field-hint">{select.exhausted}</p>
+      )}
     </Section>
   );
 }

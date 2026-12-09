@@ -74,7 +74,7 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
     const detail = within(screen.getByLabelText('Second page details', { selector: 'section' }));
     const refresh = detail.getByRole('button', { name: 'Refresh channel status' });
     fireEvent.click(await detail.findByLabelText(/^Channel: Second page/, { selector: 'button' }));
-    const settings = within(await screen.findByRole('dialog', { name: 'Channel settings' }));
+    const settings = within(await screen.findByRole('complementary', { name: 'Channel settings' }));
     return { settings, refresh };
   }
 
@@ -82,7 +82,7 @@ it('keeps a second-page editor and exact uncertain PUT through failed and succes
   const input = settings.getByLabelText('Channel name');
   fireEvent.change(input, { target: { value: 'Uncertain second-page draft' } });
   await act(async () =>
-    fireEvent.click(settings.getByText('Save channel', { selector: 'button' })),
+    fireEvent.click(settings.getByText('Save configuration', { selector: 'button' })),
   );
   const original = writes[0]!;
   for (const nextStatus of [503, 200]) {

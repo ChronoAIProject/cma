@@ -35,7 +35,7 @@ type CardData = Record<string, unknown> & {
   onSelect?: (selection: ChannelSelection) => void;
 };
 type CardNode = Node<CardData, 'delivery'>;
-function Card({ data }: NodeProps<CardNode>) {
+function MapNode({ data }: { data: CardData }) {
   const { value } = data;
   const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title}, ${value.subtitle}, ${value.detail}`;
   const content = (
@@ -52,49 +52,93 @@ function Card({ data }: NodeProps<CardNode>) {
       </span>
     </>
   );
+  return data.onSelect ? (
+    <button
+      type="button"
+      className="channel-map__node nodrag nopan"
+      aria-label={label}
+      aria-pressed={data.selected}
+      aria-controls={data.inspectorId}
+      data-kind={value.selection.kind}
+      onClick={(event) => {
+        event.stopPropagation();
+        data.onSelect?.(value.selection);
+      }}
+    >
+      {content}
+    </button>
+  ) : (
+    <div
+      className="channel-map__node channel-map__node--illustration"
+      data-kind={value.selection.kind}
+    >
+      {content}
+    </div>
+  );
+}
+function Card({ data }: NodeProps<CardNode>) {
+  const { value, stacked } = data;
   return (
     <>
-      {value.selection.kind !== 'producer' && value.key !== 'toolsets' ? (
-        <Handle type="target" position={data.stacked ? Position.Top : Position.Left} />
-      ) : null}
-      {data.onSelect ? (
-        <button
-          type="button"
-          className="channel-map__node nodrag nopan"
-          aria-label={label}
-          aria-pressed={data.selected}
-          aria-controls={data.inspectorId}
-          data-kind={value.selection.kind}
-          onClick={(event) => {
-            event.stopPropagation();
-            data.onSelect?.(value.selection);
-          }}
-        >
-          {content}
-        </button>
-      ) : (
-        <div
-          className="channel-map__node channel-map__node--illustration"
-          data-kind={value.selection.kind}
-        >
-          {content}
-        </div>
+      {value.selection.kind !== 'producer' && value.key !== 'toolsets' && (
+        <Handle type="target" position={stacked ? Position.Top : Position.Left} />
       )}
-      {value.selection.kind !== 'consumer' ? (
-        <Handle type="source" position={data.stacked ? Position.Bottom : Position.Right} />
-      ) : null}
+      <MapNode data={data} />
+      {value.selection.kind !== 'consumer' && (
+        <Handle type="source" position={stacked ? Position.Bottom : Position.Right} />
+      )}
     </>
   );
 }
 const nodeTypes = { delivery: Card };
 const motion = '(prefers-reduced-motion: reduce)';
-const subscribe = (notify: () => void) => {
-  const query = window.matchMedia(motion);
+const stackedViewport = '(max-width: 900px)';
+const subscribeMedia = (media: string) => (notify: () => void) => {
+  const query = window.matchMedia(media);
   query.addEventListener('change', notify);
   return () => query.removeEventListener('change', notify);
 };
 
-export function DeliveryFlowCanvas({
+const subscribeMotion = subscribeMedia(motion);
+const subscribeStacked = subscribeMedia(stackedViewport);
+
+export function DeliveryFlowCanvas(props: Parameters<typeof Flow>[0]) {
+  const stacked = useSyncExternalStore(
+    subscribeStacked,
+    () => window.matchMedia(stackedViewport).matches,
+    () => false,
+  );
+  if (!stacked || props.illustrative) return <Flow {...props} />;
+  const { groups, toolsets, overlay, selected, onSelect, inspectorId } = props;
+  function renderNode(value: ChannelNode) {
+    return (
+      <MapNode
+        key={value.key}
+        data={{ value, selected: value.key === selected, stacked, onSelect, inspectorId }}
+      />
+    );
+  }
+  return (
+    <div className="studio-map-stack">
+      <div className="studio-map-stack__actions">{overlay}</div>
+      {groups.map((group, index) => (
+        <section key={index} aria-label={['Sources', 'Routing', 'Agents'][index]}>
+          <h3>{['Sources', 'Routing', 'Agents'][index]}</h3>
+          {group.map(renderNode)}
+          {index === 0 && group.length === 0 && <p>No sources configured</p>}
+        </section>
+      ))}
+      {toolsets && (
+        <section aria-label="Event tools">
+          <h3>Event tools</h3>
+          {renderNode(toolsets)}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Flow({
   groups,
   toolsets,
   overlay,
@@ -173,7 +217,7 @@ export function DeliveryFlowCanvas({
     [overlayHeight],
   );
   const reduced = useSyncExternalStore(
-    subscribe,
+    subscribeMotion,
     () => window.matchMedia(motion).matches,
     () => false,
   );

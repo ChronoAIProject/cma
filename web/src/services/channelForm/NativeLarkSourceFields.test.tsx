@@ -6,10 +6,10 @@ import {
   nativeLarkUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields } from './NodeFields';
+import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
 import { nodeCredentials } from '../studio/contracts/credentials';
-import { SourceFields } from './SourceFields';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { SourceFields } from '../studio/ConnectionPanel';
+import { ChannelPolicyFields } from './studio.test-support';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
@@ -232,12 +232,10 @@ it('gates producer selection and places all masked credentials beside the produc
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
       <NodeFields
-        draft={{ sources: [source] }}
+        value={{ sources: [source] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />

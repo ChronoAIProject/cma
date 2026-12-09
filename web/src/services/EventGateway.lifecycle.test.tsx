@@ -62,7 +62,7 @@ async function open() {
   );
   const details = within(screen.getByRole('region', { name: 'Original details' }));
   fireEvent.click(await details.findByRole('button', { name: /^Channel: Original/ }));
-  return within(await screen.findByRole('dialog', { name: 'Channel settings' }));
+  return within(await screen.findByRole('complementary', { name: 'Channel settings' }));
 }
 async function refresh() {
   // Inject a read refresh while the modal keeps the underlying page inert.
@@ -77,15 +77,19 @@ it.each([false, null, 'true'])(
   async (ready) => {
     const { writes } = fixture(channel(ready));
     const settings = await open();
-    expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+    expect(settings.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
     expect(settings.getByRole('button', { name: 'Send test event' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Add producer' })).not.toBeInTheDocument();
     await act(async () => {
-      fireEvent.submit(settings.getByRole('button', { name: 'Save channel' }).closest('form')!);
-      fireEvent.submit(settings.getByRole('button', { name: 'Save routing' }).closest('form')!);
+      fireEvent.submit(
+        settings.getByRole('button', { name: 'Save configuration' }).closest('form')!,
+      );
       fireEvent.click(settings.getByRole('button', { name: 'Send test event' }));
+      fireEvent.click(settings.getByRole('tab', { name: 'Agent & Replies' }));
+      fireEvent.submit(settings.getByRole('button', { name: 'Save routing' }).closest('form')!);
     });
     expect(writes()).toHaveLength(0);
+    fireEvent.click(settings.getByRole('tab', { name: 'Advanced / JSON' }));
     expect(settings.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   },
 );
@@ -177,7 +181,7 @@ it('retains the exact uncertain request while readiness blocks retry and never r
     target: { value: 'Retained request' },
   });
   await act(async () => {
-    fireEvent.click(settings.getByRole('button', { name: 'Save channel' }));
+    fireEvent.click(settings.getByRole('button', { name: 'Save configuration' }));
   });
   const first = writes()[0];
   expect(first).toBeDefined();
@@ -216,10 +220,10 @@ it('quarantines a contradictory same-version refresh until another authoritative
   const settings = await open();
   current.row = channel(true);
   await refresh();
-  expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+  expect(settings.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
   expect(screen.getAllByText(/Creation status unconfirmed/).length).toBeGreaterThan(0);
   await refresh();
-  expect(settings.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+  expect(settings.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
   expect(writes()).toHaveLength(0);
 });
 
@@ -235,10 +239,11 @@ it.each([
     current.recovered = channel(ready);
     const settings = await open();
     expect(fetcher.mock.calls.some(([url]) => url === `/api/event-gateway${path}`)).toBe(true);
-    expect(settings.getByRole('button', { name: 'Save channel' })).toHaveProperty(
+    expect(settings.getByRole('button', { name: 'Save configuration' })).toHaveProperty(
       'disabled',
       !ready,
     );
+    fireEvent.click(settings.getByRole('tab', { name: 'Advanced / JSON' }));
     expect(settings.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
     const tree = within(screen.getByLabelText('Channels', { selector: '[role="tree"]' }));
     const row = tree.getByRole('button', { name: /^Original/, hidden: true });
@@ -253,6 +258,7 @@ it.each([403, 409, 503])(
     const { current, writes } = fixture(channel(false));
     current.deleteStatus = status;
     const settings = await open();
+    fireEvent.click(settings.getByRole('tab', { name: 'Advanced / JSON' }));
     fireEvent.click(settings.getByRole('button', { name: 'Delete channel' }));
     await act(async () => {
       fireEvent.click(settings.getByRole('button', { name: 'Confirm delete' }));
@@ -265,7 +271,8 @@ it.each([403, 409, 503])(
     expect(writes()[0]?.[0]).toBe(
       '/api/event-gateway/v1/channels/original-channel?expected_version=7',
     );
-    expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+    fireEvent.click(settings.getByRole('tab', { name: 'Connection' }));
+    expect(settings.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
   },
 );
 
@@ -336,7 +343,10 @@ it.each([false, true])(
       fireEvent.submit(input.closest('form')!);
     });
     fireEvent.click(await screen.findByRole('button', { name: /^Channel: Original/ }));
-    expect(screen.getByRole('button', { name: 'Save channel' })).toHaveProperty('disabled', !ready);
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toHaveProperty(
+      'disabled',
+      !ready,
+    );
     expect(writes()).toHaveLength(0);
   },
 );
@@ -354,7 +364,7 @@ it.each([
     await within(screen.getByRole('tree')).findByRole('button', { name: /^Original/ }),
   );
   await screen.findByLabelText('Original channel ID');
-  expect(screen.queryByRole('button', { name: 'Save channel' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save configuration' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Delete channel' })).not.toBeInTheDocument();
   expect(screen.getAllByText(/Creation incomplete/).length).toBeGreaterThan(0);
   expect(writes()).toHaveLength(0);
@@ -365,7 +375,7 @@ it('keeps a newer incomplete version when a delayed older list arrives', async (
   const settings = await open();
   current.row = channel(true, 8);
   await refresh();
-  expect(settings.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+  expect(settings.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
   expect(screen.getAllByText(/Version 9/).some((element) => element.closest('header'))).toBe(true);
   expect(writes()).toHaveLength(0);
 });
@@ -379,7 +389,7 @@ it('does not grant actions to a read-only user even with complete setup', async 
     />,
   );
   await open();
-  expect(screen.queryByRole('button', { name: 'Save channel' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save configuration' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Delete channel' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Send test event' })).not.toBeInTheDocument();
   expect(writes()).toHaveLength(0);
@@ -417,7 +427,7 @@ it('does not use a list read begun before a contradiction to clear that contradi
     resolveList(json({ items: [channel(true)] }));
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Channel: Original/ }));
-  expect(screen.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
   expect(screen.getAllByText(/Creation status unconfirmed/).length).toBeGreaterThan(0);
   expect(writes()).toHaveLength(0);
 });
@@ -445,10 +455,10 @@ it.each([
     );
     if (accepted) {
       fireEvent.click(await screen.findByRole('button', { name: /^Channel: Original/ }));
-      expect(screen.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
     } else {
       await screen.findByLabelText('Original channel ID');
-      expect(screen.queryByRole('button', { name: 'Save channel' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save configuration' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Delete channel' })).not.toBeInTheDocument();
     }
     expect(writes()).toHaveLength(0);

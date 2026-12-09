@@ -98,10 +98,10 @@ it('keeps pending consumers visible without suggesting a tool connection', () =>
 it('responds to reduced-motion changes by leaving all arrows static', () => {
   let reduced = false;
   let notify = () => {};
-  vi.stubGlobal('matchMedia', () => ({
-    matches: reduced,
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('reduced-motion') && reduced,
     addEventListener: (_: string, listener: () => void) => {
-      notify = listener;
+      if (query.includes('reduced-motion')) notify = listener;
     },
     removeEventListener: vi.fn(),
   }));
@@ -153,11 +153,13 @@ function mapMeasurements(initialWidth = 720) {
   ) {
     return this.classList.contains('delivery-flow__overlay') ? height : 0;
   });
-  vi.stubGlobal('matchMedia', () => ({
+  vi.stubGlobal('matchMedia', (query: string) => ({
     get matches() {
-      return reduced;
+      return query.includes('reduced-motion') && reduced;
     },
-    addEventListener: (_: string, listener: () => void) => motionListeners.add(listener),
+    addEventListener: (_: string, listener: () => void) => {
+      if (query.includes('reduced-motion')) motionListeners.add(listener);
+    },
     removeEventListener: (_: string, listener: () => void) => motionListeners.delete(listener),
   }));
   const active = (target: Element) => observers.filter((observer) => observer.targets.has(target));

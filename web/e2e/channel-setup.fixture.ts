@@ -80,6 +80,26 @@ export async function setup(
     .getByRole('region', { name: 'Channel workspace', exact: true })
     .getByRole('button', { name: 'New channel', exact: true })
     .click();
-  await expect(page.getByRole('button', { name: 'Create channel', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
   return writes;
+}
+
+export async function chooseStudioPlatform(page: Page, name: string, method?: string) {
+  await page.getByRole('radio', { name, exact: true }).check();
+  if (method) {
+    await page
+      .getByRole('group', { name: 'Connection method', exact: true })
+      .getByRole('radio', { name: method, exact: true })
+      .check();
+  }
+}
+
+export async function nextStudioStep(page: Page) {
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+}
+
+export async function fillStudioAgent(page: Page) {
+  await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
+  const model = page.getByLabel('Model', { exact: true });
+  if (!(await model.inputValue())) await model.fill('fixture-model');
 }

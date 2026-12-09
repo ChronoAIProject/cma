@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
-import { TelegramMemberJoinFields } from './TelegramMemberJoinFields';
+import { TelegramMemberJoinFields } from '../studio/NativeChatFields';
 
 const source = {
   type: 'telegram',

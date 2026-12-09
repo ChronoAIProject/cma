@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { enterChannelField } from './fields.test-support';
+import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
-import { SetupPolicy, SetupReview } from './SetupSections';
+import { SetupPolicy } from './studio.test-support';
 import { channelDraft, newChannelDraft, channelRequest, defaultSource, object } from './model';
 
 const ready: RelayDiscovery = {
@@ -35,7 +35,6 @@ it('protects automatic replies for a durable Custom channel targeting an existin
   const view = (value: typeof borrowed) => (
     <RelayCapabilitiesContext value={ready}>
       <SetupPolicy value={value} onChange={vi.fn()} />
-      <SetupReview value={value} />
     </RelayCapabilitiesContext>
   );
   const rendered = render(view(borrowed));
@@ -44,7 +43,6 @@ it('protects automatic replies for a durable Custom channel targeting an existin
   expect(toggle).toBeDisabled();
   rendered.rerender(view(manual));
   expect(toggle).toBeEnabled();
-  expect(screen.queryByText('Explicit reply tool calls only')).not.toBeInTheDocument();
   expect(() => customExecutionRequest(ready, manual)).toThrow(/require automatic final answers/);
   expect(customExecutionRequest(ready, borrowed)).toEqual({ durable_custom_execution: true });
   expect(customExecutionRequest(ready, { ...draft, reply: manual.reply })).toEqual({
@@ -93,24 +91,26 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   );
   const rendered = render(view({ status: 'loading' }));
   enterChannelField('Channel name', 'Custom events');
-  enterChannelField('Provider agent key', 'test-only-key');
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
+  expect(screen.getByRole('radio', { name: 'Custom webhook' })).toBeDisabled();
+  expect(screen.getByText('Loading available sources…')).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+  const retry = vi.fn();
+  rendered.rerender(view({ status: 'failed', retry }));
+  expect(screen.getByRole('radio', { name: 'Custom webhook' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(fetcher).not.toHaveBeenCalled();
+  rendered.rerender(view(ready));
+  chooseStudioSource('Custom webhook');
   enterChannelField('HMAC key ID', 'test-key-id');
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
   enterChannelField('HMAC 1 key ID', 'test-key-id');
   enterChannelField('HMAC 1 secret', btoa('synthetic signing material'));
-  expect(screen.getByRole('button', { name: 'Checking support…' })).toBeDisabled();
+  nextStudioStep();
   expect(screen.queryByRole('checkbox', { name: /reliable delivery/i })).not.toBeInTheDocument();
-  expect(fetcher).not.toHaveBeenCalled();
-  const retry = vi.fn();
-  rendered.rerender(view({ status: 'failed', retry }));
-  expect(screen.getByRole('button', { name: 'Check support to continue' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry support check' }));
-  expect(retry).toHaveBeenCalledOnce();
-  expect(fetcher).not.toHaveBeenCalled();
-  rendered.rerender(view(ready));
   enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'test-only-key');
+  nextStudioStep();
   const create = screen.getByRole('button', { name: 'Create channel' });
   await act(async () => fireEvent.click(create));
   expect(screen.getByText('Unknown result')).toBeVisible();

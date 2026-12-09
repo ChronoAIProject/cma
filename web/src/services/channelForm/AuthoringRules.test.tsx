@@ -1,3 +1,9 @@
+import {
+  chooseStudioSource,
+  enterChannelField,
+  enterStudioAgent,
+  nextStudioStep,
+} from './fields.test-support';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
@@ -17,7 +23,16 @@ afterEach(() => vi.unstubAllGlobals());
 const advertised = (dynamic: boolean) =>
   ({
     status: 'ready',
-    authoring: { dynamic_sources_writes_enabled: dynamic, platforms: [] },
+    authoring: {
+      dynamic_sources_writes_enabled: dynamic,
+      platforms: [
+        {
+          id: 'telegram',
+          label: 'Telegram',
+          verification_modes: [{ id: 'native_event', writes_enabled: true }],
+        },
+      ],
+    },
   }) as unknown as RelayDiscovery;
 const legacy = advertised(false);
 const extended = advertised(true);
@@ -38,18 +53,20 @@ it.each(['nyxid_relay', 'telegram'])('disallows thread grouping with WhatsApp an
   expect(partitionKeyUnavailable(extended, 'thread', [chat])).toBeUndefined();
 });
 
-it.each(['relay', 'custom'])('adds a supported producer when starting with %s', (first) => {
+it.each(['relay', 'custom'])('adds a supported source when starting with %s', (first) => {
   newChannel(extended);
-  if (first === 'custom') choose('Producer 1 connection type', 'Custom event');
-  const add = screen.getByRole('button', { name: 'Add producer' });
-  fireEvent.click(add);
-  if (first === 'relay') fireEvent.click(add);
-  expect(
-    screen.getByRole('button', { name: `Producer ${first === 'relay' ? 3 : 2} connection type` }),
-  ).toHaveTextContent('Direct Telegram bot');
+  if (first === 'custom') chooseStudioSource('Custom webhook');
+  else chooseStudioSource('Telegram', 'Relay');
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  chooseStudioSource('Telegram', 'Direct');
+  expect(screen.getByLabelText('Bot ID')).toBeVisible();
+  if (first === 'relay') {
+    fireEvent.click(screen.getByRole('button', { name: 'Editing source' }));
+    expect(screen.getByRole('option', { name: 'Telegram · Relay' })).toBeVisible();
+  }
 });
 
-it('limits Direct Discord to one producer and allows the type after it is freed', () => {
+it('limits Direct Discord to one source and allows it again after removal', () => {
   newChannel({
     ...extended,
     authoring: {
@@ -59,31 +76,36 @@ it('limits Direct Discord to one producer and allows the type after it is freed'
       multi_consumer_writes_enabled: true,
     },
   });
-  choose('Producer 1 connection type', 'Direct Discord bot');
-  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
-  const discord = () => screen.getByRole('option', { name: /Direct Discord bot/ });
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 2 connection type' }));
-  expect(discord()).toHaveAttribute('aria-disabled', 'true');
-  expect(discord()).toHaveTextContent('only one Direct Discord');
-  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
-  choose('Producer 1 connection type', 'Direct Telegram bot');
-  choose('Producer 2 connection type', 'Direct Discord bot');
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  expect(discord()).toHaveAttribute('aria-disabled', 'true');
-  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove producer 2' }));
-  choose('Producer 1 connection type', 'Direct Discord bot');
+  chooseStudioSource('Discord');
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  expect(screen.getByRole('radio', { name: 'Discord' })).toBeDisabled();
+  chooseStudioSource('Telegram');
+  choose('Editing source', 'Discord');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove source' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  expect(screen.getByRole('radio', { name: 'Discord' })).toBeEnabled();
+  chooseStudioSource('Discord');
+  expect(screen.getByLabelText('Discord bot user ID')).toBeVisible();
 });
 
 it('explains why a retained synchronous reply does not serve Telegram', () => {
   newChannel(extended);
-  choose('Producer 1 connection type', 'Custom event');
+  connectCustom();
   choose('Destination 1 type', 'Synchronous response');
-  const review = within(screen.getByRole('group', { name: 'Review' }));
-  expect(review.getByText('Final answers sent automatically')).toBeVisible();
-  choose('Producer 1 connection type', 'NyxID messaging connection');
-  expect(review.queryByText('Final answers sent automatically')).not.toBeInTheDocument();
-  expect(review.getByText(/Synchronous response requires a Custom event producer/)).toBeVisible();
+  nextStudioStep();
+  expect(
+    within(screen.getByLabelText('Delivery pipeline')).getByText('Automatic final replies'),
+  ).toBeVisible();
+  back();
+  back();
+  chooseStudioSource('Telegram');
+  enterChannelField('Bot ID', '123456');
+  nextStudioStep();
+  nextStudioStep();
+  expect(screen.getByRole('heading', { name: 'Fix these fields to continue' })).toBeVisible();
+  expect(
+    screen.getAllByText(/Synchronous response requires a Custom event producer/).length,
+  ).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
   expect(screen.getByRole('option', { name: /Synchronous response/ })).toHaveAttribute(
     'aria-disabled',
@@ -99,12 +121,28 @@ function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
       <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
-  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   return fetcher;
 }
 function choose(label: string, option: string) {
   fireEvent.click(screen.getByLabelText(label, { selector: 'button' }));
   fireEvent.click(screen.getByRole('option', { name: option }));
+}
+
+function back() {
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+}
+
+function fillAgent() {
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'fixture-provider');
+}
+
+function connectCustom() {
+  chooseStudioSource('Custom webhook');
+  choose('Authentication method', 'NyxID agent key');
+  enterChannelField('Channel name', 'Custom event channel');
+  nextStudioStep();
+  fillAgent();
 }
 
 it('refuses partition shapes with the exact pointer and message the v1 gateway returns', () => {
@@ -165,7 +203,7 @@ it('fits a valid grouping to new producers and leaves valid groupings alone', ()
 
 it('defaults a new Custom event channel to a grouping the gateway accepts', async () => {
   const fetcher = newChannel();
-  choose('Producer 1 connection type', 'Custom event');
+  connectCustom();
   const grouping = screen.getByLabelText('Group incoming messages by', { selector: 'button' });
   expect(grouping).toHaveAccessibleName('Each event subject Group incoming messages by');
   expect(
@@ -189,10 +227,17 @@ it.each([
   'resets a disabled grouping when the last Custom producer becomes messaging (%s capabilities)',
   (_, discovery) => {
     const fetcher = newChannel(discovery);
-    choose('Group incoming messages by', 'Each conversation');
-    choose('Producer 1 connection type', 'Custom event');
+    if (discovery.status === 'failed') {
+      expect(screen.getByRole('radio', { name: 'Custom webhook' })).toBeDisabled();
+      expect(fetcher).not.toHaveBeenCalled();
+      return;
+    }
+    connectCustom();
     choose('Group incoming messages by', 'Each event subject');
-    choose('Producer 1 connection type', 'NyxID messaging connection');
+    back();
+    chooseStudioSource('Telegram');
+    enterChannelField('Bot ID', '123456');
+    nextStudioStep();
 
     const grouping = screen.getByLabelText('Group incoming messages by', { selector: 'button' });
     expect(grouping).toHaveTextContent('Each sender in each conversation');
@@ -219,31 +264,23 @@ it.each([legacy, extended, unknown])('preserves enabled grouping choices (%j)', 
   }
 });
 
-it('does not promise automatic answers once the last reply destination is removed', async () => {
+it('does not promise automatic answers once the last reply destination is removed', () => {
   const fetcher = newChannel();
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'No route' } });
-  fireEvent.change(screen.getByLabelText('Provider agent key'), { target: { value: 'agent' } });
-  choose('Producer 1 connection type', 'Custom event');
-  fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'events' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
-  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'events' } });
-  fireEvent.change(screen.getByLabelText('HMAC 1 secret'), {
-    target: { value: btoa('synthetic event material') },
-  });
+  connectCustom();
   fireEvent.click(screen.getByRole('button', { name: 'Remove destination 1' }));
-  const review = within(screen.getByRole('group', { name: 'Review' }));
-  expect(review.queryByText('Final answers sent automatically')).not.toBeInTheDocument();
-  expect(review.getByText(/Final answers have no reply destination/)).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Add a reply destination or turn off Send final answers automatically',
-  );
+  nextStudioStep();
+  expect(screen.queryByText('Automatic final replies')).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('button', {
+      name: /Add a reply destination or turn off Send final answers automatically/,
+    }),
+  ).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
 it('offers each single-use reply destination once', () => {
   newChannel();
-  choose('Producer 1 connection type', 'Custom event');
+  connectCustom();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
   expect(screen.getByRole('button', { name: 'Destination 2 type' })).toHaveTextContent(
     'Synchronous response',
@@ -254,34 +291,34 @@ it('offers each single-use reply destination once', () => {
   expect(original).toHaveTextContent('Already used by destination 1.');
 });
 
-it('reports an incomplete result webhook in the new-channel review', () => {
+it('blocks Review for an incomplete result webhook and confirms readiness once it is configured', () => {
   const fetcher = newChannel();
-  const review = within(screen.getByRole('group', { name: 'Review' }));
-  const automatic = 'Final answers sent automatically';
-  const incomplete = 'Configure a reply destination or turn off automatic answers.';
-  expect(review.getByText(automatic)).toBeVisible();
-
+  enterStudioAgent();
+  fillAgent();
   choose('Destination 1 type', 'Result webhook');
-  const url = screen.getByRole('textbox', { name: 'Destination 1 URL' });
-  const key = screen.getByRole('textbox', { name: 'Destination 1 HMAC key ID' });
-  expect(review.getByText(incomplete)).toBeVisible();
-  expect(review.queryByText(automatic)).not.toBeInTheDocument();
-
-  fireEvent.change(url, { target: { value: 'https://example.test/result' } });
-  expect(review.getByText(incomplete)).toBeVisible();
-  fireEvent.change(key, { target: { value: 'result' } });
-  expect(review.getByText(incomplete)).toBeVisible();
-
+  const checkIncomplete = () => {
+    nextStudioStep();
+    expect(screen.getByRole('heading', { name: 'Fix these fields to continue' })).toBeVisible();
+    expect(screen.queryByText('Automatic final replies')).not.toBeInTheDocument();
+  };
+  checkIncomplete();
+  enterChannelField('Destination 1 URL', 'https://example.test/result');
+  checkIncomplete();
+  enterChannelField('Destination 1 HMAC key ID', 'result');
+  checkIncomplete();
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
-  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'result' } });
-  expect(review.getByText(automatic)).toBeVisible();
-  fireEvent.change(url, { target: { value: ' ' } });
-  expect(review.getByText(incomplete)).toBeVisible();
-
-  fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  expect(review.getByText(automatic)).toBeVisible();
+  enterChannelField('HMAC 1 key ID', 'result');
+  enterChannelField('HMAC 1 secret', btoa('synthetic result signing'));
+  nextStudioStep();
+  expect(
+    within(screen.getByLabelText('Delivery pipeline')).getByText('Automatic final replies'),
+  ).toBeVisible();
+  back();
   fireEvent.click(screen.getByRole('checkbox', { name: /^Send final answers automatically/ }));
-  expect(review.getByText('Explicit reply tool calls only')).toBeVisible();
+  nextStudioStep();
+  expect(
+    within(screen.getByLabelText('Delivery pipeline')).getByText('No automatic reply'),
+  ).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -312,7 +349,7 @@ it('refuses repeated and missing reply destinations, but keeps a saved empty lis
 
 it('drops HMAC replacement controls and credentials when a Custom source uses an agent key', () => {
   newChannel();
-  choose('Producer 1 connection type', 'Custom event');
+  chooseStudioSource('Custom webhook');
   expect(screen.queryByLabelText('Replace HMAC credentials')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Add HMAC credential' })).toBeVisible();
   choose('Authentication method', 'NyxID agent key');
@@ -330,7 +367,7 @@ it('drops HMAC replacement controls and credentials when a Custom source uses an
 
 it('does not offer Custom event schemas the v1 gateway refuses', () => {
   newChannel();
-  choose('Producer 1 connection type', 'Custom event');
+  chooseStudioSource('Custom webhook');
   expect(screen.queryByRole('button', { name: 'Add schema validation' })).not.toBeInTheDocument();
   expect(schemaIssue([custom])).toBeUndefined();
   expect(schemaIssue([relay, { ...custom, schema: { type: 'object' } }])).toEqual(
@@ -412,32 +449,24 @@ it("keeps the owner's grouping when only the separate custom grouping is invalid
 
 it('requires an explicit destination again after removing the default chat reply', async () => {
   const fetcher = newChannel();
-  for (const [label, value] of [
-    ['Channel name', 'Chat replies'],
-    ['NyxID issuer', 'https://example.test'],
-    ['Signing key ID', 'relay-key'],
-    ['Route IDs 1', 'relay-route'],
-    ['NyxID channel key', 'fixture-channel-key'],
-    ['Provider agent key', 'fixture-agent-key'],
-  ] as const) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  }
+  enterStudioAgent('Chat replies');
+  fillAgent();
   fireEvent.click(screen.getByRole('button', { name: 'Remove destination 1' }));
-  const review = within(screen.getByRole('group', { name: 'Review' }));
-  expect(review.getByText(/Final answers have no reply destination/)).toBeVisible();
+  nextStudioStep();
   expect(
-    review.queryByText(/sent automatically to the original conversation/),
-  ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Add a reply destination or turn off Send final answers automatically',
-  );
+    screen.getByRole('button', {
+      name: /Add a reply destination or turn off Send final answers automatically/,
+    }),
+  ).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
   expect(screen.getByRole('button', { name: 'Destination 1 type' })).toHaveTextContent(
     'Original conversation',
   );
-  expect(review.getByText('Final answers sent automatically')).toBeVisible();
+  nextStudioStep();
+  expect(
+    within(screen.getByLabelText('Delivery pipeline')).getByText('Automatic final replies'),
+  ).toBeVisible();
   fetcher.mockResolvedValue(new Response(null, { status: 400 }));
   fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());

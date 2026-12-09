@@ -73,7 +73,7 @@ for (const theme of ['light', 'dark'] as const) {
 
       await settings.focus();
       await page.keyboard.press('Enter');
-      const editor = page.getByRole('dialog', { name: 'Channel settings', exact: true });
+      const editor = page.getByRole('complementary', { name: 'Channel settings', exact: true });
       await expect(editor.getByLabel('Channel name', { exact: true })).toHaveValue('Example team');
       const grouping = editor.getByRole('button', { name: /Group incoming messages by/ });
       await expect(grouping).toHaveText('Each event subject');
@@ -90,7 +90,7 @@ for (const theme of ['light', 'dark'] as const) {
       await showActivity.focus();
       await page.keyboard.press('Enter');
       await fixture.setPhase('reading Activity');
-      const activityDialog = page.getByRole('dialog');
+      const activityDialog = page.getByRole('complementary');
       await expect(activityDialog.getByText('demo-event-01')).toBeVisible();
       await expect(activityDialog.getByText('demo-event-02')).toBeVisible();
       for (const event of ['demo-event-01', 'demo-event-02']) {

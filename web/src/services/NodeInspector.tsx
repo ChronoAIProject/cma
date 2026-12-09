@@ -1,18 +1,13 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import {
-  ConfigurationSections,
-  OpenProducerConfiguration,
-  scrollToConfiguration,
-  useConfigurationSections,
-} from './ConfigurationSections';
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { OpenProducerConfiguration } from './ConfigurationSections';
+import { Button } from '../ui/Button';
+import { Tabs, Tab, TabList, TabPanel } from '../ui/Tabs';
 import './NodeInspector.css';
+import { SavedJson } from './studio/SavedJson';
 import { ChannelToolsets } from './ChannelToolsets';
 import type { Channel } from './ChannelEditor';
 import { ChannelEndpoints } from './ChannelEndpoints';
-import { Modal } from '../ui/Modal';
-import { AdmissionSummary } from './channelForm/AdmissionSummary';
-import { isMessageSource } from './channelForm/SourceAdmissionFields';
-import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
+import { AdmissionSummary, isMessageSource } from './studio/AdmissionFields';
 import {
   channelNodes,
   consumerConfig,
@@ -26,15 +21,6 @@ import {
   words,
   type ChannelSelection,
 } from './channelTopology';
-
-// Match the breakpoint that switches configuration navigation to a row.
-const horizontalNavigationQuery = '(max-width: 720px)';
-const horizontalNavigation = () => window.matchMedia(horizontalNavigationQuery).matches;
-const subscribeHorizontalNavigation = (notify: () => void) => {
-  const query = window.matchMedia(horizontalNavigationQuery);
-  query.addEventListener('change', notify);
-  return () => query.removeEventListener('change', notify);
-};
 
 type Fact = readonly [string, ReactNode];
 function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -154,6 +140,7 @@ export function NodeInspector({
   children,
   open = true,
   onClose = () => {},
+  onSelect,
   initialSection = 'overview',
   sendAvailable = true,
   testsAvailable = true,
@@ -168,6 +155,7 @@ export function NodeInspector({
   readonly children: ReactNode;
   readonly open?: boolean;
   readonly onClose?: () => void;
+  readonly onSelect?: (selection: ChannelSelection, section?: 'overview' | 'send') => void;
   readonly initialSection?: 'overview' | 'activity' | 'send';
   readonly sendAvailable?: boolean;
   readonly testsAvailable?: boolean;
@@ -177,35 +165,33 @@ export function NodeInspector({
   readonly danger?: ReactNode;
 }) {
   const heading = useId();
-  const panel = useRef<HTMLElement>(null);
-  const navRef = useRef<HTMLElement>(null);
-  const navButtons = useRef(new Map<string, HTMLButtonElement>());
-  const horizontal = useSyncExternalStore(
-    subscribeHorizontalNavigation,
-    horizontalNavigation,
-    () => false,
-  );
-  const { sections: settings, register } = useConfigurationSections();
-  const [activeSection, setActiveSection] = useState(`${id}-${initialSection}`);
-  const requestedSection = useRef<string | undefined>(`${id}-${initialSection}`);
-  const selectionId = selectionKey(selection);
-  useEffect(() => {
-    if (!open) return;
-    const targetSection = `${id}-${initialSection}`;
-    requestedSection.current = targetSection;
-    const frame = requestAnimationFrame(() => {
-      scrollToConfiguration(targetSection, false, initialSection === 'send');
-      setActiveSection(targetSection);
-      revealHorizontalItem(navRef.current, navButtons.current.get(targetSection));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [id, open, initialSection, selectionId]);
+  const drawerRef = useRef<HTMLElement>(null);
+  const routeFocus = useRef(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement>(undefined);
   const { producers, consumers, toolsets } = channelNodes(channel);
   const selected = [...producers, ...consumers, toolsets].find(
     (node) => node.key === selectionKey(selection),
   );
-  const newProducer =
-    selection.kind === 'producer' && selection.index === channel.definition.sources.length;
+  const selectedProducer =
+    selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : undefined;
+  const defaultTargets = list(routing(channel).default_targets);
+  const recipients = defaultTargets.length
+    ? consumers.filter(
+        (node) => node.selection.kind === 'consumer' && defaultTargets.includes(node.selection.id),
+      )
+    : consumers.filter(
+        (node) => node.selection.kind === 'consumer' && node.selection.id === 'default',
+      );
+  const outboundSources = producers.filter((node) => {
+    if (node.selection.kind !== 'producer') return false;
+    const source = object(channel.definition.sources[node.selection.index]);
+    return (
+      source.type === 'nyxid_relay' &&
+      list(source.route_ids).some((id) => typeof id === 'string' && id.trim())
+    );
+  });
+  const newProducer = selection.kind === 'producer' && selection.index === producers.length;
   const title =
     selection.kind === 'channel'
       ? 'Channel settings'
@@ -214,204 +200,201 @@ export function NodeInspector({
         : newProducer
           ? 'New producer'
           : (selected?.title ?? 'Node unavailable');
-  function navigate(section: string) {
-    requestedSection.current = section;
-    setActiveSection(section);
-    scrollToConfiguration(section);
-    revealHorizontalItem(navRef.current, navButtons.current.get(section));
+  const defaultTab =
+    initialSection === 'send' ? 'send' : selection.kind === 'consumer' ? 'agent' : 'connection';
+  const selectionId = `${selectionKey(selection)}/${initialSection}`;
+  const [tab, setTab] = useState(defaultTab);
+  const [currentId, setCurrentId] = useState(selectionId);
+  if (selectionId !== currentId) {
+    setCurrentId(selectionId);
+    setTab(defaultTab);
   }
-  const sections = [
-    ['overview', 'Overview', true],
-    ['configuration', 'Configuration', children],
-    [
-      'catalog',
-      'Tool catalog',
-      selection.kind === 'toolsets' ? <ChannelToolsets channel={channel} /> : null,
-    ],
-    ['send', 'Send message', send],
-    ['tests', 'Tests', tests],
-    ['activity', 'Activity', activity],
-    ['delete', 'Delete', danger],
-  ] as const;
-  const sectionVisible = (key: string) =>
-    (selection.kind !== 'toolsets' || ['overview', 'catalog'].includes(key)) &&
-    (key !== 'send' || sendAvailable) &&
-    (key !== 'tests' || testsAvailable);
-  const navigation = sections.flatMap(([key, label, content]) => {
-    if (!content || !sectionVisible(key)) return [];
-    if ((key === 'configuration' || key === 'catalog') && settings.length > 0)
-      return settings.map((section) => ({ id: section.id, label: section.title }));
-    return [{ id: `${id}-${key}`, label }];
-  });
-  const navigationIds = navigation.map((entry) => entry.id).join(',');
-  useRevealHorizontalItem({
-    containerRef: navRef,
-    itemsRef: navButtons,
-    activeKey: activeSection,
-    // Observing the desktop sidebar participates in unrelated layout deliveries.
-    enabled: open && horizontal,
-    layoutKey: navigationIds,
-  });
-  useEffect(() => {
-    const root = panel.current;
-    if (!open || !root) return;
-    let frame = 0;
-    const update = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const top = root.getBoundingClientRect().top + 32;
-        const targets = navigationIds
-          .split(',')
-          .map((key) => document.getElementById(key))
-          .filter((el) => el !== null);
-        const requested = targets.find((el) => el.id === requestedSection.current);
-        const maximum = root.scrollHeight - root.clientHeight;
-        const atBottom = maximum > 1 && root.scrollTop >= maximum - 1;
-        const current =
-          requested ??
-          (atBottom
-            ? targets.at(-1)
-            : targets.filter((el) => el.getBoundingClientRect().top <= top).at(-1)) ??
-          targets[0];
-        if (current) setActiveSection(current.id);
-      });
-    };
-    // Keep an explicit destination highlighted through smooth scrolling and
-    // bottom clamping. Actual user scrolling resumes position-based tracking.
-    const releaseSelection = () => {
-      requestedSection.current = undefined;
-    };
-    const keyboardScroll = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') return releaseSelection();
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.closest('input, textarea, select') || target.isContentEditable)
+  useLayoutEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    if (previous instanceof HTMLElement && !previous.closest('.studio-drawer'))
+      opener.current = previous;
+    titleRef.current?.focus();
+  }, [open, selectionId]);
+
+  useLayoutEffect(() => {
+    if (tab !== 'connection' || !routeFocus.current) return;
+    routeFocus.current = false;
+    drawerRef.current
+      ?.querySelector<HTMLElement>('[data-studio-editor] fieldset[data-config-section]')
+      ?.focus();
+  }, [tab]);
+
+  function close() {
+    onClose();
+    if (opener.current?.isConnected) opener.current.focus();
+  }
+
+  const details =
+    selection.kind === 'producer' && !newProducer ? (
+      <ProducerFacts channel={channel} index={selection.index} />
+    ) : selection.kind === 'consumer' ? (
+      <ConsumerFacts channel={channel} id={selection.id} />
+    ) : (
+      selection.kind === 'channel' && (
+        <>
+          <Facts
+            facts={[
+              ['Conversation grouping', words(object(channel.definition.partition).key)],
+              [
+                'Default recipients',
+                readableList(routing(channel).default_targets, 'Default consumer'),
+              ],
+              ['Routing rules', list(routing(channel).rules).length],
+              ['Configuration version', channel.version],
+            ]}
+          />
+          <ChannelEndpoints endpoints={channel.endpoints} />
+        </>
       )
-        return;
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key))
-        releaseSelection();
-    };
-    root.addEventListener('scroll', update, { passive: true });
-    root.addEventListener('wheel', releaseSelection, { passive: true });
-    root.addEventListener('pointerdown', releaseSelection, { passive: true });
-    root.addEventListener('keydown', keyboardScroll);
-    update();
-    return () => {
-      root.removeEventListener('scroll', update);
-      root.removeEventListener('wheel', releaseSelection);
-      root.removeEventListener('pointerdown', releaseSelection);
-      root.removeEventListener('keydown', keyboardScroll);
-      cancelAnimationFrame(frame);
-    };
-  }, [open, navigationIds]);
+    );
   return (
-    <Modal open={open} onClose={onClose} title={title} layout="sections" keepMounted>
-      <div className="channel-config-layout">
-        <nav className="channel-config-nav" aria-label="Configuration sections" ref={navRef}>
-          <span className="channel-config-nav__label">
-            {selection.kind === 'toolsets' ? 'Tools' : 'Settings'}
-          </span>
-          {navigation.map((entry) => (
-            <button
-              type="button"
-              key={entry.id}
-              ref={(element) => {
-                if (element === null) navButtons.current.delete(entry.id);
-                else navButtons.current.set(entry.id, element);
-              }}
-              aria-current={activeSection === entry.id ? 'location' : undefined}
-              onFocus={(event) => revealHorizontalItem(navRef.current, event.currentTarget)}
-              onClick={() => navigate(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </nav>
-        <section className="channel-inspector" id={id} ref={panel} aria-labelledby={heading}>
-          <section id={`${id}-overview`} tabIndex={-1} className="channel-inspector__section">
-            <div className="channel-inspector__heading">
-              <span>
-                {selection.kind === 'channel'
-                  ? 'CHANNEL'
-                  : selection.kind === 'toolsets'
-                    ? 'TOOLSETS'
-                    : selection.kind === 'producer'
-                      ? 'PRODUCER'
-                      : 'CONSUMER'}
-              </span>
-              <h2 id={heading}>{title}</h2>
-              <p>
-                {selection.kind === 'channel'
-                  ? 'Shared routing, conversation and reply settings.'
-                  : selection.kind === 'toolsets'
-                    ? 'Tools for reading and responding to channel events.'
-                    : selection.kind === 'producer'
-                      ? 'How this source sends events into the channel.'
-                      : 'The agent that receives and responds to events.'}
-              </p>
-            </div>
-            <div className="channel-inspector__summary" key={selectionKey(selection)}>
-              {selection.kind === 'toolsets' ? null : newProducer ? (
-                <p className="channel-field-hint">
-                  Configure and save this producer before checking its delivery settings.
-                </p>
-              ) : selection.kind === 'producer' ? (
-                <ProducerFacts channel={channel} index={selection.index} />
-              ) : selection.kind === 'consumer' ? (
-                <ConsumerFacts channel={channel} id={selection.id} />
-              ) : (
-                <>
-                  <Facts
-                    facts={[
-                      ['Conversation grouping', words(object(channel.definition.partition).key)],
-                      [
-                        'Default recipients',
-                        readableList(routing(channel).default_targets, 'Default consumer'),
-                      ],
-                      ['Routing rules', String(list(routing(channel).rules).length)],
-                      ['Configuration version', String(channel.version)],
-                    ]}
-                  />
-                  <ChannelEndpoints endpoints={channel.endpoints} />
-                </>
-              )}
-            </div>
-          </section>
-          {sections.slice(1).map(([key, label, content]) =>
-            content ? (
-              <section
-                key={key}
-                id={`${id}-${key}`}
-                tabIndex={-1}
-                className="channel-inspector__section"
-                aria-label={label}
-                data-section={key}
-                hidden={!sectionVisible(key)}
-              >
-                {key !== 'catalog' ? <h3>{label}</h3> : null}
-                <ConfigurationSections
-                  value={
-                    (key === 'configuration' && selection.kind !== 'toolsets') || key === 'catalog'
-                      ? register
-                      : undefined
-                  }
-                >
-                  {key === 'send' ? (
-                    <OpenProducerConfiguration
-                      value={() => navigate(settings[0]?.id ?? `${id}-configuration`)}
-                    >
-                      {content}
-                    </OpenProducerConfiguration>
-                  ) : (
-                    content
-                  )}
-                </ConfigurationSections>
-              </section>
-            ) : null,
-          )}
+    <aside
+      className="studio-drawer"
+      ref={drawerRef}
+      id={id}
+      hidden={!open}
+      aria-labelledby={heading}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <header className="studio-drawer__heading">
+        <div>
+          <h2 id={heading} ref={titleRef} tabIndex={-1}>
+            {title}
+          </h2>
+          <p>Saved version {channel.version}</p>
+        </div>
+        <Button onClick={close}>Close</Button>
+      </header>
+      {selection.kind === 'toolsets' && <ChannelToolsets channel={channel} />}
+      {initialSection === 'activity' && (
+        <section aria-label="Activity">
+          <h3>Activity</h3>
+          {activity}
         </section>
+      )}
+      <div hidden={selection.kind === 'toolsets' || initialSection === 'activity'}>
+        <Tabs selected={tab} onSelect={setTab}>
+          <TabList label="Channel inspector" className="studio-drawer__tabs">
+            <Tab id="connection">Connection</Tab>
+            <Tab id="agent">Agent &amp; Replies</Tab>
+            <Tab id="send">Send Message</Tab>
+            <Tab id="advanced">
+              <span className="studio-drawer__full-label" aria-hidden="true">
+                Advanced / JSON
+              </span>
+              <span className="studio-drawer__short-label" aria-hidden="true">
+                JSON
+              </span>
+              <span className="sr-only">Advanced / JSON</span>
+            </Tab>
+          </TabList>
+          <TabPanel id="connection" className="studio-drawer__body" keepMounted>
+            {selection.kind !== 'consumer' ? (
+              details
+            ) : (
+              <p>Select a source on the canvas to review its connection.</p>
+            )}
+          </TabPanel>
+          <TabPanel id="agent" className="studio-drawer__body" keepMounted>
+            {selection.kind === 'consumer' && details}
+            {selection.kind === 'producer' && (
+              <>
+                <Facts
+                  facts={[
+                    ['Grouping', words(object(channel.definition.partition).key)],
+                    [
+                      'Automatic reply',
+                      object(channel.definition.reply).auto_final ? 'Enabled' : 'Disabled',
+                    ],
+                    [
+                      'Default routing',
+                      recipients.length
+                        ? recipients.map((node) => node.title).join(', ')
+                        : 'No Agent configured',
+                    ],
+                  ]}
+                />
+                {onSelect && (
+                  <Button onClick={() => onSelect({ kind: 'channel' })}>
+                    Open channel grouping and replies
+                  </Button>
+                )}
+                {onSelect &&
+                  recipients.map((node) => (
+                    <Button key={node.key} onClick={() => onSelect(node.selection)}>
+                      Open {node.title}
+                    </Button>
+                  ))}
+              </>
+            )}
+          </TabPanel>
+          <TabPanel id="send" className="studio-drawer__body" keepMounted>
+            <OpenProducerConfiguration
+              value={() => {
+                routeFocus.current = true;
+                setTab('connection');
+              }}
+            >
+              {send}
+              {!sendAvailable &&
+                (selectedProducer ? (
+                  <p>
+                    {newProducer
+                      ? 'Save this source before sending a message.'
+                      : selectedProducer.type === 'nyxid_relay'
+                        ? 'Send is unavailable for this relay. Check the gateway’s outbound capability and your access.'
+                        : 'Send is unavailable for this source. Manual messages can be sent through eligible relay sources.'}
+                  </p>
+                ) : (
+                  <>
+                    <p>Choose a saved relay source to send a message.</p>
+                    {send &&
+                      onSelect &&
+                      outboundSources.map((node) => (
+                        <Button key={node.key} onClick={() => onSelect(node.selection, 'send')}>
+                          Send through {node.title}
+                        </Button>
+                      ))}
+                  </>
+                ))}
+            </OpenProducerConfiguration>
+          </TabPanel>
+          <TabPanel id="advanced" className="studio-drawer__body" keepMounted>
+            <SavedJson key={selectionId} channel={channel} selection={selection} />
+            {danger && (
+              <section aria-label="Danger zone">
+                <h3>Danger zone</h3>
+                {danger}
+              </section>
+            )}
+          </TabPanel>
+          <div
+            data-studio-editor={tab}
+            data-studio-selection={selection.kind}
+            hidden={!['connection', 'agent'].includes(tab)}
+          >
+            {children}
+          </div>
+          <div
+            hidden={
+              !testsAvailable || tab !== (selection.kind === 'consumer' ? 'agent' : 'connection')
+            }
+          >
+            {tests}
+          </div>
+        </Tabs>
       </div>
-    </Modal>
+    </aside>
   );
 }

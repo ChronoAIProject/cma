@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { AddressedChannel } from './AddressedChannel';
+import { RelayCapabilitiesContext } from './RelayCapabilities';
+import { channelCapabilities } from '../../build/fixtures/eventGateway';
 import { ChannelNodeTests } from './ChannelNodeTests';
 import type { Channel } from './ChannelEditor';
 
@@ -122,6 +124,78 @@ function stubGatewayFetch() {
   return fetcher;
 }
 
+it('reopens the relay composer and its uncertain receipt after a native source', async () => {
+  const fetcher = stubGatewayFetch();
+  fetcher.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/outbound-messages') && init?.method === 'POST')
+      return Response.json({
+        delivery_id: 'fixture-delivery',
+        route_id: 'telegram-route-1',
+        status: 'prepared',
+        delivery: null,
+      });
+    if (String(url).endsWith('/send') && init?.method === 'POST')
+      return Response.json({ detail: 'Unconfirmed fixture delivery' }, { status: 503 });
+    return Response.json({ items: [] });
+  });
+  const fixture = {
+    ...channel,
+    record_id: 'outbound-isolation',
+    definition: {
+      ...channel.definition,
+      sources: [
+        channel.definition.sources[0],
+        { type: 'telegram', bot_id: '42', admission: { type: 'all' } },
+      ],
+    },
+  };
+  const user = userEvent.setup();
+  render(
+    <RelayCapabilitiesContext
+      value={{ status: 'ready', authoring: channelCapabilities.relay_authoring }}
+    >
+      <AddressedChannel
+        channel={fixture}
+        active
+        writable
+        deletable={false}
+        session={session}
+        denied={vi.fn()}
+        onChanged={vi.fn()}
+        onDeleted={vi.fn()}
+      />
+    </RelayCapabilitiesContext>,
+  );
+  const relayNode = await screen.findByRole('button', {
+    name: /^Producer: Telegram, NyxID relay,/,
+  });
+  const nativeNode = screen.getByRole('button', { name: /^Producer: Telegram, Direct webhook,/ });
+  const showSend = async (node: HTMLElement) => {
+    await user.click(node);
+    await user.click(screen.getByRole('tab', { name: 'Send Message' }));
+  };
+  await showSend(relayNode);
+  const message = screen.getByRole('textbox', { name: 'Message text' });
+  expect(message).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await showSend(nativeNode);
+  expect(screen.getByText(/Send is unavailable for this source/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await showSend(relayNode);
+  await user.type(screen.getByRole('textbox', { name: 'Message text' }), 'Synthetic relay message');
+  const review = screen.getByRole('button', { name: 'Review message' });
+  expect(review).toBeEnabled();
+  await user.click(review);
+  await screen.findByText('Review the destination, then send when ready.');
+  await user.click(screen.getByRole('button', { name: 'Send message' }));
+  const refusal = /Sending was not confirmed/;
+  expect(await screen.findByText(refusal)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await showSend(relayNode);
+  expect(screen.getByRole('button', { name: 'Check delivery status' })).toBeVisible();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+});
+
 it('never shows a producer test result under the consumer test action after switching nodes in AddressedChannel', async () => {
   const fetcher = stubGatewayFetch();
   render(
@@ -142,7 +216,7 @@ it('never shows a producer test result under the consumer test action after swit
     name: /^Producer: Telegram, NyxID relay,/,
   });
   fireEvent.click(producerNode);
-  const producerDialog = screen.getByRole('dialog', { name: 'Telegram' });
+  const producerDialog = screen.getByRole('complementary', { name: 'Telegram' });
   const producerTests = within(producerDialog).getByRole('region', { name: 'Node test' });
   await act(async () => {
     fireEvent.click(within(producerTests).getByRole('button', { name: 'Check configuration' }));
@@ -160,7 +234,7 @@ it('never shows a producer test result under the consumer test action after swit
   fireEvent.click(within(producerDialog).getByRole('button', { name: 'Close' }));
   fireEvent.click(screen.getByRole('button', { name: /^Consumer: Default consumer, nyxbot,/ }));
 
-  const consumerDialog = screen.getByRole('dialog', { name: 'Default consumer' });
+  const consumerDialog = screen.getByRole('complementary', { name: 'Default consumer' });
   const consumerTests = within(consumerDialog).getByRole('region', { name: 'Node test' });
   expect(within(consumerTests).getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(
@@ -186,7 +260,7 @@ it('never shows a producer test result under the consumer test action after swit
   fireEvent.click(
     screen.getByRole('button', { name: /^Consumer: Secondary consumer, cma_codex,/ }),
   );
-  const secondaryDialog = screen.getByRole('dialog', { name: 'Secondary consumer' });
+  const secondaryDialog = screen.getByRole('complementary', { name: 'Secondary consumer' });
   const secondaryTests = within(secondaryDialog).getByRole('region', { name: 'Node test' });
   expect(within(secondaryTests).getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(within(secondaryTests).queryByText('Consumer test reply')).not.toBeInTheDocument();
@@ -199,7 +273,7 @@ it('never shows a producer test result under the consumer test action after swit
   // Switch to an untested second producer: neither Telegram's nor Default consumer's result appears.
   fireEvent.click(within(secondaryDialog).getByRole('button', { name: 'Close' }));
   fireEvent.click(screen.getByRole('button', { name: /^Producer: WhatsApp, NyxID relay,/ }));
-  const secondProducerDialog = screen.getByRole('dialog', { name: 'WhatsApp' });
+  const secondProducerDialog = screen.getByRole('complementary', { name: 'WhatsApp' });
   const secondProducerTests = within(secondProducerDialog).getByRole('region', {
     name: 'Node test',
   });
@@ -216,7 +290,7 @@ it('never shows a producer test result under the consumer test action after swit
   // Reopen the original Telegram producer: only its own producer result is retained.
   fireEvent.click(within(secondProducerDialog).getByRole('button', { name: 'Close' }));
   fireEvent.click(producerNode);
-  const reopenedProducer = screen.getByRole('dialog', { name: 'Telegram' });
+  const reopenedProducer = screen.getByRole('complementary', { name: 'Telegram' });
   const reopenedProducerTests = within(reopenedProducer).getByRole('region', { name: 'Node test' });
   expect(
     within(reopenedProducerTests).getByText(
@@ -228,7 +302,7 @@ it('never shows a producer test result under the consumer test action after swit
   // Reopen Default consumer: only its own consumer result is retained.
   fireEvent.click(within(reopenedProducer).getByRole('button', { name: 'Close' }));
   fireEvent.click(screen.getByRole('button', { name: /^Consumer: Default consumer, nyxbot,/ }));
-  const reopenedConsumer = screen.getByRole('dialog', { name: 'Default consumer' });
+  const reopenedConsumer = screen.getByRole('complementary', { name: 'Default consumer' });
   const reopenedConsumerTests = within(reopenedConsumer).getByRole('region', { name: 'Node test' });
   expect(within(reopenedConsumerTests).getByText('Consumer test reply')).toBeVisible();
   expect(

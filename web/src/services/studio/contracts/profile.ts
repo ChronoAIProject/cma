@@ -198,6 +198,19 @@ export function validateProfile(draft: Fields, create = false): void {
   throwFirst(profileIssues(draft, create));
 }
 
+export function queueLifetimeError(value: unknown): string | undefined {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 86400)
+    return 'Enter a whole number from 1 to 86,400 seconds.';
+}
+
 export function profileIssues(draft: Fields, create: boolean) {
-  return [...profileIdentifierIssues(object(draft.profile), create), ...mcpServerIssues(draft)];
+  const profile = object(draft.profile);
+  const issues = [...profileIdentifierIssues(profile, create), ...mcpServerIssues(draft)];
+  addIssue(
+    issues,
+    '/profile/queue_lifetime_seconds',
+    queueLifetimeError(profile.queue_lifetime_seconds),
+  );
+  return issues;
 }

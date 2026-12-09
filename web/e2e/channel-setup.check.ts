@@ -3,7 +3,12 @@ import {
   registerChannelUpdateRecoveryCases,
 } from './channel-lifecycle-cases';
 import { test, expect } from '@playwright/test';
-import { setup } from './channel-setup.fixture';
+import {
+  chooseStudioPlatform,
+  fillStudioAgent,
+  nextStudioStep,
+  setup,
+} from './channel-setup.fixture';
 
 registerChannelUpdateRecoveryCases();
 
@@ -14,67 +19,44 @@ for (const width of [390, 1440]) {
   }, info) => {
     await page.setViewportSize({ width, height: 1000 });
     const writes = await setup(page, baseURL!);
-    const editor = page.locator('.channel-node-editor');
-    const groups = editor.locator('form > fieldset > fieldset');
-    await expect(groups.locator(':scope > legend')).toHaveText([
-      'Connection',
-      'Agent behavior',
-      'Access & reply policy',
-      'Review',
-    ]);
-    const advanced = page
-      .locator('details')
-      .filter({ has: page.locator('summary', { hasText: /^Advanced connection settings$/ }) });
-    await expect(advanced).toHaveAttribute('open', '');
-    await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveAccessibleDescription(
-      /Required.*existing NyxID relay route/,
-    );
-    await expect(
-      page.getByRole('button', { name: 'Messaging platform', exact: true }),
-    ).toBeInViewport();
-    await page.screenshot({ path: info.outputPath(`channel-connection-${width}.png`) });
+    const platforms = page.getByRole('group', { name: 'Source platform' });
+    await expect(platforms.getByRole('radio')).toHaveCount(6);
+    await expect(page.getByText('Choose a source to see its connection settings.')).toBeVisible();
     await page.getByLabel('Channel name', { exact: true }).fill('Local review channel');
-    await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByLabel('NyxID issuer', { exact: true })).toBeFocused();
+    await chooseStudioPlatform(page, 'Telegram', 'Relay');
+    await page.screenshot({ path: info.outputPath(`channel-connection-${width}.png`) });
+    await nextStudioStep(page);
+    await expect(page.getByRole('heading', { name: 'Fix these fields to continue' })).toBeFocused();
+    await page.getByRole('button', { name: /NyxID issuer: Enter a relay issuer/ }).click();
+    const issuer = page.getByLabel('NyxID issuer', { exact: true });
+    await expect(issuer).toBeFocused();
     expect(writes).toEqual([]);
-    await page.getByLabel('NyxID issuer', { exact: true }).fill('https://relay.example.test');
+    await issuer.fill('https://relay.example.test');
     await page.getByLabel('Signing key ID', { exact: true }).fill('local-signing');
     await page.getByLabel('Route IDs 1', { exact: true }).fill('local-route');
-    const summary = advanced.locator('summary');
-    await summary.focus();
-    await page.keyboard.press('Enter');
-    await expect(advanced).not.toHaveAttribute('open');
-    await expect(
-      page.getByText('Issuer: https://relay.example.test', { exact: false }),
-    ).toBeVisible();
-    const access = page.getByRole('group', { name: 'Access & reply policy', exact: true });
-    await expect(
-      access.getByRole('button', { name: 'Admission policy', exact: true }),
-    ).toBeVisible();
-    await access.getByRole('button', { name: 'Admission policy', exact: true }).click();
+    const policy = page.getByRole('button', { name: 'Admission policy', exact: true });
+    await policy.click();
     await page.getByRole('option', { name: 'Allowed senders', exact: true }).click();
-    await access.getByRole('button', { name: 'Add Allowed sender IDs', exact: true }).click();
-    await access.getByLabel('Allowed sender IDs 1', { exact: true }).fill('local-sender');
+    await page.getByRole('button', { name: 'Add Allowed sender IDs', exact: true }).click();
+    await page.getByLabel('Allowed sender IDs 1', { exact: true }).fill('local-sender');
+    await nextStudioStep(page);
+    await expect(page.getByRole('heading', { name: 'Choose an Agent and replies' })).toBeFocused();
     await expect(
-      access.getByRole('checkbox', { name: /^Send final answers automatically/ }),
+      page.getByRole('checkbox', { name: /^Send final answers automatically/ }),
     ).toBeChecked();
-    await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
-    await summary.click();
-    await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveValue(
-      'https://relay.example.test',
-    );
-    await page.getByLabel('Signing key ID', { exact: true }).fill('');
-    await summary.click();
-    await expect(advanced).toHaveAttribute('open', '');
-    await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByLabel('Signing key ID', { exact: true })).toBeFocused();
-    expect(writes).toEqual([]);
-    await page.getByLabel('Signing key ID', { exact: true }).fill('local-signing');
-    await summary.click();
-    await page.getByRole('group', { name: 'Review', exact: true }).scrollIntoViewIfNeeded();
+    await fillStudioAgent(page);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(issuer).toHaveValue('https://relay.example.test');
+    await nextStudioStep(page);
+    await nextStudioStep(page);
+    await expect(page.getByRole('heading', { name: 'Review channel configuration' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Configuration ready' })).toBeVisible();
     await page.screenshot({ path: info.outputPath(`channel-review-${width}.png`) });
+    expect(writes).toEqual([]);
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Local result unconfirmed');
+    await expect(
+      page.getByRole('region', { name: 'Review these issues before creating the channel' }),
+    ).toContainText('Local result unconfirmed');
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0]!.body!)).toMatchObject({
       name: 'Local review channel',
@@ -92,10 +74,8 @@ for (const width of [390, 1440]) {
     await expect.poll(() => writes.length).toBe(2);
     expect(writes[1]).toEqual(writes[0]);
     expect(writes[0]!.key).toBeTruthy();
-    await expect(page.getByLabel('Channel name', { exact: true })).toHaveValue(
-      'Local review channel',
-    );
-    await expect(page.getByLabel('Channel name', { exact: true })).toBeDisabled();
+    await expect(page.getByText('Local review channel', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit connection' })).toBeDisabled();
   });
 
   test(`LOCAL channel setup at ${width}px keeps connection and platform consent explicit`, async ({
@@ -104,6 +84,7 @@ for (const width of [390, 1440]) {
   }) => {
     await page.setViewportSize({ width, height: 1000 });
     const writes = await setup(page, baseURL!);
+    await chooseStudioPlatform(page, 'Telegram', 'Relay');
     await page.getByRole('button', { name: 'Messaging platform', exact: true }).click();
     await expect(page.getByRole('option', { name: /slack/ })).toHaveAttribute(
       'aria-disabled',
@@ -111,14 +92,12 @@ for (const width of [390, 1440]) {
     );
     await page.keyboard.press('Escape');
     await page.getByLabel('NyxID issuer', { exact: true }).fill('https://retained.example.test');
-    await page
-      .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-      .check();
+    await chooseStudioPlatform(page, 'Telegram', 'Managed');
     const picker = page.getByRole('button', { name: 'Saved Telegram connection', exact: true });
     await expect(picker).toContainText('Choose a connection');
     await expect(
       page
-        .getByRole('group', { name: 'Access & reply policy', exact: true })
+        .getByRole('group', { name: 'Managed Telegram connection', exact: true })
         .getByRole('button', { name: 'Connection admission policy', exact: true }),
     ).toContainText('Allowed senders');
     await picker.click();
@@ -127,15 +106,11 @@ for (const width of [390, 1440]) {
       'true',
     );
     await page.getByRole('option', { name: 'Owned Telegram bot', exact: true }).click();
-    await page
-      .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-      .uncheck();
+    await chooseStudioPlatform(page, 'Telegram', 'Relay');
     await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveValue(
       'https://retained.example.test',
     );
-    await page
-      .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-      .check();
+    await chooseStudioPlatform(page, 'Telegram', 'Managed');
     await expect(picker).toContainText('Owned Telegram bot');
     expect(writes).toEqual([]);
   });
@@ -156,14 +131,14 @@ test('LOCAL a channel editor survives a slow CMA sign-in resolving', async ({ pa
   await expect(
     page
       .getByRole('status', { name: 'Signing you in', exact: true })
-      .or(page.getByRole('button', { name: 'Create channel', exact: true })),
+      .or(page.getByRole('button', { name: 'Next', exact: true })),
   ).toBeVisible();
   signedIn();
   const writes = await opened;
   await expect(
     page.getByRole('button', { name: 'Account menu for Local owner', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create channel', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
   const name = page.getByLabel('Channel name', { exact: true });
   await name.fill('Draft across sign-in');
   await expect(name).toHaveValue('Draft across sign-in');
@@ -180,18 +155,15 @@ test('LOCAL disabled managed setup hides new admission and retains a manual draf
     if (new URL(request.url()).pathname.endsWith('/v1/channel-connections')) connectionReads++;
   });
   const writes = await setup(page, baseURL!, undefined, false);
-  await expect(
-    page.getByLabel('Use an existing CMA-managed Telegram connection', { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Managed', exact: true })).toHaveCount(0);
   await page.getByLabel('Channel name', { exact: true }).fill('Retained manual draft');
-  await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-  await expect(page.getByLabel('NyxID issuer', { exact: true })).toBeFocused();
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
+  await nextStudioStep(page);
+  await expect(page.getByRole('heading', { name: 'Fix these fields to continue' })).toBeFocused();
   await expect(page.getByLabel('Channel name', { exact: true })).toHaveValue(
     'Retained manual draft',
   );
-  await expect(
-    page.getByLabel('Use an existing CMA-managed Telegram connection', { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Managed', exact: true })).toBeDisabled();
   expect(connectionReads).toBe(0);
   expect(writes).toEqual([]);
 });

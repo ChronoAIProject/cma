@@ -12,7 +12,17 @@ import {
   reconcileEntities,
   valueAt,
 } from '../studio/fieldRegistry';
-import { channelDraft, newChannelDraft, object, type Fields } from './model';
+import {
+  channelDraft,
+  newChannelDraft,
+  object,
+  records,
+  routingProjection,
+  selectedDraft,
+  type EditorSection,
+  type Fields,
+} from './model';
+import { nodeCredentials } from '../studio/contracts/credentials';
 import { initialRouting } from '../studio/contracts/routing';
 import type { NewChannelDraft } from './newChannelDraft';
 
@@ -44,10 +54,11 @@ export function useChannelForm(
   const [issues, setIssues] = useState<readonly StudioIssue[]>([]);
   const [issueSummary, setIssueSummary] = useState<string>();
   const paths = useRef<EntityPaths>(undefined);
+  const revision = useRef(0);
   const [initialRestored] = useState(restored);
   const form = useForm<ChannelFormValues>({
     defaultValues: {
-      draft: channel ? channelDraft(channel) : newChannelDraft(owner),
+      draft: channel ? channelDraft(channel) : { ...newChannelDraft(owner), sources: [] },
       routing: channel?.definition.routing ? object(channel.definition.routing) : initialRouting(),
       credentials: {},
     },
@@ -58,11 +69,11 @@ export function useChannelForm(
   const credentials = useWatch({ control: form.control, name: 'credentials' });
   const { errors, isDirty, defaultValues } = form.formState;
   useEffect(() => {
-    if (initialRestored)
-      form.reset(
-        { ...form.getValues(), draft: initialRestored.fields },
-        { keepDefaultValues: true },
-      );
+    if (initialRestored) {
+      const values = { ...form.getValues(), draft: initialRestored.fields };
+      paths.current = reconcileEntities(values);
+      form.reset(values, { keepDefaultValues: true });
+    }
   }, [form, initialRestored]);
   function entities() {
     return (paths.current ??= reconcileEntities(form.getValues()));
@@ -89,6 +100,7 @@ export function useChannelForm(
       );
     });
     paths.current = after;
+    revision.current++;
     form.setValue(field, value, { shouldDirty: true });
     reportStudioIssues(retained);
   }
@@ -111,6 +123,32 @@ export function useChannelForm(
     );
     form.reset(values, { keepDefaultValues: true });
   }
+  function discardScope(scope: 'channel' | 'routing', section: EditorSection) {
+    const current = form.getValues();
+    if (scope === 'routing') {
+      edit('routing', routingProjection(current.routing, object(defaultValues?.routing), section));
+    } else {
+      const saved = object(defaultValues?.draft);
+      const sourceMissing = section.kind === 'producer' && !records(saved.sources)[section.index];
+      edit(
+        'draft',
+        sourceMissing
+          ? {
+              ...current.draft,
+              sources: records(current.draft.sources).filter((_, index) => index !== section.index),
+            }
+          : selectedDraft(current.draft, saved, section),
+      );
+      const keys = Object.keys(nodeCredentials(current.credentials, section, current.draft));
+      edit(
+        'credentials',
+        Object.fromEntries(
+          Object.entries(current.credentials).filter(([key]) => !keys.includes(key)),
+        ),
+      );
+    }
+    reportStudioIssues([]);
+  }
   function reportIssues(messages: readonly string[]) {
     form.clearErrors();
     setFormIssues(form, messages.map(channelIssue));
@@ -127,12 +165,15 @@ export function useChannelForm(
     routing,
     credentials,
     errors,
+    issues,
     isDirty,
     edit,
     confirm,
+    discardScope,
     reportIssues,
     reportStudioIssues,
     issueSummary,
     entities,
+    revision: () => revision.current,
   };
 }

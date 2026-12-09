@@ -3,6 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import './DeliveryFlowCanvas';
+import { chooseStudioSource, nextStudioStep } from './channelForm/fields.test-support';
 import type { Channel } from './ChannelEditor';
 
 afterEach(() => {
@@ -33,14 +34,14 @@ function fill(label: string, value: string) {
 }
 
 function fillNewChannel() {
+  chooseStudioSource('Telegram', 'Relay');
   fill('Channel name', channelName);
-  fill('Model', 'gpt-6.2-sol');
   fill('NyxID issuer', 'https://example.test');
   fill('Signing key ID', 'fixture-signing-key');
   fill('Route IDs 1', 'fixture-route');
   fill('NyxID channel key', 'fixture-channel-key');
-  fill('Provider agent key', 'fixture-agent-key');
   select('Admission policy', 'Sender, chat and group rules');
+  select('Senders policy', 'open');
   select('Chats policy', 'allowlist');
   select('Group messages', 'all');
   [firstGroup, secondGroup, privateChat].forEach((id, index) => {
@@ -134,6 +135,10 @@ it.each([
       ).not.toBeInTheDocument();
     }
 
+    nextStudioStep();
+    fill('Model', 'gpt-6.2-sol');
+    fill('Provider agent key', 'fixture-agent-key');
+    nextStudioStep();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create channel' })));
     await screen.findByRole('heading', { name: channelName });
     const posts = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -163,7 +168,7 @@ it.each([
     fireEvent.click(await sidebar.findByRole('button', { name: new RegExp('^' + channelName) }));
     const map = within(await screen.findByRole('region', { name: 'Delivery map' }));
     fireEvent.click(await map.findByRole('button', { name: /^Producer: Telegram, NyxID relay,/ }));
-    const editor = within(screen.getByRole('dialog'));
+    const editor = within(screen.getByRole('complementary'));
     expect(editor.getByLabelText('Chats IDs 1')).toHaveValue(firstGroup);
     expect(editor.getByLabelText('Chats IDs 2')).toHaveValue(secondGroup);
     expect(editor.getByLabelText('Chats IDs 3')).toHaveValue(privateChat);

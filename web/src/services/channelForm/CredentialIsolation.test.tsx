@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelCredentials, channelRequest, defaultSource } from './model';
-import { enterChannelField } from './fields.test-support';
+import { chooseStudioSource, nextStudioStep, enterChannelField } from './fields.test-support';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const available: RelayDiscovery = {
@@ -208,20 +208,18 @@ it('creates from the visible producer after switching types without submitting h
     </RelayCapabilitiesContext>,
   );
   enterChannelField('Channel name', 'Fresh Discord');
-  enterChannelField('Provider agent key', 'provider-private');
-  const select = (label: string) => {
-    fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-    fireEvent.click(screen.getByRole('option', { name: label }));
-  };
-  select('Direct Telegram bot');
+  chooseStudioSource('Telegram');
   enterChannelField('Telegram bot token', 'hidden-telegram-private');
   enterChannelField('Telegram webhook secret', 'hidden-webhook-private');
-  select('Direct WhatsApp Business');
+  chooseStudioSource('WhatsApp');
   enterChannelField('Meta access token', bundle.access_token);
-  select('Direct Discord bot');
+  chooseStudioSource('Discord');
   enterChannelField('Discord bot user ID', '77');
-  enterChannelField('Model', 'gpt-fixture');
   enterChannelField('Discord bot token', 'visible-discord-private');
+  nextStudioStep();
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'provider-private');
+  nextStudioStep();
   const create = screen.getByRole('button', { name: 'Create channel' });
   await act(async () => fireEvent.click(create));
   expect(done).toHaveBeenCalledOnce();

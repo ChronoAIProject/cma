@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { CustomSourceFields } from './CustomSourceFields';
-import { NodeFields } from './NodeFields';
-import { defaultSource, type Fields } from './model';
+import { CustomSourceFields } from '../studio/WebhookFields';
+import { ChannelEditor } from '../ChannelEditor';
+import { chooseStudioSource, enterChannelField } from './fields.test-support';
+import { RelayCapabilitiesContext } from '../RelayCapabilities';
+import { available } from './NativeLarkSourceFields.fixtures';
+import { defaultSource } from './model';
 
 function Draft() {
   const [value, setValue] = useState(() => defaultSource('custom'));
@@ -11,40 +14,28 @@ function Draft() {
 }
 
 it('keeps the required attachment error when an earlier producer is removed', () => {
-  function Producers() {
-    const [draft, setDraft] = useState<Fields>({
-      sources: [
-        defaultSource('telegram'),
-        defaultSource('discord'),
-        {
-          ...defaultSource('custom'),
-          attachments: { pointer: '/attachments', origins: [] },
-        },
-      ],
-    });
-    return (
-      <NodeFields
-        draft={draft}
-        onChange={setDraft}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
-        sourceCount={0}
-        denied={vi.fn()}
-      />
-    );
-  }
-  render(<Producers />);
-  const third = within(screen.getByRole('group', { name: 'Producer 3', hidden: true }));
-  const path = third.getByLabelText('Attachment list path');
-  fireEvent.change(path, { target: { value: '' } });
+  render(
+    <RelayCapabilitiesContext value={available}>
+      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+    </RelayCapabilitiesContext>,
+  );
+  chooseStudioSource('Telegram');
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  chooseStudioSource('Lark / Feishu');
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  chooseStudioSource('Custom webhook');
+  fireEvent.click(screen.getByText('Payload options', { selector: 'summary' }));
+  fireEvent.click(screen.getByLabelText('Accept event attachments'));
+  const path = screen.getByLabelText('Attachment list path');
+  enterChannelField('Attachment list path', '');
   fireEvent.blur(path);
   expect(path).toHaveAttribute('aria-invalid', 'true');
-  fireEvent.click(screen.getByRole('button', { name: 'Remove producer 2', hidden: true }));
-  const retained = within(
-    screen.getByRole('group', { name: 'Producer 2', hidden: true }),
-  ).getByLabelText('Attachment list path');
+  fireEvent.click(screen.getByRole('button', { name: 'Editing source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Lark / Feishu · Direct' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove source' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Editing source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Custom webhook' }));
+  const retained = screen.getByLabelText('Attachment list path');
   expect(retained).toHaveValue('');
   expect(retained).toHaveAttribute('aria-invalid', 'true');
   expect(retained).toHaveAccessibleDescription(/Required.+Path inside event data/);

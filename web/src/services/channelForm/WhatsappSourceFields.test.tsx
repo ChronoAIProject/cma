@@ -7,9 +7,9 @@ import {
   nativeWhatsappUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields } from './NodeFields';
+import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
 import { nodeCredentials } from '../studio/contracts/credentials';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
@@ -166,12 +166,10 @@ it('places masked Meta credentials with their producer and omits unrelated platf
   render(
     <RelayCapabilitiesContext value={available}>
       <NodeFields
-        draft={{ sources: [source] }}
+        value={{ sources: [source] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />

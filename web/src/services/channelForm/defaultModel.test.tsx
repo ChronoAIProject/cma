@@ -4,7 +4,12 @@ import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import type { CreationClient, CreationProfile, ProfileChoice } from '../../create/client';
 import { ChannelEditor } from '../ChannelEditor';
-import { channelInput, enterChannelField as edit } from './fields.test-support';
+import {
+  channelInput,
+  enterStudioAgent,
+  nextStudioStep,
+  enterChannelField as edit,
+} from './fields.test-support';
 import { readDefaultModel } from './defaultModel';
 import { readNewChannelDraft, writeNewChannelDraft } from './newChannelDraft';
 import { newChannelDraft } from './model';
@@ -79,14 +84,8 @@ function submit() {
   fireEvent.submit(form);
 }
 function complete() {
-  for (const [name, value] of [
-    ['Channel name', 'Fixture channel'],
-    ['NyxID issuer', 'https://relay.example.test'],
-    ['Signing key ID', 'fixture-id'],
-    ['Route IDs 1', 'fixture-route'],
-    ['Provider agent key', 'fixture-provider'],
-  ] as const)
-    edit(name, value);
+  edit('Provider agent key', 'fixture-provider');
+  nextStudioStep();
 }
 afterEach(() => {
   sessionStorage.clear();
@@ -141,6 +140,7 @@ it('submits the observed non-historical default and reuses the exact pending bod
   const fetcher = vi.fn().mockRejectedValue(new Error('Unconfirmed'));
   vi.stubGlobal('fetch', fetcher);
   const rendered = await act(async () => render(view(creation)));
+  enterStudioAgent();
   expect(field()).toHaveValue(model);
   complete();
   await act(async () => submit());
@@ -163,10 +163,11 @@ it('keeps user edits when the default arrives late', async () => {
   creation.readProfile.mockReturnValueOnce(deferred.promise);
   render(view(creation));
   await waitFor(() => expect(creation.readProfile).toHaveBeenCalledOnce());
-  edit('Channel name', 'Edited');
+  enterStudioAgent('Edited');
   edit('Model', 'gpt-manual');
   await act(() => deferred.resolve(profile(model)));
   expect(field()).toHaveValue('gpt-manual');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(screen.getByLabelText('Channel name')).toHaveValue('Edited');
 });
 
@@ -182,6 +183,7 @@ it('ignores reads from earlier viewers and an earlier authorization for the same
     rendered.rerender(view(creation));
     await waitFor(() => expect(creation.readProfile).toHaveBeenCalledTimes(index + 2));
   }
+  enterStudioAgent();
   await act(() => reads.slice(0, 3).forEach((read) => read.resolve(profile('gpt-stale'))));
   expect(field()).toHaveValue('');
   await act(() => reads[3]?.resolve(profile(model)));
@@ -200,17 +202,19 @@ it('distinguishes failed reads, missing models and retry, without allowing a mod
       <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={denied} />
     </CmaClientProvider>,
   );
-  await screen.findByText(/model is unavailable/);
+  enterStudioAgent();
+  await screen.findByText('Choose a model to continue.');
   const retry = screen.getByRole('button', { name: 'Retry default model' });
   fireEvent.click(retry);
   await waitFor(() => expect(creation.listProfiles).toHaveBeenCalledTimes(2));
   fireEvent.click(await screen.findByRole('button', { name: 'Retry default model' }));
-  await screen.findByText(/No deployment default model/);
+  await screen.findByText('Choose a model to continue.');
   complete();
-  submit();
+  expect(screen.getByRole('heading', { name: 'Choose an Agent and replies' })).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
   expect(denied).not.toHaveBeenCalled();
   edit('Model', 'gpt-manual');
+  nextStudioStep();
   submit();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
 });
@@ -230,10 +234,11 @@ it.each(['gpt-saved', undefined])(
     );
     const creation = client();
     const rendered = render(view(creation));
+    expect(screen.getByLabelText('Channel name')).toHaveValue('Saved channel');
+    enterStudioAgent('Saved channel');
     expect(field()).toHaveValue(saved ?? '');
     rendered.rerender(view(client(profile('gpt-new-default'))));
     expect(field()).toHaveValue(saved ?? '');
-    expect(screen.getByLabelText('Channel name')).toHaveValue('Saved channel');
     expect(creation.listProfiles).not.toHaveBeenCalled();
   },
 );

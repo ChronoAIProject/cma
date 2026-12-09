@@ -194,10 +194,12 @@ export function studioSourceIssues(
   draft: Fields,
   previous: Fields | undefined,
   capabilities: StudioCapabilities,
+  sourceType?: 'github',
 ): RuleIssue[] {
   const issues: RuleIssue[] = [];
   const { gateway } = capabilities;
   const sources = records(draft.sources);
+  if (sourceType === 'github' && draft.connection_ref !== undefined) return issues;
   if (draft.connection_ref !== undefined) {
     if (draft.connection_ref === previous?.connection_ref) return issues;
     const blocked = unavailable({ type: 'managed_telegram' }, capabilities, sources, '');
@@ -211,6 +213,7 @@ export function studioSourceIssues(
   if (!sources.length && !previous) return [{ path: '/sources', message: 'Choose a source.' }];
   const saved = records(previous?.sources);
   for (const [index, source] of sources.entries()) {
+    if (sourceType && source.type !== sourceType) continue;
     if (saved.some((old) => canonical(old) === canonical(source))) continue;
     const choice = choices.find(
       (option) =>
@@ -239,7 +242,11 @@ export function studioSourceIssues(
     }
     if (source.type === 'github') issues.push(...githubSourceIssues(source, path, capabilities));
   }
-  if (sources.length > sourceLimit(gateway) && canonical(sources) !== canonical(saved))
+  if (
+    !sourceType &&
+    sources.length > sourceLimit(gateway) &&
+    canonical(sources) !== canonical(saved)
+  )
     issues.push({
       path: '/sources',
       message: `Channel source limit reached (${sourceLimit(gateway)}).`,

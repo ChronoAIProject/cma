@@ -6,7 +6,11 @@ import { EventGateway } from './EventGateway';
 import type { Channel, ChannelListItem } from './ChannelEditor';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { resetAnnouncements } from '../ui/announcementTestSupport';
-import { enterChannelField } from './channelForm/fields.test-support';
+import {
+  enterChannelField,
+  enterStudioRelay,
+  nextStudioStep,
+} from './channelForm/fields.test-support';
 
 // Exercise the real graph without the lazy reveal in the lifecycle fixtures.
 vi.mock('./DeliveryFlow', async () => ({
@@ -178,7 +182,7 @@ function channel(id: string, version = 1): Channel {
   };
 }
 const select = async (name: string, openSettings = true) => {
-  const dialog = screen.queryByRole('dialog');
+  const dialog = screen.queryByRole('complementary');
   if (dialog) await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   await userEvent.click(
     await within(screen.getByRole('region', { name: 'Channels' })).findByRole('button', {
@@ -210,7 +214,7 @@ it('allows leaving the Gateway after viewing activity on a channel with a previo
   const map = within(await screen.findByRole('region', { name: 'Delivery map' }));
   const closeSettings = () =>
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Channel settings' })).getByRole('button', {
+      within(screen.getByRole('complementary', { name: 'Channel settings' })).getByRole('button', {
         name: 'Close',
       }),
     );
@@ -270,7 +274,7 @@ it('retains an uncertain edit while switching channels and retries the original 
     const node = map.getByLabelText(new RegExp(`^Channel: ${name},`), { selector: 'button' });
     expect(node).toBeVisible();
     fireEvent.click(node);
-    return screen.getByRole('dialog', { name: 'Channel settings' });
+    return screen.getByRole('complementary', { name: 'Channel settings' });
   }
   const alphaDialog = openSettings('Alpha');
   const alphaSettings = within(alphaDialog);
@@ -287,7 +291,7 @@ it('retains an uncertain edit while switching channels and retries the original 
   fireEvent.click(within(unsaved).getByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
   const reopenedAlpha = openSettings('Alpha');
-  const saveAlpha = editorAction(reopenedAlpha, 'Save channel');
+  const saveAlpha = editorAction(reopenedAlpha, 'Save configuration');
   await clickAndSettle(saveAlpha);
   const alphaRetry = editorAction(reopenedAlpha, 'Retry same request');
   expect(alphaRetry).toBeEnabled();
@@ -295,7 +299,6 @@ it('retains an uncertain edit while switching channels and retries the original 
   // Refreshing its new version must preserve the original idempotent retry.
   fireEvent.click(closeAlpha);
   await clickAndSettle(channels.getByRole('button', { name: 'Refresh channels' }));
-  // Keep the refreshed heading available after the settings dialog hides its background.
   const renamedHeading = details('Renamed Alpha').getByRole('heading', { name: 'Renamed Alpha' });
   expect(renamedHeading).toBeVisible();
   const betaSettings = within(openSettings('Beta'));
@@ -325,7 +328,7 @@ it('retains an uncertain edit while switching channels and retries the original 
     expected_version: 7,
     name: 'Renamed Alpha',
   });
-  const restoredSave = editorAction(resumedDialog, 'Save channel');
+  const restoredSave = editorAction(resumedDialog, 'Save configuration');
   expect(restoredSave).toBeEnabled();
   expect(resumedSettings.getByText('Changes saved.')).toBeVisible();
   expect(reloadBlocked()).toBe(false);
@@ -365,24 +368,14 @@ it('retains an uncertain create across navigation and removes a freshly created 
   expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
   const newChannel = screen.getByRole('button', { name: 'New channel' });
   fireEvent.click(newChannel);
+  const wizard = screen.getByRole('heading', { name: 'Connect a source' }).closest('form')!;
+  enterStudioRelay('Created', wizard);
+  nextStudioStep();
+  enterChannelField('Provider agent key', 'fixture-key', wizard);
+  enterChannelField('Model', 'gpt-fixture', wizard);
+  nextStudioStep();
   const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
-  const editor = within(form.parentElement!);
-  fireEvent.change(within(form).getByLabelText('Channel name'), {
-    target: { value: 'Created' },
-  });
-  fireEvent.change(within(form).getByLabelText('Provider agent key'), {
-    target: { value: 'fixture-key' },
-  });
-  fireEvent.change(within(form).getByLabelText('NyxID issuer'), {
-    target: { value: 'https://nyx.example' },
-  });
-  fireEvent.change(within(form).getByLabelText('Signing key ID'), {
-    target: { value: 'fixture-kid' },
-  });
-  fireEvent.change(within(form).getByLabelText('Route IDs 1'), {
-    target: { value: 'fixture-route' },
-  });
-  fireEvent.change(within(form).getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
+  const editor = within(form);
   await clickAndSettle(within(form).getByRole('button', { name: 'Create channel' }));
   expect(editor.getByRole('button', { name: 'Retry same request' })).toBeVisible();
   openExisting();
@@ -390,7 +383,7 @@ it('retains an uncertain create across navigation and removes a freshly created 
   expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
   fireEvent.click(newChannel);
   expect(form).toBeVisible();
-  expect(within(form).getByLabelText('Channel name')).toBeDisabled();
+  expect(editor.getByRole('button', { name: 'Edit connection' })).toBeDisabled();
   await clickAndSettle(editor.getByRole('button', { name: 'Retry same request' }));
   const details = within(screen.getByRole('region', { name: 'Created details' }));
   expect(details.getByRole('heading', { name: 'Created' })).toBeVisible();
@@ -401,7 +394,8 @@ it('retains an uncertain create across navigation and removes a freshly created 
   // The delivery graph is lazy-loaded. Wait for its control in the new map.
   const map = within(details.getByRole('region', { name: 'Delivery map' }));
   fireEvent.click(await map.findByRole('button', { name: /Channel: Created/ }));
-  const settings = within(screen.getByRole('dialog', { name: 'Channel settings' }));
+  const settings = within(screen.getByRole('complementary', { name: 'Channel settings' }));
+  fireEvent.click(settings.getByRole('tab', { name: 'Advanced / JSON' }));
   fireEvent.click(settings.getByRole('button', { name: 'Delete channel' }));
   await clickAndSettle(settings.getByRole('button', { name: 'Confirm delete' }));
   expect(screen.queryByRole('heading', { name: 'Created' })).not.toBeInTheDocument();

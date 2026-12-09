@@ -83,10 +83,15 @@ async function reviewMessage() {
     </RelayCapabilitiesContext>,
   );
   const close = screen.getByRole('button', { name: 'Close' });
-  const nav = within(screen.getByRole('navigation', { name: 'Configuration sections' }));
-  nav.getByRole('button', { name: 'Send message' }).focus();
-  await user.keyboard('{Enter}');
-  expect(screen.getByRole('region', { name: 'Send message' })).toHaveFocus();
+  const nav = within(screen.getByRole('tablist', { name: 'Channel inspector' }));
+  const sendTab = nav.getByRole('tab', { name: 'Send Message' });
+  await user.click(sendTab);
+  expect(sendTab).toHaveFocus();
+  expect(sendTab).toHaveAttribute('aria-selected', 'true');
+  await user.tab();
+  expect(screen.getByRole('tabpanel', { name: 'Send Message' })).toContainElement(
+    document.activeElement as HTMLElement,
+  );
   const region = screen.getByRole('region', { name: 'Send to saved destination' });
   const review = within(region);
   const input = review.getByRole('textbox', { name: 'Message text' });
@@ -242,9 +247,10 @@ it.each(['success', 'error'])(
   async (outcome) => {
     const view = await reviewMessage();
     const response = await startRead(view);
-    const overview = within(
-      screen.getByRole('navigation', { name: 'Configuration sections' }),
-    ).getByRole('button', { name: 'Overview' });
+    const overview = within(screen.getByRole('tablist', { name: 'Channel inspector' })).getByRole(
+      'tab',
+      { name: 'Connection' },
+    );
     overview.focus();
     await act(async () => {
       if (outcome === 'success') response.resolve(json({ ...prepared, status: 'cancelled' }));

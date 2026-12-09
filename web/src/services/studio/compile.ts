@@ -71,6 +71,7 @@ type LegacyCompileInput = {
   baseline?: Channel;
   section: EditorSection;
   discovery: RelayDiscovery;
+  capabilities?: StudioCapabilities;
   entities?: EntityPaths;
 };
 
@@ -82,6 +83,7 @@ function projectChannel(
   entities: EntityPaths,
   step?: 'connect' | 'agent',
   capabilities?: StudioCapabilities,
+  savedEditor = false,
 ): Projection {
   const { draft, routing, credentials } = values;
   const issues: StudioIssue[] = [];
@@ -163,7 +165,10 @@ function projectChannel(
       add('replies', '/reply/auto_final', automaticRepliesRequired);
     if (connect) {
       if (capabilities)
-        collect('source-selection', studioSourceIssues(projected, previous, capabilities));
+        collect(
+          'source-selection',
+          studioSourceIssues(projected, previous, capabilities, savedEditor ? 'github' : undefined),
+        );
       collect('source-fields', connectorIssues(projected));
       collect(
         'source-capability',
@@ -217,7 +222,13 @@ function projectChannel(
 }
 
 export function prepareChannelSave(input: LegacyCompileInput): PreparedSave {
-  return prepareProjection(input, input.entities ?? reconcileEntities(input.values));
+  return prepareProjection(
+    input,
+    input.entities ?? reconcileEntities(input.values),
+    input.capabilities ?? (input.baseline ? { gateway: input.discovery } : undefined),
+    undefined,
+    input.baseline !== undefined,
+  );
 }
 
 function prepareProjection(
@@ -225,9 +236,10 @@ function prepareProjection(
   currentEntities: EntityPaths,
   capabilities?: StudioCapabilities,
   context?: ReviewContext,
+  savedEditor?: boolean,
 ): PreparedSave {
   const { kind, values, baseline, section } = input;
-  const projection = projectChannel(input, currentEntities, undefined, capabilities);
+  const projection = projectChannel(input, currentEntities, undefined, capabilities, savedEditor);
   if (!projection.valid) return projection;
   const record = baseline?.record_id ?? crypto.randomUUID();
   const body = baseline ? projection.body : { ...projection.body, record_id: record };

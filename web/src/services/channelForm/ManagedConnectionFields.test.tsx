@@ -1,19 +1,33 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderServiceWithQueryClient as render } from '../../data/services/test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from '../EventGateway';
-import { ManagedConnectionFields } from './ManagedConnectionFields';
-import { channelInput, enterChannelField } from './fields.test-support';
+import { RelayCapabilitiesContext } from '../RelayCapabilities';
+import { useConnectionFacts } from '../studio/ConnectionPanel';
+import { ConnectFields } from '../studio/ConnectPanel';
+import { reconcileEntities } from '../studio/fieldRegistry';
+import { SourceRequestSchema } from '@cma/client';
+import { channelInput, chooseStudioSource, enterChannelField } from './fields.test-support';
 import { channelRequest, type Fields } from './model';
 afterEach(() => vi.unstubAllGlobals());
 const manual = {
   sources: [
-    { type: 'nyxid_relay', platform: 'discord', verify_raw_event: true, route_ids: ['retained'] },
+    {
+      type: 'nyxid_relay',
+      platform: 'telegram',
+      issuer: 'fixture',
+      key_id: 'fixture',
+      admission: { type: 'all' },
+      route_ids: ['retained'],
+    },
   ],
 };
 const listPath = '/api/event-gateway/v1/channel-connections';
-const toggleLabel = 'Use an existing CMA-managed Telegram connection';
+async function chooseConnection(method: 'Managed' | 'Relay') {
+  if (method === 'Managed') fireEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+  fireEvent.click(await screen.findByRole('radio', { name: method }));
+}
 const ready = { connection_ref: 'ready-owned', status: 'ready', label: 'My Telegram bot' };
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status });
@@ -27,13 +41,54 @@ function Editor({
 }) {
   const [value, setValue] = useState<Fields>(manual);
   return (
-    <ManagedConnectionFields
+    <RelayCapabilitiesContext value={{ status: 'legacy', managedTelegramSetup: true }}>
+      <ConnectionTest
+        value={value}
+        denied={denied}
+        onChange={(next) => {
+          inspect(next);
+          setValue(next);
+        }}
+      />
+    </RelayCapabilitiesContext>
+  );
+}
+
+function ConnectionTest({
+  value,
+  onChange,
+  denied,
+}: {
+  value: Fields;
+  onChange: (next: Fields) => void;
+  denied: (status?: number) => void;
+}) {
+  const [index, select] = useState(0);
+  const remembered = useRef(new Map<number, Map<string, Fields>>());
+  const facts = useConnectionFacts(value, true, denied);
+  const entities = reconcileEntities({ draft: value, credentials: {}, routing: {} });
+  const source = SourceRequestSchema(manual.sources[0]);
+  return (
+    <ConnectFields
       value={value}
-      denied={denied}
-      onChange={(next) => {
-        inspect(next);
-        setValue(next);
-      }}
+      onChange={onChange}
+      facts={facts}
+      index={index}
+      select={select}
+      remembered={remembered}
+      entity={entities['']!}
+      credentials={{ value: {}, onChange: vi.fn() }}
+      sources={
+        value.connection_ref === undefined
+          ? [{ kind: 'manual', entity: entities['/sources/0']!, source }]
+          : [
+              {
+                kind: 'managed_telegram',
+                entity: entities['']!,
+                connectionRef: String(value.connection_ref),
+              },
+            ]
+      }
     />
   );
 }
@@ -58,8 +113,7 @@ it('loads only owned connections on demand, keeps admission closed and restores 
   const inspect = vi.fn();
   render(<Editor inspect={inspect} denied={vi.fn()} />);
   expect(fetcher).not.toHaveBeenCalled();
-  const toggle = screen.getByLabelText('Use an existing CMA-managed Telegram connection');
-  fireEvent.click(toggle);
+  await chooseConnection('Managed');
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   expect(inspect.mock.lastCall?.[0]).toMatchObject({
     sources: [],
@@ -72,9 +126,9 @@ it('loads only owned connections on demand, keeps admission closed and restores 
   );
   fireEvent.click(screen.getByRole('option', { name: 'My Telegram bot' }));
   expect(inspect.mock.lastCall?.[0]).toMatchObject({ connection_ref: 'ready-owned', sources: [] });
-  fireEvent.click(toggle);
-  expect(inspect.mock.lastCall?.[0]).toEqual(manual);
-  fireEvent.click(toggle);
+  await chooseConnection('Relay');
+  expect(inspect.mock.lastCall?.[0]).toMatchObject(manual);
+  await chooseConnection('Managed');
   expect(inspect.mock.lastCall?.[0]).toMatchObject({ connection_ref: 'ready-owned', sources: [] });
   expect(fetcher).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[0]?.[0]).toBe('/api/event-gateway/v1/channel-connections');
@@ -104,10 +158,10 @@ it.each([401, 403])(
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({}, status)));
     const denied = vi.fn();
     render(<Editor inspect={vi.fn()} denied={denied} />);
-    fireEvent.click(screen.getByLabelText(toggleLabel));
+    await chooseConnection('Managed');
     await waitFor(() => expect(denied).toHaveBeenCalledWith(status));
-    expect(screen.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry connections' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/No eligible managed connections/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   },
 );
 
@@ -121,18 +175,18 @@ it.each([{ items: [] }, { items: [ready] }])(
     vi.stubGlobal('fetch', fetcher);
     const inspect = vi.fn();
     render(<Editor inspect={inspect} denied={vi.fn()} />);
-    fireEvent.click(screen.getByLabelText(toggleLabel));
+    await chooseConnection('Managed');
     const more = await screen.findByRole('button', { name: 'Load more connections' });
-    expect(screen.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No eligible managed connections/)).not.toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledOnce();
     fireEvent.click(more);
     if (items.length === 0) {
-      expect(await screen.findByText(/No saved CMA connections/)).toBeVisible();
+      expect(await screen.findByText(/No eligible managed connections/)).toBeVisible();
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Saved Telegram connection' }));
       fireEvent.click(await screen.findByRole('option', { name: 'My Telegram bot' }));
       expect(inspect.mock.lastCall?.[0]).toMatchObject({ connection_ref: ready.connection_ref });
-      expect(screen.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No eligible managed connections/)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
@@ -159,25 +213,25 @@ it('retries only the failed page and preserves the managed selection and indepen
   const inspect = vi.fn();
   const denied = vi.fn();
   render(<Editor inspect={inspect} denied={denied} />);
-  const toggle = screen.getByLabelText(toggleLabel);
-  fireEvent.click(toggle);
+  await chooseConnection('Managed');
   const more = await screen.findByRole('button', { name: 'Load more connections' });
   const picker = screen.getByRole('button', { name: 'Saved Telegram connection' });
   fireEvent.click(picker);
   fireEvent.click(screen.getByRole('option', { name: 'My Telegram bot' }));
   fireEvent.click(more);
-  expect(await screen.findByRole('alert')).toHaveTextContent(/draft is retained/i);
+  expect(await screen.findByText(/Couldn’t load connections/)).toBeVisible();
   expect(screen.queryByText('Fixture failure detail')).not.toBeInTheDocument();
-  expect(screen.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No eligible managed connections/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(denied).not.toHaveBeenCalled();
 
-  fireEvent.click(toggle);
-  expect(inspect.mock.lastCall?.[0]).toEqual(manual);
-  fireEvent.click(toggle);
+  await chooseConnection('Relay');
+  expect(inspect.mock.lastCall?.[0]).toMatchObject(manual);
+  await chooseConnection('Managed');
   expect(inspect.mock.lastCall?.[0]).toMatchObject({ connection_ref: ready.connection_ref });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry connections' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByText('Loading connections…')).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Saved Telegram connection' }));
   expect(await screen.findByRole('option', { name: 'Second bot' })).toBeVisible();
   expect(screen.getAllByRole('option', { name: 'My Telegram bot' })).toHaveLength(1);
@@ -232,7 +286,7 @@ it.each([200, 403])('discards a previous owner’s outstanding HTTP %i reply', a
     );
   const { rerender } = await act(async () => render(view('previous-owner')));
   openEditor();
-  fireEvent.click(screen.getByLabelText(toggleLabel));
+  await chooseConnection('Managed');
   expect(lists).toHaveBeenCalledOnce();
   const signal = lists.mock.calls[0]?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
@@ -240,7 +294,8 @@ it.each([200, 403])('discards a previous owner’s outstanding HTTP %i reply', a
   await act(async () => rerender(view('current-owner')));
   expect(signal?.aborted).toBe(true);
   openEditor();
-  fireEvent.click(screen.getByLabelText(toggleLabel));
+  await chooseConnection('Managed');
+  await waitFor(() => expect(screen.queryByText('Loading connections…')).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Saved Telegram connection' }));
   expect(await screen.findByRole('option', { name: 'Current bot' })).toBeVisible();
   await act(async () =>
@@ -305,7 +360,7 @@ it.each([200, 403])(
     fireEvent.change(screen.getByLabelText('Channel name'), {
       target: { value: 'Retained draft' },
     });
-    fireEvent.click(screen.getByLabelText(toggleLabel));
+    await chooseConnection('Managed');
     const more = await screen.findByRole('button', { name: 'Load more connections' });
     fireEvent.click(screen.getByRole('button', { name: 'Saved Telegram connection' }));
     fireEvent.click(screen.getByRole('option', { name: 'My Telegram bot' }));
@@ -398,13 +453,11 @@ it.each([
     const section = editor();
     const fields = within(section);
     enterChannelField('Channel name', 'Retained draft', section);
+    chooseStudioSource('Telegram', 'Relay');
     enterChannelField('Route IDs 1', 'retained-route', section);
-    const toggle = fields.getByRole('checkbox', { name: toggleLabel });
-    await act(async () => {
-      fireEvent.click(toggle);
-    });
+    await chooseConnection('Managed');
     if (continuation) {
-      const more = fields.getByRole('button', { name: 'Load more connections' });
+      const more = await fields.findByRole('button', { name: 'Load more connections' });
       fireEvent.click(openPicker().getByRole('option', { name: 'My Telegram bot' }));
       fireEvent.click(more);
     }
@@ -427,15 +480,10 @@ it.each([
     } else {
       openEditor();
     }
-    expect(toggle).toBeChecked();
+    expect(fields.getByRole('radio', { name: 'Telegram' })).toBeChecked();
     expect(channelInput('Channel name', section)).toHaveValue('Retained draft');
-    expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
-    expect(fields.queryByText(/No saved CMA connections/)).not.toBeInTheDocument();
-    fireEvent.click(
-      fields.getByRole('button', {
-        name: continuation ? 'Load more connections' : 'Load connections',
-      }),
-    );
+    expect(fields.getByText('Loading connections…')).toBeVisible();
+    expect(fields.queryByText(/No eligible managed connections/)).not.toBeInTheDocument();
     const path = continuation ? `${listPath}?after=next%20%2F%20page` : listPath;
     expect(lists.mock.calls.map(([url]) => url)).toEqual(
       continuation ? [listPath, path, path] : [path, path],
@@ -454,7 +502,7 @@ it.each([
     );
     expect(denied).not.toHaveBeenCalled();
     expect(freshSignal?.aborted).toBe(false);
-    expect(fields.getByText('Loading your connections…')).toBeVisible();
+    expect(fields.getByText('Loading connections…')).toBeVisible();
     expect(channelInput('Channel name', section)).toHaveValue('Retained draft');
     const options = openPicker();
     expect(options.queryByRole('option', { name: 'Cancelled bot' })).not.toBeInTheDocument();
@@ -474,10 +522,10 @@ it.each([
     );
     const freshOptions = options.getAllByRole('option', { name: 'Fresh bot' });
     expect(freshOptions).toHaveLength(1);
-    expect(fields.queryByText('Loading your connections…')).not.toBeInTheDocument();
+    expect(fields.queryByText('Loading connections…')).not.toBeInTheDocument();
     expect(fields.queryByRole('button', { name: 'Load more connections' })).not.toBeInTheDocument();
     fireEvent.click(freshOptions[0]!);
-    fireEvent.click(toggle);
+    await chooseConnection('Relay');
     expect(channelInput('Route IDs 1', section)).toHaveValue('retained-route');
     expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   },

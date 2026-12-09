@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { NodeFields } from './NodeFields';
+import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
 import { defaultSource } from './model';
 
 const enabled: RelayDiscovery = {
@@ -32,17 +32,15 @@ const cases = [
   ['native_lark_writes_enabled', choices[2]],
   ['native_lark_intake_enabled', choices[2]],
 ] as const;
-function picker(discovery: RelayDiscovery, create = true) {
+function picker(discovery: RelayDiscovery) {
   const change = vi.fn();
   render(
     <RelayCapabilitiesContext value={discovery}>
       <NodeFields
-        draft={{ sources: [defaultSource('custom')] }}
+        value={{ sources: [defaultSource('custom')] }}
         onChange={change}
-        credentials={{}}
-        onCredentials={vi.fn()}
+        credentials={{ value: {}, onChange: vi.fn() }}
         section={{ kind: 'producer', index: 0 }}
-        create={create}
         sourceCount={0}
         denied={vi.fn()}
       />
@@ -70,10 +68,10 @@ it.each(['loading', 'legacy', 'failed'] as const)(
   },
 );
 it('also hides disabled choices when attaching a new producer to an existing channel', () => {
-  picker(
-    { status: 'ready', authoring: { ...enabled.authoring!, native_lark_intake_enabled: false } },
-    false,
-  );
+  picker({
+    status: 'ready',
+    authoring: { ...enabled.authoring!, native_lark_intake_enabled: false },
+  });
   expect(screen.queryByRole('option', { name: choices[2] })).not.toBeInTheDocument();
 });
 it('allows explicitly enabled setup', () => {
