@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { PREVIEW_BYTES } from '../api/agentFiles';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16, IconDownloadOutline16, IconFullscreenOutline16 } from '../ui/icons';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
+import '../agent/DeliverablePreview.css';
+import '../agent/environment/AgentComputer.css';
 import './HtmlPreview.css';
 
 export function htmlPreviewEnabled(name: string) {
@@ -28,39 +30,33 @@ function StaticFrame({
   readonly onEscape: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const escape = useRef(onEscape);
+  const escape = useEffectEvent(onEscape);
   const [result, setResult] = useState<Result>('loading');
   const [attempt, retry] = useState(0);
-  useLayoutEffect(() => {
-    escape.current = onEscape;
-  }, [onEscape]);
   useLayoutEffect(() => {
     const element = frame.current!;
     const target = element.contentWindow!;
     const generation = crypto.randomUUID();
-    let ready = false;
-    let settled = false;
-    const fail = () => {
-      settled = true;
+    let phase: 'ready' | 'result' | 'settled' = 'ready';
+    const deadline = window.setTimeout(() => {
+      phase = 'settled';
       setResult('failed');
-    };
-    const deadline = window.setTimeout(fail, 5000);
+    }, 5000);
     function receive(event: MessageEvent<unknown>) {
       if (event.source !== target || event.origin !== 'null') return;
       const data = event.data;
       if (!Array.isArray(data) || data.length !== 2 || data[0] !== generation) return;
       const kind = data[1];
-      if (kind === 'ready' && !ready && !settled) {
-        ready = true;
+      if (kind === 'ready' && phase === 'ready') {
+        phase = 'result';
         target.postMessage([generation, 'render', source], '*');
-      } else if (ready && kind === 'escape') {
-        escape.current();
+      } else if (phase !== 'ready' && kind === 'escape') {
+        escape();
       } else if (
-        ready &&
-        !settled &&
+        phase === 'result' &&
         (kind === 'rendered' || kind === 'filtered' || kind === 'empty' || kind === 'failed')
       ) {
-        settled = true;
+        phase = 'settled';
         window.clearTimeout(deadline);
         setResult(kind);
       }
@@ -121,10 +117,9 @@ export function HtmlPreview({
   const [expanded, setExpanded] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
-  const withinLimit =
-    source.length <= PREVIEW_BYTES && new TextEncoder().encode(source).length <= PREVIEW_BYTES;
+  const expandLabel = expanded ? 'Exit expanded view' : 'Expand preview';
   const toggleExpanded = () => {
-    setExpanded(!expanded);
+    setExpanded((value) => !value);
     expand.current?.focus();
   };
   const close = () =>
@@ -144,29 +139,29 @@ export function HtmlPreview({
       }}
     >
       {expanded ? (
-        <div className="html-preview__heading">
-          <strong>{name}</strong>
+        <header className="delivery-preview__header">
+          <h2>{name}</h2>
           <Button
             icon={<IconCloseOutline16 />}
             aria-label="Close preview"
             onClick={() => {
-              setExpanded(false);
+              toggleExpanded();
               close();
             }}
           />
-        </div>
+        </header>
       ) : null}
       <Tabs selected={mode} onSelect={setMode}>
-        <div className="html-preview__toolbar">
-          <TabList label="HTML view" className="html-preview__tabs">
+        <div className="delivery-preview__actions html-preview__toolbar">
+          <TabList label="HTML view" className="agent-computer__tabs">
             <Tab id="preview">Preview</Tab>
             <Tab id="code">Code</Tab>
           </TabList>
           <Button
             ref={expand}
             icon={expanded ? <IconCloseOutline16 /> : <IconFullscreenOutline16 />}
-            aria-label={expanded ? 'Exit expanded view' : 'Expand preview'}
-            title={expanded ? 'Exit expanded view' : 'Expand preview'}
+            aria-label={expandLabel}
+            title={expandLabel}
             onClick={toggleExpanded}
           />
           <Button
@@ -178,7 +173,8 @@ export function HtmlPreview({
           />
         </div>
         <TabPanel id="preview" className="html-preview__body">
-          {withinLimit ? (
+          {source.length <= PREVIEW_BYTES &&
+          new TextEncoder().encode(source).length <= PREVIEW_BYTES ? (
             <StaticFrame key={source} source={source} name={name} onEscape={escape} />
           ) : (
             <AsyncStatus as="p" live="polite">

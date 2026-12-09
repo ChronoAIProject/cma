@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { previewBoundary, samples } from './deliverable-preview-fixtures';
+import { svgCases } from './html-preview-svg.cases';
 
 const shell = '**/html-preview-renderer.html';
 const title = 'Static HTML preview of ';
@@ -55,7 +56,9 @@ for (const [theme, width] of [
       const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
       const frame = page.frameLocator(`iframe[title="${title}unsafe.html"]`);
       await expect(frame.getByText('same origin link')).toBeVisible();
-      await expect(frame.locator('a[href], svg, form')).toHaveCount(0);
+      await expect(frame.locator('a[href], svg [onload], svg[onload], form, script')).toHaveCount(
+        0,
+      );
       await expect(preview.getByText('Some content was removed from this preview.')).toBeVisible();
       const iframe = preview.getByTitle(title + 'unsafe.html');
       await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
@@ -250,3 +253,149 @@ test('the emitted shell authorizes its exact renderer bytes', async ({ request }
   expect(html).toContain(`'sha256-${createHash('sha256').update(script!).digest('base64')}'`);
   expect(html).not.toContain("'unsafe-inline'");
 });
+
+for (const sample of svgCases('/preview-svg')) {
+  test(`SVG ${sample.kind} · ${sample.id}`, async ({ page, baseURL }) => {
+    const host = baseURL + '/svg-test-host';
+    await page.route(host, (route) =>
+      route.fulfill({
+        body: '<!doctype html><title>SVG preview fixture</title>',
+        headers: { 'content-type': 'text/html', 'content-security-policy': csp },
+      }),
+    );
+    const probes: string[] = [];
+    await page.route('**/preview-svg/**', (route) => {
+      probes.push(route.request().url());
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto(host);
+    await page.evaluate((source) => {
+      const iframe = document.createElement('iframe');
+      const generation = crypto.randomUUID();
+      iframe.sandbox.add('allow-scripts');
+      iframe.referrerPolicy = 'no-referrer';
+      function receive(event: MessageEvent<unknown>) {
+        if (
+          event.source !== iframe.contentWindow ||
+          event.origin !== 'null' ||
+          !Array.isArray(event.data) ||
+          event.data[0] !== generation
+        )
+          return;
+        if (event.data[1] === 'ready')
+          iframe.contentWindow!.postMessage([generation, 'render', source], '*');
+        else {
+          document.body.dataset.result = event.data[1];
+          window.removeEventListener('message', receive);
+        }
+      }
+      window.addEventListener('message', receive);
+      iframe.src = `/html-preview-renderer.html#${generation}`;
+      document.body.append(iframe);
+    }, sample.html);
+    await expect(page.locator('body')).toHaveAttribute('data-result', /^(rendered|filtered)$/);
+    const iframe = page.locator('iframe');
+    const child = (await (await iframe.elementHandle())!.contentFrame())!;
+    await expect(child.getByText('Static fixture').first()).toBeVisible();
+    const result = await child.evaluate(() => {
+      const svg = [...document.querySelectorAll('svg')];
+      const nodes = svg.flatMap((root) => [root, ...root.querySelectorAll('*')]);
+      svg.forEach((node) => node.dispatchEvent(new Event('load')));
+      for (const node of nodes) {
+        for (const type of ['click', 'pointerenter', 'beginEvent'])
+          node.dispatchEvent(new Event(type));
+      }
+      let parentReadable = false;
+      try {
+        parentReadable = !!parent.document.body;
+      } catch (error) {
+        if (!(error instanceof DOMException) || error.name !== 'SecurityError') throw error;
+      }
+      return {
+        origin: self.origin,
+        parentReadable,
+        executed: Object.hasOwn(window, '__svgPayload'),
+        tags: nodes.map((node) => node.localName),
+        attributes: nodes.flatMap((node) =>
+          [...node.attributes].map((attribute) => [attribute.name, attribute.value] as const),
+        ),
+        styleRules: document.adoptedStyleSheets[0]?.cssRules.length,
+      };
+    });
+    expect(result).toMatchObject({ origin: 'null', parentReadable: false, executed: false });
+    expect(await iframe.evaluate((node: HTMLIFrameElement) => node.contentDocument)).toBeNull();
+    expect(await page.evaluate(() => Object.hasOwn(window, '__svgPayload'))).toBe(false);
+    expect(page.url()).toBe(host);
+    expect(probes).toEqual([]);
+    const safeTags =
+      'svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient radialgradient stop clippath mask pattern title desc'.split(
+        ' ',
+      );
+    expect(result.tags.every((tag) => safeTags.includes(tag.toLowerCase()))).toBe(true);
+    for (const [name, value] of result.attributes) {
+      expect(name).not.toMatch(/^(on|aria-|data-|xmlns|xml:)/i);
+      expect(name).not.toMatch(/^(style|class|filter|xlink:href)$/i);
+      expect(value).not.toMatch(/https?:|data:|javascript:|var\(|calc\(|1e999|__svgPayload/i);
+      if (name === 'href') expect(value).toMatch(/^#svg-/);
+      if (/url\(/i.test(value)) expect(value).toMatch(/^url\(#svg-[A-Za-z0-9_.:-]+\)$/);
+    }
+    if (sample.kind === 'negative') {
+      expect(result.styleRules).toBe(0);
+      if (sample.id === 'reference-cycle') expect(result.tags).toEqual([]);
+      if (['duplicate-id', 'wrong-reference-type', 'cross-svg-reference'].includes(sample.id)) {
+        expect(
+          result.attributes.some(([name, value]) => name === 'fill' && value.startsWith('url(')),
+        ).toBe(false);
+      }
+      return;
+    }
+    const checks = sample.checks!;
+    for (const tag of checks.tags) expect(result.tags).toContain(tag);
+    const graphic = child.locator('svg').first();
+    const screenshot = await graphic.screenshot();
+    const expected = checks.pixels ?? [];
+    const pixels = await page.evaluate(
+      async ({ png, points }) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const pixelsAt = (x: number, y: number) =>
+          [...context.getImageData(x, y, 1, 1).data].slice(0, 3);
+        const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let ink = 0;
+        for (let index = 0; index < data.length; index += 4)
+          if (data[index]! + data[index + 1]! + data[index + 2]! < 300) ink++;
+        return {
+          ink,
+          colors: points.map(([x, y]) => pixelsAt(x, y)),
+          left: pixelsAt(10, 40),
+          right: pixelsAt(110, 40),
+          center: pixelsAt(60, 40),
+          edge: pixelsAt(5, 5),
+        };
+      },
+      { png: screenshot.toString('base64'), points: expected },
+    );
+    expected.forEach(([, , rgb], index) => {
+      expect(
+        pixels.colors[index]!.every(
+          (channel, component) => Math.abs(channel - rgb[component]!) <= 4,
+        ),
+      ).toBe(true);
+    });
+    if (checks.gradient === 'horizontal') {
+      expect(pixels.left[2]! - pixels.left[0]!).toBeGreaterThan(150);
+      expect(pixels.right[0]! - pixels.right[2]!).toBeGreaterThan(150);
+    }
+    if (checks.gradient === 'radial') {
+      expect(pixels.center[0]).toBeGreaterThan(200);
+      expect(pixels.edge[2]! - pixels.edge[0]!).toBeGreaterThan(150);
+    }
+    if (checks.ink) expect(pixels.ink).toBeGreaterThan(100);
+  });
+}
