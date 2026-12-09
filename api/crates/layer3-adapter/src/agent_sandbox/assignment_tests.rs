@@ -633,7 +633,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
 
 #[tokio::test]
 async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
-    let custom_secret = "sample-value";
+    let custom_secret = "fixture-secret-val-987654";
     let quoted_secret = "fixture-\"quoted\"-secret-42";
 
     let echo_fixture = Fixture::start(Mode::PermanentRefusalEchoPayload).await;
@@ -672,7 +672,7 @@ async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
 
     let custom_fixture = Fixture::start(Mode::PermanentRefusal {
         exit_code: 1,
-        stderr: "{\"error\":\"handshake rejected: sample-value and fixture-\\\"quoted\\\"-secret-42\",\"contract\":\"invalid\"}\n",
+        stderr: "{\"error\":\"handshake rejected: fixture-secret-val-987654 and fixture-\\\"quoted\\\"-secret-42\",\"contract\":\"invalid\"}\n",
         early_exit: false,
     })
     .await;
