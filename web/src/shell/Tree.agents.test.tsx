@@ -133,17 +133,15 @@ describe('Sandbox navigation tree', () => {
     expect(poster).toHaveAttribute('width', '32');
   });
 
-  it('keeps Sandbox colour beside the Agent poster', () => {
+  it('omits the colour dot from Agent sprites in a coloured Sandbox', () => {
     renderTree({
       items: navigationFixture().map((item) => ({
         ...item,
         sandbox: { ...item.sandbox, color: '#2f96fa' },
       })),
     });
-    const agent = screen.getByText('Agent one').closest('[role="treeitem"]');
-    expect(agent?.querySelector('.tree-row__signal-color')).toHaveStyle({
-      backgroundColor: '#2f96fa',
-    });
+    const agent = screen.getByRole('treeitem', { name: /Agent one/ });
+    expect(agent.querySelector('.tree-row__signal-color')).toBeNull();
   });
 });
 

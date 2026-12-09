@@ -375,8 +375,8 @@ it('opens the sole Environments destination from Home and restores the focused t
   expect(screen.queryByRole('button', { name: 'Manage environments' })).not.toBeInTheDocument();
 });
 
-it('keeps the Sandbox colour beside the poster and uses a documented task fallback only when absent', () => {
-  const items = navigationFixture().map((item) => ({
+it('shows failed task artwork without a colour dot, with or without a Sandbox colour', () => {
+  const items = navigationFixture('active', 'failed').map((item) => ({
     ...item,
     sandbox: { ...item.sandbox, color: '#62d079' },
   }));
@@ -387,13 +387,13 @@ it('keeps the Sandbox colour beside the poster and uses a documented task fallba
     />
   );
   const view = render(draw(items));
-  const marker = () =>
-    screen.getByRole('treeitem', { name: /^Agent one,/ }).querySelector('.tree-row__signal-color')!;
-  expect(marker()).toHaveStyle({ backgroundColor: '#62d079' });
+  const row = () => screen.getByRole('treeitem', { name: /^Agent one, Failed/ });
+  expect(row().querySelector('img')?.getAttribute('src')).toContain('/failed/poster-');
+  expect(row().querySelector('.tree-row__signal-color')).toBeNull();
   view.rerender(
     draw(items.map((item) => ({ ...item, sandbox: { ...item.sandbox, color: undefined } }))),
   );
-  expect(marker().getAttribute('style')).toContain('var(--dsw-alias-workspace-');
+  expect(row().querySelector('.tree-row__signal-color')).toBeNull();
 });
 
 it('keeps only the visible personal tree polling after visiting environments', async () => {
