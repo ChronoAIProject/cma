@@ -11,10 +11,12 @@ import { useProfileViewsClient } from '../api/context';
 import { connectionUrl } from '../connections/client';
 import type { AppRoute, ProfileKind } from '../routing/routes';
 import { routePath } from '../routing/routes';
+import { ServiceBrandIcon } from '../ui/icons/brands/ServiceBrandIcon';
 import type { ServiceCatalogEntry } from './client';
 
 type ReferenceKind = ProfileKind | 'service' | 'skill';
 type Resolved = {
+  readonly id?: string;
   readonly name: string;
   readonly detailUrl?: string;
   readonly publicProfile?: boolean;
@@ -160,7 +162,17 @@ export function ReferenceLink({
       : kind === 'service'
         ? catalogUrl && connectionUrl(catalogUrl)
         : `https://ornn.chrono-ai.fun/skills/${encodeURIComponent(id)}${version === undefined ? '' : `?version=${encodeURIComponent(version)}`}`;
-  if (!href) return <span>{label ?? (loading ? 'Loading name' : fallback)}</span>;
+  const content = (
+    <>
+      {kind === 'service' && (
+        <>
+          <ServiceBrandIcon serviceId={value?.id ?? id} label={label} />{' '}
+        </>
+      )}
+      {label ?? (loading ? 'Loading name' : fallback)}
+    </>
+  );
+  if (!href) return <span>{content}</span>;
   return (
     <a
       href={href}
@@ -181,7 +193,7 @@ export function ReferenceLink({
         context.navigate(route);
       }}
     >
-      {label ?? (loading ? 'Loading name' : fallback)}
+      {content}
     </a>
   );
 }

@@ -29,11 +29,11 @@ describe('the icon set', () => {
     expect(glyphFiles.length).toBeGreaterThan(60);
   });
 
-  it('exports every glyph in the directory, and nothing that is not there', () => {
+  it('exports every glyph in the directory and the shared GitHub glyph', () => {
     // The barrel is written by hand. A glyph added as a file but not exported
     // is invisible to every caller; one exported after its file was deleted
     // breaks the build only for whoever imports it next.
-    expect(exported.map(([name]) => name).sort()).toEqual([...glyphFiles].sort());
+    expect(exported.map(([name]) => name).sort()).toEqual([...glyphFiles, 'IconGithub16'].sort());
   });
 
   it.each(glyphFiles)('%s takes its colour from its container', (name) => {
