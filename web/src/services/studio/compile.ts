@@ -14,7 +14,7 @@ import {
   channelNameError,
   providerSlugMessage,
   validateConnectorFields,
-  writableJson,
+  writeJson,
 } from './contracts/fields';
 import { validateProfile } from './contracts/profile';
 import { validateReplyFields } from './contracts/replies';
@@ -151,15 +151,10 @@ export function prepareChannelSave({
       kind === 'routing'
         ? {
             expected_version: baseline?.version,
-            routing: writableJson(routingRequest(projectedRouting)),
+            routing: routingRequest(projectedRouting),
           }
         : {
-            ...channelRequest(
-              object(writableJson(projected)),
-              selectedCredentials,
-              baseline,
-              record,
-            ),
+            ...channelRequest(projected, selectedCredentials, baseline, record),
             ...(!baseline ? customExecutionRequest(discovery, projected) : {}),
           };
     if (kind === 'channel') validateChannelBody(body, previous);
@@ -173,7 +168,7 @@ export function prepareChannelSave({
       valid: true,
       request: Object.freeze({
         key: crypto.randomUUID(),
-        body: JSON.stringify(body),
+        body: JSON.stringify(body, writeJson),
         record,
         path: baseline
           ? `/v1/channels/${segment(baseline.channel_id)}${kind === 'routing' ? '/routing' : ''}`
@@ -182,6 +177,11 @@ export function prepareChannelSave({
         section: Object.freeze({ ...section }),
         kind,
         entities: submittedEntities,
+        managedAdmission:
+          kind === 'channel' &&
+          section.kind === 'channel' &&
+          Boolean(body.connection_ref) &&
+          body.connection_admission != null,
         credentialKeys: Object.freeze(
           Object.keys(object(body.credentials)).flatMap((key) =>
             key === 'hmac_secrets' ? ['hmac_secrets', 'replace_hmac'] : [key],
@@ -207,7 +207,7 @@ function validateChannelBody(body: Fields, previous?: Fields) {
   }
   // Saved fields can predate the current description. Validate the fields
   // this update authors and carry the saved remainder through verbatim.
-  const saved = object(writableJson(previous));
+  const saved = previous;
   validateChannelUpdateProjection(
     body,
     Object.keys(body).filter(

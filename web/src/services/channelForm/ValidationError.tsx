@@ -7,12 +7,8 @@ const editable =
   'input:not(:disabled):not([readonly]), textarea:not(:disabled):not([readonly]), button:not(:disabled)';
 
 function errorField(root: HTMLElement, error: string) {
-  const reported = /^(\/[^\s:]*):/.exec(error)?.[1];
-  if (!reported) return undefined;
-  // Managed connection admission is validated after expansion into producer 0.
-  const pointer = root.querySelector('[data-validation-path="/connection_admission"]')
-    ? reported.replace(/^\/sources\/0\/admission(?=\/|$)/, '/connection_admission')
-    : reported;
+  const { path: pointer } = fieldError(error);
+  if (!pointer) return undefined;
   const candidates = [...root.querySelectorAll<HTMLElement>('[data-validation-path]')]
     .filter((element) => {
       const path = element.dataset.validationPath!;

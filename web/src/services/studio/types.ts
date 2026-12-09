@@ -20,6 +20,7 @@ export type PreparedSubmission = Readonly<{
   kind: 'channel' | 'routing';
   credentialKeys: readonly string[];
   entities: EntityPaths;
+  managedAdmission: boolean;
 }>;
 
 export type StudioIssue = Readonly<{

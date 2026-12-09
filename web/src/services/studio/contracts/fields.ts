@@ -73,10 +73,14 @@ export function agentIdError(value: unknown) {
   if (!agentId(value)) return 'Enter an Agent ID.';
 }
 
-const excludedWriteKeys = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
+const reservedJsonKeys = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function writeJson(key: string, value: unknown): unknown {
+  return reservedJsonKeys.has(key) ? undefined : value;
+}
+
+const privateDraftKeys = new Set([
+  ...reservedJsonKeys,
   'secrets',
   'credentials',
   'app_secret',
@@ -91,13 +95,13 @@ const excludedWriteKeys = new Set([
   'agent_key_hash',
 ]);
 
-// Preserve unknown writable JSON without adopting private or unsafe properties.
-export function writableJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(writableJson);
+// Browser storage never owns credentials, even inside opaque values.
+export function persistableJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(persistableJson);
   if (value !== null && typeof value === 'object')
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, entry]) =>
-        excludedWriteKeys.has(key) ? [] : [[key, writableJson(entry)]],
+        privateDraftKeys.has(key) ? [] : [[key, persistableJson(entry)]],
       ),
     );
   return value;

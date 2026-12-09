@@ -1,6 +1,13 @@
 import { canonical } from './contracts/sources';
-import { records, type Fields } from '../channelForm/model';
-import type { ChannelFormValues, EntityKey, EntityPaths, FieldRef, StudioIssue } from './types';
+import { object, records, type Fields } from '../channelForm/model';
+import type {
+  ChannelFormValues,
+  EntityKey,
+  EntityPaths,
+  FieldRef,
+  PreparedSubmission,
+  StudioIssue,
+} from './types';
 
 const labels: Record<string, string> = {
   name: 'Channel name',
@@ -97,7 +104,7 @@ export function fieldError(error: string) {
   return { path, message: match[2]!, label };
 }
 
-const channelKey = 'channel' as EntityKey;
+const newEntityKey = () => crypto.randomUUID() as EntityKey;
 const rowPaths = [
   '/sources',
   '/reply/sinks',
@@ -130,6 +137,26 @@ export function valueAt(value: unknown, pointer: string): unknown {
   }, value);
 }
 
+function sourceIdentity(source: Fields) {
+  switch (source.type) {
+    case 'telegram':
+    case 'discord':
+      return [source.type, source.bot_id];
+    case 'native_lark': {
+      const { region, app_id, tenant_key, bot_open_id } = object(source.identity);
+      return [source.type, region, app_id, tenant_key, bot_open_id];
+    }
+    case 'whatsapp':
+      return [source.type, source.app_id, source.waba_id, source.phone_number_id];
+    case 'nyxid_relay':
+      return [source.type, source.platform, source.issuer, source.key_id, source.bot_id];
+    case 'github':
+      return [source.type, source.app_ref];
+    default:
+      return [source.type];
+  }
+}
+
 /** Form updates retain references to untouched rows before RHF copies the values. */
 export function reconcileEntities(
   values: ChannelFormValues,
@@ -138,10 +165,22 @@ export function reconcileEntities(
 ): EntityPaths {
   const current = formWireFields(values);
   const old = previous && formWireFields(previous);
-  const paths: Record<string, EntityKey> = { '': channelKey };
+  const paths: Record<string, EntityKey> = { '': prior[''] ?? newEntityKey() };
+  if (
+    typeof current.connection_ref === 'string' &&
+    current.connection_ref &&
+    current.connection_admission != null
+  ) {
+    paths['/connection_admission'] =
+      (current.connection_ref === old?.connection_ref && prior['/connection_admission']) ||
+      newEntityKey();
+  }
   for (const path of rowPaths) {
     const rows = records(valueAt(current, path));
-    const before = records(valueAt(old, path));
+    const before =
+      path === '/sources' && current.connection_ref !== old?.connection_ref
+        ? []
+        : records(valueAt(old, path));
     const unmatched = new Set(before.keys());
     const positions = rows.map((row) => {
       const exact = before.findIndex(
@@ -156,10 +195,11 @@ export function reconcileEntities(
         rows.length === before.length &&
         !positions.includes(index) &&
         row.type === before[index]?.type &&
-        (path !== '/routing/consumers' || row.id === before[index]?.id);
+        (path !== '/routing/consumers' || row.id === before[index]?.id) &&
+        (path !== '/sources' ||
+          canonical(sourceIdentity(row)) === canonical(sourceIdentity(before[index]!)));
       const position = positions[index] === -1 && samePosition ? index : positions[index];
-      paths[`${path}/${index}`] =
-        prior[`${path}/${position}`] ?? (crypto.randomUUID() as EntityKey);
+      paths[`${path}/${index}`] = prior[`${path}/${position}`] ?? newEntityKey();
     });
   }
   return Object.freeze(paths);
@@ -168,7 +208,11 @@ export function reconcileEntities(
 export function fieldRef(pointer: string, entities: EntityPaths): FieldRef | undefined {
   if (!pointerSegments(pointer)) return;
   const indexed = indexedPath.exec(pointer);
-  const path = indexed ? `/${indexed[1]}/${indexed[2]}` : '';
+  const path = indexed
+    ? `/${indexed[1]}/${indexed[2]}`
+    : /^\/connection_admission(?:\/|$)/.test(pointer) && entities['/connection_admission']
+      ? '/connection_admission'
+      : '';
   const entity = entities[path];
   return entity ? { entity, field: pointer.slice(path.length) } : undefined;
 }
@@ -178,9 +222,23 @@ export function fieldPointer(field: FieldRef, entities: EntityPaths): string | u
   return entry && (entry[0] + field.field || undefined);
 }
 
-export function studioIssue(error: string, entities: EntityPaths): StudioIssue {
+export function studioIssue(
+  error: string,
+  entities: EntityPaths,
+  managedAdmission = false,
+): StudioIssue {
   const { path, message } = fieldError(error);
-  return { message, field: path ? fieldRef(path, entities) : undefined };
+  const pointer = managedAdmission
+    ? path?.replace(/^\/sources\/0\/admission(?=\/|$)/, '/connection_admission')
+    : path;
+  return { message, field: pointer ? fieldRef(pointer, entities) : undefined };
+}
+
+export function submissionIssue(
+  error: string,
+  submission: Pick<PreparedSubmission, 'entities' | 'managedAdmission'>,
+) {
+  return studioIssue(error, submission.entities, submission.managedAdmission);
 }
 
 export function issueMessage(issue: StudioIssue, entities: EntityPaths): string {

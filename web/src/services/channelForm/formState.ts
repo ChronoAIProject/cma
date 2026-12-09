@@ -93,8 +93,9 @@ export function useChannelForm(
     reportStudioIssues(retained);
   }
   function confirm(project: (values: ChannelFormValues) => ChannelFormValues, wholeForm: boolean) {
-    paths.current = undefined;
-    const values = project(form.getValues());
+    const previous = form.getValues();
+    const values = project(previous);
+    paths.current = reconcileEntities(values, previous, entities());
     if (wholeForm) {
       form.reset(values);
       return;

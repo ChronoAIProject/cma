@@ -21,7 +21,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { Form } from '../ui/Form';
 import { focusElement } from '../ui/focus/focusElement';
 import { useChannelForm, type ChannelFormValues } from './channelForm/formState';
-import { studioIssue } from './studio/fieldRegistry';
+import { submissionIssue } from './studio/fieldRegistry';
 import { prepareChannelSave } from './studio/compile';
 import { useChannelSave, useChannelRecoveryCheck } from '../data/services/channels/save';
 import { ServiceError, type Denied } from './client';
@@ -269,7 +269,7 @@ export function ChannelEditor({
         e instanceof Error
           ? e.message
           : 'The result is unknown. Retry the same request to confirm it.';
-      channelForm.reportStudioIssues([studioIssue(message, request.entities)]);
+      channelForm.reportStudioIssues([submissionIssue(message, request)]);
     } finally {
       activeRequest.current = false;
       setBusy(false);

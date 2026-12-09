@@ -59,28 +59,33 @@ export function newChannelDraft(owner: string): Fields {
     reply: { auto_final: true, ack_after_ms: 1500, sinks: [{ type: 'source' }] },
   };
 }
-/** Retain every writable field, including fields introduced by newer servers.
- * Server-owned identities, digests, receipts and secrets never become write input. */
-export function channelDraft(channel: Channel): Fields {
-  const d = channel.definition;
+// The write contract excludes fields owned by the channel response and
+// credential envelope. Provider-owned configuration below these paths is opaque.
+function definitionFields(draft: Fields): Fields {
   return {
-    ...without(d, [
+    ...without(draft, [
       'record_id',
       'creation',
       'owner',
       'profile_digest',
       'secrets',
+      'credentials',
       'created_at',
       'version',
       'routing',
       'durable_custom_execution',
+      'expected_version',
     ]),
-    provider: {
-      ...without(object(d.provider), ['binding_id', 'level']),
-      slug: channel.provider.slug,
-    },
-    sources: d.sources.map((source) => without(object(source), ['jwks_url'])),
+    provider: without(object(draft.provider), ['binding_id', 'level']),
+    ...(Array.isArray(draft.sources)
+      ? { sources: records(draft.sources).map((source) => without(source, ['jwks_url'])) }
+      : {}),
   };
+}
+
+export function channelDraft(channel: Channel): Fields {
+  const fields = definitionFields(channel.definition);
+  return { ...fields, provider: { ...object(fields.provider), slug: channel.provider.slug } };
 }
 /** A Custom producer verifies events with the shared HMAC list only under HMAC auth. */
 export const customUsesHmac = (source: Fields): boolean =>
@@ -177,7 +182,7 @@ export function channelRequest(
     (target === undefined || target === 'profile') &&
     profile.environment == null;
   return {
-    ...without(draft, ['durable_custom_execution']),
+    ...definitionFields(draft),
     ...(usesDefaultEnvironment
       ? {
           profile: {
