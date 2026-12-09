@@ -90,6 +90,8 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     let (right, second) = open_manager(&database, "fixture-second-manager", relay.into()).await;
     let left = left.as_ref().clone().with_global_sandbox_limit(1);
     let right = right.as_ref().clone().with_global_sandbox_limit(1);
+    left.install_sandbox_admission_routing_fixture().unwrap();
+    right.install_sandbox_admission_routing_fixture().unwrap();
     let member = seed
         .seed_native_retirement_fixture("sbx_b5b_at_capacity")
         .await;
