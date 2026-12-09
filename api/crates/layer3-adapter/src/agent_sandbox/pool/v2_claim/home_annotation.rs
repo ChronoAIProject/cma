@@ -229,14 +229,6 @@ pub(super) const CLAIM_WATCH_MESSAGES: WatchMessages = WatchMessages {
     timed_out: "native v2 claim timed out waiting for Sandbox assignment",
 };
 
-pub(super) const MEMBER_WATCH_MESSAGES: WatchMessages = WatchMessages {
-    missing_uid: "native v2 Sandbox UID missing",
-    missing_uid_during_wait: "native v2 Sandbox UID missing while waiting for readiness",
-    changed_uid: "native v2 Sandbox UID changed while waiting for readiness",
-    disappeared: "native v2 Sandbox disappeared before ready",
-    timed_out: "native v2 Sandbox timed out waiting for readiness",
-};
-
 pub(super) async fn watch_object_until<T>(
     api: &Api<DynamicObject>,
     initial: DynamicObject,

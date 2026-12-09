@@ -22,9 +22,8 @@ use crate::HomeVolumeAttachment;
 
 mod home_annotation;
 use home_annotation::{
-    decode_home_origin, home_authority_conflict, patch_home_origin, sandbox_identity_present,
-    wait_volume_created, watch_object_until, HomeAnnotationTarget, CLAIM_WATCH_MESSAGES,
-    MEMBER_WATCH_MESSAGES,
+    decode_home_origin, home_authority_conflict, patch_home_origin, wait_volume_created,
+    watch_object_until, HomeAnnotationTarget, CLAIM_WATCH_MESSAGES,
 };
 
 /// Copy the durable lease fence and deterministic claim key
@@ -70,8 +69,6 @@ pub struct DetachedHomeAuthority {
     pub attachment: HomeVolumeAttachment,
     pub member_resource_version: String,
     pub isolation_profile_sha256: Option<String>,
-    /// True when the adopted `Sandbox` already reports Ready at the current generation.
-    pub sandbox_ready: bool,
 }
 
 /// Durable identity checkpoint recorded BEFORE deleting an aborted Claim so a
@@ -312,19 +309,6 @@ impl AgentSandboxPools {
             },
         )
         .await?;
-        let member_updated = if super::super::model::ready(&member_updated) {
-            member_updated
-        } else {
-            self.wait_member_ready(
-                member_updated,
-                &current,
-                &origin,
-                &static_view,
-                req.bind_timeout,
-            )
-            .await?
-        };
-
         let attachment = self.native_attachment(&origin, &volume)?;
         let isolation_profile_sha256 = req
             .claim
@@ -337,14 +321,12 @@ impl AgentSandboxPools {
         let member_resource_version = member_updated
             .resource_version()
             .ok_or_else(|| rejected("native Sandbox resourceVersion missing"))?;
-        let sandbox_ready = super::super::model::ready(&member_updated);
 
         Ok(DetachedHomeAuthority {
             origin,
             attachment,
             member_resource_version,
             isolation_profile_sha256,
-            sandbox_ready,
         })
     }
 
@@ -392,46 +374,6 @@ impl AgentSandboxPools {
                     .sandbox_name
                     .is_some()
                     .then(|| (receipt, obj.clone())))
-            },
-        )
-        .await
-    }
-
-    async fn wait_member_ready(
-        &self,
-        initial: DynamicObject,
-        claim: &NativePoolClaim,
-        origin: &NativePoolHomeOrigin,
-        static_view: &Self,
-        timeout: Duration,
-    ) -> Result<DynamicObject> {
-        let sandbox_id = origin.claim.request.home.sandbox_id.as_str();
-        let generation = origin.claim.request.runtime_generation.to_string();
-        watch_object_until(
-            &self.members,
-            initial,
-            timeout,
-            MEMBER_WATCH_MESSAGES,
-            |obj| {
-                if obj.metadata.deletion_timestamp.is_some() {
-                    return Err(unavailable(
-                        "native v2 Sandbox is terminating while waiting for readiness",
-                    ));
-                }
-                self.verify_v2_member_owner(obj, claim)?;
-                if !static_view.member_spec(obj, origin, false)?
-                    || !sandbox_identity_present(
-                        obj,
-                        &self.config.deployment,
-                        sandbox_id,
-                        &generation,
-                    )
-                {
-                    return Err(home_authority_conflict(
-                        "native v2 Sandbox identity metadata changed while waiting for readiness",
-                    ));
-                }
-                Ok(super::super::model::ready(obj).then(|| obj.clone()))
             },
         )
         .await
