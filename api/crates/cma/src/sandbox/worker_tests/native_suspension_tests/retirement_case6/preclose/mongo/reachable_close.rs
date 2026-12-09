@@ -14,7 +14,7 @@ use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
     SandboxStore, SandboxStoreError,
 };
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
 use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
 use std::time::Duration;
@@ -110,6 +110,9 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         let mut sandbox = fixture.harness.create().await;
         sandbox.owner.clone_from(&parent.owner);
         sandbox.name = name.into();
+        sandbox.origin = SandboxOrigin::Lifecycle {
+            operation_id: format!("fixture-create-{}", sandbox.id),
+        };
         let at = sandbox.created_at.clone();
         SandboxAdmission::new(sandbox, SandboxAdmissionName::Allocate(name.into()), 1, at).unwrap()
     };
