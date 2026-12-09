@@ -125,7 +125,7 @@ pub(super) fn read(query: ReceiptQuery) -> Option<FrozenEvidenceReceipt> {
                 complete_quantity: None,
                 intervals: vec![ReceiptInterval {
                     allocation_cap: Some(quantity("64424509440000", "1")),
-                    reason: Some(CoverageReason::NoUsablePvcSample),
+                    reason: Some(CoverageReason::NoUsableVolumeSample),
                     ..interval(START, END, MeasurementStatus::Pending)
                 }],
             },

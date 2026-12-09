@@ -187,7 +187,7 @@ pub trait AuthStore: Send + Sync {
             self.delete_browser_login(id).await
         }
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     async fn put_browser_login(&self, _login: BrowserLogin) -> Result<(), StoreError> {
         Err(StoreError::Unavailable(
             "browser login fixture is unavailable".into(),
