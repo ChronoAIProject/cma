@@ -47,7 +47,8 @@ export function renderStaticHtml(source: string) {
       element.style.cssText = css;
     }
   }
-  if (!fragment.textContent?.trim() && !fragment.childElementCount) return 'empty';
+  if (!fragment.textContent?.trim() && !fragment.childElementCount)
+    return removed ? 'filtered-empty' : 'empty';
   const motion = new CSSStyleSheet();
   motion.replaceSync(
     '@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }',

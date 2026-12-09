@@ -57,6 +57,7 @@ export function FilePreview({
   onSave,
   onReload,
   onDownload,
+  onClose,
   onDelete,
   onRename,
   renameForm,
@@ -76,6 +77,7 @@ export function FilePreview({
   readonly onSave: () => void;
   readonly onReload: () => void;
   readonly onDownload: () => void;
+  readonly onClose: () => void;
   readonly onDelete: MouseEventHandler<HTMLButtonElement>;
   readonly onRename?: MouseEventHandler<HTMLButtonElement>;
   readonly renameForm?: ComponentProps<typeof FileCreateForm>;
@@ -203,6 +205,7 @@ export function FilePreview({
                 editor={code}
                 busy={busy}
                 onDownload={onDownload}
+                onClose={onClose}
               />
             ) : (
               code

@@ -71,6 +71,16 @@ export function DeliverablePreview({
   const imageMime = format === 'file' ? imageType(item.reference.name) : undefined;
   const text = content && !imageMime ? textContent(content) : undefined;
   const html = format === 'file' && htmlPreviewEnabled(item.reference.name);
+  let placeholder: string | undefined;
+  if (reading.state.status === 'error' || value?.status === 'error')
+    placeholder = html ? 'Preview couldn’t load.' : 'Preview failed; retry.';
+  else if (!value) placeholder = 'Loading preview…';
+  else if (value.tooLarge)
+    placeholder = html
+      ? 'This file exceeds the 1 MiB preview limit.'
+      : 'Preview exceeds the 1 MiB limit. Download to view this file.';
+  else if (value.unsupported) placeholder = 'Preview is not supported; download to view this file.';
+  else if (!content) placeholder = statusText[value.status];
   return (
     <aside
       ref={root}
@@ -130,29 +140,11 @@ export function DeliverablePreview({
             {statusText[value.status]}
           </AsyncStatus>
         ) : null}
-        {reading.state.status === 'error' || value?.status === 'error' ? (
+        {placeholder !== undefined ? (
           <AsyncStatus as="p" live="polite">
-            {html ? 'Preview couldn’t load.' : 'Preview failed; retry.'}
+            {placeholder}
           </AsyncStatus>
-        ) : !value ? (
-          <AsyncStatus as="p" live="polite">
-            Loading preview…
-          </AsyncStatus>
-        ) : value.tooLarge ? (
-          <AsyncStatus as="p" live="polite">
-            {html
-              ? 'This file exceeds the 1 MiB preview limit.'
-              : 'Preview exceeds the 1 MiB limit. Download to view this file.'}
-          </AsyncStatus>
-        ) : value.unsupported ? (
-          <AsyncStatus as="p" live="polite">
-            Preview is not supported; download to view this file.
-          </AsyncStatus>
-        ) : !content ? (
-          <AsyncStatus as="p" live="polite">
-            {statusText[value.status as keyof typeof statusText]}
-          </AsyncStatus>
-        ) : imageMime ? (
+        ) : content && imageMime ? (
           <DeliverableImagePreview
             name={item.reference.name}
             source={`data:${imageMime};base64,${content.content_base64}`}
@@ -161,7 +153,7 @@ export function DeliverablePreview({
           <div className="delivery-preview__document">
             <MessageContent content={text} inertResources />
           </div>
-        ) : (
+        ) : content ? (
           <FilePreview
             file={{
               path: item.reference.name,
@@ -179,10 +171,11 @@ export function DeliverablePreview({
             onDraft={() => {}}
             onSave={() => {}}
             onReload={() => {}}
+            onClose={onClose}
             onDownload={() => void download()}
             onDelete={() => {}}
           />
-        )}
+        ) : null}
       </div>
     </aside>
   );

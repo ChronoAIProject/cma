@@ -1,14 +1,9 @@
 .html-preview {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   min-width: 0;
-}
-.html-preview[data-expanded='true'] {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  padding: var(--space-3);
-  background: var(--surface);
 }
 .html-preview__toolbar {
   align-items: center;
@@ -27,6 +22,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow: auto;
 }
 .html-preview__body iframe {
   width: 100%;

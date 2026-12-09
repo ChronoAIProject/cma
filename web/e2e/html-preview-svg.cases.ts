@@ -12,6 +12,13 @@ interface SvgCase {
   readonly checks?: SvgChecks;
 }
 
+export const emptyPreviewCases = [
+  { source: '', filtered: false },
+  { source: ' \n\t', filtered: false },
+  { source: '<script>/* removed */</script>', filtered: true },
+  { source: `<svg>${'<g></g>'.repeat(2048)}</svg>`, filtered: true },
+] as const;
+
 export function svgCases(sink: string) {
   const hit = `${sink}/probe`;
   const marker = 'window.__svgPayload=1';

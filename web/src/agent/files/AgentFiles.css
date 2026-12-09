@@ -273,6 +273,19 @@
 .agent-files-panel .agent-files__preview[data-file-selected='false'] {
   display: none;
 }
+.agent-files-panel .agent-files__layout:has([data-html-preview]) {
+  flex: 1 1 0;
+}
+.agent-files-panel .agent-files__layout:has([data-html-preview]) .agent-files__rail {
+  min-height: 0;
+}
+.agent-files-panel .agent-files__preview:has([data-html-preview]) {
+  flex: 3 1 0;
+}
+.agent-files__preview:has([data-html-preview]) .agent-files__file-header code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .agent-files-panel .agent-files__row {
   height: 40px;
 }

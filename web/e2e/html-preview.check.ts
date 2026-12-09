@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { previewBoundary, samples } from './deliverable-preview-fixtures';
-import { svgCases } from './html-preview-svg.cases';
+import { emptyPreviewCases, svgCases } from './html-preview-svg.cases';
 
 const shell = '**/html-preview-renderer.html';
 const title = 'Static HTML preview of ';
@@ -48,7 +48,7 @@ for (const [theme, width] of [
   ['dark', 390],
 ] as const) {
   test.describe(`${theme} ${width}px`, () => {
-    test.use({ viewport: { width, height: 900 }, colorScheme: theme });
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: theme });
     test('deliverables render in the opaque shell and restore focus', async ({ page, baseURL }) => {
       const { control } = await setup(page, baseURL!);
       await page.goto('/agents/agt_contract');
@@ -96,6 +96,8 @@ for (const [theme, width] of [
       await preview.getByRole('tab', { name: 'Code' }).press('ArrowLeft');
       await expect(frame.getByText('same origin link')).toBeVisible();
       await preview.getByRole('button', { name: 'Expand preview' }).click();
+      await expect(page.getByRole('dialog', { name: 'unsafe.html' })).toBeVisible();
+      await expect(frame.getByText('same origin link')).toBeVisible();
       await frame.locator('body').press('Escape');
       await expect(preview.getByRole('button', { name: 'Expand preview' })).toBeFocused();
       await frame.locator('body').press('Escape');
@@ -119,9 +121,10 @@ for (const [theme, width] of [
     }) => {
       const { control } = await setup(page, baseURL!);
       const bytes = Buffer.from(source);
+      const name = 'synthetic-rendered-report-with-a-filename-long-enough-to-wrap.HTML';
       const entry = {
-        path: 'sample.HTML',
-        name: 'sample.HTML',
+        path: name,
+        name,
         kind: 'file',
         size_bytes: bytes.length,
         hidden: false,
@@ -158,7 +161,8 @@ for (const [theme, width] of [
       if (!(await computer.isVisible()))
         await page.getByRole('button', { name: 'Show Agent computer' }).click();
       await computer.getByRole('tab', { name: 'Files', exact: true }).click();
-      await computer.getByRole('button', { name: entry.name, exact: true }).click();
+      const row = computer.getByRole('button', { name: entry.name, exact: true });
+      await row.click();
       const preview = computer.getByRole('region', { name: 'File preview' });
       const iframe = preview.getByTitle(title + entry.name);
       const frame = page.frameLocator(`iframe[title="${title}${entry.name}"]`);
@@ -182,6 +186,26 @@ for (const [theme, width] of [
         ),
       ).toBe(false);
       expect(requests).toEqual([]);
+      const footer = (await preview.getByText(notice).boundingBox())!;
+      expect(footer.y).toBeGreaterThan(0);
+      expect(footer.y + footer.height).toBeLessThanOrEqual(width === 390 ? 844 : 900);
+      const filename = preview.locator('.agent-files__file-header code');
+      expect(await filename.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+      const expand = preview.getByRole('button', { name: 'Expand preview' });
+      const dialog = page.getByRole('dialog', { name: entry.name });
+      await expand.press('Enter');
+      await expect(dialog).toBeVisible();
+      const background = page.locator('.agent-files__row').filter({ hasText: entry.name });
+      await expect
+        .poll(() => background.evaluate((node) => !!node.closest('[inert], [aria-hidden="true"]')))
+        .toBe(true);
+      await dialog.getByRole('button', { name: 'Close preview' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await expect(expand).toHaveCount(0);
+      await row.press('Enter');
+
       await preview.getByRole('tab', { name: 'Code' }).click();
       await expect(iframe).toHaveCount(0);
       const editor = preview.getByRole('textbox');
@@ -191,11 +215,31 @@ for (const [theme, width] of [
       await expect(frame.getByRole('heading', { name: 'Uncommitted preview' })).toBeVisible();
       await expect(preview.getByText('Some content was removed from this preview.')).toHaveCount(0);
       const download = page.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Download sample.HTML' }).click();
+      await preview.getByRole('button', { name: `Download ${entry.name}` }).click();
       expect(await readFile((await (await download).path())!)).toEqual(bytes);
       await preview.getByRole('tab', { name: 'Code' }).click();
       await expect(editor).toHaveValue(draft);
       await expect(preview.getByRole('button', { name: 'Reload file' })).toBeEnabled();
+      await expand.press('Enter');
+      await expect(dialog.getByRole('textbox')).toHaveValue(draft);
+      await dialog.getByRole('button', { name: 'Save', exact: true }).focus();
+      await page.keyboard.press('Tab');
+      const focusInside = () => dialog.evaluate((node) => node.contains(document.activeElement));
+      await expect.poll(focusInside).toBe(true);
+      await page.keyboard.press('Shift+Tab');
+      await expect.poll(focusInside).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(expand).toBeFocused();
+      await expect(editor).toHaveValue(draft);
+      const removal = preview.getByText('Some content was removed from this preview.');
+      for (const { source, filtered } of emptyPreviewCases) {
+        await editor.fill(source);
+        await preview.getByRole('tab', { name: 'Preview' }).click();
+        await expect(preview.getByText('No content remains to preview.')).toBeVisible();
+        await expect(removal).toBeVisible({ visible: filtered });
+        await expect(iframe).toHaveCount(0);
+        await preview.getByRole('tab', { name: 'Code' }).click();
+      }
       expect(control.saveStarted).toBe(false);
       const start = '<h1>Exact UTF-8 limit</h1><!--';
       const end = '-->';
@@ -211,6 +255,16 @@ for (const [theme, width] of [
       await preview.getByRole('tab', { name: 'Preview' }).click();
       await expect(preview.getByText('This file exceeds the 1 MiB preview limit.')).toBeVisible();
       await expect(iframe).toHaveCount(0);
+      if (width === 1600) {
+        await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
+        await page.getByRole('button', { name: 'Browse files' }).click();
+        const files = page.getByRole('dialog', { name: 'Files', exact: true });
+        await files.getByRole('button', { name: entry.name, exact: true }).click();
+        const nestedExpand = files.getByRole('button', { name: 'Expand preview' });
+        await nestedExpand.click();
+        await dialog.getByRole('button', { name: 'Exit expanded view' }).press('Escape');
+        await expect(nestedExpand).toBeFocused();
+      }
     });
   });
 }

@@ -3,6 +3,7 @@ import { PREVIEW_BYTES } from '../api/agentFiles';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16, IconDownloadOutline16, IconFullscreenOutline16 } from '../ui/icons';
+import { Modal } from '../ui/Modal';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import '../agent/DeliverablePreview.css';
 import '../agent/environment/AgentComputer.css';
@@ -12,13 +13,15 @@ export function htmlPreviewEnabled(name: string) {
   return import.meta.env.VITE_HTML_PREVIEW_ENABLED === 'true' && /\.html?$/i.test(name);
 }
 
+const filteredNotice = 'Some content was removed from this preview.';
 const statusText = {
-  loading: 'Loading preview…',
-  filtered: 'Some content was removed from this preview.',
+  rendered: null,
+  filtered: filteredNotice,
+  'filtered-empty': filteredNotice,
   empty: 'No content remains to preview.',
   failed: 'Preview couldn’t load.',
 } as const;
-type Result = keyof typeof statusText | 'rendered';
+type Result = keyof typeof statusText;
 
 function StaticFrame({
   source,
@@ -31,7 +34,7 @@ function StaticFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const escape = useEffectEvent(onEscape);
-  const [result, setResult] = useState<Result>('loading');
+  const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
   useLayoutEffect(() => {
     const element = frame.current!;
@@ -54,11 +57,12 @@ function StaticFrame({
         escape();
       } else if (
         phase === 'result' &&
-        (kind === 'rendered' || kind === 'filtered' || kind === 'empty' || kind === 'failed')
+        typeof kind === 'string' &&
+        Object.hasOwn(statusText, kind)
       ) {
         phase = 'settled';
         window.clearTimeout(deadline);
-        setResult(kind);
+        setResult(kind as Result);
       }
     }
     window.addEventListener('message', receive);
@@ -69,25 +73,25 @@ function StaticFrame({
     };
   }, [source, attempt]);
 
+  const message = result === undefined ? 'Loading preview…' : statusText[result];
   return (
     <>
-      {result !== 'rendered' ? (
-        <AsyncStatus as="p" live="polite">
-          {statusText[result]}
-        </AsyncStatus>
-      ) : null}
+      <AsyncStatus as="p" live="polite" hidden={!message}>
+        {message}
+      </AsyncStatus>
       {result === 'failed' ? (
         <Button
           size="sm"
           onClick={() => {
-            setResult('loading');
+            setResult(undefined);
             retry(attempt + 1);
           }}
         >
           Retry preview
         </Button>
       ) : null}
-      {result !== 'failed' && result !== 'empty' ? (
+      {result === 'filtered-empty' ? <p>{statusText.empty}</p> : null}
+      {result !== 'failed' && result !== 'empty' && result !== 'filtered-empty' ? (
         <iframe
           ref={frame}
           title={`Static HTML preview of ${name}`}
@@ -106,90 +110,88 @@ export function HtmlPreview({
   editor,
   busy,
   onDownload,
+  onClose,
 }: {
   readonly name: string;
   readonly source: string;
   readonly editor: ReactNode;
   readonly busy: boolean;
   readonly onDownload: () => void;
+  readonly onClose: () => void;
 }) {
   const [mode, setMode] = useState<'preview' | 'code'>('preview');
   const [expanded, setExpanded] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const expandLabel = expanded ? 'Exit expanded view' : 'Expand preview';
-  const toggleExpanded = () => {
-    setExpanded((value) => !value);
-    expand.current?.focus();
-  };
-  const close = () =>
-    panel.current?.parentElement?.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-    );
-  const escape = () => (expanded ? toggleExpanded() : close());
-  return (
-    <div
-      ref={panel}
-      className="html-preview"
-      data-expanded={expanded}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !expanded) return;
-        event.preventDefault();
-        toggleExpanded();
-      }}
+  const collapse = () => setExpanded(false);
+  const withinByteLimit =
+    source.length <= PREVIEW_BYTES && new TextEncoder().encode(source).length <= PREVIEW_BYTES;
+  const onEscape = expanded ? collapse : onClose;
+  const view = (
+    <Tabs selected={mode} onSelect={setMode}>
+      <div className="delivery-preview__actions html-preview__toolbar">
+        <TabList label="HTML view" className="agent-computer__tabs">
+          <Tab id="preview">Preview</Tab>
+          <Tab id="code">Code</Tab>
+        </TabList>
+        <Button
+          ref={expanded ? undefined : expand}
+          icon={expanded ? <IconCloseOutline16 /> : <IconFullscreenOutline16 />}
+          aria-label={expandLabel}
+          title={expandLabel}
+          onClick={() => setExpanded(!expanded)}
+        />
+        <Button
+          icon={<IconDownloadOutline16 />}
+          aria-label={`Download ${name}`}
+          title="Download"
+          disabled={busy}
+          onClick={onDownload}
+        />
+      </div>
+      <TabPanel id="preview" className="html-preview__body">
+        {withinByteLimit ? (
+          <StaticFrame key={source} source={source} name={name} onEscape={onEscape} />
+        ) : (
+          <AsyncStatus as="p" live="polite">
+            This file exceeds the 1 MiB preview limit.
+          </AsyncStatus>
+        )}
+        <footer>
+          Static preview · Scripts and external links are disabled. Download the original file for
+          full interactivity.
+        </footer>
+      </TabPanel>
+      <TabPanel id="code" className="html-preview__body">
+        {editor}
+      </TabPanel>
+    </Tabs>
+  );
+  return expanded ? (
+    <Modal
+      open
+      headless
+      title={name}
+      placement="image-viewer-dialog html-preview"
+      onClose={collapse}
+      getReturnFocus={() => expand.current}
     >
-      {expanded ? (
-        <header className="delivery-preview__header">
-          <h2>{name}</h2>
-          <Button
-            icon={<IconCloseOutline16 />}
-            aria-label="Close preview"
-            onClick={() => {
-              toggleExpanded();
-              close();
-            }}
-          />
-        </header>
-      ) : null}
-      <Tabs selected={mode} onSelect={setMode}>
-        <div className="delivery-preview__actions html-preview__toolbar">
-          <TabList label="HTML view" className="agent-computer__tabs">
-            <Tab id="preview">Preview</Tab>
-            <Tab id="code">Code</Tab>
-          </TabList>
-          <Button
-            ref={expand}
-            icon={expanded ? <IconCloseOutline16 /> : <IconFullscreenOutline16 />}
-            aria-label={expandLabel}
-            title={expandLabel}
-            onClick={toggleExpanded}
-          />
-          <Button
-            icon={<IconDownloadOutline16 />}
-            aria-label={`Download ${name}`}
-            title="Download"
-            disabled={busy}
-            onClick={onDownload}
-          />
-        </div>
-        <TabPanel id="preview" className="html-preview__body">
-          {source.length <= PREVIEW_BYTES &&
-          new TextEncoder().encode(source).length <= PREVIEW_BYTES ? (
-            <StaticFrame key={source} source={source} name={name} onEscape={escape} />
-          ) : (
-            <AsyncStatus as="p" live="polite">
-              This file exceeds the 1 MiB preview limit.
-            </AsyncStatus>
-          )}
-          <footer>
-            Static preview · Scripts and external links are disabled. Download the original file for
-            full interactivity.
-          </footer>
-        </TabPanel>
-        <TabPanel id="code" className="html-preview__body">
-          {editor}
-        </TabPanel>
-      </Tabs>
+      <header className="delivery-preview__header">
+        <h2>{name}</h2>
+        <Button
+          icon={<IconCloseOutline16 />}
+          aria-label="Close preview"
+          onClick={() => {
+            collapse();
+            onClose();
+          }}
+        />
+      </header>
+      {view}
+    </Modal>
+  ) : (
+    <div className="html-preview" data-html-preview>
+      {view}
     </div>
   );
 }

@@ -200,7 +200,7 @@ export function sanitizePreview(source: string, htmlTags: string[], htmlAttrs: s
     firstRemoval.element instanceof Element &&
     firstRemoval.element.namespaceURI === HTML_NS &&
     firstRemoval.element.localName === 'remove';
-  removed ||= purifier.removed.length > (sentinel ? 1 : 0);
+  removed = source.length > 0 && (removed || purifier.removed.length > (sentinel ? 1 : 0));
   const svg = [...fragment.querySelectorAll('*')].filter((node) => node.namespaceURI === SVG_NS);
   const roots = svg.filter(
     (node) => node.localName === 'svg' && !node.parentElement?.closest('svg'),

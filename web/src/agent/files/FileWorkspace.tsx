@@ -1,6 +1,7 @@
 import { createRequestCancellation } from '@cma/client';
 import { useAgentFileCommand } from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
+import { focusTarget } from '../../ui/focus';
 import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileExplorerProps } from './FileExplorer';
 import { useChangedDirectory } from './useChangedDirectory';
@@ -28,7 +29,6 @@ import {
 } from './FileExplorerFrame';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
-import { ImagePreview } from './ImagePreview';
 import { useFileCreation } from './useFileCreation';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
@@ -69,7 +69,11 @@ export function FileWorkspace({
   const [hidden, setHidden] = useState(false);
   const { initialRoot, rootPath, directory, expanded, navigate, setDirectory, touch } =
     useFileNavigation(initialDirectory, navigationMemory);
-  const [selected, setSelected] = useState<AgentFileEntry>();
+  const [selection, setSelection] = useState<{
+    file: AgentFileEntry;
+    opener?: HTMLButtonElement;
+  }>();
+  const selected = selection?.file;
   const [content, setContent] = useState<AgentFileContent>();
   const [largeImage, setLargeImage] = useState<Blob>();
   const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
@@ -99,25 +103,28 @@ export function FileWorkspace({
     clearCreation();
     setConfirm(undefined);
   }, [clearCreation]);
-  const clearSelection = useCallback(() => {
-    setSelected(undefined);
-    setContent(undefined);
-    setLargeImage(undefined);
-    setImageView('inline');
-    setDraft(undefined);
-  }, []);
+  const selectPreview = useCallback(
+    (next?: typeof selection) => {
+      cancelPreview();
+      setSelection(next);
+      setContent(undefined);
+      setLargeImage(undefined);
+      setImageView('inline');
+      setDraft(undefined);
+    },
+    [cancelPreview],
+  );
   const handleDenied = useCallback(
     (cause: AgentFileError, download: boolean) => {
       lifetime.current?.abort();
       cancelInitialListing();
-      cancelPreview();
       dismissInteractive();
       setDirectories(new Map());
-      clearSelection();
+      selectPreview();
       if (download) onAccessChanged?.(cause.message);
       else onAccessChanged?.();
     },
-    [cancelInitialListing, cancelPreview, clearSelection, dismissInteractive, onAccessChanged],
+    [cancelInitialListing, selectPreview, dismissInteractive, onAccessChanged],
   );
   const {
     denied,
@@ -196,12 +203,10 @@ export function FileWorkspace({
       setConfirm({ kind: 'discard', text: 'Discard the unsaved changes to this file?', action });
     else action();
   };
-  const openFile = async (file: AgentFileEntry) => {
+  const openFile = async (file: AgentFileEntry, opener?: HTMLButtonElement) => {
     if (!active || lifetime.current?.signal.aborted) return;
-    cancelPreview();
+    selectPreview({ file, opener });
     const revision = previewRevision.current;
-    clearSelection();
-    setSelected(file);
     setError(undefined);
     if (!canPreviewFile(file)) return;
     try {
@@ -224,6 +229,8 @@ export function FileWorkspace({
       if (revision === previewRevision.current) failure(cause);
     }
   };
+  const selectFile = (file: AgentFileEntry, opener?: HTMLButtonElement) =>
+    guardDraft(() => void openFile(file, opener));
   const run = async (action: (signal: AbortSignal) => Promise<void>, download = false) => {
     const signal = lifetime.current?.signal;
     if (!active || mutation.current || !signal || signal.aborted || denied) return;
@@ -289,10 +296,7 @@ export function FileWorkspace({
       if (!writeAllowed.current) return;
       await client.remove(agentId, path, folder, { signal });
       if (signal.aborted) return;
-      if (clearsSelection) {
-        cancelPreview();
-        clearSelection();
-      }
+      if (clearsSelection) selectPreview();
       const parent = path.split('/').slice(0, -1).join('/');
       if (folder) {
         setDirectory(parent);
@@ -360,18 +364,7 @@ export function FileWorkspace({
       onClose={() => guardDraft(onClose)}
       expanded={
         imageView === 'expanded' && selected && imageSource
-          ? {
-              title: selected.name,
-              content: (
-                <ImagePreview
-                  expanded
-                  name={selected.name}
-                  source={imageSource}
-                  onToggle={closeImage}
-                />
-              ),
-              onClose: closeImage,
-            }
+          ? { title: selected.name, source: imageSource, onClose: closeImage }
           : undefined
       }
     >
@@ -384,7 +377,7 @@ export function FileWorkspace({
         active={active && !denied}
         busy={busy}
         onError={failure}
-        onSelect={(file) => guardDraft(() => void openFile(file))}
+        onSelect={selectFile}
       />
       <FileExplorerControls
         toolbar={{
@@ -458,7 +451,7 @@ export function FileWorkspace({
           {...rename.railProps}
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
-          onFile={(file) => guardDraft(() => void openFile(file))}
+          onFile={selectFile}
           onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
@@ -473,7 +466,17 @@ export function FileWorkspace({
           onExpandImage={() => setImageView('expanded')}
           onDraft={setDraft}
           onSave={save}
-          onReload={() => selected && guardDraft(() => void openFile(selected))}
+          onReload={() => selection && selectFile(selection.file, selection.opener)}
+          onClose={() =>
+            guardDraft(() => {
+              const opener = selection?.opener?.isConnected
+                ? selection.opener
+                : rename.railProps.selectedRowRef.current;
+              selectPreview();
+              // The closing dialog releases the background before the next frame.
+              requestAnimationFrame(() => focusTarget(opener));
+            })
+          }
           onDownload={() => selected && download(selected)}
           onDelete={(event) => selected && requestDelete(selected.path, false, event.currentTarget)}
           {...rename.previewProps}
