@@ -149,16 +149,14 @@ jobs:
             && { echo "::error::layer3-adapter must not depend on layer1 or layer2"; fail=1; }
           production_dependencies api/crates/cma/Cargo.toml | grep -q 'layer4-runtime' \
             && { echo "::error::control plane must not depend on layer4-runtime"; fail=1; }
-          production_dependencies api/crates/cma-codex-acp/Cargo.toml | grep -qE 'layer[1-4]-|(^|[^[:alnum:]_-])cma([^[:alnum:]_-]|$)' \
-            && { echo "::error::the standalone ACP bridge must not depend on a layer or the Agent Manager"; fail=1; }
           for manifest in api/crates/layer1-public/Cargo.toml \
             api/crates/layer2-core/Cargo.toml api/crates/layer3-adapter/Cargo.toml \
-            api/crates/layer4-runtime/Cargo.toml api/crates/cma-codex-acp/Cargo.toml api/crates/cma/Cargo.toml; do
+            api/crates/layer4-runtime/Cargo.toml api/crates/cma/Cargo.toml; do
             production_dependencies "$manifest" | grep -qE 'cmaeg(-core)?' \
               && { echo "::error::$manifest must not depend on CMAEG crates"; fail=1; }
           done
           for manifest in api/crates/cmaeg*/Cargo.toml; do
-            production_dependencies "$manifest" | grep -qE 'layer1-public|layer2-core|layer3-adapter|layer4-runtime|cma-codex-acp|(^|[^[:alnum:]_-])cma([^[:alnum:]_-]|$)' \
+            production_dependencies "$manifest" | grep -qE 'layer1-public|layer2-core|layer3-adapter|layer4-runtime|(^|[^[:alnum:]_-])cma([^[:alnum:]_-]|$)' \
               && { echo "::error::$manifest must not depend on control-plane or layer crates"; fail=1; }
           done
           production_dependencies api/crates/cma-resource-execution-protocol/Cargo.toml \
