@@ -206,9 +206,9 @@ it('withholds up-to-date status and update action until Desktop runtime confirma
     blockedReason: undefined,
   });
   expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
-  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
-    'Unavailable until the runtime version is confirmed',
-  );
+  expect(screen.getByText(unconfirmedWarning)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
   expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
 });
 
@@ -223,7 +223,6 @@ it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for t
         currentVersionConfirmed: false,
         preservesHome: true,
         blockedReason,
-        automaticUpdateBlockedReason: unconfirmedWarning,
       },
       'reviving',
     );
@@ -238,7 +237,7 @@ it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for t
   },
 );
 
-it('shows the current queued update while the Sandbox retains daily eligibility', () => {
+it('shows the queued update and keeps duplicate admission disabled', () => {
   view({
     ...update,
     imageOrigin: 'managed_agent',
