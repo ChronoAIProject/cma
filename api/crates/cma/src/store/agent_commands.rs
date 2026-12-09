@@ -82,24 +82,6 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
 }
 
 impl MongoSandboxStore {
-    async fn response_identity_conflicts(
-        &self,
-        request: &CommandReservation,
-    ) -> Result<bool, CommandLedgerError> {
-        let Some(id) = request.response_id.as_ref() else {
-            return Ok(false);
-        };
-        if self.get_response_command(id).await?.is_none() {
-            return Ok(false);
-        }
-        // A concurrent reservation of the same key should enter the normal
-        // replay path, which checks the retained authority and fingerprint.
-        Ok(self
-            .get_admitted_command(&request.scope(), &request.key_sha256)
-            .await?
-            .is_none())
-    }
-
     async fn reserve_command_with_sandbox_fence(
         &self,
         request: CommandReservation,
