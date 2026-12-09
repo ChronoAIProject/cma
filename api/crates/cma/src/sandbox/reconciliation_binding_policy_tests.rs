@@ -64,6 +64,7 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
     let id = SandboxId("sbx_000".into());
     store.fail("get", "sbx_000", Failure::Unavailable);
     flip(1, false);
+    let mut expected_reads = vec![("get", id.as_str())];
     for (index, (enabled, next)) in [
         (false, Some((2, true))),
         (true, Some((3, false))),
@@ -76,11 +77,21 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
         complete(&reconciler).await;
         assert!(recorder.next.get().is_none());
         assert!(reconciler.binding_is_held(&id));
-        assert_eq!(
-            store.keys("get"),
-            ["sbx_000"],
-            "the hold must keep its retry deadline"
-        );
+        // A binding retry would read before the maintenance candidate scan.
+        // Manual update reconciliation independently reads the row after it.
+        expected_reads.extend([("candidates", "start"), ("get", id.as_str())]);
+        {
+            let calls = store.calls.lock().unwrap();
+            let reads: Vec<_> = calls
+                .iter()
+                .filter(|(phase, _)| matches!(phase.as_str(), "get" | "candidates"))
+                .map(|(phase, key)| (phase.as_str(), key.as_str()))
+                .collect();
+            assert_eq!(
+                reads, expected_reads,
+                "the hold must keep its retry deadline"
+            );
+        }
         let metrics = handle.render();
         let available = u8::from(enabled);
         assert!(
