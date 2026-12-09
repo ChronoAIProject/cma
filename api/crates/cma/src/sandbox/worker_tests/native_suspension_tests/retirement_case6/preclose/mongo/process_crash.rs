@@ -1,4 +1,4 @@
-use super::super::super::support::{open_manager, register_manager, seed_accepted_mint};
+use super::super::super::support::{open_manager, register_manager};
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
@@ -186,7 +186,9 @@ async fn exercise(test: &str, before_seal: bool) {
     let (_, channel) = store
         .seed_b5_owned_route(&database, &sandbox, "process-loss", "c")
         .await;
-    seed_accepted_mint(&database, &sandbox, ORIGINAL_MINT).await;
+    store
+        .seed_b5_retirement_issuance(&sandbox, ORIGINAL_MINT, &"a".repeat(64))
+        .await;
     let mut agent = lifecycle_queue_tests::ready_agent(&sandbox, SystemTime::now());
     agent.conversation.runtime_generation = seeded.runtime.provision_generation;
     store.create_agent(agent.clone()).await.unwrap();
