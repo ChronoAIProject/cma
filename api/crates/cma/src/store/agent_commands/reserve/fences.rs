@@ -132,8 +132,7 @@ pub(super) fn prepare_parent_fence(
         );
         return Ok(Some(filter));
     }
-    if crate::store::sandbox_mongo::require_version(ctx.parent_row).is_err()
-        || crate::store::work_schema::require(ctx.parent_row).is_err()
+    if crate::store::work_schema::require(ctx.parent_row).is_err()
         || ctx
             .parent_row
             .contains_key(crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD)
@@ -150,6 +149,48 @@ pub(super) fn prepare_parent_fence(
         return Err(CommandLedgerError::Conflict.into());
     }
     Ok(None)
+}
+
+#[test]
+fn ordinary_owner_read_fence_accepts_supported_versions_and_refuses_maintenance() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
+    use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
+    use mongodb::bson::doc;
+
+    let parent = active_sandbox("sbx_owner_read");
+    let agent = ready_agent(&parent, "agt_owner_read");
+    let request = request(&agent, &parent, "owner-read");
+    let fence = |parent_row: &Document| {
+        prepare_parent_fence(
+            &request,
+            ParentFenceContext {
+                agent: &agent,
+                parent: &parent,
+                parent_row,
+                policy_row: None,
+                pending_startup: false,
+                sandbox_fence: None,
+            },
+        )
+    };
+
+    for version in [1_i64, 3, 4, 5, 6, 7] {
+        let mut row = doc! {"document_schema_version": version};
+        assert!(matches!(fence(&row), Ok(None)), "version {version}");
+        row.insert(LEDGER_MAINTENANCE_FIELD, doc! {});
+        assert!(matches!(
+            fence(&row),
+            Err(ApplyError::Domain(CommandLedgerError::Conflict))
+        ));
+    }
+    for version in [2_i64, 8] {
+        let row = doc! {"document_schema_version": version};
+        assert!(matches!(
+            fence(&row),
+            Err(ApplyError::Domain(CommandLedgerError::Conflict))
+        ));
+    }
 }
 
 #[cfg(test)]
