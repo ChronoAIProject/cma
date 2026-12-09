@@ -265,9 +265,8 @@ it.each(['pause', 'resume'] as const)(
           pauseSandbox: command,
           reviveSandbox: command,
           readSandbox: async (id) => {
-            const status = action === 'pause'
-              ? (failed ? 'active' : 'pausing')
-              : (failed ? 'paused' : 'reviving');
+            const status =
+              action === 'pause' ? (failed ? 'active' : 'pausing') : failed ? 'paused' : 'reviving';
             const sandbox = sandboxFixture(status);
             return {
               ...sandbox,

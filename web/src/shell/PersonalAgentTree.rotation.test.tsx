@@ -208,14 +208,21 @@ describe('Agent navigation during environment updates', () => {
     (state) => {
       render(
         tree({
-          items: items({}, {
-            status: 'rotating',
-            lifecycle: {
-              ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
-              operation: { opId: 'current-update', opKind: 'update_sandbox_image', phase: 'executing' },
+          items: items(
+            {},
+            {
+              status: 'rotating',
+              lifecycle: {
+                ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
+                operation: {
+                  opId: 'current-update',
+                  opKind: 'update_sandbox_image',
+                  phase: 'executing',
+                },
+              },
+              runtimeUpdate: state ? { ...update, state } : undefined,
             },
-            runtimeUpdate: state ? { ...update, state } : undefined,
-          }),
+          ),
         }),
       );
       const row = within(screen.getByRole('group', { name: 'Updating environment' })).getByRole(
