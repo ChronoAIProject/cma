@@ -441,9 +441,9 @@ done
                 .unwrap();
             assert!(status.success());
             let registered = repository.join(".git/worktrees").join(name);
-            let identity = |path: &std::path::Path, changed: bool| {
+            let identity = |path: &std::path::Path| {
                 let stat = std::fs::metadata(path).unwrap();
-                json!({"device": stat.dev() ^ 1, "inode": stat.ino() ^ u64::from(changed)})
+                json!({"device": stat.dev() ^ 1, "inode": stat.ino()})
             };
             // The prior runtime has already stopped these slots and released their writers.
             let record = json!({
@@ -451,8 +451,8 @@ done
                 "worktree": {"workspace":workspace.name,"name":name}, "operation":operation,
                 "resources": {"agent_id":name,"worktree_path":cwd,"branch":branch,
                     "base_commit":workspace.resolved_commit,"home":home},
-                "home_identity":identity(&home, name=="right"), "worktree_identity":identity(&cwd, false),
-                "registration":[registered,identity(&registered, false)], "conversation":name, "writer":null
+                "home_identity":identity(&home), "worktree_identity":identity(&cwd),
+                "registration":[registered,identity(&registered)], "conversation":name, "writer":null
             });
             std::fs::write(
                 home.parent().unwrap().join("slot.json"),
@@ -467,6 +467,18 @@ done
                 launch: launch(&fixture, name),
             });
         }
+        let right_home = fixture.config.agent_home("right");
+        let prior_home = right_home.with_file_name("prior-home");
+        let session = std::path::Path::new("sessions/retained.jsonl");
+        std::fs::rename(&right_home, &prior_home).unwrap();
+        std::fs::create_dir_all(right_home.join("sessions")).unwrap();
+        std::fs::copy(prior_home.join(session), right_home.join(session)).unwrap();
+        assert_ne!(
+            std::fs::metadata(&right_home).unwrap().ino(),
+            std::fs::metadata(&prior_home).unwrap().ino()
+        );
+        let refused_record = right_home.parent().unwrap().join("slot.json");
+        let record_bytes = std::fs::read(&refused_record).unwrap();
         drop(original);
         fixture.config.generation += 1;
         let supervisor = fixture.restart_before_sweeper().await;
@@ -505,6 +517,8 @@ done
         assert_eq!(right.code, "agent_slot_identity_changed");
         assert!(!supervisor.has_dormant_slot("right").await);
         assert!(supervisor.bridge("right").await.is_none());
+        assert_eq!(std::fs::read(&refused_record).unwrap(), record_bytes);
+        assert_eq!(std::fs::read(prior_home.join(session)).unwrap(), history);
         assert_eq!(std::fs::read(transcript).unwrap(), history);
         assert_eq!(std::fs::read(git_file).unwrap(), git_bytes);
         assert_eq!(std::fs::read(registration).unwrap(), registration_bytes);

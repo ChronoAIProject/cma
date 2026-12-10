@@ -69,9 +69,8 @@ impl DirectoryIdentity {
         home: &Path,
         metadata: &std::fs::Metadata,
     ) -> Result<Self> {
-        if !metadata.is_dir()
-            || metadata.dev() != std::fs::metadata(home).map_err(slot_record_io)?.dev()
-        {
+        let root = std::fs::symlink_metadata(home).map_err(slot_record_io)?;
+        if !root.is_dir() || !metadata.is_dir() || metadata.dev() != root.dev() {
             return Err(invalid_slot_record());
         }
         Ok(Self {
