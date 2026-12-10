@@ -1,0 +1,97 @@
+name: "Hosted shared archive measurement"
+on:
+  push:
+    branches: [diag/shared-archive-timing-1210]
+permissions:
+  contents: "read"
+jobs:
+  build:
+    name: "Measure archive (${{ matrix.profile }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [baseline, cma-256]
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 110
+    env:
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    defaults:
+      run:
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        run: "sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo \"::warning::Backend capacity preparation unavailable\""
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+          components: "rustfmt, clippy"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          save-if: "false"
+      -
+        name: "Install pinned nextest"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+      -
+        name: "Archive workspace tests"
+        env:
+          EXPERIMENT: ${{ matrix.profile }}
+        run: |
+          options=()
+          if [[ "$EXPERIMENT" == cma-256 ]]; then options+=(--config profile.test.package.cma.codegen-units=256); fi
+          # Only the workspace crate name, target kind, PID, time and RSS enter the log.
+          python3 -u - <<'PYTHON' &
+          import os, time
+          from pathlib import Path
+          while True:
+              for p in Path('/proc').glob('[0-9]*'):
+                  try:
+                      a = (p/'cmdline').read_bytes().split(b'\0')
+                      if b'--crate-name' not in a or a[a.index(b'--crate-name')+1] not in (b'cma',b'cmaeg'):
+                          continue
+                      name = a[a.index(b'--crate-name')+1].decode()
+                      kind = 'test-harness' if b'--test' in a else 'regular'
+                      rss = int((p/'statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE') // (1024**2)
+                      print(f'RUST-UNIT {time.time():.0f} {p.name} {name} {kind} {rss}MiB')
+                  except (OSError, IndexError, ValueError):
+                      pass
+              time.sleep(15)
+          PYTHON
+          observer=$!
+          trap 'kill "$observer" || true' EXIT
+          cargo nextest archive --timings --workspace --locked "${options[@]}" --archive-file "$RUNNER_TEMP/backend-tests.tar.zst"
+      -
+        name: "Upload Backend test archive"
+        # Pinned: consumers verify the SHA-256 digest this version records.
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+        with:
+          name: "measurement-tests-${{ matrix.profile }}-${{ github.run_id }}"
+          path: "${{ runner.temp }}/backend-tests.tar.zst"
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: "error"
+      - name: Preserve per-target Cargo timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: timing-${{ matrix.profile }}
+          path: api/target/cargo-timings/
+          retention-days: 1
+          if-no-files-found: warn
