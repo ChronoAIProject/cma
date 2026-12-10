@@ -243,6 +243,16 @@ test('restart status requires installed state, changed boot and exact clean runt
   const restart = value => validateLedgerStatus(value, identity, '1'.repeat(32),
     { installed: true, credentialed: false });
   assert.equal(restart(envelope).boot_id, status.boot_id);
+  const receiver = { ...identity, boot_id: status.boot_id };
+  const watermark = { receiver, record: { state: 'absent' } };
+  const withWatermark = owner_watermark => restart({ ...envelope, runtime: { ...status, owner_watermark } });
+  assert.equal(withWatermark(watermark).boot_id, status.boot_id);
+  for (const field of Object.keys(receiver)) {
+    assert.throws(() => withWatermark({ ...watermark, receiver: { ...receiver, [field]: 'other' } }));
+  }
+  assert.throws(() => withWatermark(null));
+  assert.throws(() => withWatermark({ ...watermark, record: { state: 'present', retired: false } }));
+  assert.throws(() => withWatermark({ ...watermark, unexpected: true }));
   for (const mutate of [
     (v) => { v.installation_ready = false; }, (v) => { v.boot_id = '1'.repeat(32); },
     (v) => { v.boot_id = 'invalid'; }, (v) => { v.sandbox_id = 'other'; },
