@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: 5fab86b652201eed3b5a7965832ba7108dae9b61
+          ref: 60246a1782d47c556d714002dd038285f87bff2b
       - name: Prepare backend runner capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
       # The monolithic AM test binary exceeded the runner's RAM and default swap.
