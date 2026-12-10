@@ -25,7 +25,7 @@ use crate::{fs_durability, paths};
 pub(crate) struct OwnedPath {
     relative: PathBuf,
     // Retain the original spelling of destinations and publication journals.
-    name_device: u64,
+    pub(super) name_device: u64,
     home_device: u64,
     inode: u64,
     workspace: Option<String>,
