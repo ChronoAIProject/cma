@@ -1,5 +1,8 @@
 use super::*;
-use crate::agent_ownership::{Authority, OwnershipCoordinator};
+use crate::agent_ownership::{
+    receiver_diagnostics::capture_acquisition_refusal, Authority, OwnershipCoordinator,
+    OwnershipError,
+};
 use std::future::Future;
 
 pub(super) enum WriteScope {
@@ -88,13 +91,27 @@ impl AgentCommandWorker {
         let Some(ownership) = self.ownership.as_ref().filter(|_| needs_agent) else {
             return Some(WriteScope::Ledger);
         };
-        tokio::time::timeout(
+        let envelope = &command.receipt.envelope;
+        let (result, refusal) = capture_acquisition_refusal(tokio::time::timeout(
             IO_BOUND,
-            ownership.acquire(&command.receipt.envelope.agent_id),
-        )
-        .await
-        .ok()?
-        .ok()?
-        .map(WriteScope::Owned)
+            ownership.acquire(&envelope.agent_id),
+        ))
+        .await;
+        let reason = match result {
+            Ok(Ok(Some(authority))) => return Some(WriteScope::Owned(authority)),
+            Err(_) => "ownership_timeout",
+            Ok(Ok(None)) => refusal.unwrap_or("no_local_owner"),
+            Ok(Err(error)) => refusal.unwrap_or(match error {
+                OwnershipError::Stale => "stale_authority",
+                OwnershipError::IncompatibleProtocol => "incompatible_protocol",
+                OwnershipError::Invalid(_) => "invalid_ownership_record",
+                OwnershipError::Unavailable(_) => "ownership_unavailable",
+            }),
+        };
+        self.ownership_wait_logs.get_with((envelope.command_id.clone(), reason), || {
+            tracing::info!(event = "command_ownership_wait", command_id = %envelope.command_id,
+                agent_id = %envelope.agent_id, reason, "Queued command is waiting for Agent ownership");
+        });
+        None
     }
 }
