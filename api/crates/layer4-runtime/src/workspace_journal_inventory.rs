@@ -309,6 +309,34 @@ mod tests {
     use super::*;
     use crate::workspace_source::trash::OwnedPath;
 
+    #[test]
+    fn retained_directory_identity_resumes_legacy_shared_trash_move() {
+        use crate::workspace_journal::{recover_shared_move, SharedMove};
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let source = home.join("checkout");
+        let trash = home.join(".trash");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir(&trash).unwrap();
+        fs::write(source.join("original"), "owned").unwrap();
+        let metadata = fs::metadata(&source).unwrap();
+        let movement = SharedMove {
+            relative: "checkout".into(), workspace: None, operation: "fixture".into(),
+            identity: (metadata.dev() ^ 1, metadata.ino()),
+        };
+        movement.persist(&trash).unwrap();
+        let intent = fs::read_dir(&trash).unwrap().next().unwrap().unwrap().path();
+        fs::rename(&source, movement.private(&trash).unwrap()).unwrap();
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("replacement"), "keep").unwrap();
+        recover_shared_move(&home, &trash, &intent).unwrap();
+        assert_eq!(fs::read(movement.ready(&trash).unwrap().join("original")).unwrap(), b"owned");
+        assert!(!intent.exists());
+        assert_eq!(fs::read(source.join("replacement")).unwrap(), b"keep");
+        assert_eq!(SweepCursor::default().sweep(&home, 1).unwrap(), 1);
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 0);
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn trash_resumed_reclamation_emits_original_operation_id() {

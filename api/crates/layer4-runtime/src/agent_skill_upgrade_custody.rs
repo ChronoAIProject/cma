@@ -409,6 +409,30 @@ mod tests {
     }
 
     #[test]
+    fn retained_directory_identity_resumes_legacy_skill_allocation() {
+        use std::os::unix::fs::MetadataExt;
+        let (config, request) = fixture();
+        let parent = root(&config, &request).unwrap();
+        let evidence = Stage::evidence(&config, &request);
+        let prefix = format!(".cma-skill-{}", request.request_sha256);
+        let original = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
+        let metadata = original.private.metadata().unwrap();
+        let old_device = metadata.dev() ^ 1;
+        std::fs::write(evidence.with_extension("allocate"), format!("{old_device}:{}", metadata.ino())).unwrap();
+        let mut record: serde_json::Value = serde_json::from_slice(&std::fs::read(&evidence).unwrap()).unwrap();
+        record["device"] = old_device.into();
+        std::fs::write(&evidence, serde_json::to_vec(&record).unwrap()).unwrap();
+        let stage_path = original.path.clone();
+        drop(original);
+        let reopened = Stage::read(&config, &evidence, &parent, &prefix).unwrap().unwrap();
+        reopened.require_current().unwrap();
+        reopened.clean_empty(&evidence).unwrap();
+        assert!(!stage_path.exists());
+        assert!(!evidence.exists());
+        cleanup(&config);
+    }
+
+    #[test]
     fn interrupted_private_allocation_and_occupied_isolation_recover() {
         for interrupted in [true, false] {
             let (config, request) = fixture();
