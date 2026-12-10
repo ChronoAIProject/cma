@@ -91,61 +91,88 @@ async fn missing_marker_does_not_mask_extra_worker_index() {
     assert_eq!(attempt["latest_attempt"]["effects"], 0);
     db.drop().await.unwrap();
 }
-#[tokio::test]
-#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
-async fn shared_startup_execution_identity_cannot_attest_drain() {
-    let db = fixture().await;
+pub(super) async fn fixture_user(db: &Database, name: &str, roles: &[&str]) -> Database {
     let password = uuid::Uuid::new_v4().to_string();
-    db.run_command(doc! {"createUser":"fixture-startup","pwd":&password,"roles":[{"role":"readWrite","db":db.name()},{"role":"dbAdmin","db":db.name()}]}).await.unwrap();
+    db.run_command(doc! {"createUser":name, "pwd":&password, "roles":roles.to_vec()})
+        .await
+        .unwrap();
     let mut options =
         ClientOptions::parse(std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap())
             .await
             .unwrap();
     options.credential = Some(
         Credential::builder()
-            .username("fixture-startup".to_owned())
+            .username(name.to_owned())
             .password(password)
             .source(db.name().to_owned())
             .build(),
     );
-    let startup = Client::with_options(options).unwrap().database(db.name());
-    legacy(&startup, "--migrate").await.unwrap();
-    let execution = runner(&startup).await.unwrap();
-    assert_eq!(
-        execution.activate("fixture drain").await,
-        Err("designated service-local migration operator required")
-    );
-    let base = execution.manifest(BASE).unwrap();
-    assert_eq!(
-        execution
-            .reconcile(base, "attempt", 1, "command", "fixture drain")
+    Client::with_options(options).unwrap().database(db.name())
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn explicit_operator_commands_require_ledger_privileges_and_record_identity() {
+    let db = fixture().await;
+    legacy(&db, "--migrate").await.unwrap();
+    for (user, roles) in [("schema-admin", &["dbAdmin"][..]), ("no-grants", &[][..])] {
+        let account = fixture_user(&db, user, roles).await;
+        assert_eq!(
+            cli(&account, &["--migration-activate", "fixture drain"]).await,
+            Err("service-local migration operator privileges required")
+        );
+        assert_eq!(
+            cli(
+                &account,
+                &[
+                    "--migration-reconcile",
+                    BASE,
+                    "attempt",
+                    "1",
+                    "command",
+                    "fixture drain"
+                ]
+            )
             .await,
-        Err("designated service-local migration operator required")
-    );
-    db.run_command(cma_service_migrations::operator_role(db.name(), LEDGER))
-        .await
-        .unwrap();
-    let operator_password = uuid::Uuid::new_v4().to_string();
-    db.run_command(doc! {"createUser":"fixture-operator","pwd":&operator_password,"roles":[{"role":format!("{LEDGER}_operator"),"db":db.name()}]}).await.unwrap();
-    let mut options =
-        ClientOptions::parse(std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap())
-            .await
-            .unwrap();
-    options.credential = Some(
-        Credential::builder()
-            .username("fixture-operator".to_owned())
-            .password(operator_password)
-            .source(db.name().to_owned())
-            .build(),
-    );
-    let operator = Client::with_options(options).unwrap().database(db.name());
-    runner(&operator)
+            Err("service-local migration operator privileges required")
+        );
+    }
+    let receipts = db.collection::<Document>(LEDGER);
+    assert!(receipts
+        .find_one(doc! {"_id":"activation"})
         .await
         .unwrap()
-        .activate("fixture independently observed drain")
+        .is_none());
+    let shared = fixture_user(&db, "shared", &["readWrite"]).await;
+    cli(&shared, &["--migration-activate", "fixture drain"])
         .await
         .unwrap();
-    assert!(legacy(&startup, "--migrate-replicas").await.is_err());
+    let activation = receipts
+        .find_one(doc! {"_id":"activation"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        activation.get_document("operator").unwrap(),
+        &doc! {"user":"shared", "db":db.name()}
+    );
+    assert_eq!(activation.get_str("evidence").unwrap(), "fixture drain");
+    assert_eq!(
+        cli(
+            &shared,
+            &[
+                "--migration-reconcile",
+                BASE,
+                "attempt",
+                "1",
+                "command",
+                "fixture drain"
+            ]
+        )
+        .await,
+        Err("pending command or expired fence changed")
+    );
+    assert!(legacy(&db, "--migrate-replicas").await.is_err());
     db.drop().await.unwrap();
 }
 
@@ -271,19 +298,10 @@ async fn automation_v6_missing_index_recovers_in_both_entry_points() {
         runner.status(manifest).await.unwrap()["latest_attempt"]["outcome"],
         "completed"
     );
-    db.run_command(cma_service_migrations::operator_role(db.name(), LEDGER))
+    let operator = fixture_user(&db, "operator", &["readWrite"]).await;
+    cli(&operator, &["--migration-activate", "fixture drain"])
         .await
         .unwrap();
-    let message = db.run_command(doc! {"connectionStatus":1}).await.unwrap();
-    let user = message
-        .get_document("authInfo")
-        .unwrap()
-        .get_array("authenticatedUsers")
-        .unwrap()[0]
-        .as_document()
-        .unwrap();
-    db.client().database(user.get_str("db").unwrap()).run_command(doc!{"grantRolesToUser":user.get_str("user").unwrap(),"roles":[{"role":format!("{LEDGER}_operator"),"db":db.name()}]}).await.unwrap();
-    runner.activate("fixture drain").await.unwrap();
     let release = || {
         Release{source:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",image:"example.invalid/cma-event-gateway@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
     };

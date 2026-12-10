@@ -69,7 +69,6 @@ mod tests {
     #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
     async fn forward_owner_index_preserves_the_convergence_receipt() {
         let db = crate::tests::fixture().await;
-        crate::tests::grant_fixture_operator(&db, atomic_lifecycle::LEDGER).await;
         let runner = atomic_lifecycle::runner(&db).await.unwrap();
         runner.activate("Fixture writers drained").await.unwrap();
         let release = || {

@@ -18,6 +18,7 @@ const selections = [
   ['package(=cmaeg) and kind(test) and binary(=console) and test(~shared_)', 'only', true],
   ['package(=cma) and test(=store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows)', 'only', true],
   ['package(=cma-service-migrations) and kind(lib)', 'only', true],
+  ['package(=cma) and kind(test) and binary(=migration_operator_cli) and test(=activation_checks_database_privileges_and_records_the_shared_principal)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~migrations::)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~optional_forms_storage)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~optional_media_continuation_storage)', 'only', true],
@@ -113,7 +114,7 @@ for (const reuse of [false, true]) {
       f.run();
       const calls = f.calls();
       const cargo = calls.filter(row => row.command === 'cargo');
-      assert.equal(selections.length, 42);
+      assert.equal(selections.length, 43);
       assert.equal(cargo.length, selections.length, 'no cargo build/test or hidden recompilation in archive mode');
       for (const [index, row] of cargo.entries()) {
         const [selection, ignored, converted] = selections[index];

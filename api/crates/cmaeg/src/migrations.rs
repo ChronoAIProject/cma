@@ -252,22 +252,13 @@ mod mongo_tests {
         ));
         legacy(&db, "--migrate").await.unwrap();
         let runner = runner(&db).await.unwrap();
-        db.run_command(cma_service_migrations::operator_role(db.name(), LEDGER))
-            .await
-            .unwrap();
-        let message = db.run_command(doc! {"connectionStatus":1}).await.unwrap();
-        let user = message
-            .get_document("authInfo")
-            .unwrap()
-            .get_array("authenticatedUsers")
-            .unwrap()[0]
-            .as_document()
-            .unwrap();
-        db.client().database(user.get_str("db").unwrap()).run_command(doc! {"grantRolesToUser":user.get_str("user").unwrap(),"roles":[{"role":format!("{LEDGER}_operator"),"db":db.name()}]}).await.unwrap();
-        runner
-            .activate("fixture legacy command drained and old execution authority retired")
-            .await
-            .unwrap();
+        let operator = drift_tests::fixture_user(&db, "operator", &["readWrite"]).await;
+        cli(
+            &operator,
+            &["--migration-activate", "fixture legacy writers drained"],
+        )
+        .await
+        .unwrap();
         assert!(legacy(&db, "--migrate").await.is_err());
         assert!(legacy(&db, "--migrate-replicas").await.is_err());
         let markers = db.collection::<Document>(crate::records::mongo::MIGRATIONS);
