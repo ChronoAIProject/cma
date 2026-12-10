@@ -269,7 +269,14 @@ impl MongoSandboxStore {
                     { "$eq": ["$active_credential_receiver.runtime.boot_id", "$record.runtime.boot_id"] },
                     { "$eq": ["$active_credential_receiver.runtime.provision_generation", generation] },
                 ] },
-                { "$eq": ["$op_lease.owner_member", { "$literal": scope.member_instance_id }] },
+                { "$and": [
+                    { "$eq": ["$sandbox_receiver_owner.epoch", observed] },
+                    { "$eq": ["$sandbox_receiver_owner.instance_id", { "$literal": scope.member_instance_id }] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.sandbox_id", "$_id"] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.generation", generation] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.boot_id", "$record.runtime.boot_id"] },
+                    { "$eq": ["$op_lease.owner_member", { "$literal": scope.member_instance_id }] },
+                ] },
             ] },
         ] };
         let next = observed.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
