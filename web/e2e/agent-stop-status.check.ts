@@ -89,6 +89,10 @@ for (const viewportWidth of [390, 1600]) {
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      let releaseFirst!: () => void;
+      const heldFirst = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
       let releaseLookup!: () => void;
       const heldLookup = new Promise<void>((resolve) => {
         releaseLookup = resolve;
@@ -110,6 +114,7 @@ for (const viewportWidth of [390, 1600]) {
           return route.fallback();
         });
         const posts = await routeFollowupStop(page, fixture, async (attempt) => {
+          if (attempt === 1) await heldFirst;
           if (attempt === 2) await heldRetry;
           return attempt <= 2;
         });
@@ -118,6 +123,9 @@ for (const viewportWidth of [390, 1600]) {
         // Pause only after the lazy Agent route has finished mounting.
         await page.clock.pauseAt(now);
         await stopButton(page).click();
+        await expect.poll(() => posts.length).toBe(1);
+        await expect(page.getByText('We can’t confirm this response action')).toHaveCount(0);
+        releaseFirst();
         const statuses = page.getByRole('status');
         const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
         const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
@@ -177,6 +185,7 @@ for (const viewportWidth of [390, 1600]) {
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
       } finally {
+        releaseFirst();
         releaseLookup();
         releaseRetry();
         await fixture.close(page);
