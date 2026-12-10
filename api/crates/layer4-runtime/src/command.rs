@@ -361,7 +361,10 @@ fn terminate_session(_session: Option<i32>, _signal: i32) -> Result<bool> {
     Err(command_join_error())
 }
 
-async fn confirm_command_joined(session: Option<i32>, wait_for_reap: bool) -> Result<()> {
+pub(crate) async fn confirm_command_joined(
+    session: Option<i32>,
+    wait_for_reap: bool,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         let session = session.ok_or_else(command_join_error)?;
@@ -399,7 +402,7 @@ async fn confirm_command_joined(session: Option<i32>, wait_for_reap: bool) -> Re
     }
 }
 
-async fn stop_command(
+pub(crate) async fn stop_command(
     child: &mut tokio::process::Child,
     session: Option<i32>,
 ) -> Result<std::io::Result<std::process::ExitStatus>> {

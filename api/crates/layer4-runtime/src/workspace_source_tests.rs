@@ -566,3 +566,11 @@ impl Drop for RecoveryFixture {
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
+
+#[cfg(target_os = "linux")]
+#[path = "workspace_incomplete_checkout_tests.rs"]
+pub(crate) mod incomplete_checkout;
+
+#[cfg(target_os = "linux")]
+#[path = "workspace_isolation_restart_tests.rs"]
+mod isolation_restart;

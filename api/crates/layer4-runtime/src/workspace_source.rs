@@ -237,6 +237,9 @@ pub(crate) async fn prepare(
             }
             WorkspaceSource::Init => init_workspace(&path, &git).await?,
         }
+        #[cfg(all(test, target_os = "linux"))]
+        tests::incomplete_checkout::before_identity_marker(&path).await;
+        crate::install::check_materialization()?;
         install_worktree_metadata(&path, &request.workspace_id)?;
         resolve_commit(&path, &git, "HEAD").await
     }

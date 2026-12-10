@@ -119,6 +119,7 @@ impl GitRunner {
             });
         }
 
+        crate::install::check_materialization()?;
         let spawn = ManagedSpawnPermit::begin();
         let mut child = command.spawn().map_err(|error| {
             RuntimeError::unavailable(
@@ -128,32 +129,57 @@ impl GitRunner {
         })?;
         let managed = spawn.register(child.id());
         let session = child.id().and_then(|pid| i32::try_from(pid).ok());
-        let stdout = child.stdout.take().ok_or_else(|| {
-            RuntimeError::unavailable("git_io_failed", "git stdout was not piped")
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            RuntimeError::unavailable("git_io_failed", "git stderr was not piped")
-        })?;
+        let pipe_error = |detail| {
+            if crate::install::is_materializing() {
+                crate::command::command_join_error()
+            } else {
+                RuntimeError::unavailable("git_io_failed", detail)
+            }
+        };
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| pipe_error("git stdout was not piped"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| pipe_error("git stderr was not piped"))?;
         let stdout = tokio::spawn(read_bounded(stdout));
         let stderr = tokio::spawn(read_bounded(stderr));
 
-        let status = match tokio::time::timeout(timeout, child.wait()).await {
-            Ok(status) => status.map_err(|error| {
-                RuntimeError::unavailable(
-                    "git_wait_failed",
-                    format!("wait for git {operation}: {error}"),
-                )
-            })?,
-            Err(_) => {
-                terminate_session(session);
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                return Err(RuntimeError::unavailable(
-                    "git_timeout",
-                    format!("git {operation} exceeded {} seconds", timeout.as_secs()),
-                ));
+        let status = tokio::select! {
+            biased;
+            () = crate::install::materialization_cancelled() => {
+                crate::command::stop_command(&mut child, session).await?
+                    .map_err(|_| crate::command::command_join_error())?;
+                crate::command::confirm_command_joined(session, true).await?;
+                return Err(crate::install::materialization_interrupted());
+            }
+            status = tokio::time::timeout(timeout, child.wait()) => match status {
+                Ok(status) => status.map_err(|error| {
+                    if crate::install::is_materializing() {
+                        crate::command::command_join_error()
+                    } else {
+                        RuntimeError::unavailable("git_wait_failed", format!("wait for git {operation}: {error}"))
+                    }
+                })?,
+                Err(_) => {
+                    if crate::install::is_materializing() {
+                        crate::command::stop_command(&mut child, session).await?
+                            .map_err(|_| crate::command::command_join_error())?;
+                        crate::command::confirm_command_joined(session, true).await?;
+                    } else {
+                        terminate_session(session);
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                    }
+                    return Err(RuntimeError::unavailable("git_timeout", format!("git {operation} exceeded {} seconds", timeout.as_secs())));
+                }
             }
         };
+        if crate::install::is_materializing() {
+            crate::command::confirm_command_joined(session, false).await?;
+        }
         drop(managed);
         let stdout = join_output(stdout, operation).await?;
         let stderr = join_output(stderr, operation).await?;

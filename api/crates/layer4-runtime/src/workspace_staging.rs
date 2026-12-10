@@ -8,7 +8,7 @@ use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
     InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
 };
-use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
+use layer3_adapter::{CommandReceipt, WorkspaceRequest};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use super::validate_staging_request as validate;
@@ -57,7 +57,7 @@ pub(crate) async fn prepare(
     .await
 }
 
-/// Caller holds the authoritative workspace name and operation guard.
+#[cfg(test)]
 pub(crate) async fn prepare_with<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
@@ -68,10 +68,27 @@ pub(crate) async fn prepare_with<F: std::future::Future<Output = Result<Vec<Comm
     Ok(stage)
 }
 
+#[cfg(test)]
 pub(super) async fn prepare_checkpoint(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
 ) -> Result<Stage> {
+    begin(config, payload, |_| async {
+        Err(discard_unconfirmed(
+            "recovery requires a current mutation permit",
+        ))
+    })
+    .await?
+    .map_err(|_| discard_unconfirmed("workspace mutation fence changed"))
+}
+
+/// Caller holds the Workspace operation and the live Home writer guard. Only
+/// the current mutation permit may dispose of an unpromised private checkout.
+pub(crate) async fn begin<F: std::future::Future<Output = crate::mutation_ledger::Fenced<()>>>(
+    config: &RuntimeConfig,
+    payload: &InitializeWorkspacePayload,
+    recover: impl FnOnce(PathBuf) -> F,
+) -> crate::mutation_ledger::Fenced<Stage> {
     validate(payload)?;
     let plan = &payload.workspace;
     let staging = config.home.join(".cma/staging");
@@ -165,19 +182,12 @@ pub(super) async fn prepare_checkpoint(
                 plan.clone_depth,
             )
             .with_repository_connection(plan.repository_connection_id.clone());
-            let receipt = if exists(&checkout)? {
-                workspace_source::inspect_prepared(&checkout_root, config.allow_local_git, &request)
-                    .await?
-                    .ok_or_else(|| invalid("workspace clone completion is unproved"))?
-            } else if matches!(
-                plan.source,
-                WorkspaceSource::RepositorySnapshot { .. }
-                    | WorkspaceSource::PublicRepositorySnapshot { .. }
-            ) {
-                crate::repository_snapshot::prepare(config, &checkout_root, &request).await?
-            } else {
-                workspace_source::prepare(&checkout_root, config.allow_local_git, &request).await?
-            };
+            if prior_intent.is_some() {
+                if let Err(refusal) = recover(checkout.clone()).await? {
+                    return Ok(Err(refusal));
+                }
+            }
+            let receipt = crate::install::materialize(config, &checkout_root, request).await?;
             let metadata = checked_checkout(&checkout, &plan.workspace_id)?;
             if metadata.dev()
                 != std::fs::symlink_metadata(&config.home)
@@ -204,12 +214,57 @@ pub(super) async fn prepare_checkpoint(
             checkpoint
         }
     };
-    Ok(Stage {
+    Ok(Ok(Stage {
         home: config.home.clone(),
         directory,
         plan: plan.clone(),
         checkpoint,
-    })
+    }))
+}
+
+/// Invoked by the ledger's fenced publication callback, after writer finality.
+pub(crate) fn isolate_incomplete(
+    config: &RuntimeConfig,
+    payload: &InitializeWorkspacePayload,
+) -> Result<()> {
+    let directory = config.home.join(".cma/staging").join(&payload.rt_op_id);
+    let checkout_root = directory.join("checkout");
+    for path in [
+        config.home.join(".cma"),
+        config.home.join(".cma/staging"),
+        directory.clone(),
+        checkout_root.clone(),
+    ] {
+        ensure_directory(&config.home, &path).map_err(|error| discard_unconfirmed(error.detail))?;
+    }
+    let intent = read_cleanup::<StagingIntent>(&directory.join("intent.json"))?;
+    let digest = staging_digest(payload)?;
+    if !intent.is_some_and(|intent| {
+        intent.matches(&payload.rt_op_id, &digest)
+            && (intent.tracks_setup || payload.setup.commands.is_empty())
+    }) || exists(&directory.join("stage.json"))?
+        || exists(&directory.join("discarded.json"))?
+        || exists(&directory.join("setup-started.json"))?
+        || exists(&config.home.join(&payload.workspace.name))?
+    {
+        return Err(discard_unconfirmed(
+            "private checkout no longer precedes its first checkpoint",
+        ));
+    }
+    let path = checkout_root.join(&payload.workspace.name);
+    if exists(&path)? {
+        use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
+        let target = OwnedPath::capture(&config.home, &path)
+            .map_err(|error| discard_unconfirmed(error.detail))?;
+        atomic_move_to_trash(&config.home, &target, &payload.rt_op_id)
+            .map_err(|error| discard_unconfirmed(error.detail))?;
+        if exists(&path)? {
+            return Err(discard_unconfirmed(
+                "private checkout still occupies its staging path",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn setup_indeterminate() -> RuntimeError {
@@ -248,7 +303,7 @@ impl Stage {
         Ok(())
     }
 
-    async fn setup<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
+    pub(crate) async fn setup<F: std::future::Future<Output = Result<Vec<CommandReceipt>>>>(
         &mut self,
         config: &RuntimeConfig,
         plan: &CommandPlan,
