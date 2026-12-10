@@ -1,11 +1,11 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::*;
 const NOW: &str = "2026-09-05T00:30:00Z";
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxWorkerStore};
+use layer2_core::sandbox::store::SandboxEventStore;
 
 use super::mongo_fixtures::reopen_fixture;
 
@@ -13,6 +13,52 @@ use super::mongo_fixtures::reopen_fixture;
 mod receiver_epoch;
 #[path = "mongo_refusal_tests.rs"]
 mod refusals;
+
+/// Expire the admitted Revive lease and take it over as `member` through the
+/// numbered worker path, as a successor Agent Manager does. Pinned on the heap
+/// before the caller polls it, like the fixtures.
+fn take_over_revive<'a>(
+    store: &'a MongoSandboxStore,
+    id: &'a SandboxId,
+    member: &'a str,
+) -> impl std::future::Future<Output = OperationContext> + 'a {
+    Box::pin(expire_and_take_over_revive(store, id, member))
+}
+
+async fn expire_and_take_over_revive(
+    store: &MongoSandboxStore,
+    id: &SandboxId,
+    member: &str,
+) -> OperationContext {
+    let phases = store.sandbox_phases("reviving");
+    let now_ms = phases.server_time_ms().await.unwrap();
+    let expired = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired.matched_count, 1);
+    let admitted = store
+        .read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .expect("the admitted Revive must read back as a numbered operation");
+    assert_ne!(admitted.lease.owner_member, member);
+    let Confirmed::Applied(successor) = phases
+        .claim_expired_operation(&admitted, member, admitted.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("another worker must take over the expired admitted Revive");
+    };
+    assert_eq!(successor.lease.owner_member, member);
+    assert_eq!(successor.lease.op_id, admitted.lease.op_id);
+    assert_eq!(successor.lease.op_fence, admitted.lease.op_fence + 1);
+    successor
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -59,12 +105,9 @@ async fn retained_reopen_mongo_two_instances_preserve_receipt_and_old_reader_fie
         parent.runtime.as_ref().unwrap().provision_generation,
         Some(2)
     );
-    // An unchanged aggregate save/worker claim must preserve additive receipt.
-    store
-        .claim_sandbox_work(id, "next-worker", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    // A numbered worker takeover keeps the revision and must preserve the
+    // additive receipt.
+    take_over_revive(&store, id, "next-worker").await;
     assert_eq!(
         store.retained_reopen_receipt(id).await.unwrap().as_ref(),
         Some(&receipt)
@@ -127,11 +170,8 @@ async fn retained_reopen_mongo_abort_has_no_partial_fences_and_lost_commit_recon
     session.commit_transaction().await.unwrap();
     let time = session.operation_time().unwrap();
     // Simulate lost reply, then progress by another worker before reconciliation.
-    store
-        .claim_sandbox_work(id, "other-worker", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    let successor = take_over_revive(&store, id, "other-worker").await;
+    assert_eq!(successor.lease.op_id, receipt.accepted.operation_id);
     transaction::reconcile(&store, &receipt, &event, time, repeat)
         .await
         .unwrap();
