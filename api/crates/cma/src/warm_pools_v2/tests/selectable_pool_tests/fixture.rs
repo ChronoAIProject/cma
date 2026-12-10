@@ -68,8 +68,6 @@ impl Fixture {
             mongo.clone(),
             mongo.clone(),
             Arc::new(FakePlanner),
-            spec(&image(LANE, 1), 1000, 1024).home,
-            SandboxCapacity::default(),
         ));
         store.seed_lane_releases(now_ms()).await.unwrap();
         let control = Arc::new(FakeControl::default());
@@ -78,7 +76,7 @@ impl Fixture {
             Arc::new(WarmPoolV2Administration::new(
                 store.clone(),
                 control.clone(),
-                source(1),
+                source(1, &db),
                 Arc::new(FakePlanner),
                 Arc::new(FakeWake::default()),
                 MEMBER.into(),
@@ -112,7 +110,7 @@ impl Fixture {
         let controller = LaneReleaseController::new(
             self.store.clone(),
             self.control.clone(),
-            source(version),
+            source(version, &self.db),
             Arc::new(FakeWake::default()),
         );
         controller
@@ -151,7 +149,7 @@ impl Fixture {
             &self.admin,
             Method::PUT,
             &format!("{POOLS}/{id}"),
-            "disable",
+            &format!("disable-{id}-{revision}"),
             json!({"expected_revision":revision,"target_replicas":0}),
         )
         .await;
@@ -204,7 +202,7 @@ impl Fixture {
     }
 }
 
-fn source(version: u32) -> Arc<ReleasedRuntimeDesiredSource> {
+fn source(version: u32, db: &Database) -> Arc<ReleasedRuntimeDesiredSource> {
     Arc::new(ReleasedRuntimeDesiredSource::new(
         Arc::new(PinnedReleasedRuntime::new(image(LANE, version), None)),
         Arc::new(FakePlanner),
@@ -215,6 +213,7 @@ fn source(version: u32) -> Arc<ReleasedRuntimeDesiredSource> {
         },
         None,
         Arc::new(Notify::new()),
+        Some(db.clone()),
     ))
 }
 

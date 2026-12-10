@@ -100,7 +100,8 @@ fn resolve_unpinned_agent_release(
     let sandbox_key = format!("agent-manager:{}:sandbox", operation.key);
     let expected_profile = private_sandbox_profile_id(&sandbox.owner, &sandbox_key).ok();
     let plain_default_agent = operation.document_schema_version == schema::DOCUMENT_SCHEMA_VERSION
-        && operation.input.behavior.uses_repository_profile()
+        && (operation.input.behavior.uses_repository_profile()
+            || operation.released_lane == Some(ReleasedLane::Agent))
         && request.image.is_none()
         && !request.desktop
         && !request.machine_included
@@ -118,7 +119,8 @@ fn resolve_unpinned_agent_release(
         operation.repository_access_pin.as_ref(),
     ) {
         (Some(resolved), pin) => {
-            let lane = managed_lifecycle_release_lane(request, operation.input.behavior);
+            let lane = managed_lifecycle_release_lane(request, operation.input.behavior)
+                .or(operation.released_lane);
             if !plain_default_agent || lane != Some(ReleasedLane::Agent) {
                 return if operation.released_lane.is_some() {
                     Err(lifecycle_release_mismatch())

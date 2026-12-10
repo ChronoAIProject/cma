@@ -19,7 +19,7 @@ const SECOND: &str = "cma-1";
 fn active(harness: &Harness, version: u32, replicas: u32) -> String {
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         version,
         replicas,

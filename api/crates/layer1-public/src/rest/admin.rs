@@ -208,6 +208,8 @@ pub(crate) enum CollectionProblem {
     NotAnOperator,
     InvalidRequest,
     Conflict,
+    WarmPoolActive,
+    WarmPoolAmbiguous,
     NotFound,
     Unavailable,
     /// An Idempotency-Key replayed with a different request.
@@ -265,6 +267,18 @@ impl IntoResponse for CollectionProblem {
                 "invalid-admin-request",
                 "The operator request parameters are not valid.",
                 "invalid_admin_request",
+            ),
+            Self::WarmPoolActive => (
+                StatusCode::CONFLICT,
+                "warm-pool-active",
+                "Disable the current pool first.",
+                "warm_pool_active",
+            ),
+            Self::WarmPoolAmbiguous => (
+                StatusCode::CONFLICT,
+                "warm-pool-ambiguous",
+                "Disable the conflicting legacy pool before selecting a default.",
+                "warm_pool_ambiguous",
             ),
             Self::Conflict => (
                 StatusCode::CONFLICT,

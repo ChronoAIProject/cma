@@ -119,7 +119,7 @@ async fn a_provider_change_during_a_reconcile_pass_starts_the_next_pass_at_once(
     harness.store.seed_lane_releases(NOW).await.unwrap();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         1,
@@ -250,6 +250,7 @@ async fn a_released_pointer_move_during_a_lane_pass_stages_without_the_safety_ti
         },
         None,
         changed.clone(),
+        None,
     ));
     assert!(Arc::ptr_eq(&source.changed(), &changed));
     let controller = Arc::new(LaneReleaseController::new(

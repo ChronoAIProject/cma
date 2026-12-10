@@ -93,6 +93,7 @@ pub(crate) struct ReleasedRuntimeDesiredSource {
     planner: Arc<dyn PoolPlanner>,
     agent: LaneDefaults,
     machine: Option<LaneDefaults>,
+    database: Option<mongodb::Database>,
     changed: Arc<Notify>,
 }
 
@@ -106,12 +107,14 @@ impl ReleasedRuntimeDesiredSource {
         agent: LaneDefaults,
         machine: Option<LaneDefaults>,
         changed: Arc<Notify>,
+        database: Option<mongodb::Database>,
     ) -> Self {
         Self {
             released,
             planner,
             agent,
             machine,
+            database,
             changed,
         }
     }
@@ -151,12 +154,19 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
                 "the {lane} lane has an empty released image"
             )));
         }
+        let capacity = crate::store::warm_pools_v2::selection::capacity(
+            self.database.as_ref(),
+            lane,
+            defaults.capacity,
+        )
+        .await
+        .map_err(|error| WarmPoolV2Error::Store(error.to_string()))?;
         let spec = NativePoolSpec {
             cold_canary: false,
             generation,
             image: layer3_adapter::released_image(image.clone()),
-            cpu_millis: defaults.capacity.cpu_millis,
-            memory_mib: defaults.capacity.memory_mib,
+            cpu_millis: capacity.cpu_millis,
+            memory_mib: capacity.memory_mib,
             home: defaults.home.clone(),
         };
         let planned = self.planner.plan(&spec)?;

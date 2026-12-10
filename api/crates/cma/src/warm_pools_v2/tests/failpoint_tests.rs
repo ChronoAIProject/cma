@@ -45,7 +45,7 @@ async fn fp5_holds_a_leased_reconcile_before_its_provider_write() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         31,
         2,
@@ -133,7 +133,7 @@ async fn fp5_released_after_retirement_never_dispatches_a_provider_create() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         47,
         10,
@@ -224,7 +224,7 @@ async fn fp5_store_probe_returns_false_and_preserves_retired_tombstone() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         49,
         10,
@@ -364,7 +364,7 @@ async fn fp5_held_on_scheduler_does_not_block_other_targets_or_same_pool_retirem
 
     let mut c2_record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         58,
         1,

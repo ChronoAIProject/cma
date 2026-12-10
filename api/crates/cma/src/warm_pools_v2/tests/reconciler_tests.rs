@@ -236,7 +236,7 @@ async fn a_stale_fence_cannot_overwrite_a_newer_resize() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         2,
@@ -317,7 +317,7 @@ async fn a_provider_failure_is_recorded_and_retried_under_the_same_lease() {
     let harness = Harness::new();
     let mut record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         3,
@@ -404,7 +404,7 @@ async fn a_disabled_pool_keeps_its_members_until_in_flight_claims_settle() {
     let harness = Harness::new();
     let mut record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         0,
@@ -522,7 +522,7 @@ async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
     let harness = Harness::new();
     let mut record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         4,
         1,
@@ -547,7 +547,7 @@ async fn a_reconcile_resumed_after_retirement_reaches_no_provider() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         41,
         10,
@@ -588,7 +588,7 @@ async fn an_existing_pool_with_a_greater_fence_refuses_at_the_provider() {
     let harness = Harness::new();
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         43,
         10,
@@ -621,7 +621,7 @@ async fn an_existing_pool_with_a_greater_fence_refuses_at_the_provider() {
 fn matching_replicas_pending_upstream_observation_does_not_retrigger_converge() {
     let record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         51,
         3,

@@ -22,6 +22,7 @@ pub(super) async fn ready_candidate(
     store: &MongoSandboxStore,
     desired: &NativePreparedPlan,
     observed_at: &str,
+    selection: Option<&crate::store::warm_pools_v2::selection::SelectedPool>,
     session: &mut mongodb::ClientSession,
 ) -> Result<Candidate, AdmissionError> {
     let now = layer2_core::seconds_from_rfc3339(observed_at)
@@ -33,9 +34,16 @@ pub(super) async fn ready_candidate(
     } else {
         doc! {"$ne":true}.into()
     };
+    let mut filter = doc! {"kind":"reservation","state":"ready","machine":channel};
+    if let Some(pool) = selection {
+        filter.insert(
+            "record.payload.home.receipt.native_authority.claim.request.pool.config_sha256",
+            &pool.id,
+        );
+    }
     let mut cursor = store
         .native_prepared
-        .find(doc! {"kind":"reservation","state":"ready","machine":channel})
+        .find(filter)
         .sort(doc! {"_id":1})
         .limit(2)
         .session(&mut *session)

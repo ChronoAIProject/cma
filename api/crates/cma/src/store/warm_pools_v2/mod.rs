@@ -1,8 +1,8 @@
-//! Durable MongoDB store for Warm Pool v2 (`lane_releases`, `warm_pool_targets_v2`, `pool_claim_leases`).
-//! Multi-document mutations use guarded snapshot transactions; mutation permits are single-row writes.
+//! Durable Warm Pool v2 store. Multi-document mutations use guarded snapshot transactions.
 
 pub(crate) mod adapter_contract;
 mod admin_ledger;
+mod admin_selection;
 mod admin_txns;
 mod claim_txns;
 pub(crate) mod detached_home;
@@ -19,6 +19,7 @@ mod reconcile_txns;
 mod release_queries;
 mod release_txns;
 mod release_txns_fast;
+pub(crate) mod selection;
 mod snapshot_tx;
 pub(crate) mod types;
 
@@ -45,12 +46,12 @@ use crate::{
 
 pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
 pub(crate) use release_queries::WritablePoolShape;
-use types::AdminOpSettlementKey;
 pub(crate) use types::{
-    AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, ClaimGuardReceipt,
-    EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome, Op1BClaimGuardInput,
-    OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PreparedRefillGuardInput,
-    PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput, WarmPoolV2StoreError,
+    AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
+    ClaimGuardReceipt, EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome,
+    Op1BClaimGuardInput, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
+    PreparedRefillGuardInput, PromoteLaneCandidateInput, ReconcileObservation,
+    StageLaneCandidateInput, WarmPoolV2StoreError,
 };
 
 /// MongoDB-backed implementation of `WarmPoolV2Store`.
