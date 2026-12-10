@@ -40,19 +40,25 @@ fn begin_fixture_retirement(sandbox: &mut Sandbox, operation_id: &str) -> Active
 }
 
 pub(super) async fn fixture() -> (Temp, ArchiveStore, Request, Vec<u8>) {
+    fixture_on(fixture_database().await, false).await
+}
+
+async fn fixture_database() -> Database {
     let client = Client::with_uri_str(
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo required"),
     )
     .await
     .unwrap();
-    let database = client.database(&format!(
+    client.database(&format!(
         "retirement_archive_{}",
         uuid::Uuid::new_v4().simple()
-    ));
-    fixture_on(database).await
+    ))
 }
 
-async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>) {
+async fn fixture_on(
+    database: Database,
+    historical_queue_hint: bool,
+) -> (Temp, ArchiveStore, Request, Vec<u8>) {
     let client = database.client().clone();
     let temp = Temp::new();
     let mut request = request(&temp);
@@ -88,6 +94,10 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
         mongodb::bson::serialize_to_document(&lease).unwrap(),
     );
     source.insert("owner_slot_released", true);
+    if historical_queue_hint {
+        // The predecessor queued ordinary work even before a worker acquired a lease.
+        source.insert("work_pending", true);
+    }
     let event = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: sandbox.id,
         seq: 1,
@@ -116,7 +126,7 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
 }
 
 pub(in crate::store) async fn verify_legal_consent_census(admin: &Database, runtime: &Database) {
-    let (_temp, admin_store, request, bytes) = fixture_on(admin.clone()).await;
+    let (_temp, admin_store, request, bytes) = fixture_on(admin.clone(), false).await;
     admin_store.admit(&request, &bytes).await.unwrap();
     let store = ArchiveStore {
         client: runtime.client().clone(),
@@ -147,7 +157,7 @@ pub(in crate::store) async fn verify_legal_consent_census(admin: &Database, runt
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn durable_hold_refuses_stale_workers_saves_and_unverified_completion() {
-    let (_temp, store, request, bytes) = fixture().await;
+    let (_temp, store, request, bytes) = fixture_on(fixture_database().await, true).await;
     let ordinary =
         crate::store::sandbox_mongo::MongoSandboxStore::open(&store.client, store.database.name())
             .await
@@ -198,7 +208,7 @@ async fn durable_hold_refuses_stale_workers_saves_and_unverified_completion() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_release() {
-    let (temp, store, request, bytes) = fixture().await;
+    let (temp, store, request, bytes) = fixture_on(fixture_database().await, true).await;
     store.admit(&request, &bytes).await.unwrap();
     let (_, workspace, worktree, mut agent) =
         crate::store::sandbox_mongo_integration_tests::ledger_retirement_tests::hierarchy();
@@ -311,6 +321,11 @@ async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_re
         .unwrap();
     store
         .retain_restore(&request, &bytes, &restore)
+        .await
+        .unwrap();
+    let verification_bytes = custody.read(&restore).await.unwrap();
+    store
+        .retain_verification_evidence(&request, &bytes, &verification_bytes)
         .await
         .unwrap();
     let receipt = RetirementArchiveReceipt {
