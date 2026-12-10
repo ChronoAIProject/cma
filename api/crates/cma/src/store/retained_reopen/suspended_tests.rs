@@ -284,6 +284,40 @@ fn pinned<F: std::future::Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Bo
     Box::pin(build())
 }
 
+/// The owner epochs a suspended reopen reads back on admission and after a
+/// cross-member takeover. Without a durable epoch the admitted Revive leaves it
+/// pending (stored null, read back as 0) until its replacement binds, and a
+/// takeover keeps it pending. A durable epoch is carried into the admission
+/// unchanged, kept by the incumbent, and advanced by one on takeover.
+fn owner_epochs(durable: Option<u64>) -> (u64, u64) {
+    durable.map_or((0, 0), |epoch| (epoch, epoch + 1))
+}
+
+/// The stored form of a read-back owner epoch: 0 is the pending null.
+fn stored_epoch(epoch: u64) -> Bson {
+    if epoch == 0 {
+        Bson::Null
+    } else {
+        Bson::Int64(i64::try_from(epoch).unwrap())
+    }
+}
+
+/// Record a durable owner epoch on the retained row before admission.
+fn seed_durable_epoch<'a>(
+    client: &'a mongodb::Client,
+    name: &'a str,
+    sandbox: &'a layer2_core::sandbox::Sandbox,
+    durable: Option<u64>,
+) -> impl std::future::Future<Output = ()> + 'a {
+    use crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch;
+
+    Box::pin(async move {
+        if let Some(epoch) = durable {
+            seed_owner_epoch(client, name, sandbox, i64::try_from(epoch).unwrap()).await;
+        }
+    })
+}
+
 fn caller(owner: SubjectId) -> Caller {
     Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]))
 }
@@ -569,13 +603,20 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_reopen_stamps_revive_routing_fields_for_discovery_and_takeover() {
-    pinned(routing_fields_scenario).await
+    pinned(|| routing_fields_scenario(None)).await
 }
 
-async fn routing_fields_scenario() {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn suspended_reopen_advances_a_durable_owner_epoch_for_discovery_and_takeover() {
+    pinned(|| routing_fields_scenario(Some(1))).await
+}
+
+async fn routing_fields_scenario(durable: Option<u64>) {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, QuiescenceTarget};
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 
+    let (admitted_epoch, takeover_epoch) = owner_epochs(durable);
     let (client, name, store) = database().await;
     let child = live(&store, "sbx_suspended_routing", false).await;
     let id = &child.sandbox_id;
@@ -596,6 +637,7 @@ async fn routing_fields_scenario() {
         .unwrap();
 
     let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
+    seed_durable_epoch(&client, &name, &snapshot.retained.sandbox, durable).await;
     let expected_claim = snapshot
         .retained
         .sandbox
@@ -622,7 +664,10 @@ async fn routing_fields_scenario() {
     let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(reviving.status, SandboxStatus::Reviving);
     assert_eq!(persisted.get_i32("shard_id").unwrap(), i32::from(shard));
-    assert_eq!(persisted.get_i64("owner_epoch").unwrap(), 1);
+    assert_eq!(
+        persisted.get("owner_epoch"),
+        Some(&stored_epoch(admitted_epoch))
+    );
     assert_eq!(persisted.get_i64("op_attempt").unwrap(), 0);
     assert!(persisted.get_document("op_quiescence_target").is_ok());
     assert!(!persisted.contains_key("op_retry_at_ms"));
@@ -642,7 +687,7 @@ async fn routing_fields_scenario() {
         .await
         .unwrap()
         .expect("suspended reopen row must read back as an admitted Revive operation");
-    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.owner_epoch, admitted_epoch);
     assert_eq!(ctx.attempt, 0);
     assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(ctx.lease.op_id, accepted.operation_id);
@@ -691,8 +736,8 @@ async fn routing_fields_scenario() {
     assert_eq!(due.candidates[0].id, *id);
     assert_eq!(due.candidates[0].shard_id, shard);
 
-    // Expire the admitted lease and prove both incumbent reacquisition at epoch 1
-    // and cross-member takeover at epoch 2 succeed through the numbered worker.
+    // Expire the admitted lease and prove both incumbent reacquisition at the
+    // admitted epoch and cross-member takeover succeed through the numbered worker.
     reader
         .sandboxes
         .update_one(
@@ -718,7 +763,7 @@ async fn routing_fields_scenario() {
     else {
         panic!("expired suspended reopen Revive must allow incumbent reacquisition");
     };
-    assert_eq!(reacquired.owner_epoch, 1);
+    assert_eq!(reacquired.owner_epoch, admitted_epoch);
     assert_eq!(
         reacquired.lease.owner_member,
         expired_ctx.lease.owner_member
@@ -768,7 +813,11 @@ async fn routing_fields_scenario() {
     else {
         panic!("expired suspended reopen Revive must be take-over-able");
     };
-    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.owner_epoch, takeover_epoch);
+    assert_eq!(
+        row(&reader, id).await.get("owner_epoch"),
+        Some(&stored_epoch(takeover_epoch))
+    );
     assert_eq!(successor.lease.owner_member, "fixture-successor");
     assert_eq!(successor.lease.op_fence, expired_again.lease.op_fence + 1);
 
@@ -792,7 +841,7 @@ async fn routing_fields_scenario() {
         .await
         .unwrap()
         .expect("repeat suspended reopen must read back cleanly");
-    assert_eq!(repeat_ctx.owner_epoch, 2);
+    assert_eq!(repeat_ctx.owner_epoch, takeover_epoch);
     assert_eq!(repeat_ctx.lease.op_id, repeat_accepted.operation_id);
     assert_eq!(repeat_ctx.lease.op_fence, successor.lease.op_fence + 1);
     let repeat_scope = WorkScope {
@@ -819,10 +868,21 @@ async fn routing_fields_scenario() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_resume() {
+    pinned(|| provider_readback_scenario(None)).await
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn suspended_reopen_advances_a_durable_owner_epoch_for_provider_readback_and_resume() {
+    pinned(|| provider_readback_scenario(Some(1))).await
+}
+
+async fn provider_readback_scenario(durable: Option<u64>) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
 
+    let (admitted_epoch, takeover_epoch) = owner_epochs(durable);
     let (client, name, store) = database().await;
     let child = live(&store, "sbx_suspended_provider_readback", false).await;
     let id = &child.sandbox_id;
@@ -832,6 +892,7 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
     assert!(!before.contains_key("owner_epoch"));
 
     let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
+    seed_durable_epoch(&client, &name, &snapshot.retained.sandbox, durable).await;
     let source = snapshot.retained.sandbox.runtime.clone().unwrap();
     let source_generation = source.provision_generation.unwrap();
     let controller_uid = snapshot
@@ -874,7 +935,11 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
         .await
         .unwrap()
         .expect("admitted suspended reopen must read back cleanly");
-    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.owner_epoch, admitted_epoch);
+    assert_eq!(
+        persisted.get("owner_epoch"),
+        Some(&stored_epoch(admitted_epoch))
+    );
     assert_eq!(ctx.lease.op_id, accepted.operation_id);
 
     let buckets = [shard];
@@ -952,7 +1017,7 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
     else {
         panic!("successor takeover must succeed");
     };
-    assert_eq!(successor.owner_epoch, 2);
+    assert_eq!(successor.owner_epoch, takeover_epoch);
     assert_eq!(successor.runtime_generation, expected_generation);
 
     let after_takeover = reader
