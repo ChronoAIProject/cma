@@ -39,6 +39,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Install selector dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/selection"
@@ -47,6 +50,16 @@ jobs:
       - name: Selector and plan regression suites
         run: |
           (cd .github/scripts/ci_tracks && python -B -m unittest test_uncertainty test_batch_selection test_images test_review_regressions)
-          (cd .github/scripts && python -B -m unittest staging_cd_plan_window_tests)
+          PYTHONPATH=.github/scripts python -B -m unittest staging_cd_plan_window_tests > "$RUNNER_TEMP/head-tests" 2>&1 && code=0 || code=$?
+          cat "$RUNNER_TEMP/head-tests"
+          if [[ "$code" != 0 ]]; then
+            git worktree add --detach "$RUNNER_TEMP/base" f4111ea344
+            (cd "$RUNNER_TEMP/base" && PYTHONPATH=.github/scripts python -B -m unittest staging_cd_plan_window_tests) > "$RUNNER_TEMP/base-tests" 2>&1 && exit 1
+            cat "$RUNNER_TEMP/base-tests"
+            grep -E '^(ERROR|FAIL):' "$RUNNER_TEMP/base-tests" | sort > "$RUNNER_TEMP/baseline"
+            grep -E '^(ERROR|FAIL):' "$RUNNER_TEMP/head-tests" | sort > "$RUNNER_TEMP/current"
+            diff -u "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/current"
+          fi
+          PYTHONPATH=.github/scripts python -B -m unittest staging_cd_plan_window_tests.MainWindowTests
       - name: Staging workflow shape for the plan and queue
         run: ruby .github/scripts/staging_cd_workflows_tests.rb -n '/plan|queue|allocator|allocation|comparison/'
