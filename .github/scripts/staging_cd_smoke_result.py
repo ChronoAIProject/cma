@@ -85,6 +85,8 @@ def valid(failures):
 
 
 def emit(failures):
+    if not valid(failures):
+        return
     for phase, row in failures.items():
         expected, observed = row["expected"], row["observed"]
         print(

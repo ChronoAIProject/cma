@@ -16,7 +16,7 @@ from staging_cd_applied import configured_group
 from staging_cd_checkout import PROCESS_KEYS, private_script
 from staging_cd_clock import (CONTROLLER_TOTAL_ENV, STAGING_AM_RELEASE_TOTAL_SECONDS,
                               TERMINATION_GRACE_SECONDS, controller_seconds, elapsed, remaining)
-from staging_cd_common import Refusal, matches, require
+from staging_cd_common import Refusal, require
 from staging_cd_policy import selected as deploy_selection
 from staging_cd_process import ProcessTimeout, run as run_process
 from staging_cd_receipts import canonical
@@ -54,7 +54,6 @@ RESULTS = {0: PENDING_RUNTIME_CHECK,
            30: "FAIL: deployment not admitted; no mutation attempted",
            40: "FAIL: deployment input or configuration error",
            50: "FAIL: qualified components passed controller checks; incompatible peers were withheld"}
-
 
 PRECONDITIONS = {"mode", "checkout", "policy", "credentials-format", "budget", "authority"}
 # Outcome tokens the public log may carry; anything else stays "unreported".
@@ -203,7 +202,8 @@ def controller_receipts(receipts, transition, script, directory, started, env, c
 
 def deploy(env, masker, script_reader=private_script, runner=None,
            tool_reader=tool_environment, policy_reader=deploy_selection, on_disabled=lambda: None,
-           on_private_refusal=None, on_unverified=None, on_rolled_back=None, on_overtaken=lambda _keys: None):
+           on_private_refusal=None, on_unverified=None, on_rolled_back=None,
+           on_overtaken=lambda _keys: None, on_smoke_failures=lambda _failures: None):
     event_identity(env)
     value = validate_set(document(env.get("CD_RELEASE_SET")))
     mode, started = env.get("CD_DEPLOY_MODE"), env.get("CD_STARTED_AT")
@@ -282,7 +282,7 @@ def deploy(env, masker, script_reader=private_script, runner=None,
                     path, request, receipts,
                     pointer_enabled=env.get("CD_RUNTIME_POINTER_PUBLICATION_ENABLED") == "true",
                 )
-            smoke_result.emit(failures)
+                on_smoke_failures(failures)
             if code == 20 and on_unverified is not None:
                 verification = read_verification(path.with_name("verification-code"), request)
             if code == 10 and on_rolled_back is not None:
@@ -390,9 +390,8 @@ def automatic_retry(outcome, private, reason, env):
 def main():
     outcome, skipped = 40, False
     reason, private, site, raised = None, None, None, False
-    verification = "unreported"
-    recovery = "unreported"
-    release = "unreported"
+    verification = recovery = release = "unreported"
+    smoke_failures = {}
     overtaken_keys = []
     try:
         entry_elapsed = elapsed(os.environ.get("CD_STARTED_AT"))
@@ -421,7 +420,7 @@ def main():
         try:
             outcome = deploy(os.environ, masker, on_disabled=disabled, on_private_refusal=private_refusal,
                              on_unverified=unverified, on_rolled_back=rolled_back,
-                             on_overtaken=overtaken_keys.extend)
+                             on_overtaken=overtaken_keys.extend, on_smoke_failures=smoke_failures.update)
         except NotAdmitted as refusal:
             outcome = refusal.code
             # The precondition's own check, never the wrapper, names the line.
@@ -433,6 +432,7 @@ def main():
             raise
         return outcome in (0, DISABLED, SUPERSEDED_BY_NEWER_FINAL)
     result = run_private(operation, None, subject="deploy", explain=False)
+    smoke_result.emit(smoke_failures)
     if result == 0 and outcome == SUPERSEDED_BY_NEWER_FINAL:
         # Nothing was deployed; fixed component tokens only cross this boundary.
         print(f"SKIP deployment reason={OVERTAKEN} components={','.join(overtaken_keys)}: "

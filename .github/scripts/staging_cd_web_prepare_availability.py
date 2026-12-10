@@ -1,13 +1,15 @@
 """Check first-attempt Web asset availability at the edge."""
 
-import argparse
+if __name__ == "__main__":
+    raise SystemExit(2)  # This probe runs inside the controller.
+
+
 from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from functools import partial
 import http.client
 import json
 import math
-from pathlib import Path
 from threading import Event
 import time
 
@@ -235,60 +237,3 @@ def read_catalog(path):
         payload = stream.read(CATALOG_LIMIT + 1)
     require(0 < len(payload) <= CATALOG_LIMIT, "Web asset catalog is missing or oversized")
     return json.loads(payload)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--origin", required=True)
-    for phase in ("incumbent", "prepare"):
-        parser.add_argument(f"--{phase}-catalog", type=Path, required=True)
-        parser.add_argument(f"--{phase}-sha256", required=True, help="Digest from the release catalog")
-        parser.add_argument(f"--{phase}-image", required=True, help="Digest-pinned Web image")
-    parser.add_argument("--ready-file", type=Path, required=True,
-                        help="Created by this check when overlap sampling starts. Submit prepare after it appears.")
-    parser.add_argument("--submit-file", type=Path, required=True,
-                        help="Write the Unix nanosecond timestamp immediately before the prepare mutation.")
-    parser.add_argument("--settled-file", type=Path, required=True,
-                        help="Atomically write 'prepared <Unix nanoseconds>' after verifying prepare is serving and stock has withdrawn. "
-                             "Write 'rollback' when the rollout is recovered instead.")
-    parser.add_argument("--evidence", type=Path, required=True, help="New first-attempt JSONL journal")
-    parser.add_argument("--seconds", type=int, required=True, help="Total stock, overlap and prepare time budget")
-    args = parser.parse_args()
-    deadline = time.monotonic() + args.seconds
-
-    def await_prepare():
-        args.ready_file.touch(exist_ok=False)
-        while not args.settled_file.is_file():
-            time.sleep(min(0.1, remaining(deadline)))
-        # Filesystem timestamps can precede these operations on filesystems
-        # with a coarse timestamp clock. Use the operator's recorded boundaries.
-        with args.settled_file.open("r", encoding="utf-8") as status:
-            settled = status.read(64).strip()
-        require(matches(r"prepared [0-9]{1,20}", settled), "Web prepare rollout did not settle")
-        with args.submit_file.open("r", encoding="utf-8") as submit:
-            submitted = submit.read(64).strip()
-        require(matches(r"[0-9]{1,20}", submitted), "Web prepare submit timestamp is malformed")
-        return int(submitted), int(settled.split()[1])
-
-    try:
-        handoffs = (args.ready_file, args.submit_file, args.settled_file)
-        require(len({path.resolve() for path in (*handoffs, args.evidence)}) == 4
-                and not any(path.exists() for path in handoffs),
-                "Web prepare requires fresh, distinct evidence and handoff files")
-        with args.evidence.open("x", encoding="utf-8", buffering=1) as journal:
-            def record(row):
-                journal.write(json.dumps(row, separators=(",", ":")) + "\n")
-
-            watch_prepare(args.origin, read_catalog(args.incumbent_catalog), read_catalog(args.prepare_catalog),
-                          incumbent_sha256=args.incumbent_sha256, prepare_sha256=args.prepare_sha256,
-                          incumbent_image=args.incumbent_image, prepare_image=args.prepare_image,
-                          deadline=deadline, rollout=await_prepare, record=record)
-    except Refusal as error:
-        parser.exit(1, f"Web prepare availability refused at {error.site}: {error}\n")
-    except (OSError, ValueError):
-        parser.exit(1, "Web prepare availability could not read or record its inputs\n")
-    print("PASS Web prepare asset availability")
-
-
-if __name__ == "__main__":
-    main()

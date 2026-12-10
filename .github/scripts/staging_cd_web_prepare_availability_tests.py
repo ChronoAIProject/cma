@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
 import unittest
@@ -90,6 +89,7 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             (404, b"missing", None),
             (503, b"unavailable", None),
             (200, b"x", 1 - len(STOCK["chunk-old.js"])),
+            (200, b"x" * len(STOCK["chunk-old.js"]), 0),
         ):
             with self.subTest(status=status):
                 self.requests.clear()
@@ -272,57 +272,15 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             self.watch(rollout)
         self.assertEqual(self.rows[-1]["phases"]["prepare"]["failures"], 1)
 
-    def test_cli_uses_fresh_handoff_files_and_journals_the_result(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            stock, prepare, ready, submitted, settled, journal = (
-                root / name for name in ("stock.json", "prepare.json", "ready", "submitted", "settled", "evidence.jsonl")
-            )
-            stock.write_bytes(catalog_bytes(STOCK))
-            prepare.write_bytes(catalog_bytes(PREPARE))
-            arguments = [
+    def test_direct_invocation_refuses_without_echoing_arguments(self):
+        process = subprocess.run(
+            [
                 sys.executable, "-B", str(Path(__file__).with_name("staging_cd_web_prepare_availability.py")),
-                "--origin", self.origin, "--incumbent-catalog", str(stock), "--prepare-catalog", str(prepare),
-                "--incumbent-sha256", sha256(self.stock), "--prepare-sha256", sha256(self.prepare),
-                "--incumbent-image", STOCK_IMAGE, "--prepare-image", PREPARE_IMAGE,
-                "--ready-file", str(ready), "--submit-file", str(submitted), "--settled-file", str(settled),
-                "--evidence", str(journal),
-                "--seconds", "30",
-            ]
-            with subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
-                try:
-                    deadline = time.monotonic() + 15
-                    while not ready.is_file() and process.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    if not ready.is_file():
-                        if process.poll() is None:
-                            process.kill()
-                        _, stderr = process.communicate(timeout=10)
-                        self.fail(f"Prepare check did not begin sampling: {stderr}")
-                    submit_ns = time.time_ns()
-                    submitted.write_text(f"{submit_ns}\n")
-                    while time.monotonic() < deadline:
-                        if any(row.get("request_started_ns", 0) >= submit_ns
-                               for row in map(json.loads, journal.read_text().splitlines()[:-1])):
-                            break
-                        time.sleep(0.01)
-                    else:
-                        self.fail("No overlap request started after the submit marker")
-                    self.serve = self.serve_prepare
-                    status = root / "status"
-                    status.write_text(f"prepared {time.time_ns()}\n")
-                    status.rename(settled)
-                    stdout, stderr = process.communicate(timeout=10)
-                    self.assertEqual(process.returncode, 0, stderr)
-                    self.assertIn("PASS", stdout)
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-            original = journal.read_text()
-            self.assertTrue(json.loads(original.splitlines()[-1])["passed"])
-            replay = subprocess.run(arguments, text=True, capture_output=True, timeout=10)
-            self.assertEqual(replay.returncode, 1)
-            self.assertEqual(journal.read_text(), original)
+                "--fixture-private-argument",
+            ],
+            text=True, capture_output=True, timeout=5,
+        )
+        self.assertEqual((process.returncode, process.stdout, process.stderr), (2, "", ""))
 
 
 if __name__ == "__main__":

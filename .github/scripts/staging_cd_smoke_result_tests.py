@@ -2,16 +2,17 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import staging_cd_invoke as invoke
+import staging_cd_invoke_tests
 from staging_cd_deploy_result import report
 from staging_cd_receipts import sha256
 import staging_cd_smoke_result as smoke
-from staging_cd_invoke_tests import InvokeTests as InvokeFixture
 from staging_cd_receipts_tests import fixture_receipt
 from staging_cd_set import private_document, release_set
 
@@ -28,22 +29,32 @@ class SmokeResultTests(unittest.TestCase):
         for code in (10, 20, 30):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                env = InvokeFixture().environment(root)
+                env = staging_cd_invoke_tests.InvokeTests().environment(root)
 
                 def runner(_script, path, _mode, _started, child):
                     self.assertEqual(child["CD_REPORT_SMOKE"], "1")
+                    print("fixture-private-stdout")
                     binding = sha256(json.loads(path.read_text()))
                     packet(path, "release", binding, b"smoke_web_prepare_overlap_in_window unknown unknown")
                     if code == 20:
                         packet(path, "recovery", binding, b"smoke_body_size 2xx -12")
                     return code
 
-                with patch.object(invoke, "require_current_versions"), redirect_stdout(io.StringIO()) as stdout:
-                    self.assertEqual(invoke.deploy(
-                        env, Mock(), lambda _: root / "deploy_set.py", runner,
-                        policy_reader=lambda *a, **kw: ["web"], on_rolled_back=lambda _: None,
-                    ), code)
-                self.assertIn("assertion=smoke_web_prepare_overlap_in_window", stdout.getvalue())
+                deploy = invoke.deploy
+
+                def with_fixture(values, masker, **callbacks):
+                    return deploy(values, masker, lambda _: root / "deploy_set.py", runner,
+                                  policy_reader=lambda *a, **kw: ["web"], **callbacks)
+
+                with (
+                    patch.dict(os.environ, env, clear=True),
+                    patch.object(invoke, "require_current_versions"),
+                    patch.object(invoke, "deploy", side_effect=with_fixture),
+                    redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    self.assertEqual(invoke.main(), code)
+                self.assertEqual(stdout.getvalue().count("assertion=smoke_web_prepare_overlap_in_window"), 1)
+                self.assertNotIn("fixture-private-stdout", stdout.getvalue())
                 if code == 20:
                     self.assertIn("expected_byte_delta=0 observed_byte_delta=-12", stdout.getvalue())
                 local = json.loads((root / "public-deployment" / "deployment.json").read_text())
@@ -86,6 +97,9 @@ class SmokeResultTests(unittest.TestCase):
             self.assertTrue(smoke.valid(failures))
             failures["recovery"]["expected"]["byte_delta"] = 0.0
             self.assertFalse(smoke.valid(failures))
+            with redirect_stdout(io.StringIO()) as stdout:
+                smoke.emit(failures)
+            self.assertEqual(stdout.getvalue(), "")
 
     def test_pointer_app_subrequest_uses_its_own_binding(self):
         with tempfile.TemporaryDirectory() as directory:
