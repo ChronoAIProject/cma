@@ -52,11 +52,23 @@ jobs:
         include:
           - name: cma-runtime
             profile: default
+            mode: original
           - name: cma-runtime-omarchy
             profile: omarchy
+            mode: original
+          - name: cma-runtime
+            profile: default
+            mode: clean-node
+          - name: cma-runtime
+            profile: default
+            mode: writer-relay
+          - name: cma-runtime
+            profile: default
+            mode: clean-relay
     env:
       IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
       PROFILE: ${{ matrix.profile }}
+      DIAG_MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -115,17 +127,42 @@ jobs:
           probe=${4#/opt/runtime-}
           probe=${probe%-probe.mjs}
           IFS= read -r -d '' wrapper <<'JS'
+          import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
           const mask = (text) => String(text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/[A-Za-z0-9_-]{32,}/g, '<masked>').replace(/[^\x20-\x7e]/g, '');
           const [entry, first] = { image: ['probe', 'runtime-ready'], bootstrap: ['bootstrapProbe', 'bootstrap-native-initialization'] }['__PROBE__'];
           let stage = first, lastHttp = '';
           const request = globalThis.fetch;
           globalThis.fetch = async (...args) => {
+            const mode = process.argv[1], path = new URL(args[0]).pathname;
+            if (mode.startsWith('clean-') && path === '/runtime/bootstrap') {
+              const envelope = JSON.parse(args[1].body);
+              if (!envelope.request.install.commands[1].includes('os.setsid()')) throw Error('unexpected install fixture');
+              envelope.request.install.commands[1] = 'true';
+              args[1] = { ...args[1], body: JSON.stringify(envelope) };
+            }
+            if (mode.endsWith('-relay') && path === '/runtime/workspaces/initialize') {
+              writeFileSync('/tmp/diag-workspace-request.json', args[1].body, { mode: 0o600, flag: 'wx' });
+              throw Error('workspace request handed to runner; no workspace request sent');
+            }
             const response = await request(...args);
             lastHttp = `${new URL(response.url).pathname} HTTP ${response.status}`;
             if (!response.ok) {
               const body = await response.clone().json().catch(() => null);
               const code = body?.error?.code ?? body?.code ?? body?.error;
               if (typeof code === 'string' && /^[a-z0-9_]+$/.test(code)) lastHttp += ' ' + code;
+              if (code === 'command_writer_unconfirmed' && path === '/runtime/workspaces/initialize') {
+                process.stderr.write('DIAG detail | live PID PPID SID COMM\n');
+                for (const pid of readdirSync('/proc').filter(name => /^\d+$/.test(name)).sort((a, b) => a - b)) {
+                  try {
+                    const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
+                    const end = stat.lastIndexOf(')'), comm = stat.slice(stat.indexOf('(') + 1, end);
+                    const [state, ppid, , sid] = stat.slice(end + 2).split(' ');
+                    if (state !== 'Z' && state !== 'X') {
+                      process.stderr.write('DIAG detail | ' + [pid, ppid, sid, mask(comm)].join(' ') + '\n');
+                    }
+                  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+                }
+              }
             }
             return response;
           };
@@ -144,8 +181,63 @@ jobs:
           err=$(mktemp)
           before=$(state "$2")
           started=$(date +%s)
-          "$real" exec "$2" node --input-type=module -e "${wrapper//__PROBE__/$probe}" >"$out" 2>"$err"
+          "$real" exec "$2" node --input-type=module -e "${wrapper//__PROBE__/$probe}" "$DIAG_MODE" >"$out" 2>"$err"
           status=$?
+          if [[ "$DIAG_MODE" == *-relay && "$probe" == image && "$status" != 0 ]]; then
+            timeout 45s python3 - "$real" "$2" "$DIAG_MODE" >>"$DIAG_PROBE_LOG" <<'PY'
+          import hashlib
+          import http.client
+          import json
+          import re
+          import subprocess
+          import sys
+
+          docker, container, mode = sys.argv[1:]
+          def read_docker(*args):
+              return subprocess.check_output([docker, *args], stderr=subprocess.DEVNULL)
+
+          envelope = json.loads(read_docker("exec", container, "cat", "/tmp/diag-workspace-request.json"))
+          env = json.loads(read_docker("inspect", "--format", "{{json .Config.Env}}", container))
+          token, = [line.split("=", 1)[1] for line in env if line.startswith("CHRONO_RUNTIME_CONTROL_TOKEN=")]
+          class RelaySocket:
+              def __init__(self, stream):
+                  self.stream = stream
+              def makefile(self, *args):
+                  return self.stream
+
+          for attempt in ("first", "same-key", "fresh-workspace"):
+              if attempt == "fresh-workspace":
+                  envelope["authority_fence"] += 1
+                  envelope["provenance"]["originating_fence"] = envelope["authority_fence"]
+                  envelope["request"]["rt_op_id"] = hashlib.sha256(b"second workspace").hexdigest()
+                  envelope["request"]["workspace"]["workspace_id"] += "-second"
+                  envelope["request"]["workspace"]["name"] += "-second"
+              body = json.dumps(envelope).encode()
+              with subprocess.Popen([docker, "exec", "-i", container, "/usr/local/bin/layer4-runtime",
+                                     "--relay", "9090"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL) as proc:
+                  if proc.stdout.readline() != b"CMA-EXEC-1\n":
+                      raise SystemExit("provider relay handshake failed")
+                  header = ("POST /runtime/workspaces/initialize HTTP/1.1\r\nHost: 127.0.0.1:9090\r\n"
+                            "Connection: close\r\nContent-Type: application/json\r\n"
+                            f"X-Cma-Runtime-Token: {token}\r\nContent-Length: {len(body)}\r\n\r\n")
+                  proc.stdin.write(header.encode() + body)
+                  proc.stdin.flush()
+                  response = http.client.HTTPResponse(RelaySocket(proc.stdout))
+                  response.begin()
+                  result = json.loads(response.read())
+                  proc.stdin.close()
+              error = result.get("error", {})
+              reason = result.get("code", error.get("code", "") if isinstance(error, dict) else error)
+              if not isinstance(reason, str) or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in reason):
+                  raise SystemExit("unexpected refusal shape")
+              if response.status == 200:
+                  assert result["receipt"]["rt_op_id"] == envelope["request"]["rt_op_id"]
+                  assert result["receipt"]["workspace"]["workspace_id"] == envelope["request"]["workspace"]["workspace_id"]
+              reason = re.sub(r"[A-Za-z0-9_-]{32,}", "<masked>", reason)
+              print(f"DIAG provider {mode} {attempt} HTTP {response.status} {reason}", flush=True)
+          PY
+          fi
           after=$(state "$2")
           {
             echo "DIAG $probe probe: container before: $before"
@@ -181,6 +273,15 @@ jobs:
             jq -c '{result, cleanup, checks: (.proof.checks // [] | length)}' "$evidence"
           else
             echo "DIAG evidence file absent"
+          fi
+          if [[ "$DIAG_MODE" != original ]]; then
+            # These isolated comparisons never produce release evidence.
+            jq -e '.result == "fail" and .cleanup == {"containers":0,"volumes":0}' "$evidence" >/dev/null
+            case "$DIAG_MODE" in
+              clean-node) grep -Fq '/runtime/workspaces/initialize HTTP 503 command_writer_unconfirmed' "$DIAG_PROBE_LOG" ;;
+              *-relay) grep -Fq "DIAG provider $DIAG_MODE fresh-workspace HTTP" "$DIAG_PROBE_LOG" ;;
+            esac
+            exit
           fi
           [[ "$status" == 0 ]]
           grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
