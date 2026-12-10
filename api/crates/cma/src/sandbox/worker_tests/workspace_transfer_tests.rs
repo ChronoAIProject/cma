@@ -34,11 +34,16 @@ async fn owned(
     let mut prepared = reservation(harness).await;
     let mut proof: Option<NativePreparedWorkspaceProof> = None;
     for _ in 0..20 {
+        let home_policy = prepared
+            .home
+            .as_ref()
+            .map(|h| h.request.policy.clone())
+            .unwrap_or_else(home_tests::home_policy);
         (prepared, proof) = crate::sandbox::native_prepared::prepare_step_with_proof(
             receiver.as_ref(),
             "test",
             &prepared,
-            &home_tests::home_policy(),
+            &home_policy,
             proof,
         )
         .await

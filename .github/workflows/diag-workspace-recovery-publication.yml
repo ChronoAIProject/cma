@@ -12,7 +12,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_BUILD_JOBS: "1"
+      CARGO_BUILD_JOBS: "2"
       BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
     defaults:
       run:
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           for pkg in layer4-runtime cma; do
-            bin=$(cargo test --locked -p "$pkg" --bin "$pkg" --no-run --message-format=json | jq -r --arg name "$pkg" 'select(.reason == "compiler-artifact" and .target.name == $name and .profile.test) | .executable' | tail -1)
+            bin=$(cargo test --locked -p "$pkg" --bin "$pkg" --no-run --message-format=json | jq -r --arg name "$pkg" 'if .reason == "compiler-message" and .message.level == "error" then (.message.rendered | stderr | empty) else (select(.reason == "compiler-artifact" and .target.name == $name and .profile.test) | .executable) end' | tail -1)
             test -x "$bin"
             echo "$bin" > "$RUNNER_TEMP/$pkg.bin"
           done
