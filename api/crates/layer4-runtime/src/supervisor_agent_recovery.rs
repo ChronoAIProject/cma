@@ -102,14 +102,17 @@ impl Supervisor {
         binding
             .worktree_identity
             .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&resources.worktree_path))?;
-        let observed_home = DirectoryIdentity::inspect(Path::new(&resources.home))?
-            .ok_or_else(invalid_slot_record)?;
-        if binding.home_identity != Some(observed_home)
+            .require(&self.config.home, Path::new(&resources.worktree_path))?;
+        let observed_home =
+            DirectoryIdentity::inspect(&self.config.home, Path::new(&resources.home))?
+                .ok_or_else(invalid_slot_record)?;
+        if !binding
+            .home_identity
+            .is_some_and(|saved| saved.matches_observed(Some(observed_home)))
             && binding
                 .home_adoption
                 .as_ref()
-                .is_none_or(|adoption| adoption.replacement != observed_home)
+                .is_none_or(|adoption| !adoption.replacement.matches_observed(Some(observed_home)))
         {
             return Err(invalid_slot_record());
         }
@@ -192,7 +195,9 @@ impl Supervisor {
                     .home_adoption
                     .as_mut()
                     .ok_or_else(invalid_slot_record)?;
-                adoption.replacement.require(&stage.staging)?;
+                adoption
+                    .replacement
+                    .require(&self.config.home, &stage.staging)?;
                 adoption.populated = true;
                 if let Err(refusal) = self
                     .write_slot_binding(permit, staged_binding.clone())
@@ -280,7 +285,7 @@ impl Supervisor {
                     crate::agent_home::create_home_stage(&config, &plan, replacing)?;
                 binding.home_adoption = Some(HomeAdoption {
                     operation: plan.operation_id,
-                    replacement: DirectoryIdentity::inspect(&stage.staging)?
+                    replacement: DirectoryIdentity::inspect(&config.home, &stage.staging)?
                         .ok_or_else(invalid_slot_record)?,
                     plan_digest: plan.request_sha256,
                     populated: false,
@@ -383,12 +388,16 @@ pub(in crate::supervisor) fn matches_retained_plan(
                     ),
                     Ok(Presence::Original)
                 )
-                && binding
-                    .home_identity
-                    .is_some_and(|identity| identity.require(Path::new(&agent.home)).is_ok())
-                && binding
-                    .worktree_identity
-                    .is_some_and(|identity| identity.require(Path::new(&agent.cwd)).is_ok())
+                && binding.home_identity.is_some_and(|identity| {
+                    identity
+                        .require(&config.home, Path::new(&agent.home))
+                        .is_ok()
+                })
+                && binding.worktree_identity.is_some_and(|identity| {
+                    identity
+                        .require(&config.home, Path::new(&agent.cwd))
+                        .is_ok()
+                })
         })
 }
 

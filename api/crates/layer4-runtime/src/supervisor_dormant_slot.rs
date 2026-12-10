@@ -119,11 +119,14 @@ impl Supervisor {
         binding
             .home_identity
             .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&dormant.resources.home))?;
+            .require(&self.config.home, Path::new(&dormant.resources.home))?;
         binding
             .worktree_identity
             .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&dormant.resources.worktree_path))?;
+            .require(
+                &self.config.home,
+                Path::new(&dormant.resources.worktree_path),
+            )?;
         let mut launch = AgentLaunch {
             operation_id: dormant.rt_op_id.clone(),
             request_sha256: String::new(),

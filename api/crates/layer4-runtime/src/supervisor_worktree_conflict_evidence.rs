@@ -254,18 +254,23 @@ impl WorktreeConflictCleanupEvidence {
     ) -> Result<bool> {
         self.validate_paths(config)?;
         if SlotBinding::read(config, &self.slot_id)?.is_some()
-            || DirectoryIdentity::inspect(&config.agent_home(self.slot_id.as_str()))?.is_some()
-            || DirectoryIdentity::inspect(&self.worktree_stage_path)?.is_some()
+            || DirectoryIdentity::inspect(&config.home, &config.agent_home(self.slot_id.as_str()))?
+                .is_some()
+            || DirectoryIdentity::inspect(&config.home, &self.worktree_stage_path)?.is_some()
         {
             return Ok(false);
         }
         if let Some(identity) = self.worktree_identity {
-            if DirectoryIdentity::inspect(&self.slot_worktree_path)? == Some(identity) {
+            if identity.matches_observed(DirectoryIdentity::inspect(
+                &config.home,
+                &self.slot_worktree_path,
+            )?) {
                 return Ok(false);
             }
         }
         if let Some((registration, registered)) = &self.registration {
-            if DirectoryIdentity::inspect(registration)? == Some(*registered) {
+            if registered.matches_observed(DirectoryIdentity::inspect(&config.home, registration)?)
+            {
                 return Ok(false);
             }
         }
