@@ -56,7 +56,7 @@ jobs:
           fallback: "none"
 
       -
-        name: "Agent receiver recovery across two boots"
+        name: "Agent receiver recovery across four boots"
         env:
           CI: "false"
         working-directory: "."

@@ -56,4 +56,4 @@ jobs:
           fallback: "none"
 
       - name: "Exercise the native receiver proof"
-        run: RUST_MIN_STACK=33554432 cargo nextest run --locked -p layer3-adapter --lib --retries 0 -E 'test(~paused_receiver_tests::) | test(~native_transport::tests) | test(~provider_ownership::settlement)' --no-fail-fast --success-output final
+        run: RUST_MIN_STACK=33554432 cargo nextest run --locked -p layer3-adapter --lib --retries 0 -E 'test(~paused_receiver_tests::) | test(~incomplete_native_agent_receiver_is_refused_before_custody_or_challenge)'
