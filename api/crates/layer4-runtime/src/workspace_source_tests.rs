@@ -573,6 +573,81 @@ async fn v4_workspace_unrecorded_checkout_stays_while_its_name_is_published() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Setup may have run and no checkpoint remains: recovery neither prepares
+/// again nor clears the checkout. Without its identity marker the checkout
+/// cannot be isolated as this operation's own either, so discard refuses.
+async fn assert_setup_output_retained(
+    config: &crate::config::RuntimeConfig,
+    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) {
+    let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
+    let checkout = directory.join("checkout").join(&request.workspace.name);
+    std::fs::remove_file(checkout.join(".git/info/cma-workspace-id")).unwrap();
+    let intent_path = directory.join("intent.json");
+    let setup_path = directory.join("setup-started.json");
+    let intent = std::fs::read(&intent_path).unwrap();
+    let setup = std::fs::read(&setup_path).ok();
+    let inode = checkout.metadata().unwrap().ino();
+    let prepared = staging::prepare(config, request).await.err().unwrap();
+    assert_eq!(prepared.code, "workspace_setup_indeterminate");
+    assert!(!prepared.retryable);
+    assert!(!staging::can_discard_without_setup_join(config, request));
+    let Err(refused) = staging::discard(config, request) else {
+        panic!("discard cleared a checkout whose setup may have run");
+    };
+    assert_eq!(refused.code, "workspace_cleanup_unconfirmed");
+    assert!(refused.retryable);
+    let retained = checkout.symlink_metadata().ok().map(|entry| entry.ino());
+    assert_eq!(retained, Some(inode));
+    assert_eq!(
+        std::fs::read(checkout.join("partial.log")).unwrap(),
+        b"partial"
+    );
+    assert!(!config.home.join(".trash").exists());
+    assert!(!directory.join("discarded.json").exists());
+    assert!(!directory.join("stage.json").exists());
+    assert_eq!(std::fs::read(intent_path).unwrap(), intent);
+    assert_eq!(std::fs::read(setup_path).ok(), setup);
+    assert!(!config.home.join(&request.workspace.name).exists());
+}
+
+#[tokio::test]
+async fn v4_workspace_started_setup_without_checkpoint_stays_indeterminate() {
+    let home = root("v4-unrecorded-setup");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    let failed = staging::prepare(&config, &request).await.err().unwrap();
+    assert_eq!(failed.code, "command_failed");
+    let directory = home.join(".cma/staging").join(&request.rt_op_id);
+    assert!(directory.join("setup-started.json").is_file());
+    std::fs::remove_file(directory.join("stage.json")).unwrap();
+    assert_setup_output_retained(&config, &request).await;
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_untracked_setup_without_checkpoint_stays_indeterminate() {
+    let home = root("v4-untracked-setup");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    let failed = staging::prepare(&config, &request).await.err().unwrap();
+    assert_eq!(failed.code, "command_failed");
+    // A legacy intent never recorded whether its setup started.
+    let directory = home.join(".cma/staging").join(&request.rt_op_id);
+    let intent_path = directory.join("intent.json");
+    let mut intent: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&intent_path).unwrap()).unwrap();
+    intent["tracks_setup"] = false.into();
+    std::fs::write(intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
+    for record in ["stage.json", "setup-started.json"] {
+        std::fs::remove_file(directory.join(record)).unwrap();
+    }
+    assert_setup_output_retained(&config, &request).await;
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 #[tokio::test]
 async fn v4_workspace_retry_waits_for_a_dropped_attempts_writer() {
     let home = root("v4-unrecorded-writer");
