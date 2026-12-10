@@ -1,3 +1,4 @@
+import { addIssue, type RuleIssue } from './issues';
 import { object, records, strings, text, type Fields } from '../../channelForm/model';
 
 export const missingLarkAllowedSender = 'Add at least one allowed sender ID.';
@@ -28,10 +29,11 @@ export function larkIdentityMessage(value: unknown, key: string) {
     ? undefined
     : `Use 1–128 letters, numbers, underscores or hyphens${prefix ? `, starting with ${prefix}` : ''}.`;
 }
-export function validateConnectorFields(draft: Fields) {
+export function connectorIssues(draft: Fields): RuleIssue[] {
+  const issues: RuleIssue[] = [];
   records(draft.sources).forEach((source, index) => {
     const check = (path: string, message: string | undefined) => {
-      if (message) throw new Error(`/sources/${index}/${path}: ${message}`);
+      addIssue(issues, `/sources/${index}/${path}`, message);
     };
     if (source.type === 'custom' && source.attachments != null) {
       const attachments = object(source.attachments);
@@ -58,6 +60,7 @@ export function validateConnectorFields(draft: Fields) {
       }
     }
   });
+  return issues;
 }
 
 export const channelNameLimit = 'Use no more than 80 UTF-8 bytes.';

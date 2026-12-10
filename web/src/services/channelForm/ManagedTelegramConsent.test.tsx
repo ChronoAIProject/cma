@@ -176,7 +176,7 @@ it('keeps saved connection admission when switching back to an unsaved producer 
   fireEvent.click(screen.getByLabelText('Override connection admission'));
   fireEvent.click(screen.getByRole('button', { name: 'Connection admission policy' }));
   fireEvent.click(screen.getByRole('option', { name: 'Allowed senders' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
   rerender(view('producer'));
   expect(screen.getByLabelText('Manage the original forum topic')).toBeChecked();
@@ -217,7 +217,7 @@ it('retains managed consent on unrelated channel saves and filters hidden platfo
   fireEvent.change(screen.getByLabelText('Channel name'), {
     target: { value: 'Renamed managed channel' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).sources).toEqual(channel.definition.sources);
 });

@@ -169,6 +169,10 @@ export {
   SourceRequestSchema,
 } from './cmaeg/types.js';
 
+export { PartitionRuleSchema, ReplyPolicySchema } from './cmaeg/types/channels.js';
+export { ResourceConnectionListSchema } from './cmaeg/types/connections.js';
+export { AppListSchema, BindingSchema, GitHubCapabilitiesSchema } from './cmaeg/types/github.js';
+
 export * from './event-worker-profiles.js';
 
 export type { AgentSettings, UpdateAgentSettingsRequest } from './agents/settings.js';

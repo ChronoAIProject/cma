@@ -8,7 +8,7 @@ export const ValidationMessageScope = createContext<FieldErrors<ChannelFormValue
 export function useValidationPath(path?: string) {
   const scope = useContext(ValidationScope);
   if (!path) return undefined;
-  return path.startsWith('/') ? path : scope ? `${scope}/${path}` : undefined;
+  return path.startsWith('/') ? path : `${scope}/${path}`;
 }
 
 function fieldMessage(error: unknown, matchDescendant: boolean): string | undefined {

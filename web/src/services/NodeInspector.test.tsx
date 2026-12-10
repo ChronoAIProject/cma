@@ -1,8 +1,7 @@
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { stubHorizontalStripLayout } from '../test/horizontalStrip';
+import { expect, it } from 'vitest';
 import { NodeInspector } from './NodeInspector';
 import { Section, TextField } from './channelForm/Fields';
 import type { Channel } from './ChannelEditor';
@@ -23,20 +22,6 @@ const channel: Channel = {
     nyxid_callback_url: 'https://example.test/callback',
   },
 };
-afterEach(() => vi.restoreAllMocks());
-
-function configurationViewport(narrow: boolean) {
-  const query = Object.assign(new EventTarget(), { matches: narrow });
-  const matchMedia = window.matchMedia.bind(window);
-  vi.spyOn(window, 'matchMedia').mockImplementation((media) =>
-    media === '(max-width: 720px)' ? (query as unknown as MediaQueryList) : matchMedia(media),
-  );
-  return (matches: boolean) => {
-    query.matches = matches;
-    act(() => query.dispatchEvent(new Event('change')));
-  };
-}
-
 function Editor() {
   const [value, setValue] = useState('');
   const [extra, setExtra] = useState(false);
@@ -59,47 +44,38 @@ function Editor() {
     </>
   );
 }
-it('navigates actual conditional settings, excludes nested fields and retains drafts through toolsets', async () => {
-  const scroll = vi.fn();
-  Element.prototype.scrollIntoView = scroll;
+it('keeps the draft and disclosures through tab and tool switches', async () => {
   const tree = (selection: ChannelSelection) => (
     <NodeInspector channel={channel} id="settings" selection={selection}>
       <Editor />
     </NodeInspector>
   );
   const { rerender } = render(tree({ kind: 'channel' }));
-  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-  await screen.findByRole('button', { name: 'Connection' });
-  expect(within(nav).queryByRole('button', { name: 'Nested field' })).not.toBeInTheDocument();
+  const tabs = screen.getByRole('tablist', { name: 'Channel inspector' });
+  const connection = within(tabs).getByRole('tab', { name: 'Connection' });
+  expect(connection).toHaveAttribute('aria-selected', 'true');
+  expect(within(tabs).getAllByRole('tab')).toHaveLength(4);
   await userEvent.type(screen.getByLabelText('Draft name'), 'Unsaved edit');
   await userEvent.click(screen.getByRole('button', { name: 'Toggle reply settings' }));
-  const destination = await within(nav).findByRole('button', { name: 'Reply settings' });
-  await userEvent.click(destination);
-  expect(scroll).toHaveBeenCalled();
-  expect(document.activeElement).toHaveTextContent('Conditional reply settings');
+  await userEvent.click(within(tabs).getByRole('tab', { name: 'Advanced / JSON' }));
+  expect(screen.getByText('Conditional reply settings')).not.toBeVisible();
+
   rerender(tree({ kind: 'toolsets' }));
-  const toolsLink = await screen.findByRole('button', { name: 'Event tools' });
-  const catalog = screen.getByRole('region', { name: 'Tool catalog' });
-  expect(screen.queryByRole('heading', { name: 'Tool catalog' })).not.toBeInTheDocument();
-  await userEvent.click(toolsLink);
-  expect(within(catalog).getByRole('group', { name: 'Event tools' })).toHaveFocus();
-  expect(
-    screen.getAllByText('Available tools depend on the event, platform and permissions.'),
-  ).toHaveLength(1);
-  expect(within(nav).queryByRole('button', { name: 'Connection' })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Event tools' })).toHaveFocus();
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   expect(screen.getByText('Tool availability is not reported by this gateway.')).toBeVisible();
   expect(screen.queryByText('readEventContext')).not.toBeInTheDocument();
   expect(screen.getByText(/Existing agent. Uses its current tool setup./)).toBeVisible();
+
   rerender(tree({ kind: 'channel' }));
-  expect(await screen.findByLabelText('Draft name')).toHaveValue('Unsaved edit');
-  expect(within(nav).queryByRole('button', { name: 'Event tools' })).not.toBeInTheDocument();
+  expect(connection).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByLabelText('Draft name')).toHaveValue('Unsaved edit');
+  expect(screen.getByText('Conditional reply settings')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Toggle reply settings' }));
-  await waitFor(() =>
-    expect(within(nav).queryByRole('button', { name: 'Reply settings' })).not.toBeInTheDocument(),
-  );
+  expect(screen.queryByText('Conditional reply settings')).not.toBeInTheDocument();
 });
 
-it('hides unavailable section links while retaining pending controls', () => {
+it('shows send availability while retaining a mounted draft', async () => {
   const tree = (available: boolean) => (
     <NodeInspector
       channel={channel}
@@ -107,19 +83,21 @@ it('hides unavailable section links while retaining pending controls', () => {
       selection={{ kind: 'channel' }}
       sendAvailable={available}
       testsAvailable={available}
-      send={<input aria-label="Pending send" defaultValue="Keep original intent" />}
+      send={available ? <p>Send to saved destination</p> : undefined}
       tests={<p>Run check</p>}
     >
       <Editor />
     </NodeInspector>
   );
   const { rerender } = render(tree(false));
-  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-  expect(within(nav).queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
-  expect(within(nav).queryByRole('button', { name: 'Tests' })).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('Draft name'), 'Keep original intent');
+  await userEvent.click(screen.getByRole('tab', { name: 'Send Message' }));
+  expect(screen.getByText('Choose a saved relay source to send a message.')).toBeVisible();
   rerender(tree(true));
-  expect(screen.getByLabelText('Pending send')).toHaveValue('Keep original intent');
-  expect(within(nav).getByRole('button', { name: 'Send message' })).toBeVisible();
+  expect(screen.getByText('Send to saved destination')).toBeVisible();
+  await userEvent.click(screen.getByRole('tab', { name: 'Connection' }));
+  expect(screen.getByLabelText('Draft name')).toHaveValue('Keep original intent');
+  expect(screen.getByText('Run check')).toBeVisible();
 });
 
 it('shows saved sender and chat rules separately and scopes ID disclosure to the source', async () => {
@@ -185,149 +163,65 @@ it.each([
   expect(screen.getByRole('region', { name: 'Who can trigger' })).toHaveTextContent(expected);
 });
 
-it('observes horizontal configuration navigation after the layout commit', async () => {
-  const resize = configurationViewport(false);
-  const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
-  const disconnect = vi.spyOn(ResizeObserver.prototype, 'disconnect');
-  render(
-    <NodeInspector channel={channel} id="responsive" selection={{ kind: 'channel' }}>
-      <Editor />
-    </NodeInspector>,
-  );
-  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-  const overview = within(nav).getByRole('button', { name: 'Overview' });
-  expect(observe).not.toHaveBeenCalledWith(nav);
-  expect(observe).not.toHaveBeenCalledWith(overview);
-
-  resize(true);
-  expect(observe).not.toHaveBeenCalledWith(nav);
-  expect(observe).not.toHaveBeenCalledWith(overview);
-  resize(false);
-  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  expect(observe).not.toHaveBeenCalledWith(nav);
-
-  resize(true);
-  await waitFor(() => expect(observe).toHaveBeenCalledWith(nav));
-  expect(observe).toHaveBeenCalledWith(overview);
-
-  const instances = observe.mock.contexts.filter(
-    (_, index) => observe.mock.calls[index]?.[0] === nav,
-  );
-  const observer = instances.at(-1);
-  expect(observer).toBeDefined();
-  resize(false);
-  expect(disconnect.mock.contexts).toContain(observer);
-});
-
-it('reveals the active configuration section nav button when opening via Activity and switching sections on narrow viewports', async () => {
-  configurationViewport(true);
-  const layout = stubHorizontalStripLayout({
-    containerSelector: '.channel-config-nav',
-    left: 17,
-    clientWidth: 341,
-    paddingLeft: 8,
-    paddingRight: 8,
-    gap: 4,
-    itemWidths: {
-      Overview: 84,
-      'Channel settings': 132,
-      'Conversation grouping': 168,
-      'Routing rules': 124,
-      'Send message': 120,
-      Tests: 68,
-      Activity: 72,
-      Delete: 72,
-    },
-  });
-  const sectionScroll = vi.fn();
-  Element.prototype.scrollIntoView = sectionScroll;
-
-  function LongEditor() {
+it('supports keyboard tab selection and returns focus to the canvas opener', async () => {
+  function Workspace() {
+    const [open, setOpen] = useState(false);
     return (
       <>
-        <Section title="Channel settings">
-          <p>Channel settings body</p>
-        </Section>
-        <Section title="Conversation grouping">
-          <p>Grouping body</p>
-        </Section>
-        <Section title="Routing rules">
-          <p>Routing body</p>
-        </Section>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open settings
+        </button>
+        <NodeInspector
+          channel={channel}
+          id="keyboard"
+          selection={{ kind: 'channel' }}
+          open={open}
+          onClose={() => setOpen(false)}
+          send={<p>Send body</p>}
+        >
+          <Editor />
+        </NodeInspector>
       </>
     );
   }
+  const user = userEvent.setup();
+  render(<Workspace />);
+  const opener = screen.getByRole('button', { name: 'Open settings' });
+  await user.click(opener);
+  expect(screen.getByRole('heading', { name: 'Channel settings' })).toHaveFocus();
+  await user.click(screen.getByRole('tab', { name: 'Connection' }));
+  await user.keyboard('{ArrowRight}{ArrowRight}');
+  const send = screen.getByRole('tab', { name: 'Send Message' });
+  expect(send).toHaveFocus();
+  expect(send).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tabpanel', { name: 'Send Message' })).toHaveTextContent('Send body');
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
 
-  const tree = (open: boolean, initialSection: 'overview' | 'activity') => (
+it('copies the same redacted JSON shown for the selected source', async () => {
+  const user = userEvent.setup();
+  const source = {
+    type: 'custom',
+    auth: { type: 'hmac', signing_secret: 'fixture-signing-value' },
+    private_settings: { credential: 'fixture-private-value' },
+  };
+  render(
     <NodeInspector
-      channel={channel}
-      id="mobile-activity"
-      selection={{ kind: 'channel' }}
-      open={open}
-      initialSection={initialSection}
-      send={<p>Send body</p>}
-      tests={<p>Tests body</p>}
-      activity={<p>Activity feed</p>}
-      danger={<p>Delete channel</p>}
+      channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
+      selection={{ kind: 'producer', index: 0 }}
+      id="preview"
     >
-      <LongEditor />
-    </NodeInspector>
+      {null}
+    </NodeInspector>,
   );
-
-  try {
-    // Mounted closed first (matching AddressedChannel's keepMounted modal lifecycle).
-    const { rerender } = render(tree(false, 'overview'));
-
-    // Open directly via the Activity shortcut.
-    rerender(tree(true, 'activity'));
-    const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-    const activityButton = await within(nav).findByRole('button', { name: 'Activity' });
-    await within(nav).findByRole('button', { name: 'Routing rules' });
-
-    await waitFor(() => {
-      expect(activityButton).toHaveAttribute('aria-current', 'location');
-      expect(nav.scrollLeft).toBeGreaterThan(0);
-      expect(activityButton.getBoundingClientRect().right).toBeLessThanOrEqual(
-        nav.getBoundingClientRect().right,
-      );
-      expect(activityButton.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-        nav.getBoundingClientRect().left,
-      );
-    });
-
-    // Close and re-open via Activity again (even if scrollLeft reset to 0 while closed).
-    rerender(tree(false, 'activity'));
-    nav.scrollLeft = 0;
-    rerender(tree(true, 'activity'));
-    await waitFor(() => {
-      expect(nav.scrollLeft).toBeGreaterThan(0);
-      expect(activityButton.getBoundingClientRect().right).toBeLessThanOrEqual(
-        nav.getBoundingClientRect().right,
-      );
-    });
-
-    // Navigating back to Overview reveals the left-hand nav button.
-    const overviewButton = within(nav).getByRole('button', { name: 'Overview' });
-    fireEvent.click(overviewButton);
-    expect(overviewButton).toHaveAttribute('aria-current', 'location');
-    expect(nav.scrollLeft).toBe(0);
-    expect(overviewButton.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-      nav.getBoundingClientRect().left,
-    );
-
-    // Keyboard focus on a late off-screen button reveals it horizontally.
-    const deleteButton = within(nav).getByRole('button', { name: 'Delete' });
-    fireEvent.focus(deleteButton);
-    expect(nav.scrollLeft).toBeGreaterThan(0);
-    expect(deleteButton.getBoundingClientRect().right).toBeLessThanOrEqual(
-      nav.getBoundingClientRect().right,
-    );
-
-    // Horizontal reveal never calls scrollIntoView on the navigation buttons.
-    for (const target of sectionScroll.mock.instances) {
-      expect(nav.contains(target as Node)).toBe(false);
-    }
-  } finally {
-    layout.restore();
-  }
+  await user.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
+  const json = screen.getByRole('region', { name: 'Saved JSON' });
+  const preview = json.querySelector('pre')!.textContent!;
+  expect(JSON.parse(preview)).toEqual({ type: 'custom', authentication: 'hmac' });
+  expect(json).not.toHaveTextContent(/fixture-signing-value|fixture-private-value/);
+  await user.click(within(json).getByRole('button', { name: 'Copy redacted JSON' }));
+  expect(await navigator.clipboard.readText()).toBe(preview);
+  expect(within(json).getByRole('status')).toHaveTextContent('Redacted JSON copied.');
 });

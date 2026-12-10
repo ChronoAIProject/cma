@@ -5,6 +5,7 @@ import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
+import { chooseStudioSource } from './channelForm/fields.test-support';
 import { newChannelDraft } from './channelForm/model';
 
 // Keep the selected channel's real page and focus target, without mounting its
@@ -60,6 +61,7 @@ it('discards a dirty New channel draft and removes beforeunload on explicit Canc
   const heading = content.getByText('New channel', { selector: 'h1' });
   const panel = within(heading.closest('section')!);
   expect(unload()).toBe(false);
+  chooseStudioSource('Telegram', 'Relay');
   fireEvent.change(panel.getByLabelText('Channel name'), { target: { value: 'Temp draft' } });
   fireEvent.change(panel.getByLabelText('NyxID channel key'), {
     target: { value: 'synthetic-channel-key' },
@@ -93,6 +95,7 @@ it('opens an empty, editable draft after cancelling a draft with private fields'
     render(<EventGateway session={session} denied={vi.fn()} />),
   );
   const draft = () => within(container.querySelector('.gateway-detail--create')!);
+  chooseStudioSource('Telegram', 'Relay');
   fireEvent.change(draft().getByLabelText('NyxID channel key'), {
     target: { value: 'synthetic-channel-key' },
   });
@@ -104,8 +107,9 @@ it('opens an empty, editable draft after cancelling a draft with private fields'
   const fresh = draft();
   const name = fresh.getByLabelText('Channel name');
   expect(name).toHaveValue('');
-  expect(fresh.getByLabelText('NyxID channel key')).toHaveValue('');
   expect(unload()).toBe(false);
+  chooseStudioSource('Telegram', 'Relay');
+  expect(fresh.getByLabelText('NyxID channel key')).toHaveValue('');
   fireEvent.change(name, { target: { value: 'Fresh draft' } });
   expect(unload()).toBe(true);
 });

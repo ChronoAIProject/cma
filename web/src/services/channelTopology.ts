@@ -74,6 +74,7 @@ export function producerScope(channel: Channel, index: number): string | undefin
     source.waba_id,
     source.phone_number_id,
     source.type === 'custom' ? object(source.auth).key_id : undefined,
+    source.app_ref,
   ]);
 }
 
@@ -104,6 +105,15 @@ export function channelNodes(channel: Channel) {
       index,
       scope: producerScope(channel, index),
     };
+    if (source.type === 'github')
+      return {
+        key: `producer-${index}`,
+        selection,
+        identity: 'github',
+        title: 'GitHub App',
+        subtitle: 'Signed GitHub webhooks',
+        detail: `${list(source.repository_ids).length} authorized repositories`,
+      };
     if (source.type === 'native_lark') {
       const identity = object(source.identity);
       const platform = platformName(identity.region);

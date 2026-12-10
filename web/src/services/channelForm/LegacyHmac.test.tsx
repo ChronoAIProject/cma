@@ -52,7 +52,9 @@ it.each(['producer', 'channel'] as const)(
       },
     );
     fireEvent.click(
-      screen.getByRole('button', { name: kind === 'producer' ? 'Save producer' : 'Save channel' }),
+      screen.getByRole('button', {
+        name: kind === 'producer' ? 'Save producer' : 'Save configuration',
+      }),
     );
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
     const request = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));

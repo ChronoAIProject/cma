@@ -34,7 +34,7 @@ it.each([
   render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
   const name = screen.getByLabelText('Channel name');
   fireEvent.change(name, { target: { value: 'Retained draft' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await screen.findByText(detail);
   expect(name).toHaveValue('Retained draft');
   if (editable) {
@@ -57,7 +57,7 @@ it('retains the original request after uncertainty even if a retry reports pendi
     );
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await screen.findByText('Unconfirmed transport');
   fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
   await screen.findByText(detail);

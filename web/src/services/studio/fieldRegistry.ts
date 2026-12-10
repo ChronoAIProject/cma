@@ -5,6 +5,7 @@ import type {
   EntityKey,
   EntityPaths,
   FieldRef,
+  IssueCode,
   PreparedSubmission,
   StudioIssue,
 } from './types';
@@ -62,6 +63,7 @@ function routingRuleLabel(path: string): string | undefined {
 }
 
 function profileFieldLabel(path: string): string | undefined {
+  if (path === '/profile/queue_lifetime_seconds') return 'Maximum wait';
   if (path === '/profile/metadata/name') return 'Agent configuration name';
   if (path === '/profile/metadata/owner/subject') return 'Owner subject';
   if (path === '/profile/model/model') return 'Model';
@@ -82,11 +84,15 @@ export function fieldError(error: string) {
   if (!match) return { message: error };
   const path = match[1]!;
   if (!pointerSegments(path)) return { message: 'Review the channel fields.' };
+  return { path, message: match[2]!, label: fieldLabel(path) };
+}
+
+export function fieldLabel(path: string): string {
   const hmac = /^\/credentials\/hmac_secrets\/(\d+)\/(key_id|secret)$/.exec(path);
   const sinkHmac = /^\/reply\/sinks\/(\d+)\/hmac_key_id$/.exec(path);
   const profileField = profileFieldLabel(path);
   const routingRule = routingRuleLabel(path);
-  const label = hmac
+  return hmac
     ? `HMAC ${Number(hmac[1]) + 1} ${hmac[2] === 'secret' ? 'secret' : 'key ID'}`
     : sinkHmac
       ? `Destination ${Number(sinkHmac[1]) + 1} HMAC key ID`
@@ -101,7 +107,6 @@ export function fieldError(error: string) {
               : /\/auth\/key_id$/.test(path)
                 ? 'HMAC key ID'
                 : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
-  return { path, message: match[2]!, label };
 }
 
 const newEntityKey = () => crypto.randomUUID() as EntityKey;
@@ -226,12 +231,18 @@ export function studioIssue(
   error: string,
   entities: EntityPaths,
   managedAdmission = false,
+  code: IssueCode = 'server-refusal',
 ): StudioIssue {
   const { path, message } = fieldError(error);
   const pointer = managedAdmission
     ? path?.replace(/^\/sources\/0\/admission(?=\/|$)/, '/connection_admission')
     : path;
-  return { message, field: pointer ? fieldRef(pointer, entities) : undefined };
+  return {
+    code,
+    severity: 'error',
+    message,
+    field: pointer ? fieldRef(pointer, entities) : undefined,
+  };
 }
 
 export function submissionIssue(

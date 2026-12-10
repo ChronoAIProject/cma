@@ -133,7 +133,7 @@ it('keeps the welcome diagram before selection, then shares one live feed with t
   expect(Feed.instances).toHaveLength(0);
   await choose('First channel');
   expect(screen.queryByRole('region', { name: 'Channel workspace' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   expect(Feed.instances).toHaveLength(1);
   const feed = Feed.instances[0]!;
   expect(feed.url).toBe('/api/event-gateway/v1/channels/First/activity/stream');
@@ -150,7 +150,7 @@ it('keeps the welcome diagram before selection, then shares one live feed with t
   expect(latest.querySelector('time')).toHaveAttribute('datetime', receivedAt('Build service'));
   expect(within(latest).getByText('Reviewer · Queued')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Activity' }));
-  const dialog = screen.getByRole('dialog', { name: 'Channel settings' });
+  const dialog = screen.getByRole('complementary', { name: 'Channel settings' });
   expect(within(dialog).getByText('Build service-event')).toBeVisible();
   expect(within(dialog).getByText('Queued')).toBeVisible();
   expect(Feed.instances).toHaveLength(1);
@@ -159,7 +159,7 @@ it('keeps the welcome diagram before selection, then shares one live feed with t
   expect(within(latest).getByText('Reviewer · Response produced')).toBeVisible();
   expect(within(dialog).getByText('Response produced', { selector: 'span' })).toBeVisible();
   await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   expect(feed.closed).toBe(false);
   act(() => feed.snapshot(snapshot('Next receipt')));
   expect(receiptTime(latest, 'Next receipt')).toBeVisible();
@@ -177,7 +177,7 @@ it('keeps the map topology and selection handler stable when Activity refreshes 
   await choose('First channel');
   act(() => Feed.instances[0]!.snapshot(snapshot('Recorded receipt')));
   await userEvent.click(screen.getByRole('button', { name: 'Activity' }));
-  const dialog = screen.getByRole('dialog', { name: 'Channel settings' });
+  const dialog = screen.getByRole('complementary', { name: 'Channel settings' });
   expect(within(dialog).getByText('Recorded receipt-event')).toBeVisible();
   const beforeRefresh = graph.mock.lastCall![0];
 

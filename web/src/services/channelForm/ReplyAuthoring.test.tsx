@@ -1,9 +1,10 @@
+import { enterStudioAgent } from './fields.test-support';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { available } from './NativeLarkSourceFields.fixtures';
 import { ackDelayHint, validateReplyFields } from '../studio/contracts/replies';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { ChannelPolicyFields } from './studio.test-support';
 import { ChannelEditor } from '../ChannelEditor';
 import { channel } from './NativeLarkSourceFields.fixtures';
 import { defaultSource } from './model';
@@ -39,7 +40,7 @@ it.each(['-1', '0.5', '60001', '999999999999999'])(
     const input = screen.getByLabelText('Acknowledgement delay (ms)');
     fireEvent.change(input, { target: { value } });
     expect(input).toBeInvalid();
-    fireEvent.submit(screen.getByRole('button', { name: 'Save channel' }).closest('form')!);
+    fireEvent.submit(screen.getByRole('button', { name: 'Save configuration' }).closest('form')!);
     expect(fetcher).not.toHaveBeenCalled();
     expect(input).toHaveFocus();
   },
@@ -59,7 +60,7 @@ it.each([0, 1, 60_000, 90_000])(
     expect(input).toHaveValue(delay);
     expect(input).toBeValid();
     fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Renamed' } });
-    fireEvent.submit(screen.getByRole('button', { name: 'Save channel' }).closest('form')!);
+    fireEvent.submit(screen.getByRole('button', { name: 'Save configuration' }).closest('form')!);
     await screen.findByText('Changes saved.');
     expect(JSON.parse(fetcher.mock.calls[0]![1].body).reply.ack_after_ms).toBe(delay);
   },
@@ -69,6 +70,7 @@ it.each(['-1', '60001'])(
   'describes an invalid acknowledgement delay %s once in a new channel',
   (value) => {
     render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
+    enterStudioAgent();
     const input = screen.getByRole('spinbutton', { name: 'Acknowledgement delay (ms)' });
     fireEvent.change(input, { target: { value } });
     fireEvent.blur(input);

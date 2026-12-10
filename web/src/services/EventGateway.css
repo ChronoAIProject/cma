@@ -166,10 +166,7 @@
   max-width: 100%;
 }
 .gateway-detail--create {
-  max-width: var(--read-column);
-  box-sizing: content-box;
-  margin-inline: auto;
-  padding: var(--space-6);
+  min-width: 0;
 }
 .gateway-detail--create .gateway-create-header h1[tabindex]:focus {
   box-shadow: var(--focus-ring);
@@ -177,9 +174,6 @@
 @media (max-width: 600px) {
   .gateway-detail:not(.gateway-detail--create) > header {
     padding-inline: var(--space-4);
-  }
-  .gateway-detail--create {
-    padding: var(--space-4);
   }
 }
 

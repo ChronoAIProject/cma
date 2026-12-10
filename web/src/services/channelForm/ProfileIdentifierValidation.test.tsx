@@ -1,3 +1,4 @@
+import { enterChannelField, enterStudioAgent, nextStudioStep } from './fields.test-support';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -386,7 +387,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     }
   });
 
-  it('disables Create channel for invalid profile identifiers and keeps unrelated saves unblocked', async () => {
+  it('blocks the Agent step for invalid profile identifiers and keeps unrelated saves unblocked', async () => {
     const channel = channelFixture();
     const view = (section: EditorSection) => (
       <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
@@ -400,21 +401,24 @@ describe('Profile identifier validation in ChannelEditor', () => {
     expect(screen.getByRole('button', { name: 'Save consumer policy' })).toBeEnabled();
 
     rerender(view({ kind: 'channel' }));
-    expect(screen.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
     unmount();
 
     render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
-    const create = screen.getByRole('button', { name: 'Create channel' });
-    expect(create).toBeEnabled();
+    enterStudioAgent();
+    enterChannelField('Model', 'gpt-fixture');
+    enterChannelField('Provider agent key', 'fixture-provider');
 
     fireEvent.change(screen.getByLabelText('Agent configuration name'), {
       target: { value: '   ' },
     });
-    expect(create).toBeDisabled();
+    nextStudioStep();
+    expect(screen.getByRole('heading', { name: 'Fix these fields to continue' })).toHaveFocus();
     fireEvent.change(screen.getByLabelText('Agent configuration name'), {
       target: { value: 'Channel agent' },
     });
-    expect(create).toBeEnabled();
+    nextStudioStep();
+    expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled();
   });
 
   it('maps authoritative backend profile pointer refusals to human-readable field labels', async () => {

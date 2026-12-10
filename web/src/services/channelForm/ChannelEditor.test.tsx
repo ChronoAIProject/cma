@@ -25,7 +25,7 @@ it.each([undefined, '', 'Connection_Retained.Exact-123'])(
     expect(reference).toHaveValue(connection || 'No shared connection');
     fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Renamed' } });
     expect(fetcher).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Save channel' }));
+    await user.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(fetcher).toHaveBeenCalledOnce();
     const [path, request] = fetcher.mock.calls[0]!;
@@ -237,7 +237,7 @@ it('shows only the selected node, retains drafts across node selection, and save
   expect(body).not.toHaveProperty('credentials');
   rerender(view({ kind: 'channel' }));
   expect(screen.getByLabelText('Channel name')).toHaveValue('Unsaved channel title');
-  await userEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toMatchObject({
     expected_version: 8,

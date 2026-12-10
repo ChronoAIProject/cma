@@ -107,6 +107,7 @@ it.each([{ routeIds: undefined }, { routeIds: ['', '  '] }])(
         </NodeInspector>
       </RelayCapabilitiesContext>,
     );
+    fireEvent.click(screen.getByRole('tab', { name: 'Send Message' }));
     expect(screen.getByText(/No saved destinations/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Saved destination' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Review message' })).not.toBeInTheDocument();

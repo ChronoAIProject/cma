@@ -1,7 +1,8 @@
 import { sourceDefaults as defaultSource } from '../studio/contracts/sources';
 export { defaultSource };
 import type { Channel } from '../ChannelEditor';
-import { validateHmacCredentials } from '../studio/contracts/credentials';
+import { hmacIssues } from '../studio/contracts/credentials';
+import { throwFirst, type RuleIssue } from '../studio/contracts/issues';
 
 export type Fields = Record<string, unknown>;
 export type EditorSection =
@@ -124,24 +125,33 @@ export function channelCredentials(values: Fields, draft: Fields, create: boolea
   ]);
   return Object.fromEntries(Object.entries(values).filter(([key]) => keys.has(key)));
 }
-export function credentialsPatch(values: Fields, create: boolean): Fields | undefined {
+export function projectCredentials(values: Fields, create: boolean) {
+  const issues: RuleIssue[] = [];
   const patch: Fields = {};
   const nativeLark = object(values.native_lark);
   const nativeKeys = ['app_secret', 'encrypt_key', 'verification_token'];
   if (nativeKeys.some((key) => text(nativeLark[key]) !== '')) {
     if (nativeKeys.some((key) => text(nativeLark[key]) === ''))
-      throw new Error('Enter all three Lark / Feishu credentials to replace the saved bundle.');
-    if (nativeKeys.some((key) => !/^[!-~]{16,512}$/.test(text(nativeLark[key]))))
-      throw new Error(
-        'Lark / Feishu credentials must each contain 16–512 printable ASCII characters without spaces.',
-      );
+      issues.push({
+        path: '/credentials/native_lark',
+        message: 'Enter all three Lark / Feishu credentials to replace the saved bundle.',
+      });
+    else if (nativeKeys.some((key) => !/^[!-~]{16,512}$/.test(text(nativeLark[key]))))
+      issues.push({
+        path: '/credentials/native_lark',
+        message:
+          'Lark / Feishu credentials must each contain 16–512 printable ASCII characters without spaces.',
+      });
     patch.native_lark = Object.fromEntries(nativeKeys.map((key) => [key, text(nativeLark[key])]));
   }
   const whatsapp = object(values.whatsapp);
   const bundle = ['app_secret', 'access_token', 'verify_token'];
   if (bundle.some((key) => text(whatsapp[key]) !== '')) {
     if (bundle.some((key) => text(whatsapp[key]) === ''))
-      throw new Error('Enter all three WhatsApp credentials to replace the saved bundle.');
+      issues.push({
+        path: '/credentials/whatsapp',
+        message: 'Enter all three WhatsApp credentials to replace the saved bundle.',
+      });
     patch.whatsapp = Object.fromEntries(bundle.map((key) => [key, text(whatsapp[key])]));
   }
   for (const key of [
@@ -159,20 +169,31 @@ export function credentialsPatch(values: Fields, create: boolean): Fields | unde
       key_id: text(row.key_id),
       secret: text(row.secret),
     }));
-  if (create && !patch.agent_key) throw new Error('Enter the provider agent key.');
-  return create || Object.keys(patch).length ? patch : undefined;
+  if (create && !patch.agent_key)
+    issues.push({ path: '/credentials/agent_key', message: 'Enter the provider agent key.' });
+  return { issues, patch: create || Object.keys(patch).length ? patch : undefined };
 }
-export function channelRequest(
+
+export function credentialsPatch(values: Fields, create: boolean): Fields | undefined {
+  const { patch, issues } = projectCredentials(values, create);
+  throwFirst(issues);
+  return patch;
+}
+
+export function projectChannelRequest(
   draft: Fields,
   credentials: Fields,
   channel?: Channel,
   record?: string,
-): Fields {
-  if (!channel && draft.connection_ref !== undefined && !text(draft.connection_ref))
-    throw new Error('Choose a ready CMA-managed Telegram connection.');
+): { body: Fields; issues: RuleIssue[] } {
   const selected = channelCredentials(credentials, draft, !channel);
-  validateHmacCredentials(draft, selected, !channel, channel?.definition);
-  const patch = credentialsPatch(selected, !channel);
+  const { patch, issues } = projectCredentials(selected, !channel);
+  issues.unshift(...hmacIssues(draft, selected, !channel, channel?.definition));
+  if (!channel && draft.connection_ref !== undefined && !text(draft.connection_ref))
+    issues.unshift({
+      path: '/connection_ref',
+      message: 'Choose a ready CMA-managed Telegram connection.',
+    });
   const provider = object(draft.provider);
   const target = object(provider.target).type;
   const profile = object(draft.profile);
@@ -181,7 +202,7 @@ export function channelRequest(
     provider.slug === 'cma_codex' &&
     (target === undefined || target === 'profile') &&
     profile.environment == null;
-  return {
+  const body = {
     ...definitionFields(draft),
     ...(usesDefaultEnvironment
       ? {
@@ -197,7 +218,20 @@ export function channelRequest(
     ...(patch ? { credentials: patch } : {}),
     ...(channel ? { expected_version: channel.version } : { record_id: record }),
   };
+  return { body, issues };
 }
+
+export function channelRequest(
+  draft: Fields,
+  credentials: Fields,
+  channel?: Channel,
+  record?: string,
+): Fields {
+  const { body, issues } = projectChannelRequest(draft, credentials, channel, record);
+  throwFirst(issues);
+  return body;
+}
+
 const channelKeys = ['name', 'connection_ref', 'connection_admission', 'partition', 'reply'];
 export function routingProjection(base: Fields, draft: Fields, section: EditorSection): Fields {
   if (section.kind === 'channel')

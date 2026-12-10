@@ -3,7 +3,13 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
-import { channelInput, enterChannelField } from './channelForm/fields.test-support';
+import {
+  channelInput,
+  chooseStudioSource,
+  enterChannelField,
+  enterStudioRelay,
+  nextStudioStep,
+} from './channelForm/fields.test-support';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { newChannelDraft } from './channelForm/model';
@@ -44,19 +50,6 @@ function channel(id: string, version = 1): Channel {
     },
   };
 }
-function fillValidNewChannel(form: HTMLFormElement, name: string) {
-  for (const [label, value] of [
-    ['Channel name', name],
-    ['Model', 'gpt-fixture'],
-    ['Provider agent key', 'synthetic-provider-key'],
-    ['NyxID issuer', 'https://nyx.example'],
-    ['Signing key ID', 'fixture-kid'],
-    ['Route IDs 1', 'fixture-route'],
-  ] as const) {
-    enterChannelField(label, value, form);
-  }
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
   sessionStorage.clear();
@@ -149,7 +142,7 @@ it('removes beforeunload during in-app navigation away and re-installs it on ret
   expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
   expect(unload()).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'New channel' }));
-  const createForm = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
+  const createForm = screen.getByRole('button', { name: 'Next' }).closest('form')!;
   expect(channelInput('Channel name', createForm)).toBe(name);
   expect(name).toHaveValue('Retained draft');
   expect(unload()).toBe(true);
@@ -172,9 +165,13 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
     render(<EventGateway session={session} denied={vi.fn()} />);
   });
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
+  enterStudioRelay('Created');
+  nextStudioStep();
+  enterChannelField('Model', 'gpt-fixture');
+  enterChannelField('Provider agent key', 'synthetic-provider-key');
+  nextStudioStep();
   const form = screen.getByRole('button', { name: 'Create channel' }).closest('form')!;
-  const editor = within(form.parentElement!);
-  fillValidNewChannel(form, 'Created');
+  const editor = within(form);
 
   await act(async () => {
     fireEvent.submit(form);
@@ -194,7 +191,7 @@ it('removes beforeunload on Cancel while preserving pending create recovery and 
 
   fireEvent.click(screen.getAllByRole('button', { name: 'New channel' })[0]!);
   expect(editor.getByRole('button', { name: 'Retry same request' })).toBeVisible();
-  expect(channelInput('Channel name', form)).toBeDisabled();
+  expect(editor.getByRole('button', { name: 'Edit connection' })).toBeDisabled();
   expect(unload()).toBe(true);
 
   await act(async () => {
@@ -267,10 +264,10 @@ it('protects an existing channel edit while the inspector or portal is hidden', 
     }),
   );
   fireEvent.click(await map.findByRole('button', { name: /^Channel: Alpha/ }));
-  const settings = within(screen.getByRole('dialog', { name: 'Channel settings' }));
+  const settings = within(screen.getByRole('complementary', { name: 'Channel settings' }));
   fireEvent.change(settings.getByLabelText('Channel name'), { target: { value: 'Renamed Alpha' } });
   await act(async () => {
-    fireEvent.click(settings.getByRole('button', { name: 'Save channel' }));
+    fireEvent.click(settings.getByRole('button', { name: 'Save configuration' }));
   });
   expect(settings.getByRole('button', { name: 'Retry same request' })).toBeEnabled();
   expect(unload()).toBe(true);
@@ -287,7 +284,7 @@ it('protects an existing channel edit while the inspector or portal is hidden', 
   rendered.rerender(view(true));
   expect(unload()).toBe(true);
 
-  const reopened = within(screen.getByRole('dialog', { name: 'Channel settings' }));
+  const reopened = within(screen.getByRole('complementary', { name: 'Channel settings' }));
   await act(async () => {
     fireEvent.click(reopened.getByRole('button', { name: 'Retry same request' }));
   });
@@ -322,8 +319,8 @@ it('aborts an outstanding managed Telegram connection read and discards the draf
       }),
     );
   openCreate();
+  chooseStudioSource('Telegram', 'Managed');
   fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Discarded draft' } });
-  fireEvent.click(screen.getByLabelText('Use an existing CMA-managed Telegram connection'));
   const signal = lists.mock.calls[0]?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
   expect(unload()).toBe(true);

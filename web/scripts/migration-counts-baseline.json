@@ -209,10 +209,10 @@
       "widgetRole": 0
     },
     "services": {
-      "focus": 21,
-      "statusRole": 12,
+      "focus": 20,
+      "statusRole": 8,
       "busyState": 6,
-      "abortController": 5,
+      "abortController": 4,
       "visibilityListener": 0,
       "storage": 0,
       "widgetRole": 0

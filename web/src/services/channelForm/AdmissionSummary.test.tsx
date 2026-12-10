@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import type { AdmissionPolicy } from '../../api-client/cmaeg/types/channels';
-import { AdmissionSummary } from './AdmissionSummary';
+import { AdmissionSummary } from '../studio/AdmissionFields';
 
 const scenarios: { admission: AdmissionPolicy; expected: string[] }[] = [
   {

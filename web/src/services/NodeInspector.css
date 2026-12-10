@@ -1,55 +1,3 @@
-.channel-config-layout {
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  min-height: 0;
-  flex: 1;
-}
-.channel-config-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 16px 12px;
-  background: var(--dsw-alias-bg-layer-2);
-  border-right: 1px solid var(--dsw-alias-border-l2);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.channel-config-nav__label {
-  padding: 0 8px 8px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
-}
-.channel-config-nav button {
-  flex-shrink: 0;
-  min-height: 32px;
-  padding: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  text-align: start;
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
-  cursor: pointer;
-  transition:
-    background var(--ds-transition-duration-fast) var(--ds-ease-in-out),
-    color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-.channel-config-nav button:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-.channel-config-nav button[aria-current] {
-  background: var(--dsw-alias-interactive-bg-hover-accent);
-  color: var(--dsw-alias-label-primary);
-}
-.channel-config-nav button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
 .channel-inspector {
   container-type: inline-size;
   min-width: 0;
@@ -308,33 +256,11 @@
   }
 }
 @media (max-width: 720px) {
-  .channel-config-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .channel-config-nav {
-    flex-direction: row;
-    border-right: 0;
-    border-bottom: 1px solid var(--dsw-alias-border-l2);
-    gap: 4px;
-    padding: 8px;
-  }
-  .channel-config-nav__label {
-    display: none;
-  }
-  .channel-config-nav button {
-    font-size: 12px;
-    min-height: 44px;
-    white-space: nowrap;
-  }
   .channel-inspector {
     padding: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .channel-config-nav button {
-    transition: none;
-  }
 }
 
 .channel-form-section > button,

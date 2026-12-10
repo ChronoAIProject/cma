@@ -57,7 +57,7 @@ it('protects an uncertain request until its original save is confirmed', async (
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Changed name' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await screen.findByText('Response lost');
   const proceed = vi.fn();
   act(() => requestNavigation(destination, proceed));

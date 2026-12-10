@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setup } from './channel-setup.fixture';
+import {
+  chooseStudioPlatform,
+  fillStudioAgent,
+  nextStudioStep,
+  setup,
+} from './channel-setup.fixture';
 import { registerRedesignChannelCases } from './redesign-channel.cases';
 import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
@@ -17,10 +22,28 @@ registerChannelExecutorReceiptCases();
 
 async function completeRequiredFields(page: Page) {
   await page.getByLabel('Channel name', { exact: true }).fill('Validation draft');
+  await chooseStudioPlatform(page, 'Telegram', 'Relay');
   await page.getByLabel('NyxID issuer', { exact: true }).fill('https://relay.example.test');
   await page.getByLabel('Signing key ID', { exact: true }).fill('local-signing');
   await page.getByLabel('Route IDs 1', { exact: true }).fill('local-route');
-  await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
+}
+
+async function openReview(page: Page) {
+  await nextStudioStep(page);
+  await fillStudioAgent(page);
+  await nextStudioStep(page);
+  await expect(page.getByRole('heading', { name: 'Configuration ready' })).toBeVisible();
+}
+
+const reviewIssues = (page: Page) =>
+  page.getByRole('region', { name: 'Review these issues before creating the channel' });
+
+async function addSecondRelay(page: Page) {
+  await page.getByRole('button', { name: 'Add source', exact: true }).click();
+  await chooseStudioPlatform(page, 'Lark / Feishu', 'Relay');
+  await page.getByLabel('NyxID issuer', { exact: true }).fill('https://second.example.test');
+  await page.getByLabel('Signing key ID', { exact: true }).fill('second-signing');
+  await page.getByLabel('Route IDs 1', { exact: true }).fill('second-route');
 }
 
 test('LOCAL custom attachment origins validate the edited row before submission', async ({
@@ -28,8 +51,8 @@ test('LOCAL custom attachment origins validate the edited row before submission'
   baseURL,
 }) => {
   const writes = await setup(page, baseURL!);
-  await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
-  await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+  await chooseStudioPlatform(page, 'Custom webhook');
+  await page.getByText('Payload options', { exact: true }).click();
   await page.getByLabel('Accept event attachments', { exact: true }).check();
   const add = page.getByRole('button', { name: 'Add Allowed HTTPS origins', exact: true });
   await add.click();
@@ -64,32 +87,27 @@ for (const width of [390, 1600]) {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const writes = await setup(page, baseURL!);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      await completeRequiredFields(page);
-      const queueSettings = page.getByText('Advanced Agent identity and queue', { exact: true });
-      if ((await queueSettings.locator('..').getAttribute('open')) === null)
-        await queueSettings.click();
-      const wait = page.getByRole('spinbutton', { name: 'Maximum wait (seconds)' });
-      const create = page.getByRole('button', { name: 'Create channel', exact: true });
-      await wait.fill('-1');
-      await wait.press('Tab');
-      const nativeError = await wait.evaluate((input: HTMLInputElement) => input.validationMessage);
-      expect(nativeError).not.toBe('');
-      await expectFieldError(wait, nativeError);
-      expect(writes).toHaveLength(0);
+      await chooseStudioPlatform(page, 'Custom webhook');
       const name = page.getByRole('textbox', { name: 'Channel name', exact: true });
       await name.fill('   ');
-      await create.press('Enter');
+      await nextStudioStep(page);
+      await page.getByRole('button', { name: /Channel name: Enter a channel name/ }).click();
       await expect(name).toBeFocused();
-      await expectFieldError(name, 'Enter a channel name.', 'Required. Enter a channel name.');
+      await expectFieldError(
+        name,
+        'Enter a channel name.',
+        'Required. 0 / 80 bytes Enter a channel name.',
+      );
       expect(writes).toHaveLength(0);
       for (const maximum of ['a'.repeat(80), '测'.repeat(26) + 'AB']) {
         await name.fill(maximum + 'C');
-        await create.click();
+        await nextStudioStep(page);
+        await page.getByRole('button', { name: /Channel name: Use no more/ }).click();
         await expect(name).toBeFocused();
         await expectFieldError(
           name,
           'Use no more than 80 UTF-8 bytes.',
-          'Required. Use no more than 80 UTF-8 bytes.',
+          'Required. 81 / 80 bytes Use no more than 80 UTF-8 bytes.',
         );
         expect(writes).toHaveLength(0);
         await name.fill(maximum);
@@ -97,32 +115,12 @@ for (const width of [390, 1600]) {
       }
       await name.fill('Validation draft');
       await expectFieldErrorCleared(name);
-      await create.click();
-      await expect(wait).toBeFocused();
-      expect(writes).toHaveLength(0);
-      await wait.fill('300');
-      await expectFieldErrorCleared(wait);
-      expect(writes).toHaveLength(0);
-      await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
-      await page.getByRole('option', { name: 'Custom event', exact: true }).click();
-      const provider = page.getByLabel('Provider', { exact: true });
-      for (const invalid of ['', '   ', 'Invalid.Provider']) {
-        await provider.fill(invalid);
-        await expect(provider).toHaveAccessibleDescription(/lowercase ASCII/);
-        await expect(create).toBeDisabled();
-      }
-      await provider.scrollIntoViewIfNeeded();
-      await page.screenshot({
-        path: info.outputPath('invalid-provider.png'),
-        animations: 'disabled',
-      });
-      await provider.fill('cma_codex');
-      await expect(provider).not.toHaveAttribute('aria-invalid', 'true');
       const reference = page.getByLabel('HMAC key ID', { exact: true });
       for (const invalid of ['', '   ', ' leading']) {
         await reference.fill(invalid);
         await expect(reference).toHaveAttribute('aria-invalid', 'true');
-        await create.click();
+        await nextStudioStep(page);
+        await page.getByRole('button', { name: /^HMAC key ID:/ }).click();
         await expect(reference).toBeFocused();
         expect(writes).toHaveLength(0);
       }
@@ -131,6 +129,7 @@ for (const width of [390, 1600]) {
       await page.getByLabel('HMAC 1 secret', { exact: true }).fill('Zml4dHVyZQ==');
       await reference.fill('events_1');
       await expect(reference).not.toHaveAttribute('aria-invalid', 'true');
+      await page.getByText('Payload options', { exact: true }).click();
       await page.getByLabel('Accept event attachments', { exact: true }).check();
       const attachmentPath = page.getByLabel('Attachment list path', { exact: true });
       const attachmentHint = 'Required. Path inside event data, for example /attachments.';
@@ -138,7 +137,10 @@ for (const width of [390, 1600]) {
       await attachmentPath.fill('nested/files');
       await attachmentPath.press('Tab');
       await expectFieldError(attachmentPath, slashError, `${attachmentHint} ${slashError}`);
-      await create.click();
+      await nextStudioStep(page);
+      await page
+        .getByRole('button', { name: /Attachment.*Start the attachment list path/ })
+        .click();
       await expect(attachmentPath).toBeFocused();
       expect(writes).toHaveLength(0);
 
@@ -154,7 +156,49 @@ for (const width of [390, 1600]) {
       await attachmentPath.fill('/nested/files');
       await attachmentPath.press('Tab');
       await expectFieldErrorCleared(attachmentPath);
-      await create.click();
+      await nextStudioStep(page);
+      await fillStudioAgent(page);
+      const queueSettings = page.getByText('Advanced Agent identity and queue', { exact: true });
+      if ((await queueSettings.locator('..').getAttribute('open')) === null)
+        await queueSettings.click();
+      const wait = page.getByRole('spinbutton', { name: 'Maximum wait (seconds)' });
+      await wait.fill('-1');
+      await wait.press('Tab');
+      const nativeError = await wait.evaluate((input: HTMLInputElement) => input.validationMessage);
+      expect(nativeError).not.toBe('');
+      await expectFieldError(
+        wait,
+        nativeError,
+        `Changes to the queue wait apply to new messages. ${nativeError}`,
+      );
+      expect(writes).toHaveLength(0);
+      await nextStudioStep(page);
+      await page.getByRole('button', { name: /Maximum wait/ }).click();
+      await expect(wait).toBeFocused();
+      await wait.fill('300');
+      await expectFieldErrorCleared(wait);
+      await page.getByText('Advanced provider settings', { exact: true }).click();
+      const provider = page.getByLabel('Provider', { exact: true });
+      for (const invalid of ['', '   ', 'Invalid.Provider']) {
+        await provider.fill(invalid);
+        await expect(provider).toHaveAccessibleDescription(/lowercase ASCII/);
+        await nextStudioStep(page);
+        await page
+          .getByRole('region', { name: 'Fix these fields to continue' })
+          .getByRole('button', { name: /^Provider:/ })
+          .click();
+        await expect(provider).toBeFocused();
+        expect(writes).toHaveLength(0);
+      }
+      await provider.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath('invalid-provider.png'),
+        animations: 'disabled',
+      });
+      await provider.fill('cma_codex');
+      await expect(provider).not.toHaveAttribute('aria-invalid', 'true');
+      await nextStudioStep(page);
+      await page.getByRole('button', { name: 'Create channel', exact: true }).click();
       await expect.poll(() => writes.length).toBe(1);
       expect(JSON.parse(writes[0]!.body!)).toMatchObject({
         provider: { slug: 'cma_codex' },
@@ -178,24 +222,14 @@ for (const width of [390, 1440]) {
       const second = kind === 'second producer scoped';
       const managed = kind === 'managed connection';
       if (managed) {
-        await page
-          .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-          .check();
+        await chooseStudioPlatform(page, 'Telegram', 'Managed');
         await page.getByRole('button', { name: 'Saved Telegram connection', exact: true }).click();
         await page.getByRole('option', { name: 'Owned Telegram bot', exact: true }).click();
       } else if (second) {
-        await page.getByRole('button', { name: 'Add producer', exact: true }).click();
-        await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-        await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
-        const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
-        await producer
-          .getByLabel('NyxID issuer', { exact: true })
-          .fill('https://second.example.test');
-        await producer.getByLabel('Signing key ID', { exact: true }).fill('second-signing');
-        await producer.getByLabel('Route IDs 1', { exact: true }).fill('second-route');
+        await addSecondRelay(page);
       }
       const policy = page.getByRole('group', {
-        name: managed ? 'Connection admission' : `Producer ${second ? 2 : 1} access`,
+        name: managed ? 'Connection admission' : 'Admission',
         exact: true,
       });
       if (!managed) {
@@ -216,13 +250,6 @@ for (const width of [390, 1440]) {
         await policy.getByRole('button', { name: `Add ${label}`, exact: true }).click();
         await policy.getByLabel(`${label} ${index}`, { exact: true }).fill('duplicate-sender');
       }
-      const connections = page
-        .locator('details')
-        .filter({ has: page.locator('summary', { hasText: /^Advanced connection settings$/ }) });
-      for (const details of await connections.all()) {
-        await details.locator('summary').click();
-        await expect(details).not.toHaveAttribute('open');
-      }
       const requests: string[] = [];
       const path = `/sources/${second ? 1 : 0}/admission${second ? '/senders' : ''}`;
       await page.route('**/api/event-gateway/v1/channels', (route) => {
@@ -230,17 +257,15 @@ for (const width of [390, 1440]) {
         requests.push(route.request().postData()!);
         return route.fulfill({ status: 400, json: { detail: `${path}: values must be unique` } });
       });
+      await openReview(page);
+      expect(requests).toHaveLength(0);
       await page.getByRole('button', { name: 'Create channel', exact: true }).click();
+      const summary = reviewIssues(page);
+      await expect(summary.getByRole('heading')).toBeFocused();
+      await summary.getByRole('button', { name: /values must be unique/ }).click();
       const target = policy.getByLabel(`${label} 1`, { exact: true });
       await expect(target).toBeFocused();
       await expect(target).toHaveAccessibleDescription(/values must be unique/);
-      await page.getByRole('button', { name: 'Review channel fields', exact: true }).click();
-      await expect(target).toBeFocused();
-      for (const details of await connections.all())
-        await expect(details).not.toHaveAttribute('open');
-      await expect(
-        page.getByText('Advanced Agent tools and environment', { exact: true }).locator('..'),
-      ).not.toHaveAttribute('open');
       for (const index of [1, 2])
         await expect(policy.getByLabel(`${label} ${index}`, { exact: true })).toHaveValue(
           'duplicate-sender',
@@ -269,18 +294,12 @@ test('LOCAL a rejected second producer reveals only its own connection fields', 
 }) => {
   await setup(page, baseURL!);
   await completeRequiredFields(page);
-  await page.getByRole('button', { name: 'Add producer', exact: true }).click();
-  await page.getByRole('button', { name: 'Producer 2 connection type', exact: true }).click();
-  await page.getByRole('option', { name: 'NyxID messaging connection', exact: true }).click();
-  const producer = page.getByRole('group', { name: 'Producer 2', exact: true });
-  await producer.getByLabel('NyxID issuer', { exact: true }).fill('https://second.example.test');
-  await producer.getByLabel('Signing key ID', { exact: true }).fill('second-signing');
-  await producer.getByLabel('Route IDs 1', { exact: true }).fill('second-route');
-  await producer.getByRole('button', { name: 'Add Route IDs', exact: true }).click();
-  await producer.getByLabel('Route IDs 2', { exact: true }).fill('second-route');
-  const first = page.getByRole('group', { name: 'Producer 1', exact: true });
-  await first.locator('summary').click();
-  await producer.locator('summary').click();
+  await addSecondRelay(page);
+  await page.getByRole('button', { name: 'Add Route IDs', exact: true }).click();
+  await page.getByLabel('Route IDs 2', { exact: true }).fill('second-route');
+  const pick = page.getByRole('button', { name: 'Editing source' });
+  await pick.click();
+  await page.getByRole('option', { name: 'Telegram · Relay', exact: true }).click();
   await page.route('**/api/event-gateway/v1/channels', (route) =>
     route.request().method() === 'POST'
       ? route.fulfill({
@@ -289,11 +308,18 @@ test('LOCAL a rejected second producer reveals only its own connection fields', 
         })
       : route.fallback(),
   );
+  await openReview(page);
   await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-  await expect(producer.getByLabel('Route IDs 1', { exact: true })).toBeFocused();
-  await expect(producer.getByLabel('Route IDs 2', { exact: true })).toHaveValue('second-route');
-  await expect(first.locator('details')).not.toHaveAttribute('open');
-  await expect(first.getByLabel('Route IDs 1', { exact: true })).toHaveValue('local-route');
+  await reviewIssues(page)
+    .getByRole('button', { name: /values must be unique/ })
+    .click();
+  const firstRoute = page.getByLabel('Route IDs 1', { exact: true });
+  await expect(firstRoute).toBeFocused();
+  await expect(firstRoute).toHaveValue('second-route');
+  await expect(page.getByLabel('Route IDs 2', { exact: true })).toHaveValue('second-route');
+  await pick.click();
+  await page.getByRole('option', { name: 'Telegram · Relay', exact: true }).click();
+  await expect(firstRoute).toHaveValue('local-route');
 });
 
 for (const width of [390, 1440]) {
@@ -323,30 +349,27 @@ for (const width of [390, 1440]) {
     });
     await page.getByRole('button', { name: 'Add Route IDs', exact: true }).click();
     await page.getByLabel('Route IDs 2', { exact: true }).fill('local-route');
-    const advanced = page
-      .locator('details')
-      .filter({ has: page.locator('summary', { hasText: /^Advanced connection settings$/ }) });
-    await advanced.locator('summary').click();
-    await expect(advanced).not.toHaveAttribute('open');
+    await openReview(page);
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('values must be unique');
-    await expect(advanced).toHaveAttribute('open', '');
+    await reviewIssues(page)
+      .getByRole('button', { name: /values must be unique/ })
+      .click();
     const first = page.getByLabel('Route IDs 1', { exact: true });
     await expect(first).toBeVisible();
     await expect(first).toBeFocused();
     await expect(first).toHaveAccessibleDescription(/values must be unique/);
     await expect(page.getByLabel('Route IDs 2', { exact: true })).toHaveValue('local-route');
     await page.getByLabel('Route IDs 2', { exact: true }).fill('corrected-route');
-    await advanced.locator('summary').click();
+    await openReview(page);
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Local result unconfirmed');
+    await expect(reviewIssues(page)).toContainText('Local result unconfirmed');
     expect(requests).toHaveLength(2);
     expect(JSON.parse(requests[1]!.body!).sources[0].route_ids).toEqual([
       'local-route',
       'corrected-route',
     ]);
     expect(requests[1]!.key).not.toBe(requests[0]!.key);
-    await expect(page.getByLabel('Channel name', { exact: true })).toHaveValue('Validation draft');
+    await expect(page.getByText('Validation draft', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Retry same request', exact: true }).click();
     await expect.poll(() => requests.length).toBe(3);
     expect(requests[2]).toEqual(requests[1]);
@@ -359,6 +382,8 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await setup(page, baseURL!);
     await completeRequiredFields(page);
+    await nextStudioStep(page);
+    await fillStudioAgent(page);
     const serverUrl = 'https://tools.example.test';
     const serverField = page.getByLabel('Server 1 URL', { exact: true });
     await page.getByText('Advanced Agent tools and environment', { exact: true }).click();
@@ -373,7 +398,11 @@ for (const width of [390, 1440]) {
           })
         : route.fallback(),
     );
+    await nextStudioStep(page);
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
+    await reviewIssues(page)
+      .getByRole('button', { name: /host is not allowed/ })
+      .click();
     await expect(serverField).toBeVisible();
     await expect(serverField).toBeFocused();
     await expect(serverField).toHaveValue(serverUrl);
@@ -395,38 +424,22 @@ for (const width of [390, 1440]) {
         json: { detail: 'Provider refused this configuration.' },
       });
     });
-    await page
-      .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-      .check();
-    const expandedSections = () =>
-      page
-        .locator('details')
-        .evaluateAll((elements) => elements.map((element) => (element as HTMLDetailsElement).open));
-    const managedSections = await expandedSections();
-    await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText(
-      'Choose a ready CMA-managed Telegram connection.',
+    await chooseStudioPlatform(page, 'Telegram', 'Managed');
+    await nextStudioStep(page);
+    const connectionIssue = page.getByRole('region', { name: 'Fix these fields to continue' });
+    await expect(connectionIssue).toContainText(/Choose a ready.*managed connection/i);
+    await expect(connectionIssue.getByRole('heading')).toBeFocused();
+    expect(requests).toBe(0);
+    await chooseStudioPlatform(page, 'Telegram', 'Relay');
+    await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveValue(
+      'https://relay.example.test',
     );
-    await expect(page.getByRole('alert')).toBeFocused();
-    expect(requests).toBe(0);
-    await page.getByRole('button', { name: 'Review channel fields', exact: true }).click();
-    await expect(page.getByRole('alert')).toBeFocused();
-    await expect(page.getByLabel('Channel name', { exact: true })).not.toBeFocused();
-    expect(await expandedSections()).toEqual(managedSections);
-    expect(requests).toBe(0);
-    await page
-      .getByLabel('Use an existing CMA-managed Telegram connection', { exact: true })
-      .uncheck();
-    await expect(page.getByLabel('NyxID issuer', { exact: true })).not.toBeVisible();
-    const manualSections = await expandedSections();
+    await openReview(page);
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByRole('alert')).toBeFocused();
-    await expect(page.getByRole('alert')).toContainText('Provider refused this configuration.');
-    await page.getByRole('button', { name: 'Review channel fields', exact: true }).click();
-    await expect(page.getByRole('alert')).toBeFocused();
-    await expect(page.getByLabel('NyxID issuer', { exact: true })).not.toBeVisible();
-    await expect(page.getByLabel('Channel name', { exact: true })).not.toBeFocused();
-    expect(await expandedSections()).toEqual(manualSections);
+    await expect(reviewIssues(page).getByRole('heading')).toBeFocused();
+    await expect(reviewIssues(page)).toContainText('Provider refused this configuration.');
+    await expect(reviewIssues(page).getByRole('button')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Edit connection', exact: true }).click();
     await expect(page.getByLabel('Channel name', { exact: true })).toHaveValue('Validation draft');
     expect(requests).toBe(1);
   });

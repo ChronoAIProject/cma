@@ -5,7 +5,7 @@ import {
   nativeLarkUnavailable,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
-} from '../../RelayCapabilities';
+} from './capabilities';
 import { object, records, strings, text, type Fields } from '../../channelForm/model';
 
 export function telegramMemberJoinGroupIds(source: Fields): string[] {
@@ -66,10 +66,20 @@ export function sourceDefaults(type: string): Fields {
       platform: 'telegram',
       admission: { type: 'all' },
     };
-  return { type, auth: { type: 'hmac', key_id: '' } };
+  if (type === 'github')
+    return { type, app_ref: '', installation_ids: [], repository_ids: [], events: [], actions: [] };
+  if (type === 'custom') return { type, auth: { type: 'hmac', key_id: '' } };
+  throw new Error('Unknown source type.');
 }
 
-export const relayPlatforms = ['telegram', 'lark', 'feishu', 'slack', 'discord', 'whatsapp'];
+export const relayPlatforms = [
+  'telegram',
+  'lark',
+  'feishu',
+  'slack',
+  'discord',
+  'whatsapp',
+] as const;
 
 export function routeAddressability(acceptsInitiatedMessages?: boolean) {
   if (acceptsInitiatedMessages === undefined) return 'unknown';
@@ -87,13 +97,17 @@ const producerTypes = [
 
 const extended = (discovery: RelayDiscovery) =>
   discovery.authoring?.dynamic_sources_writes_enabled === true;
-const sourceLimit = (discovery: RelayDiscovery) => (extended(discovery) ? 8 : 4);
+export const sourceLimit = (discovery: RelayDiscovery) => (extended(discovery) ? 8 : 4);
 const variant = (discovery: RelayDiscovery, source: Fields) =>
   source.type === 'nyxid_relay' && extended(discovery)
     ? `nyxid_relay/${text(source.platform)}`
     : text(source.type);
 
-function duplicateSource(discovery: RelayDiscovery, sources: readonly Fields[], source: Fields) {
+export function duplicateSource(
+  discovery: RelayDiscovery,
+  sources: readonly Fields[],
+  source: Fields,
+) {
   if (!sources.some((other) => variant(discovery, other) === variant(discovery, source))) return;
   const label = producerTypes.find((option) => option.value === source.type)?.label ?? 'GitHub';
   return `A channel can have only one ${label} producer${source.type === 'nyxid_relay' && extended(discovery) ? ' per platform' : ''}.`;

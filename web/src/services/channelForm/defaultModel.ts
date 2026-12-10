@@ -2,7 +2,8 @@ import { useEffectEvent, useLayoutEffect, useMemo, useState } from 'react';
 import { useCreationClient } from '../../api/context';
 import { useAuthenticatedSubject, useSessionReadSignal } from '../../auth/context';
 import type { CreationClient } from '../../create/client';
-import { validChannelModel } from './model';
+import { object, validChannelModel } from './model';
+import type { useChannelForm } from './formState';
 
 export async function readDefaultModel(client: CreationClient, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -85,4 +86,38 @@ export function useDefaultModel(enabled: boolean, owner: string, adopt: (model: 
           : 'loading',
     retry: () => setRevision((value) => value + 1),
   };
+}
+
+export function useChannelDefaultModel(
+  enabled: boolean,
+  owner: string,
+  channelForm: ReturnType<typeof useChannelForm>,
+  canAdopt: () => boolean,
+  onDirtyAdoption: (draft: ReturnType<typeof object>) => void,
+) {
+  const { form, draft, isDirty } = channelForm;
+  const provider = object(draft.provider);
+  const model = object(object(draft.profile).model);
+  return useDefaultModel(
+    enabled &&
+      provider.slug === 'cma_codex' &&
+      object(provider.target).type !== 'existing_agent' &&
+      model.access === 'managed' &&
+      model.model === undefined,
+    owner,
+    (value) => {
+      const current = form.getValues();
+      const profile = object(current.draft.profile);
+      const currentModel = object(profile.model);
+      if (!canAdopt() || currentModel.model !== undefined) return;
+      const next = {
+        ...current.draft,
+        profile: { ...profile, model: { ...currentModel, model: value } },
+      };
+      if (isDirty) {
+        channelForm.edit('draft', next);
+        onDirtyAdoption(next);
+      } else form.reset({ ...current, draft: next });
+    },
+  );
 }

@@ -235,7 +235,7 @@ function Composer({
       <p>
         Review the message before sending it through a saved NyxID conversation.
         {addressability === 'unknown' && routes.length > 0
-          ? ' The gateway has not verified whether this destination accepts initiated messages.'
+          ? " Destination not verified. The gateway hasn't confirmed that this destination accepts manual messages."
           : ''}
       </p>
       {!draft && canStart && !routes.length ? (

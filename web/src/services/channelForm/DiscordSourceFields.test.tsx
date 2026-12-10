@@ -7,9 +7,9 @@ import {
   nativeDiscordUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields } from './NodeFields';
+import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
 import { nodeCredentials } from '../studio/contracts/credentials';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
@@ -129,12 +129,10 @@ it('exposes a direct Discord producer choice separately from NyxID and a passwor
   render(
     <RelayCapabilitiesContext value={available}>
       <NodeFields
-        draft={{ sources: [native] }}
+        value={{ sources: [native] }}
         onChange={vi.fn()}
-        credentials={{}}
-        onCredentials={vi.fn()}
-        section={{ kind: 'channel' }}
-        create
+        credentials={{ value: {}, onChange: vi.fn() }}
+        section={{ kind: 'producer', index: 0 }}
         sourceCount={0}
         denied={vi.fn()}
       />

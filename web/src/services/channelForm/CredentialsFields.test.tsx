@@ -1,3 +1,4 @@
+import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
@@ -49,39 +50,33 @@ it('gives Producer and Agent provider credential fieldsets unique accessible gro
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();
 
-  const producerGroups = screen.getAllByRole('group', { name: 'Producer credentials' });
-  const agentGroups = screen.getAllByRole('group', { name: 'Agent provider credentials' });
-  expect(producerGroups).toHaveLength(1);
-  expect(agentGroups).toHaveLength(1);
-
-  const producerGroup = producerGroups[0]!;
-  const agentGroup = agentGroups[0]!;
-  expect(producerGroup.querySelector(':scope > legend')).toHaveTextContent('Producer credentials');
-  expect(agentGroup.querySelector(':scope > legend')).toHaveTextContent(
-    'Agent provider credentials',
-  );
-
-  const legends = namedFieldsetLegends();
-  expect(new Set(legends).size).toBe(legends.length);
-
-  const channelKey = within(producerGroup).getByLabelText('NyxID channel key');
-  const agentKey = within(agentGroup).getByLabelText('Provider agent key');
+  chooseStudioSource('Telegram', 'Relay');
+  const producer = screen.getByRole('group', { name: 'Producer credentials' });
+  const channelKey = within(producer).getByLabelText('NyxID channel key');
   expect(channelKey).toHaveAttribute('type', 'password');
   expect(channelKey).not.toBeRequired();
-  expect(agentKey).toHaveAttribute('type', 'password');
-  expect(agentKey).toBeRequired();
-
   for (const [label, value] of [
     ['Channel name', 'Accessible credentials'],
-    ['Model', 'gpt-fixture'],
     ['NyxID issuer', 'https://example.test'],
     ['Signing key ID', 'relay-key'],
     ['Route IDs 1', 'relay-route'],
-  ] as const) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  }
+  ] as const)
+    enterChannelField(label, value);
   fireEvent.change(channelKey, { target: { value: 'synthetic-channel-secret' } });
+  expect(
+    screen.queryByRole('group', { name: 'Agent provider credentials' }),
+  ).not.toBeInTheDocument();
+  nextStudioStep();
+  const agent = screen.getByRole('group', { name: 'Agent provider credentials' });
+  const agentKey = within(agent).getByLabelText('Provider agent key');
+  expect(agentKey).toHaveAttribute('type', 'password');
+  expect(agentKey).toBeRequired();
+  expect(screen.queryByRole('group', { name: 'Producer credentials' })).not.toBeInTheDocument();
+  const legends = namedFieldsetLegends();
+  expect(new Set(legends).size).toBe(legends.length);
+  enterChannelField('Model', 'gpt-fixture');
   fireEvent.change(agentKey, { target: { value: 'synthetic-provider-secret' } });
+  nextStudioStep();
   fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
 
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
@@ -92,15 +87,26 @@ it('gives Producer and Agent provider credential fieldsets unique accessible gro
 });
 
 it('uses distinct Channel HMAC and Agent provider credential groups for managed connections with webhook replies (#4674)', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [] }))));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        items: [{ connection_ref: 'fixture-ready', status: 'ready', label: 'Fixture bot' }],
+      }),
+    ),
+  );
   render(
     <RelayCapabilitiesContext value={{ status: 'ready', managedTelegramSetup: true }}>
       <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
 
-  fireEvent.click(screen.getByLabelText('Use an existing CMA-managed Telegram connection'));
-  await screen.findByText(/No saved CMA connections/);
+  chooseStudioSource('Telegram', 'Managed');
+  await waitFor(() => expect(screen.queryByText(/Loading connections/)).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Saved Telegram connection' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Fixture bot' }));
+  enterChannelField('Channel name', 'Managed webhook');
+  nextStudioStep();
   fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
   fireEvent.click(screen.getByRole('option', { name: 'Result webhook' }));
 
@@ -119,24 +125,23 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
 it('keeps credential group names unique when combining direct and HMAC producers in New channel (#4674)', () => {
   render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Direct Telegram bot' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Add producer' }));
-
+  chooseStudioSource('Telegram');
+  const producer = screen.getByRole('group', { name: 'Producer credentials' });
+  for (const label of ['Telegram bot token', 'Telegram webhook secret'])
+    expect(within(producer).getByLabelText(label)).toHaveAttribute('type', 'password');
+  enterChannelField('Bot ID', '123456');
+  enterChannelField('Channel name', 'Mixed credentials');
+  fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+  chooseStudioSource('Custom webhook');
+  expect(screen.getAllByRole('group', { name: 'Producer credentials' })).toHaveLength(1);
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();
-
-  const producerGroup = screen.getByRole('group', { name: 'Producer credentials' });
-  const agentGroup = screen.getByRole('group', { name: 'Agent provider credentials' });
-  expect(within(producerGroup).getByLabelText('Telegram bot token')).toHaveAttribute(
-    'type',
-    'password',
-  );
-  expect(within(producerGroup).getByLabelText('Telegram webhook secret')).toHaveAttribute(
-    'type',
-    'password',
-  );
-  expect(within(producerGroup).getByRole('button', { name: 'Add HMAC credential' })).toBeVisible();
-  expect(within(agentGroup).getByLabelText('Provider agent key')).toBeRequired();
+  expect(screen.queryByLabelText('Telegram bot token')).not.toBeInTheDocument();
+  enterChannelField('HMAC key ID', 'fixture-signing-key');
+  fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
+  enterChannelField('HMAC 1 key ID', 'fixture-signing-key');
+  enterChannelField('HMAC 1 secret', btoa('synthetic secret'));
+  nextStudioStep();
+  expect(screen.getByLabelText('Provider agent key')).toBeRequired();
 });
 
 it.each([
@@ -162,7 +167,12 @@ it.each([
       expect(control).not.toBeRequired();
     }
 
-    const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
-    expect(await within(nav).findByRole('button', { name: groupName })).toBeVisible();
+    const nav = screen.getByRole('tablist', { name: 'Channel inspector' });
+    expect(
+      await within(nav).findByRole('tab', {
+        name: section.kind === 'consumer' ? 'Agent & Replies' : 'Connection',
+        selected: true,
+      }),
+    ).toBeVisible();
   },
 );

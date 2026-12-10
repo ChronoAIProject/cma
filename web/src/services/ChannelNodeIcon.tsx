@@ -1,5 +1,5 @@
 import type { SVGProps } from 'react';
-import { IconApiOutline14, IconBranchOutline16, IconSparkle16 } from '../ui/icons';
+import { IconApiOutline14, IconBranchOutline16, IconGithub16, IconSparkle16 } from '../ui/icons';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import type { ChannelNode } from './channelTopology';
@@ -64,9 +64,14 @@ export function LarkFamilyGlyph({
   );
 }
 
-export function ChannelNodeIcon({ node }: { readonly node: ChannelNode }) {
+export function ChannelNodeIcon({
+  node,
+}: {
+  readonly node: Pick<ChannelNode, 'identity' | 'selection'>;
+}) {
   const mark = pixelBrand.mark[useBrandTheme()];
   const identity = node.identity ?? '';
+  if (identity === 'github') return <IconGithub16 />;
   if (identity === 'toolsets') return <IconApiOutline14 size={16} />;
   if (identity === 'telegram') return <TelegramGlyph />;
   if (identity === 'discord') return <DiscordGlyph />;

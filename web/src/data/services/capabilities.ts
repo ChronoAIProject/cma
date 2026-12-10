@@ -9,67 +9,17 @@ import {
 import { useQuerySession } from '../queryIdentity';
 import { isServiceDenial } from './adapter';
 
-export interface RelayAuthoringCapabilities {
-  readonly custom_durable_execution_enabled?: boolean | null;
-  readonly response_recovery_providers?: readonly string[] | null;
-  readonly native_lark_writes_enabled?: boolean | null;
-  readonly native_lark_intake_enabled?: boolean | null;
-  readonly native_lark_controls_enabled?: boolean | null;
-  readonly native_lark_forms_enabled?: boolean | null;
-  readonly native_whatsapp_forms_enabled?: boolean | null;
-  readonly native_whatsapp_message_events_enabled?: boolean | null;
-  readonly native_whatsapp_flow_writes_enabled?: boolean | null;
-  readonly native_whatsapp_writes_enabled?: boolean | null;
-  readonly native_whatsapp_groups_writes_enabled?: boolean | null;
-  readonly native_whatsapp_auto_activation_enabled?: boolean | null;
-  readonly native_telegram_message_events_enabled?: boolean | null;
-  readonly native_telegram_member_joins_enabled?: boolean | null;
-  readonly relay_telegram_member_joins_enabled?: boolean | null;
-  readonly native_discord_thread_history_enabled?: boolean | null;
-  readonly native_telegram_topic_lifecycle_enabled?: boolean | null;
-  readonly native_telegram_topic_creation_enabled?: boolean | null;
-  readonly native_telegram_general_topic_lifecycle_enabled?: boolean | null;
-  readonly native_discord_thread_lifecycle_enabled?: boolean | null;
-  readonly native_discord_conversation_history_enabled?: boolean | null;
-  readonly native_lark_conversation_history_enabled?: boolean | null;
-  readonly native_discord_reactions_enabled?: boolean | null;
-  readonly native_discord_writes_enabled?: boolean | null;
-  readonly native_discord_auto_activation_enabled?: boolean | null;
-  readonly native_discord_capacity?: number | null;
-  readonly dynamic_sources_writes_enabled: boolean;
-  readonly relay_raw_verification_writes_enabled: boolean;
-  readonly lark_resource_writes_enabled?: boolean | null;
-  readonly lark_message_effects_writes_enabled?: boolean | null;
-  readonly outbound_messages_writes_enabled?: boolean | null;
-  readonly native_media_writes_enabled?: boolean | null;
-  readonly multi_consumer_writes_enabled: boolean;
-  readonly native_bot_mentions_writes_enabled: boolean;
-  readonly thread_contract_writes_enabled: boolean;
-  readonly platforms: readonly {
-    readonly id: string;
-    readonly label: string;
-    readonly verification_modes: readonly {
-      readonly id: string;
-      readonly writes_enabled: boolean;
-    }[];
-  }[];
-}
-export interface RelayDiscovery {
-  readonly status: 'loading' | 'ready' | 'legacy' | 'failed';
-  readonly authoring?: RelayAuthoringCapabilities;
-  readonly managedTelegramSetup?: boolean;
-  readonly agentTools?: readonly AgentToolCapability[];
-  readonly sourceFeatures?: readonly string[];
-  readonly retry?: () => void;
-}
-export interface AgentToolCapability {
-  readonly name: string;
-  readonly description: string;
-  readonly read_only: boolean;
-  readonly destructive: boolean;
-  readonly idempotent: boolean;
-  readonly open_world: boolean;
-}
+import type {
+  AgentToolCapability,
+  RelayAuthoringCapabilities,
+  RelayDiscovery,
+} from '../../services/studio/contracts/capabilities';
+export type {
+  AgentToolCapability,
+  RelayAuthoringCapabilities,
+  RelayDiscovery,
+} from '../../services/studio/contracts/capabilities';
+
 interface CapabilityView {
   readonly source_features?: unknown;
   readonly platforms?: readonly {

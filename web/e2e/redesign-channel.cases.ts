@@ -73,7 +73,9 @@ export function registerRedesignChannelCases() {
           await expect(view.getByText('agt_sample')).toBeVisible();
           await expect(disclosure).toBeFocused();
           await page.keyboard.press('Escape');
-          await expect(page.getByRole('dialog')).toHaveCount(0);
+          await expect(
+            page.getByRole('complementary', { name: 'Channel settings', exact: true }),
+          ).toHaveCount(0);
           await expect(
             page
               .getByRole('region', { name: 'Delivery map' })

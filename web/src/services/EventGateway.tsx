@@ -183,6 +183,7 @@ function EventGatewayBody({
   };
   const finishCreate = (channel?: Channel) => {
     if (channel) {
+      setSelectionRevision((value) => value + 1);
       setCreated(channel);
       setSelected(channel.record_id);
     }
@@ -311,6 +312,24 @@ function EventGatewayBody({
     </section>
   );
   const createActive = active && creating;
+  const createHeader = (
+    <PageHeader
+      wrapIdentity
+      breadcrumb={[
+        {
+          label: 'Event Gateway',
+          href: homeHref,
+          onSelect: () => {
+            showChannels();
+            exitCreate();
+          },
+        },
+        { label: 'New channel' },
+      ]}
+      title="New channel"
+      placement="gateway-create-header"
+    />
+  );
   const content = (
     <div
       ref={contentRoot}
@@ -321,30 +340,16 @@ function EventGatewayBody({
     >
       {createStarted ? (
         <section className="gateway-detail gateway-detail--create" hidden={!createActive}>
-          <PageHeader
-            wrapIdentity
-            breadcrumb={[
-              {
-                label: 'Event Gateway',
-                href: homeHref,
-                onSelect: () => {
-                  showChannels();
-                  exitCreate();
-                },
-              },
-              { label: 'New channel' },
-            ]}
-            title="New channel"
-            placement="gateway-create-header"
-            description="Connect an event source to your agent."
-          />
           {recovered?.record ? (
-            <RecoverChannelCreation
-              owner={session.subject}
-              record={recovered.record}
-              denied={denied}
-              onFound={finishCreate}
-            />
+            <>
+              {createHeader}
+              <RecoverChannelCreation
+                owner={session.subject}
+                record={recovered.record}
+                denied={denied}
+                onFound={finishCreate}
+              />
+            </>
           ) : (
             <ChannelEditor
               active={createActive}
@@ -352,11 +357,13 @@ function EventGatewayBody({
               recoverDraft
               initialDraft={recovered}
               onPendingChange={setCreatePending}
+              onCancel={cancelCreate}
+              createHeader={createHeader}
               denied={denied}
               onDone={finishCreate}
             />
           )}
-          <Button onClick={cancelCreate}>Cancel</Button>
+          {recovered?.record && <Button onClick={cancelCreate}>Cancel</Button>}
         </section>
       ) : null}
       {workspaces.map((channel) => (
@@ -368,6 +375,7 @@ function EventGatewayBody({
         >
           <ChannelDetail
             evidence={evidence.records.get(channel.record_id)!}
+            startAtSource={created?.record_id === channel.record_id}
             stale={stale}
             refreshing={channels.busy}
             onRead={evidence.observe}

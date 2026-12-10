@@ -19,9 +19,11 @@ import { useChannelActivity } from './useChannelActivity';
 import { ProfileRevisionPanel } from './ProfileRevisionPanel';
 import { ChannelPartitionRecovery } from './ChannelPartitionRecovery';
 import { recoveryConsumers } from './partitionRecovery';
+import type { DraftPreview } from './studio/configurationPreview';
 export function AddressedChannel({
   channel,
   active,
+  startAtSource,
   writable,
   deletable,
   session,
@@ -31,6 +33,7 @@ export function AddressedChannel({
 }: {
   readonly channel: Channel;
   readonly active: boolean;
+  readonly startAtSource?: boolean;
   readonly writable: boolean;
   readonly deletable: boolean;
   readonly session: ServiceSession;
@@ -40,15 +43,16 @@ export function AddressedChannel({
 }) {
   const inspectorId = useId();
   const deletion = useDeleteChannel(session);
-  const [inspecting, setInspecting] = useState(false);
+  const startingNode = startAtSource ? channelNodes(channel).producers[0]?.selection : undefined;
+  const [inspecting, setInspecting] = useState(Boolean(startingNode));
   const [sendAvailable, setSendAvailable] = useState(false);
   const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity' | 'send'>(
     'overview',
   );
-  const [selection, setSelection] = useState<ChannelSelection>({ kind: 'channel' });
+  const [selection, setSelection] = useState<ChannelSelection>(startingNode ?? { kind: 'channel' });
   const [editorSelection, setEditorSelection] = useState<
     Exclude<ChannelSelection, { kind: 'toolsets' }>
-  >({ kind: 'channel' });
+  >(startingNode?.kind === 'producer' ? startingNode : { kind: 'channel' });
   const [recovery, setRecovery] = useState<{ consumer: string; request: number }>();
   const [editorLayout, setEditorLayout] = useState({ channel, generation: 0 });
   if (editorLayout.channel !== channel) {
@@ -94,13 +98,15 @@ export function AddressedChannel({
   };
   const recoveryFor = (consumer: string) =>
     consumers.some((item) => item.id === consumer) ? () => inspectPartition(consumer) : undefined;
-  const renderInspector = (fields: ReactNode) => (
+  const renderInspector = (fields: ReactNode, preview?: () => DraftPreview) => (
     <NodeInspector
       channel={current}
       selection={selected}
       id={inspectorId}
+      previewDraft={selected.kind === 'toolsets' ? undefined : preview}
       open={active && inspecting}
       initialSection={inspectorSection}
+      onSelect={selectNode}
       sendAvailable={sendAvailable}
       testsAvailable={!newProducer}
       onClose={() => {

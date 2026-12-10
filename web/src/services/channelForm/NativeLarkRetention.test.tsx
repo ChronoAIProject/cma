@@ -1,10 +1,11 @@
+import { chooseStudioSource, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type EditorSection } from '../ChannelEditor';
 import { ChannelMap } from '../ChannelMap';
 import { NodeInspector } from '../NodeInspector';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { defaultSource } from './model';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 import {
@@ -71,14 +72,14 @@ it('edits channel metadata with disabled native writes while keeping saved sourc
     </RelayCapabilitiesContext>,
   );
   enter('Channel name', 'Renamed channel');
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.name).toBe('Renamed channel');
   expect(body.sources).toEqual([source]);
   expect(body.credentials).toBeUndefined();
 });
-it('creates an exact separate app without submitting hidden relay credentials', async () => {
+it('creates an exact separate app without submitting hidden Telegram credentials', async () => {
   const fetcher = vi.fn().mockImplementation(async () => response());
   vi.stubGlobal('fetch', fetcher);
   render(
@@ -87,18 +88,20 @@ it('creates an exact separate app without submitting hidden relay credentials', 
     </RelayCapabilitiesContext>,
   );
   enter('Channel name', 'New app');
-  enter('Provider agent key', 'provider-private');
-  enter('NyxID channel key', 'hidden-relay-private');
-  fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('option', { name: /^Direct Lark \/ Feishu app/ }));
+  chooseStudioSource('Telegram');
+  enter('Telegram bot token', 'hidden-telegram-private');
+  chooseStudioSource('Lark / Feishu', 'Direct');
   enter('App ID', identity.app_id);
   enter('Tenant key', identity.tenant_key);
   enter('Bot open ID', identity.bot_open_id);
   fireEvent.click(screen.getByRole('checkbox', { name: /This is a separate app/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Add Allowed sender IDs' }));
   enter('Allowed sender IDs 1', 'ou_allowed_human');
-  enter('Model', 'gpt-fixture');
   enterBundle();
+  nextStudioStep();
+  enter('Model', 'gpt-fixture');
+  enter('Provider agent key', 'provider-private');
+  nextStudioStep();
   const create = screen.getByRole('button', { name: 'Create channel' });
   await act(async () => fireEvent.click(create));
   expect(fetcher).toHaveBeenCalledOnce();
@@ -143,7 +146,6 @@ it.each(['lark', 'feishu'])(
     expect(
       screen.getByRole('button', { name: new RegExp(`^Producer: ${platform}, NyxID relay,`) }),
     ).toBeVisible();
-    // The inspector is modal and hides the map from the accessibility tree.
     view.rerender(
       <NodeInspector
         channel={current}
@@ -153,7 +155,7 @@ it.each(['lark', 'feishu'])(
         <span>Settings</span>
       </NodeInspector>,
     );
-    const inspector = screen.getByRole('region', { name: platform });
+    const inspector = screen.getByRole('complementary', { name: platform });
     expect(within(inspector).getByText(identity.tenant_key)).toBeVisible();
     expect(
       within(inspector).queryByText(channel.endpoints.nyxid_callback_url),

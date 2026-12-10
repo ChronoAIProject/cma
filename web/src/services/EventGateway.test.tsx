@@ -111,7 +111,7 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
     render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);
     const input = screen.getByLabelText('Channel name');
     fireEvent.change(input, { target: { value: 'Renamed channel' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(fetcher).toHaveBeenCalledOnce();
     const [url, request] = fetcher.mock.calls[0]!;
@@ -208,6 +208,7 @@ it('puts channels in the sidebar and shows only the selected channel details', a
   const details = within(screen.getByRole('region', { name: 'Modern channel details' }));
   await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('tab', { name: 'Advanced / JSON' }));
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
   expect(
     within(sidebar).getByRole('button', { name: /Modern channel/, hidden: true }),

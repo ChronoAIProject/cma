@@ -144,7 +144,8 @@ export function registerChannelDefaultTargetsCases() {
       defaultTargets: ['default', reviewerId],
     });
     await page.setViewportSize({ width: 390, height: 1000 });
-    const dialog = page.getByRole('dialog', { name: 'Channel settings' });
+    const dialog = page.getByRole('complementary', { name: 'Channel settings' });
+    await dialog.getByRole('tab', { name: 'Agent & Replies' }).click();
     const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
     const picker = group.getByRole('button', { name: 'Default consumer IDs 2', exact: true });
     const remove = group.getByRole('button', {
@@ -155,11 +156,7 @@ export function registerChannelDefaultTargetsCases() {
 
     await expect(picker).toHaveText(option);
     await expect
-      .poll(() =>
-        dialog
-          .locator('.channel-inspector')
-          .evaluate((panel) => panel.scrollWidth - panel.clientWidth),
-      )
+      .poll(() => dialog.evaluate((panel) => panel.scrollWidth - panel.clientWidth))
       .toBeLessThanOrEqual(1);
 
     await picker.focus();
@@ -189,7 +186,8 @@ export function registerChannelDefaultTargetsCases() {
     baseURL,
   }) => {
     const fixture = await openChannelRouting(page, baseURL!);
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('complementary', { name: 'Channel settings', exact: true });
+    await dialog.getByRole('tab', { name: 'Agent & Replies' }).click();
     const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
     const save = dialog.getByRole('button', { name: 'Save routing', exact: true });
 
@@ -276,9 +274,8 @@ export function registerChannelDefaultTargetsCases() {
 
     await page.reload();
     await fixture.open();
-    const reloadedGroup = page
-      .getByRole('dialog')
-      .getByRole('group', { name: 'Default consumer IDs', exact: true });
+    await dialog.getByRole('tab', { name: 'Agent & Replies' }).click();
+    const reloadedGroup = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
     await expect(
       reloadedGroup.getByRole('button', { name: 'Default consumer IDs 1', exact: true }),
     ).toHaveText('CMA Agent (default)');
@@ -345,7 +342,8 @@ export function registerChannelDefaultTargetsCases() {
       baseURL,
     }) => {
       const fixture = await openChannelRouting(page, baseURL!, { defaultTargets: draft.targets });
-      const dialog = page.getByRole('dialog');
+      const dialog = page.getByRole('complementary', { name: 'Channel settings', exact: true });
+      await dialog.getByRole('tab', { name: 'Agent & Replies' }).click();
       const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
       const save = dialog.getByRole('button', { name: 'Save routing', exact: true });
       const offending = group.getByRole('button', {
@@ -396,7 +394,8 @@ export function registerChannelDefaultTargetsCases() {
       defaultTargets: nineTargets,
       maxTargets: 8,
     });
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('complementary', { name: 'Channel settings', exact: true });
+    await dialog.getByRole('tab', { name: 'Agent & Replies' }).click();
     const group = dialog.getByRole('group', { name: 'Default consumer IDs', exact: true });
     const save = dialog.getByRole('button', { name: 'Save routing', exact: true });
     const ninth = group.getByRole('button', { name: 'Default consumer IDs 9', exact: true });

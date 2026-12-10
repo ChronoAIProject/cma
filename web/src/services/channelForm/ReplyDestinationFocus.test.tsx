@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { ChannelPolicyFields } from './studio.test-support';
 import type { Fields } from './model';
 
 function ReplyDraft() {

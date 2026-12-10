@@ -1,3 +1,4 @@
+import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
@@ -38,9 +39,14 @@ function mixedChannel(mode: 'new' | 'saved') {
     </RelayCapabilitiesContext>,
   );
   if (mode === 'new') {
-    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
+    chooseStudioSource('Telegram');
+    enterChannelField('Bot ID', '123456');
+    enterChannelField('Channel name', 'Mixed channel');
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    chooseStudioSource('Custom webhook');
+    choose('Authentication method', 'NyxID agent key');
+    nextStudioStep();
     choose('Group incoming messages by', 'Each conversation');
-    fireEvent.click(screen.getByText('Add producer', { selector: 'button' }));
   }
   return fetcher;
 }
@@ -99,10 +105,10 @@ describe.each(['new', 'saved'] as const)('%s mixed channel', (mode) => {
       expectCustomGrouping('Each event subject', true);
 
       if (mode === 'new') {
-        expect(choiceButton('Producer 1 connection type')).toHaveTextContent(
-          'NyxID messaging connection',
-        );
-        expect(choiceButton('Producer 2 connection type')).toHaveTextContent('Custom event');
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Editing source' }));
+        expect(screen.getByRole('option', { name: 'Telegram' })).toBeVisible();
+        expect(screen.getByRole('option', { name: 'Custom webhook' })).toBeVisible();
       }
       expect(fetcher).not.toHaveBeenCalled();
     },
@@ -154,7 +160,7 @@ it.each(['conversation_and_sender', 'thread'])(
     expect(inherit).not.toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(inherit);
     expect(screen.queryByText('Group custom events by', { selector: 'label' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
     await screen.findByText('Changes saved.');
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
     expect(body.partition).toEqual({ version: 1, key });

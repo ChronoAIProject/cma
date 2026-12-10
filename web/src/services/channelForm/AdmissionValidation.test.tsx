@@ -2,9 +2,9 @@ import { useRef, useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { issueMessage, reconcileEntities, submissionIssue } from '../studio/fieldRegistry';
-import { AdvancedFields } from './AdvancedFields';
+import { AdvancedFields } from '../studio/StudioFields';
 import { TextField } from './Fields';
-import { SetupPolicy } from './SetupSections';
+import { SetupPolicy } from './studio.test-support';
 import { ValidationError } from './ValidationError';
 import type { Fields } from './model';
 

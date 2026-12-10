@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 const source = { type: 'telegram', bot_id: '77', admission: { type: 'all' } };
 const available: RelayDiscovery = {

@@ -1,8 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
-import { ChannelPolicyFields } from './ChannelPolicyFields';
+import { ChannelPolicyFields } from './studio.test-support';
 import { defaultSource, type Fields } from './model';
 
 const guidance =
@@ -77,10 +77,10 @@ it('keeps the existing Telegram connection selector in new-channel setup', () =>
     </RelayCapabilitiesContext>,
   );
   expect(screen.queryByLabelText('Connection reference')).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Use an existing CMA-managed Telegram connection')).toBeVisible();
-  expect(
-    screen.getByLabelText('Use an existing CMA-managed Telegram connection'),
-  ).not.toBeChecked();
+  const telegram = screen.getByRole('radio', { name: 'Telegram' });
+  expect(telegram).not.toBeChecked();
+  fireEvent.click(telegram);
+  expect(screen.getByRole('radio', { name: 'Managed' })).toBeEnabled();
 });
 
 it.each(['a'.repeat(80), '测'.repeat(26) + 'AB'])(

@@ -1,9 +1,10 @@
+import { chooseStudioSource, enterStudioAgent, nextStudioStep } from './fields.test-support';
 import { fixtureProfile } from './model.fixtures';
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
-import { CredentialsFields } from './CredentialsFields';
+import { CredentialsFields } from '../studio/CredentialFields';
 import { type Fields } from './model';
 
 const secret = btoa('synthetic signing material');
@@ -51,13 +52,25 @@ function fixture(): Channel {
 function startCreate(fetcher = vi.fn()) {
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
-  enter('Channel name', 'Synthetic events', group('Channel settings'));
-  enter('Model', 'gpt-fixture', group('Model and behavior'));
-  enter('Provider agent key', 'synthetic-provider', group('Agent provider credentials'));
-  const producer = group('Producer 1');
-  choose('Producer 1 connection type', 'Custom event', producer);
-  enter('HMAC key ID', 'events', producer);
+  enter('Channel name', 'Synthetic events');
+  chooseStudioSource('Custom webhook');
+  enter('HMAC key ID', 'events');
   return fetcher;
+}
+
+function completeConnect() {
+  nextStudioStep();
+  enter('Model', 'gpt-fixture');
+  enter('Provider agent key', 'synthetic-provider');
+}
+
+function submitCreate() {
+  nextStudioStep();
+  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+}
+
+function followIssue(name: RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -105,13 +118,15 @@ it('blocks an invalid secret inline before any create request and clears its err
   expect(input).toHaveAttribute('type', 'password');
   expect(input).toBeInvalid();
   expect(input).toHaveAccessibleDescription(/standard base64.*required padding/i);
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  nextStudioStep();
+  followIssue(/HMAC 1 secret.*base64/i);
   expect(input).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
   expect(screen.queryByText(/\/credentials\/hmac_secrets/)).not.toBeInTheDocument();
   enter('HMAC 1 secret', secret);
   expect(input).toBeValid();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  completeConnect();
+  submitCreate();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).credentials.hmac_secrets).toEqual([
     { key_id: 'events', secret },
@@ -124,7 +139,8 @@ it('validates source-to-credential references as IDs and rows change (#3201)', a
   const sourceId = screen.getByLabelText('HMAC key ID');
   expect(sourceId).toBeInvalid();
   expect(sourceId).toHaveAccessibleDescription(/exact key ID/);
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  nextStudioStep();
+  followIssue(/HMAC key ID.*exact key ID/);
   expect(sourceId).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
   enter('HMAC 1 key ID', 'events');
@@ -133,7 +149,8 @@ it('validates source-to-credential references as IDs and rows change (#3201)', a
   expect(sourceId).toBeInvalid();
   addCredential();
   expect(sourceId).toBeValid();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  completeConnect();
+  submitCreate();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
 });
 
@@ -143,7 +160,8 @@ it('removes HMAC-only controls and omits their draft after choosing agent-key au
   choose('Authentication method', 'NyxID agent key');
   expect(screen.queryByLabelText('HMAC 1 secret')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Add HMAC credential' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  completeConnect();
+  submitCreate();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.sources[0].auth).toEqual({ type: 'nyxid_key', key_hashes: [] });
@@ -162,12 +180,17 @@ it('associates a backend HMAC refusal with its field without showing a JSON poin
       ),
   );
   addCredential();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  const alert = await screen.findByRole('alert');
+  completeConnect();
+  submitCreate();
+  const heading = await screen.findByRole('heading', {
+    name: 'Review these issues before creating the channel',
+  });
+  const alert = heading.closest('section')!;
   expect(alert).toHaveTextContent('HMAC 1 secret');
   expect(alert).toHaveTextContent('must be base64');
   expect(alert).not.toHaveTextContent('/credentials/');
   expect(alert).not.toHaveTextContent(secret);
+  followIssue(/HMAC 1 secret.*must be base64/);
   expect(screen.getByLabelText('HMAC 1 secret')).toHaveFocus();
   expect(fetcher).toHaveBeenCalledOnce();
 });
@@ -180,9 +203,11 @@ it('keeps uncertain HMAC submission bytes frozen for an explicit retry', async (
       .mockResolvedValueOnce(new Response(JSON.stringify(fixture()))),
   );
   addCredential();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  completeConnect();
+  submitCreate();
   await screen.findByRole('button', { name: 'Retry same request' });
-  expect(screen.getByLabelText('HMAC 1 secret')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Create channel' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
   await screen.findByText('Changes saved.');
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -221,6 +246,7 @@ it('validates result webhook HMAC key IDs for missing, matching, renamed, and re
   const secondSecret = btoa('second synthetic signing material');
   const fetcher = startCreate(vi.fn().mockResolvedValue(new Response(JSON.stringify(fixture()))));
   addCredential('events', secret, 1);
+  completeConnect();
   addWebhookDestination(2, 'https://example.test/result', 'missing-key');
 
   const destinationId = screen.getByLabelText('Destination 2 HMAC key ID');
@@ -234,7 +260,8 @@ it('validates result webhook HMAC key IDs for missing, matching, renamed, and re
   );
   expect(document.body.textContent).not.toContain(secret);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  nextStudioStep();
+  followIssue(/Destination 2 HMAC key ID.*exact key ID/);
   expect(destinationId).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
 
@@ -258,7 +285,7 @@ it('validates result webhook HMAC key IDs for missing, matching, renamed, and re
   enter('Destination 2 HMAC key ID', 'events');
   expect(destinationId).toBeValid();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  submitCreate();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.reply.sinks[1]).toEqual({
@@ -273,6 +300,7 @@ it('validates multiple result webhook destinations independently alongside a pro
   const secondSecret = btoa('destination three signing material');
   const fetcher = startCreate(vi.fn().mockResolvedValue(new Response(JSON.stringify(fixture()))));
   addCredential('events', secret, 1);
+  completeConnect();
   addWebhookDestination(2, 'https://example.test/first', 'events');
   addWebhookDestination(3, 'https://example.test/second', 'missing-third');
 
@@ -282,14 +310,15 @@ it('validates multiple result webhook destinations independently alongside a pro
   expect(destination3).toBeInvalid();
   expect(destination3).toHaveAttribute('aria-invalid', 'true');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  nextStudioStep();
+  followIssue(/Destination 3 HMAC key ID.*exact key ID/);
   expect(destination3).toHaveFocus();
   expect(fetcher).not.toHaveBeenCalled();
 
   addCredential('missing-third', secondSecret, 2);
   expect(destination3).toBeValid();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  submitCreate();
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   expect(JSON.parse(fetcher.mock.calls[0]![1].body).credentials.hmac_secrets).toEqual([
     { key_id: 'events', secret },
@@ -332,7 +361,7 @@ it('preserves saved result webhook references in edit mode unless replacing HMAC
   expect(destinationId).not.toHaveAttribute('aria-invalid');
 
   enter('Channel name', 'Updated channel');
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   expect(JSON.parse(fetcher.mock.calls[0]![1].body)).not.toHaveProperty('credentials');
   await screen.findByText('Changes saved.');
@@ -353,7 +382,7 @@ it('preserves saved result webhook references in edit mode unless replacing HMAC
   addCredential('retained-webhook', secret, 2);
   expect(destinationId).toBeValid();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Save channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(fetcher.mock.calls[1]![1].body).credentials).toEqual({
     hmac_secrets: [
@@ -375,20 +404,26 @@ it('associates a backend result webhook HMAC refusal with its destination field 
       ),
   );
   addCredential('events', secret, 1);
+  completeConnect();
   addWebhookDestination(2, 'https://example.test/result', 'events');
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  submitCreate();
 
-  const alert = await screen.findByRole('alert');
+  const heading = await screen.findByRole('heading', {
+    name: 'Review these issues before creating the channel',
+  });
+  const alert = heading.closest('section')!;
   expect(alert).toHaveTextContent('Destination 2 HMAC key ID');
   expect(alert).toHaveTextContent('unknown HMAC key ID');
   expect(alert).not.toHaveTextContent('/reply/sinks/');
   expect(alert).not.toHaveTextContent(secret);
+  followIssue(/Destination 2 HMAC key ID.*unknown HMAC key ID/);
   expect(screen.getByLabelText('Destination 2 HMAC key ID')).toHaveFocus();
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
 it('requires supplied HMAC credentials for a result webhook even without a custom HMAC producer (#4755)', () => {
   render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  enterStudioAgent();
   addWebhookDestination(2, 'https://example.test/result', 'webhook-only');
 
   expect(

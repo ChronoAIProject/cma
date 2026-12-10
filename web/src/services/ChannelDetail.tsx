@@ -13,6 +13,7 @@ import type { Denied, ServiceSession } from './client';
 
 export function ChannelDetail({
   evidence,
+  startAtSource,
   stale,
   refreshing,
   active,
@@ -26,6 +27,7 @@ export function ChannelDetail({
   onDeleted,
 }: {
   readonly evidence: ChannelEvidence;
+  readonly startAtSource?: boolean;
   readonly stale: boolean;
   readonly refreshing: boolean;
   readonly channelsCrumb: Crumb;
@@ -93,6 +95,7 @@ export function ChannelDetail({
         <AddressedChannel
           channel={{ ...channel, ...address }}
           active={active}
+          startAtSource={startAtSource}
           writable={channelIsWritable(evidence, readIsStale)}
           deletable={deletable}
           session={session}

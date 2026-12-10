@@ -1,3 +1,4 @@
+import { enterChannelField, enterStudioAgent, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -124,6 +125,7 @@ it.each(['keyboard', 'pointer'])(
   async (method) => {
     const user = userEvent.setup();
     render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    enterStudioAgent();
     await user.click(screen.getByText('Advanced Agent tools and environment'));
     const add = screen.getByRole('button', { name: 'Add MCP server' });
     await user.click(add);
@@ -278,15 +280,17 @@ describe('MCP server URL validation in ChannelEditor', () => {
     );
   });
 
-  it('disables Create channel when a new channel has an invalid MCP server URL', async () => {
+  it('blocks the Agent step when a new channel has an invalid MCP server URL', async () => {
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
 
     render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
     const user = userEvent.setup();
-    const create = screen.getByRole('button', { name: 'Create channel' });
-    expect(create).toBeEnabled();
+    enterStudioAgent();
+    enterChannelField('Model', 'gpt-fixture');
+    enterChannelField('Provider agent key', 'fixture-provider');
+    await user.click(screen.getByText('Advanced Agent tools and environment'));
 
     await user.click(screen.getByRole('button', { name: 'Add MCP server' }));
     const urlInput = screen.getByLabelText('Server 1 URL');
@@ -294,11 +298,14 @@ describe('MCP server URL validation in ChannelEditor', () => {
 
     expect(urlInput).toHaveAttribute('aria-invalid', 'true');
     expect(urlInput).toBeInvalid();
-    expect(create).toBeDisabled();
+    nextStudioStep();
+    expect(screen.getByRole('heading', { name: 'Fix these fields to continue' })).toHaveFocus();
+    expect(fetcher).not.toHaveBeenCalled();
 
     fireEvent.change(urlInput, { target: { value: 'https://tools.example/mcp' } });
     expect(urlInput).toBeValid();
-    expect(create).toBeEnabled();
+    nextStudioStep();
+    expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled();
   });
 
   it('keeps channel settings saves unblocked by an unsaved invalid MCP server URL draft', async () => {
@@ -312,6 +319,6 @@ describe('MCP server URL validation in ChannelEditor', () => {
     expect(screen.getByRole('button', { name: 'Save agent settings' })).toBeDisabled();
 
     rerender(view({ kind: 'channel' }));
-    expect(screen.getByRole('button', { name: 'Save channel' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
   });
 });

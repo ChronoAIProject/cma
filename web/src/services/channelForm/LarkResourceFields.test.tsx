@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { SourceFields } from './SourceFields';
+import { SourceFields } from '../studio/ConnectionPanel';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const binding = {
@@ -71,6 +71,7 @@ it('enables only explicit non-secret binding fields and retains other source set
     lark_resources: { ...binding, user_service_id: 'connection-two' },
   });
   expect(screen.getByLabelText('Receiving app ID')).toHaveAttribute('type', 'text');
+  fireEvent.click(screen.getByText('App and resources', { selector: 'summary' }));
   expect(screen.getByText(/independently confirmed open_id/)).toBeVisible();
 });
 it('retains saved bindings read-only on older gateways while allowing removal', () => {
