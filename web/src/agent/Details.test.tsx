@@ -106,7 +106,7 @@ it('summarises service access read-only beside skills without duplicating compos
   expect(services.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
     'chrono-llm-publicRequired',
     'ornn-apiRequired',
-    'GitHub',
+    'GI GitHub',
   ]);
   for (const required of services.getAllByText('Required')) {
     expect(required).toHaveClass('agent-details__required');
