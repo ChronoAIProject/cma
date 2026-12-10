@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   page:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 6b3abf12ba8869b31b083a7fb6b9f521cf9f4907
+          ref: ffc6f894abb467b1f4a44ae6925f258d272485b0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -27,13 +27,13 @@ jobs:
         run: npm run typecheck
       - name: Lint page and client
         if: always() && !cancelled()
-        run: npx eslint src/operator/WarmPool* src/operator/testFixtures.ts src/data/operator.ts src/api-client/admin/warm-pools.ts src/api-client/tests/warm-pools.test.ts e2e/warm-pools-ux.check.ts e2e/operations-a11y-copy*ts e2e/operator-small-fixes.check.ts --max-warnings=0
+        run: npx eslint src/operator/WarmPool*.ts* src/operator/testFixtures.ts src/data/operator.ts src/api-client/admin/warm-pools.ts src/api-client/tests/warm-pools.test.ts e2e/warm-pools-ux.check.ts e2e/operations-a11y-copy*ts e2e/operator-small-fixes.check.ts --max-warnings=0
       - name: Production build
         id: build
         if: always() && !cancelled()
         env:
-          CHRONO_BUILD: git-6b3abf12ba88
-          CHRONO_BUILD_SHA: 6b3abf12ba8869b31b083a7fb6b9f521cf9f4907
+          CHRONO_BUILD: git-ffc6f894abb4
+          CHRONO_BUILD_SHA: ffc6f894abb467b1f4a44ae6925f258d272485b0
           CHRONO_BUILD_ARTIFACT: promotable
         run: npm run build
       - name: Install pinned browser
@@ -48,4 +48,4 @@ jobs:
         run: npx playwright test --config e2e/operator-small-fixes.config.ts operator-small-fixes.check.ts
       - name: Accessible pool actions
         if: always() && steps.browser.outcome == 'success'
-        run: npx playwright test --config e2e/operations-a11y-copy.config.ts operations-a11y-copy.check.ts --project chromium
+        run: npx playwright test --config e2e/operations-a11y-copy.config.ts operations-a11y-copy.check.ts operations-refresh-a11y-copy.check.ts --project chromium
