@@ -185,7 +185,7 @@
   color: var(--dsw-alias-label-caption);
   font: var(--dsw-font-xxs-12);
 }
-.operator-scroll > .operator-settings {
+.operator-settings-content > .operator-settings {
   max-width: var(--read-column);
 }
 .operator-settings form > section {

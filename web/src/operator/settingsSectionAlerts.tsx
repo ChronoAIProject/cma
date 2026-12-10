@@ -36,8 +36,14 @@ export function SettingsSectionAlerts({
   readonly spendErrors: SpendErrors;
 }) {
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
+  // Spend fields are highlighted only where their section is visible.
+  const spendVisible = !section || section === 'service-configuration';
   const hasSpendFieldAlert =
-    hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+    spendVisible &&
+    hasSpendErrors &&
+    !spendErrors.enabled &&
+    !spendErrors.owners &&
+    !spendErrors.request_models;
   const invalidSections = settingsSections.filter(
     (item) =>
       item.id !== section &&
@@ -53,8 +59,10 @@ export function SettingsSectionAlerts({
           before saving.
         </p>
       )}
-      {section && section !== 'service-configuration' && hasSpendErrors && (
-        <p role="alert">Review Service configuration and spend before saving.</p>
+      {!spendVisible && hasSpendErrors && (
+        <p role="alert" className="operator-failure">
+          Review Service configuration and spend before saving.
+        </p>
       )}
       {hasSpendFieldAlert ? (
         <p role="alert" className="operator-failure">
