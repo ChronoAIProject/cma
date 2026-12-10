@@ -408,6 +408,40 @@ done
     }
 
     #[tokio::test]
+    async fn retained_directory_identity_survives_device_renumbering() {
+        use std::os::unix::fs::MetadataExt;
+
+        let (fixture, supervisor, request) = retained_batch().await;
+        for name in ["left", "right"] {
+            let home = fixture.config.agent_home(name);
+            let path = home.parent().unwrap().join("slot.json");
+            let mut record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let old_device = std::fs::metadata(&home).unwrap().dev() ^ 1;
+            for field in ["home_identity", "worktree_identity"] {
+                record[field]["device"] = old_device.into();
+            }
+            if name == "right" {
+                let inode = std::fs::metadata(&home).unwrap().ino();
+                record["home_identity"]["inode"] = (inode ^ 1).into();
+            }
+            std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+        }
+
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        let [AgentReopenOutcome::Reopened(left), _, AgentReopenOutcome::AgentFault(right)] =
+            response.receipt.agents.as_slice()
+        else {
+            panic!("expected retained conversation after device renumbering and refusal for changed inode: {:?}", response.receipt.agents);
+        };
+        assert_eq!(left.conversation_id, request.request.agents[0].conversation_id);
+        assert_eq!(right.agent_id.as_str(), "right");
+        assert_eq!(right.code, "agent_slot_identity_changed");
+    }
+
+    #[tokio::test]
     async fn v4_restore_one_bad_session_keeps_two_original_conversations() {
         let (fixture, supervisor, request) = retained_batch().await;
         let response: RestoreAndReopenBatchResponse =
