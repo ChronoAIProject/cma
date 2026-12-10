@@ -134,9 +134,19 @@ export function SandboxWorkspaces({
                                     </dd>
                                   </div>
                                 </dl>
-                              ) : workspace.source.reference ? (
-                                <> · {workspace.source.reference}</>
-                              ) : null}
+                              ) : (
+                                <>
+                                  {workspace.source.reference ? (
+                                    <> · {workspace.source.reference}</>
+                                  ) : null}
+                                  {workspace.resolvedCommit ? (
+                                    <>
+                                      {' '}
+                                      · <code>{workspace.resolvedCommit}</code>
+                                    </>
+                                  ) : null}
+                                </>
+                              )}
                             </div>
                           )}
                           {workspace.failure ? (

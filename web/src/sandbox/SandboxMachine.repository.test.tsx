@@ -7,6 +7,17 @@ import { SandboxWorkspaces } from './SandboxWorkspaces';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
 import { referenceClient } from '../test/references';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+const permissions = {
+  createWorkspace: false,
+  createAgent: false,
+  pauseSandbox: false,
+  deleteSandbox: false,
+  removeWorkspace: false,
+  stopAgent: false,
+  deleteAgent: false,
+  exportHistory: false,
+};
+
 it('keeps identity, resource reads, scope and repository snapshot facts on Machine', async () => {
   const readAgentResources = vi.fn(() => new Promise<never>(() => {}));
   const client = agentClient({ readAgentResources });
@@ -41,16 +52,7 @@ it('keeps identity, resource reads, scope and repository snapshot facts on Machi
             <SandboxWorkspaces
               sandbox={sandbox}
               contents={contents}
-              permissions={{
-                createWorkspace: false,
-                createAgent: false,
-                pauseSandbox: false,
-                deleteSandbox: false,
-                removeWorkspace: false,
-                stopAgent: false,
-                deleteAgent: false,
-                exportHistory: false,
-              }}
+              permissions={permissions}
               onRetry={vi.fn()}
               onAction={vi.fn()}
               onNavigate={vi.fn()}
@@ -68,6 +70,7 @@ it('keeps identity, resource reads, scope and repository snapshot facts on Machi
   expect(screen.getByRole('heading', { name: 'Agent key' })).toBeVisible();
   expect(await screen.findByRole('link', { name: 'GitHub' })).toBeVisible();
   const workspaces = within(screen.getByRole('region', { name: 'Workspace list' }));
+  expect(workspaces.getByText('https://example.test/project.git')).toBeVisible();
   expect(workspaces.getByText('Requested ref')).toBeVisible();
   expect(workspaces.getByText('proof/fixed')).toBeVisible();
   expect(workspaces.getByText('Source commit')).toBeVisible();
@@ -75,4 +78,34 @@ it('keeps identity, resource reads, scope and repository snapshot facts on Machi
   expect(workspaces.getByText('Checkout commit')).toBeVisible();
   expect(workspaces.getByText('b'.repeat(40))).toBeVisible();
   await waitFor(() => expect(readAgentResources).toHaveBeenCalled());
+});
+
+it.each([
+  ['shows the resolved checkout', 'c'.repeat(40)],
+  ['shows only URL and ref when the checkout is unresolved', undefined],
+])('%s for an ordinary Git workspace', (_scenario, resolvedCommit) => {
+  const url = 'https://example.test/project.git';
+  const workspaces = [
+    {
+      ...workspaceFixture(),
+      source: { type: 'git_repository' as const, url, reference: 'proof/head' },
+      resolvedCommit,
+    },
+  ];
+  render(
+    <SandboxWorkspaces
+      sandbox={sandboxFixture()}
+      contents={{ workspaces, agents: [], failed: false }}
+      permissions={permissions}
+      onRetry={vi.fn()}
+      onAction={vi.fn()}
+      onNavigate={vi.fn()}
+    />,
+  );
+  const source = screen.getByRole('cell', { name: /^https:\/\/example\.test\/project\.git/ });
+  expect(source).toHaveTextContent(
+    resolvedCommit === undefined
+      ? /^https:\/\/example\.test\/project\.git · proof\/head$/
+      : `${url} · proof/head · ${resolvedCommit}`,
+  );
 });
