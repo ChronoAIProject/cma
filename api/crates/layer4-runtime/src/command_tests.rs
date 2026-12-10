@@ -313,6 +313,34 @@ while [ ! -s held ]; do /bin/sleep 0.01; done
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_setup_finality_ignores_a_process_started_before_it() {
+    let root = root("preexisting-setup");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "7".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    // Unattributed, like a daemon that an installation command left behind.
+    let (mut daemon, _) = setup_sibling();
+    let plan = CommandPlan {
+        commands: vec!["touch setup-ran".into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let result = run_workspace_setup(&config, &operation, &checkout, &plan).await;
+    assert!(daemon.try_wait().unwrap().is_none());
+    daemon.kill().await.unwrap();
+    let receipts = result.expect("a process older than the setup is not its writer");
+    assert_eq!(receipts.len(), 1);
+    assert!(checkout.join("setup-ran").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_checkout() {
     let root = root("unconfirmed-workspace");
