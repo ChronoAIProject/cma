@@ -50,6 +50,7 @@ pub(crate) struct CredentialIssuance {
     pub state: IssuanceState,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum IssuanceObservation {
     MetadataOnly { matches: usize },
@@ -237,14 +238,6 @@ impl ManagedSandboxCredentials {
                     #[cfg(test)]
                     IssuanceGrant::Legacy { .. } => {
                         return self.observe_unknown(sandbox, intent, now).await;
-                    }
-                    IssuanceGrant::Admitted {
-                        custody,
-                        fence: CredentialIssuanceFence::Create(operation),
-                    } if intent.generation == generation => {
-                        return self
-                            .observe_numbered_create(sandbox, intent, now, custody, operation)
-                            .await;
                     }
                     IssuanceGrant::Admitted { .. } if intent.generation >= generation => {
                         return Err(CredentialError::Uncertain);
@@ -476,4 +469,5 @@ impl ManagedSandboxCredentials {
 
 mod create;
 mod fingerprint;
+#[cfg(test)]
 mod observation;
