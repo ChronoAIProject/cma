@@ -94,6 +94,7 @@ export function SandboxSections({
                   observedAt={observedAt}
                   stale={stale}
                   summaryRef={progressRef}
+                  browseHistory
                 />
               ) : (
                 <details
@@ -110,6 +111,7 @@ export function SandboxSections({
                       sandboxId={sandbox.id}
                       agentNames={agentNames}
                       settled
+                      browseHistory
                     />
                   ) : null}
                 </details>

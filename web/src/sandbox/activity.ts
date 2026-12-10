@@ -92,12 +92,15 @@ export function activityEntries(
 }
 
 /** Order a display copy; sequence ingestion and the retained window keep their owners. */
-export function activityDisplayEntries(entries: readonly ActivityEntry[]): ActivityEntry[] {
+export function activityDisplayEntries(
+  entries: readonly ActivityEntry[],
+  limit = activityLimit,
+): ActivityEntry[] {
   const identity = (id: string) => {
     const match = /^(agent|sandbox)-(\d+)$/.exec(id);
     return { source: match?.[1] ?? id, sequence: Number(match?.[2] ?? 0) };
   };
-  return entries.slice(-activityLimit).sort((left, right) => {
+  return entries.slice(-limit).sort((left, right) => {
     const byTime = Date.parse(left.at) - Date.parse(right.at);
     if (Number.isFinite(byTime) && byTime !== 0) return byTime;
     const a = identity(left.id);

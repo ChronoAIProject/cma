@@ -33,6 +33,7 @@ export function LifecycleProgress({
   stale = false,
   client: suppliedClient,
   summaryRef,
+  browseHistory = false,
 }: {
   readonly sandbox: SandboxDetail;
   readonly observedAt?: string;
@@ -40,6 +41,7 @@ export function LifecycleProgress({
   readonly stale?: boolean;
   readonly client?: CmaWebClient;
   readonly summaryRef?: (element: HTMLElement | null) => void;
+  readonly browseHistory?: boolean;
 }) {
   const contextClient = useCmaClient();
   const client = suppliedClient ?? contextClient;
@@ -83,6 +85,7 @@ export function LifecycleProgress({
           sandboxId={sandbox.id}
           agentNames={agentNames}
           settled={['paused', 'retired', 'failed'].includes(sandbox.status)}
+          browseHistory={browseHistory}
         />
       </section>
     );
@@ -115,6 +118,7 @@ export function LifecycleProgress({
         sandboxId={sandbox.id}
         agentNames={agentNames}
         parked={parked}
+        browseHistory={browseHistory}
       />
       <details>
         <summary id={summaryRef ? 'progress' : undefined} ref={summaryRef}>
