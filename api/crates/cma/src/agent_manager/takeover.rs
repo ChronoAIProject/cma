@@ -459,3 +459,7 @@ impl WorkspaceReceiverCustody for DurableSandboxReceiverCustody {
         self.renew(scope, receiver, previous).await
     }
 }
+
+#[cfg(test)]
+#[path = "takeover/workspace_mongo_tests.rs"]
+mod workspace_mongo_tests;
