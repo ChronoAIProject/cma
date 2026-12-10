@@ -93,6 +93,7 @@ async fn retire_as_second_member(harness: &super::fakes::Harness, pool_id: &str,
         .store
         .transition_pool(&PoolTransition {
             pool_id,
+            expected_revision: harness.store.target(pool_id).revision,
             from: WarmPoolStatus::Active,
             to: WarmPoolStatus::Draining,
             expected_op_fence: None,

@@ -132,6 +132,7 @@ pub(crate) struct EnsureColdTargetInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PoolStatusTransitionInput {
     pub pool_id: String,
+    pub expected_revision: u64,
     /// `Some(fence)` guards an in-flight leased transition; `None` guards an unleased transition.
     pub expected_fence: Option<u64>,
     pub from: WarmPoolStatus,

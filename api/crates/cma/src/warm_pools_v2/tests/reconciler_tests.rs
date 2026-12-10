@@ -167,6 +167,7 @@ async fn a_draining_pool_with_claims_or_a_lane_reference_cannot_start_removal() 
     // Storage refuses the edge as well (invariant I2).
     let edge = PoolTransition {
         pool_id: &pool_id,
+        expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
         to: WarmPoolStatus::Removing,
         expected_op_fence: None,

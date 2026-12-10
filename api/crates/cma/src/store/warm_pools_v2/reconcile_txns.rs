@@ -116,21 +116,25 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current = decode_target(&raw)?;
-                if current.target.status != input.from {
+                if current.revision != input.expected_revision
+                    || current.target.status != input.from
+                {
                     return Ok(TransitionOutcome::Superseded);
                 }
                 validate_status_transition(input.from, input.to, current.target.active_claims)?;
 
-                let mut predicate = if input.to.requires_zero_active_claims() {
-                    doc! { "active_claims": 0_i64 }
-                } else {
-                    Document::new()
-                };
+                // Historical documents can omit revision; decode_target reads them as revision one.
+                let mut predicate =
+                    doc! { "revision": raw.get("revision").cloned().unwrap_or(Bson::Null) };
+                if input.to.requires_zero_active_claims() {
+                    predicate.insert("active_claims", 0_i64);
+                }
                 // Removal waits until no admitted provider reconcile is recorded.
                 if matches!(input.to, WarmPoolStatus::Removing | WarmPoolStatus::Retired) {
                     predicate.insert(PERMIT_FIELD, doc! { "$exists": false });
                 }
                 let mut set_doc = doc! {
+                    "revision": super::documents::next_revision(input.expected_revision)?,
                     "status": input.to.as_str(),
                     "updated_at_ms": input.now_ms,
                 };
@@ -143,10 +147,7 @@ impl MongoWarmPoolV2Store {
                 ) {
                     set_doc.insert("target_replicas", 0_i64);
                 }
-                let update = doc! {
-                    "$set": set_doc,
-                    "$inc": { "revision": 1_i64 },
-                };
+                let update = doc! { "$set": set_doc };
 
                 match input.expected_fence {
                     Some(fence) if input.to == WarmPoolStatus::Retired => {

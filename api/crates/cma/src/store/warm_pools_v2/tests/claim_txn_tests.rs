@@ -113,6 +113,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let draining = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
+            expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
             from: WarmPoolStatus::Active,
             to: WarmPoolStatus::Draining,
@@ -128,6 +129,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let err = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
+            expected_revision: store.get_target("pool-a").await.unwrap().unwrap().revision,
             expected_fence: Some(1),
             from: WarmPoolStatus::Draining,
             to: WarmPoolStatus::Removing,

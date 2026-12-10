@@ -465,7 +465,8 @@ impl PoolStore for FakeStore {
         let record = state.targets.get_mut(edge.pool_id).unwrap();
         let target = &mut record.target;
         let fence = target.op_lease.as_ref().map(|lease| lease.op_fence);
-        if target.status != edge.from
+        if record.revision != edge.expected_revision
+            || target.status != edge.from
             || edge
                 .expected_op_fence
                 .is_some_and(|expected| fence != Some(expected))

@@ -98,6 +98,7 @@ pub(crate) struct PoolTransition<'a> {
     pub(crate) pool_id: &'a str,
     pub(crate) from: WarmPoolStatus,
     pub(crate) to: WarmPoolStatus,
+    pub(crate) expected_revision: u64,
     pub(crate) expected_op_fence: Option<u64>,
     pub(crate) retire_eligible_after_ms: Option<i64>,
     pub(crate) now_ms: i64,

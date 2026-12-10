@@ -21,16 +21,22 @@ use crate::warm_pools_v2::{
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn legacy_drain_loses_to_reselection() {
-    reselect_during_drain(WarmPoolMode::OperatorCustom).await;
+    reselect_during_drain(WarmPoolMode::OperatorCustom, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn expired_cold_drain_loses_to_reselection() {
-    reselect_during_drain(WarmPoolMode::OnDemandCold).await;
+    reselect_during_drain(WarmPoolMode::OnDemandCold, false).await;
 }
 
-async fn reselect_during_drain(mode: WarmPoolMode) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn legacy_row_without_a_revision_advances_on_selection() {
+    reselect_during_drain(WarmPoolMode::OperatorCustom, true).await;
+}
+
+async fn reselect_during_drain(mode: WarmPoolMode, missing_revision: bool) {
     let (reached, decision) = oneshot::channel();
     let (release, resume) = mpsc::channel();
     let gate = Arc::new(Mutex::new(None::<String>));
@@ -83,7 +89,14 @@ async fn reselect_during_drain(mode: WarmPoolMode) {
         })
         .await
         .unwrap();
+    if missing_revision {
+        f.db.collection::<Document>(WARM_POOL_TARGETS_V2)
+            .update_one(doc! {"_id":&target}, doc! {"$unset":{"revision":""}})
+            .await
+            .unwrap();
+    }
     let record = f.store.pool_target(&target).await.unwrap().unwrap();
+    let observed_revision = record.revision;
     assert!(record.target.op_lease.is_none());
     let lanes = [f.lane().await];
     let reconciler = PoolTargetReconciler::new(
@@ -111,6 +124,7 @@ async fn reselect_during_drain(mode: WarmPoolMode) {
         Some(target.as_str())
     );
     let selected = f.store.pool_target(&target).await.unwrap().unwrap();
+    assert_eq!(selected.revision, observed_revision + 1);
     assert_eq!(selected.target.status, WarmPoolStatus::Active);
     assert_eq!(selected.target.target_replicas, 2);
     let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
