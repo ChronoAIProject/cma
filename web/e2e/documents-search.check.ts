@@ -20,6 +20,31 @@ test('restores Artifact ownership and exact search text on Back', async ({ page,
   await expect(page).toHaveURL(/\/artifacts$/);
 });
 
+test('announces the document title after a delayed open from Artifacts', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  let releaseSource!: () => void;
+  const sourceRead = new Promise<void>((resolve) => {
+    releaseSource = resolve;
+  });
+  await page.route('**/api/v1/documents/*/source**', async (route) => {
+    await sourceRead;
+    await route.fallback();
+  });
+  await page.goto('/artifacts');
+  await page.getByRole('link', { name: /Product brief/ }).click();
+  try {
+    await expect(page.getByRole('heading', { name: 'Opening document' })).toBeVisible();
+  } finally {
+    releaseSource();
+  }
+  await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Product brief');
+  await expect(page.locator('[data-route-announcement]')).toHaveText('Product brief');
+});
+
 test('LOCAL Artifact ownership has separate selection and focus and an attached empty well', async ({
   page,
   baseURL,
