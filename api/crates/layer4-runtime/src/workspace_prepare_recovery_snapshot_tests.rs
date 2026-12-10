@@ -1,4 +1,6 @@
-use super::*;
+use super::{root, stage_request, staging, PathBuf, WorkspaceSource};
+use crate::config::RuntimeConfig;
+use layer3_adapter::wire::v4::InitializeWorkspacePayload;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -75,187 +77,184 @@ impl Drop for Repository {
     }
 }
 
-#[tokio::test]
-async fn snapshot_recovery_retains_source_pinned_before_workspace_identity_publication() {
-    let mut fixture = Fixture::new(WorkspaceSource::RepositorySnapshot {
+fn snapshot_request() -> InitializeWorkspacePayload {
+    let mut request = stage_request();
+    request.workspace.source = WorkspaceSource::RepositorySnapshot {
         url: "https://github.com/example/project".into(),
         reference: Some("main".into()),
-    });
-    let paths = Paths::new(&fixture.config, &fixture.request);
-    std::fs::remove_dir_all(&paths.staged).unwrap();
-    let repository = Repository::serve(&mut fixture.config).await;
-    let config = fixture.config.clone();
-    let mut request = fixture.request.original.clone();
-    request.name.clone_from(&request.workspace_id);
-    let preparation = tokio::spawn(async move {
-        crate::repository_snapshot::prepare(&config, &config.home.join(".cma/preparing"), &request)
-            .await
-    });
-    let pin = paths.staged.join(".git/info/cma-source-commit");
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while !pin.exists() {
-            assert!(
-                !preparation.is_finished(),
-                "preparation ended before interruption"
-            );
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    preparation.abort();
-    assert!(preparation.await.unwrap_err().is_cancelled());
-    assert!(!paths.staged.join(".git/info/cma-workspace-id").exists());
-    assert_eq!(std::fs::read_to_string(&pin).unwrap(), "a".repeat(40));
-    std::fs::write(paths.staged.join(".git/index.lock"), "original index").unwrap();
-    *repository.reference.lock().unwrap() = "b".repeat(40);
-    repository.reads.lock().unwrap().clear();
-
-    let receipt = execute(&fixture.config, &fixture.request).await.unwrap();
-    assert_eq!(receipt.prepared.source_commit, Some("a".repeat(40)));
-    assert_eq!(
-        std::fs::read_to_string(paths.published.join("retained-work")).unwrap(),
-        "original work"
-    );
-    assert!(!repository
-        .reads
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|uri| uri.contains("/commits")));
-    assert_eq!(
-        execute(&fixture.config, &fixture.request).await.unwrap(),
-        receipt
-    );
-    fixture.assert_original();
+    };
+    request
 }
 
 #[tokio::test]
-async fn snapshot_recovery_refuses_unestablished_source_pin_without_touching_original_files() {
-    for evidence in ["missing", "malformed", "oversized", "symlink", "directory"] {
-        let fixture = Fixture::new(WorkspaceSource::RepositorySnapshot {
-            url: "https://github.com/example/project".into(),
-            reference: Some("main".into()),
-        });
-        let paths = Paths::new(&fixture.config, &fixture.request);
-        let pin = paths.staged.join(".git/info/cma-source-commit");
+async fn v4_workspace_snapshot_replay_preserves_resolved_source() {
+    use std::os::unix::fs::MetadataExt;
+
+    let home = root("v4-snapshot-replay");
+    let mut config = RuntimeConfig::for_test(home.clone());
+    let repository = Repository::serve(&mut config).await;
+    let request = snapshot_request();
+    let checkpoint = staging::prepare_checkpoint(&config, &request)
+        .await
+        .unwrap();
+    drop(checkpoint);
+    let checkout = home
+        .join(".cma/staging")
+        .join(&request.rt_op_id)
+        .join("checkout/notes");
+    let inode = checkout.metadata().unwrap().ino();
+    *repository.reference.lock().unwrap() = "b".repeat(40);
+    repository.reads.lock().unwrap().clear();
+
+    let prepared = staging::prepare(&config, &request).await.unwrap();
+    let staged_pin = checkout.join(".git/info/cma-source-commit");
+    std::fs::write(&staged_pin, "b".repeat(40)).unwrap();
+    assert_eq!(
+        prepared.publish().unwrap_err().code,
+        "workspace_stage_invalid"
+    );
+    let published = home.join("notes");
+    assert!(!published.exists());
+    std::fs::write(&staged_pin, "a".repeat(40)).unwrap();
+
+    // Model a crash after the rename and before recording publication.
+    crate::fs_durability::rename_noreplace(&checkout, &published).unwrap();
+    let published_pin = published.join(".git/info/cma-source-commit");
+    std::fs::write(&published_pin, "b".repeat(40)).unwrap();
+    let Err(error) = staging::prepare(&config, &request).await else {
+        panic!("recovery accepted a different source commit after the rename");
+    };
+    assert_eq!(error.code, "workspace_stage_invalid");
+    assert_eq!(published.metadata().unwrap().ino(), inode);
+    std::fs::write(&published_pin, "a".repeat(40)).unwrap();
+    let receipt = staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert_eq!(receipt.workspace.source_commit, Some("a".repeat(40)));
+    assert_eq!(published.metadata().unwrap().ino(), inode);
+    assert_eq!(
+        std::fs::read(published.join("retained-work")).unwrap(),
+        b"original work"
+    );
+    let replay = staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert_eq!(replay, receipt);
+    let mut changed = request;
+    changed.workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://github.com/example/project".into(),
+        reference: Some("changed".into()),
+    };
+    assert!(staging::prepare(&config, &changed).await.is_err());
+    assert!(repository.reads.lock().unwrap().is_empty());
+    assert_eq!(published.metadata().unwrap().ino(), inode);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_snapshot_without_valid_checkout_evidence_refuses_replay() {
+    for evidence in [
+        "missing",
+        "malformed",
+        "oversized",
+        "symlink",
+        "directory",
+        "unmarked",
+        "different",
+        "explicit-public",
+    ] {
+        let home = root(&format!("v4-snapshot-{evidence}"));
+        let mut config = RuntimeConfig::for_test(home.clone());
+        let repository = Repository::serve(&mut config).await;
+        let mut request = snapshot_request();
+        let checkpoint = staging::prepare_checkpoint(&config, &request)
+            .await
+            .unwrap();
+        drop(checkpoint);
+        let directory = home.join(".cma/staging").join(&request.rt_op_id);
+        let checkout = directory.join("checkout/notes");
+        let info = checkout.join(".git/info");
+        let pin = info.join("cma-source-commit");
+        let checkpoint_path = directory.join("stage.json");
+        if evidence != "explicit-public" {
+            std::fs::remove_file(&pin).unwrap();
+        }
         match evidence {
             "missing" => (),
             "malformed" => std::fs::write(&pin, "main").unwrap(),
+            "different" => std::fs::write(&pin, "b".repeat(40)).unwrap(),
             "oversized" => std::fs::write(&pin, "a".repeat(65)).unwrap(),
             "symlink" => {
-                let target = fixture.root.join("other-pin");
+                let target = home.join("other-pin");
                 std::fs::write(&target, "a".repeat(40)).unwrap();
                 std::os::unix::fs::symlink(target, &pin).unwrap();
             }
             "directory" => std::fs::create_dir(&pin).unwrap(),
+            "unmarked" => {
+                std::fs::write(&pin, "a".repeat(40)).unwrap();
+                std::fs::remove_file(info.join("cma-workspace-id")).unwrap();
+            }
+            "explicit-public" => {
+                use sha2::{Digest, Sha256};
+
+                // Seed the durable state of a public snapshot without fetching
+                // an external archive. Both saved pins agree with each other.
+                request.workspace.source = WorkspaceSource::PublicRepositorySnapshot {
+                    url: "https://github.com/example/project".into(),
+                    commit: "b".repeat(40),
+                };
+                let digest = format!(
+                    "{:x}",
+                    Sha256::digest(serde_json::to_vec(&request).unwrap())
+                );
+                for path in [directory.join("intent.json"), checkpoint_path.clone()] {
+                    let mut record: serde_json::Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    record["request_sha256"] = serde_json::json!(digest);
+                    std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+                }
+            }
             _ => unreachable!(),
         }
-        let error = execute(&fixture.config, &fixture.request)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "workspace_recovery_ineligible", "{evidence}");
-        assert_eq!(std::fs::read(&fixture.journal).unwrap(), fixture.before);
-        assert_eq!(
-            std::fs::read_to_string(paths.staged.join("retained-work")).unwrap(),
-            "original work"
-        );
-        assert!(!paths.preserved.exists());
-        assert!(!paths.published.exists());
-        assert!(!paths.candidate.exists());
+        repository.reads.lock().unwrap().clear();
+        let saved = std::fs::read(&checkpoint_path).unwrap();
+        let checkpoint_states: &[bool] = if matches!(evidence, "different" | "explicit-public") {
+            &[true]
+        } else {
+            &[true, false]
+        };
+        for &checkpoint_present in checkpoint_states {
+            if !checkpoint_present {
+                std::fs::remove_file(&checkpoint_path).unwrap();
+            }
+            let Err(error) = staging::prepare(&config, &request).await else {
+                panic!("recovery accepted {evidence} checkout evidence (checkpoint: {checkpoint_present})");
+            };
+            if evidence == "explicit-public" {
+                assert_eq!(error.code, "repository_source_invalid");
+            }
+            if checkpoint_present {
+                assert_eq!(
+                    std::fs::read(&checkpoint_path).unwrap(),
+                    saved,
+                    "{evidence}"
+                );
+            } else {
+                assert!(!checkpoint_path.exists(), "{evidence}");
+            }
+            assert!(!home.join("notes").exists(), "{evidence}");
+            assert!(!checkout.join("setup.log").exists(), "{evidence}");
+            assert!(repository.reads.lock().unwrap().is_empty(), "{evidence}");
+            assert_eq!(
+                std::fs::read(checkout.join("retained-work")).unwrap(),
+                b"original work",
+                "{evidence}"
+            );
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
-}
-
-#[tokio::test]
-async fn snapshot_recovery_refuses_an_interrupted_candidate_with_a_different_source_pin() {
-    let fixture = Fixture::new(WorkspaceSource::RepositorySnapshot {
-        url: "https://github.com/example/project".into(),
-        reference: Some("main".into()),
-    });
-    let paths = Paths::new(&fixture.config, &fixture.request);
-    std::fs::write(
-        paths.staged.join(".git/info/cma-source-commit"),
-        "a".repeat(40),
-    )
-    .unwrap();
-    assert_eq!(
-        execute(&fixture.config, &fixture.request)
-            .await
-            .unwrap_err()
-            .code,
-        "workspace_recovery_attempt_failed"
-    );
-    std::fs::remove_file(paths.attempt(&fixture.request).join("terminal.json")).unwrap();
-    let staged = WorkspaceRequest::new(
-        "old-candidate",
-        "wks_recover",
-        "wks_recover",
-        WorkspaceSource::Init,
-    );
-    crate::workspace_source::prepare(&paths.candidate_root, true, &staged)
-        .await
-        .unwrap();
-    std::fs::write(
-        paths.candidate.join(".git/info/cma-source-commit"),
-        "b".repeat(40),
-    )
-    .unwrap();
-    assert_eq!(
-        execute(&fixture.config, &fixture.request)
-            .await
-            .unwrap_err()
-            .code,
-        "workspace_recovery_attempt_failed"
-    );
-    assert!(!paths.published.exists());
-    assert!(paths.candidate.exists());
-    assert!(!paths
-        .attempt(&fixture.request)
-        .join("publication.json")
-        .exists());
-    fixture.assert_original();
-}
-
-#[tokio::test]
-async fn snapshot_recovery_preserves_a_valid_pin_from_a_legacy_recovery_admission() {
-    let mut fixture = Fixture::new(WorkspaceSource::RepositorySnapshot {
-        url: "https://github.com/example/project".into(),
-        reference: Some("main".into()),
-    });
-    let paths = Paths::new(&fixture.config, &fixture.request);
-    std::fs::write(
-        paths.staged.join(".git/info/cma-source-commit"),
-        "a".repeat(40),
-    )
-    .unwrap();
-    assert_eq!(
-        execute(&fixture.config, &fixture.request)
-            .await
-            .unwrap_err()
-            .code,
-        "workspace_recovery_attempt_failed"
-    );
-    let admission = paths.evidence.join("original.json");
-    let mut legacy: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&admission).unwrap()).unwrap();
-    legacy.as_object_mut().unwrap().remove("source_commit");
-    let before = serde_json::to_vec(&legacy).unwrap();
-    std::fs::write(&admission, &before).unwrap();
-    let repository = Repository::serve(&mut fixture.config).await;
-    *repository.reference.lock().unwrap() = "b".repeat(40);
-    let retry = fixture.retry("recovery-second");
-    let receipt = execute(&fixture.config, &retry).await.unwrap();
-    assert_eq!(receipt.prepared.source_commit, Some("a".repeat(40)));
-    assert_eq!(std::fs::read(&admission).unwrap(), before);
-    assert_eq!(execute(&fixture.config, &retry).await.unwrap(), receipt);
-    std::fs::write(
-        paths.preserved.join(".git/info/cma-source-commit"),
-        "b".repeat(40),
-    )
-    .unwrap();
-    assert_eq!(
-        execute(&fixture.config, &retry).await.unwrap_err().code,
-        "workspace_recovery_ineligible"
-    );
-    fixture.assert_original();
 }

@@ -3,6 +3,7 @@
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -25,7 +26,7 @@ fn identity(config: &RuntimeConfig, boot_id: &str) -> Result<Writer> {
     })
 }
 
-fn lock(config: &RuntimeConfig, create: bool) -> Result<File> {
+fn lock(config: &RuntimeConfig, create: bool, shared: bool) -> Result<File> {
     if create {
         crate::fs_durability::create_dir_all(&config.state_root).map_err(io_error)?;
     }
@@ -45,7 +46,12 @@ fn lock(config: &RuntimeConfig, create: bool) -> Result<File> {
     if !metadata.is_file() || metadata.len() != 0 {
         return Err(invalid());
     }
-    file.try_lock().map_err(|_| {
+    let locked = if shared {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    locked.map_err(|_| {
         RuntimeError::unavailable(
             "workspace_removal_writer_busy",
             "Workspace removal writer is held by another operation",
@@ -86,7 +92,7 @@ pub(crate) fn claim(config: &RuntimeConfig, boot_id: &str) -> Result<Option<File
     if config.home_identity.is_none() {
         return Ok(None);
     }
-    let guard = lock(config, true)?;
+    let guard = lock(config, true, false)?;
     let next = identity(config, boot_id)?;
     if read(config)?.is_some_and(|old| {
         old.sandbox_id != next.sandbox_id
@@ -105,20 +111,28 @@ pub(crate) fn publish_claim(config: &RuntimeConfig, boot_id: &str) -> Result<()>
     }
     crate::persistent_home::verify(config)?.ok_or_else(invalid)?;
     let next = identity(config, boot_id)?;
-    let temporary = config.state_root.join(format!(
-        ".workspace-removal-writer-{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)
-        .map_err(io_error)?;
+    let bytes = serde_json::to_vec(&next).map_err(|_| invalid())?;
+    let digest = Sha256::digest(&bytes);
+    let (temporary, mut file) = (0..256)
+        .find_map(|index| {
+            let path = config
+                .state_root
+                .join(format!(".workspace-removal-writer-{digest:x}-{index}.tmp"));
+            match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+            {
+                Ok(file) => Some(Ok((path, file))),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(invalid)??;
     let result = (|| {
-        file.write_all(&serde_json::to_vec(&next).map_err(|_| invalid())?)
-            .map_err(io_error)?;
+        file.write_all(&bytes).map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         crate::fs_durability::rename(&temporary, &record_path(config)).map_err(io_error)
     })();
@@ -130,7 +144,15 @@ pub(crate) fn publish_claim(config: &RuntimeConfig, boot_id: &str) -> Result<()>
 }
 
 pub(crate) fn guard(config: &RuntimeConfig, boot_id: &str) -> Result<File> {
-    let file = lock(config, false)?;
+    guard_with_mode(config, boot_id, false)
+}
+
+pub(crate) fn guard_shared(config: &RuntimeConfig, boot_id: &str) -> Result<File> {
+    guard_with_mode(config, boot_id, true)
+}
+
+fn guard_with_mode(config: &RuntimeConfig, boot_id: &str, shared: bool) -> Result<File> {
+    let file = lock(config, false, shared)?;
     if read(config)? != Some(identity(config, boot_id)?) {
         return Err(invalid());
     }

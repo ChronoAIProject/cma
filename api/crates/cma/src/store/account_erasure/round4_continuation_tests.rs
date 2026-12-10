@@ -13,11 +13,11 @@ use layer2_core::{
     sandbox::{
         store::{
             AgentAdmission, AgentAdmissionStore, SandboxStore, SandboxStoreError,
-            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore, WorkspaceStore,
+            WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
+            WorkspaceAdmissionStore,
         },
-        AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-        Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-        WorkspaceWorkStep,
+        AgentOrigin, Sandbox, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource,
+        WorkspaceStatus, WorkspaceWorkState,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
 };
@@ -53,7 +53,7 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let mut parent = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
-            "sbx_round4_installing",
+            "sbx_round4_provisioning",
         );
         parent.owner = match ownership {
             Ownership::SurvivingPerson => SubjectId::new("visitor"),
@@ -61,12 +61,8 @@ impl Fixture {
             // namespace; the policy, rather than the string, proves ownership.
             Ownership::DeletingPerson | Ownership::Organization => seed.owner.clone(),
         };
-        parent.origin = SandboxOrigin::Manual;
         parent.profile = SandboxProfileSnapshot::from(&exact);
-        parent.status = SandboxStatus::Installing;
-        parent.work = SandboxWorkState::new(SandboxWorkStep::CreateProfileWorkspace(0), NOW.into());
-        parent.validate().unwrap();
-        store.create_sandbox(parent.clone()).await.unwrap();
+        tests::seed_admitted_provisioning_parent(&db, &mut parent).await;
         if matches!(ownership, Ownership::Organization) {
             let policy = ResourcePolicyRecord {
                 sandbox_id: parent.id.clone(),
@@ -119,7 +115,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::new(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,
@@ -129,33 +125,33 @@ impl Fixture {
         }
     }
 
-    async fn admit_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
+    async fn admit_workspace(&self, workspace: Workspace) -> Result<Workspace, SandboxStoreError> {
         self.store
             .admit_catalogue_workspace(WorkspaceAdmission {
                 binding: None,
                 workspace,
                 kind: WorkspaceAdmissionKind::SandboxProfile,
-                event_at: NOW.into(),
+                event_at: layer2_core::now_rfc3339(),
             })
             .await
-            .map(|_| ())
+            .map(|result| match result {
+                WorkspaceAdmissionResult::Created(workspace)
+                | WorkspaceAdmissionResult::Existing(workspace) => workspace,
+            })
     }
 
     async fn ready_workspace(&mut self) -> Workspace {
-        let mut workspace = self.workspace().await;
-        self.admit_workspace(workspace.clone()).await.unwrap();
-        workspace.status = WorkspaceStatus::Ready;
-        workspace.resolved_commit = Some("a".repeat(40));
-        workspace.ready_at = Some(NOW.into());
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-        workspace.revision += 1;
-        self.store
-            .save_workspace(1, workspace.clone())
+        let workspace = self.admit_workspace(self.workspace().await).await.unwrap();
+        let workspace =
+            tests::publish_fixture_workspace_ready(&self.store, &self.parent, &workspace.id).await;
+        self.parent = self
+            .store
+            .get_sandbox(&self.parent.id)
             .await
+            .unwrap()
             .unwrap();
         let expected = self.parent.revision;
         self.parent.status = SandboxStatus::Active;
-        self.parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
         self.parent.revision += 1;
         self.store
             .save_sandbox(expected, self.parent.clone())

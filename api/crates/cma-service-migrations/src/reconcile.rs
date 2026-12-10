@@ -5,33 +5,10 @@ impl Runner {
     async fn operator(&self) -> Result<Document> {
         let response = self
             .db
-            .run_command(doc! {"connectionStatus":1})
+            .run_command(doc! {"connectionStatus":1, "showPrivileges":true})
             .await
             .map_err(database_error)?;
-        let info = response
-            .get_document("authInfo")
-            .map_err(|_| "operator identity unavailable")?;
-        let users = info
-            .get_array("authenticatedUsers")
-            .map_err(|_| "operator identity unavailable")?;
-        let roles = info
-            .get_array("authenticatedUserRoles")
-            .map_err(|_| "operator authority unavailable")?;
-        let required_role = format!("{}_operator", self.rows.name());
-        if users.len() != 1
-            || !roles.iter().any(|role| {
-                role.as_document().is_some_and(|role| {
-                    role.get_str("role").ok() == Some(required_role.as_str())
-                        && role.get_str("db").ok() == Some(self.db.name())
-                })
-            })
-        {
-            return Err("designated service-local migration operator required");
-        }
-        users[0]
-            .as_document()
-            .cloned()
-            .ok_or("operator identity unavailable")
+        authenticated_operator(&response, self.db.name(), self.rows.name())
     }
 
     /// The operator attests that all pre-ledger migrators and their server-side
@@ -79,9 +56,59 @@ impl Runner {
         }
     }
 }
+
+fn authenticated_operator(response: &Document, database: &str, ledger: &str) -> Result<Document> {
+    mongodb_authority::verify_shared_schema(response, database, &operator_role(database, ledger))
+        .map_err(|_| "service-local migration operator privileges required")?;
+    let info = response
+        .get_document("authInfo")
+        .map_err(|_| "operator identity unavailable")?;
+    let users = info
+        .get_array("authenticatedUsers")
+        .map_err(|_| "operator identity unavailable")?;
+    users
+        .first()
+        .and_then(Bson::as_document)
+        .cloned()
+        .ok_or("operator identity unavailable")
+}
+
 fn validate_evidence(evidence: &str) -> Result<()> {
     if evidence.trim().is_empty() || evidence.len() > 2048 {
         return Err("a bounded reviewed drain evidence reference is required");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operator_privileges_require_exactly_one_authenticated_user() {
+        let first = doc! {"user":"first", "db":"fixture"};
+        let second = doc! {"user":"second", "db":"fixture"};
+        for ledger in [atomic_lifecycle::LEDGER, "eg_migration_ledger"] {
+            let role = operator_role("fixture", ledger);
+            for (users, expected) in [
+                (vec![first.clone()], true),
+                (vec![], false),
+                (vec![first.clone(), second.clone()], false),
+            ] {
+                let status = doc! {"authInfo":{
+                    "authenticatedUsers": users,
+                    "authenticatedUserPrivileges": role.get_array("privileges").unwrap().clone(),
+                }};
+                let identity = authenticated_operator(&status, "fixture", ledger);
+                if expected {
+                    assert_eq!(identity, Ok(first.clone()));
+                } else {
+                    assert_eq!(
+                        identity,
+                        Err("service-local migration operator privileges required")
+                    );
+                }
+            }
+        }
+    }
 }

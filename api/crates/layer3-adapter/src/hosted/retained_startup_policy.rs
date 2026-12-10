@@ -19,6 +19,18 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
         admission: &crate::RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<()>;
 
+    async fn park_retained_policy_with_home(
+        &self,
+        _handle: &RuntimeHandle,
+        _previous: &ProviderSandboxRequest,
+        _home: &crate::HomeVolumeAttachment,
+        _admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported(
+            "park retained runtime startup policy".into(),
+        ))
+    }
+
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,

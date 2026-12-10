@@ -1,7 +1,7 @@
 import { Button } from '../../ui/Button';
 import { Section, TextField, Toggle } from './Fields';
 import { records, type Fields } from './model';
-import { hmacCredentialIdMessage, hmacSecretMessage } from './hmacCredentials';
+import { hmacCredentialIdMessage, hmacSecretMessage } from '../studio/contracts/credentials';
 const labels: Record<string, string> = {
   agent_key: 'Provider agent key',
   channel_key: 'NyxID channel key',

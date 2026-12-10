@@ -1,12 +1,13 @@
 """Qualify the scanned runtime archive before publication or default promotion."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
 import uuid
 
-from staging_cd_common import require
+from staging_cd_common import matches, require
 from staging_cd_canary_process import CanaryProcessFailure
 from staging_cd_common import Refusal
 from staging_cd_targets import RUNTIME_TARGETS
@@ -119,7 +120,9 @@ def validate_smoke(value, *, source, digest, archive):
     } and value["schema"] == "cma-runtime-smoke-v1"
         and value["source"] == source and value["digest"] == digest
         and value["archive"] == archive and value["passed"] is True
-        and value["scope"] == "local-contract-3-no-provider-or-model"
+        # The scope records the contract the image was qualified under, so a
+        # final published under an earlier contract stays readable.
+        and matches(r"local-contract-[1-9][0-9]{0,4}-no-provider-or-model", value["scope"])
         and isinstance(value["evidence"], str) and len(value["evidence"]) == 64
         and all(c in "0123456789abcdef" for c in value["evidence"]),
         "Runtime image smoke receipt is missing or differs")
@@ -130,6 +133,8 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
     if identity["component"] not in RUNTIME_TARGETS:
         return None
     source = Path.cwd() if source is None else source
+    require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+            "Scanned runtime manifest digest is invalid")
     attempt = str(uuid.uuid4())
     local = "cma-runtime-qualification:" + attempt
     campaign = "cma-runtime-ci-" + attempt
@@ -156,6 +161,8 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
                     "run", local, identity["source"], str(evidence.resolve())], timeout=300,
                    env={"CMA_RUNTIME_EVIDENCE_ID": campaign,
                         "CMA_RUNTIME_EVIDENCE_DOCKERFILE": str(source / "api/crates/layer4-runtime/Dockerfile"),
+                        "CMA_RUNTIME_EVIDENCE_VERSIONS": str(source / "api/crates/layer3-adapter/runtime-versions.json"),
+                        "CMA_RUNTIME_EVIDENCE_MANIFEST": digest,
                         **profile})
         except BaseException as error:
             interrupted, smoke = True, "interrupted"
@@ -165,13 +172,15 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
         raw = evidence.read_bytes()
         require(len(raw) <= 1048576, "Runtime smoke evidence is oversized")
         result = json.loads(raw)
+        # The Node qualifier validates declared and negotiated versions, source,
+        # execution image and the scanned manifest before returning success.
         require(result.get("result") == "pass" and result.get("commit") == identity["source"]
                 and result.get("cleanup") == {"containers": 0, "volumes": 0},
                 "Runtime smoke or cleanup failed")
         smoke = "passed"
         return validate_smoke({"schema": "cma-runtime-smoke-v1", "source": identity["source"],
                                "digest": digest, "archive": scanned, "passed": True,
-                               "scope": "local-contract-3-no-provider-or-model",
+                               "scope": "local-contract-4-no-provider-or-model",
                                "evidence": hashlib.sha256(raw).hexdigest()},
                               source=identity["source"], digest=digest, archive=scanned)
     finally:

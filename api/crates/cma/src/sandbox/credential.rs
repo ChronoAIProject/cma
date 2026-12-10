@@ -9,22 +9,20 @@ use crate::auth::persistence::SecretValue;
 
 mod contracts;
 mod issuance;
-pub(crate) use issuance::{
-    CredentialIssuance, IssuanceIdentity, IssuanceObservation, IssuanceState,
-};
+pub(crate) use issuance::IssuanceObservation;
+pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 pub(crate) mod owner_tokens;
 mod provided;
 mod retirement_reauthorization;
-mod retirement_settlement;
 pub(crate) use contracts::*;
-pub(super) use retirement_reauthorization::retain_strongest_refusal;
+#[cfg(test)]
+use retirement_reauthorization::retain_strongest_refusal;
 
 pub(crate) struct ManagedSandboxCredentials {
     issuer: Arc<KeyIssuer>,
     tokens: Arc<dyn OwnerTokenSource>,
     custody: Arc<dyn SandboxCredentialCustody>,
     exact_connections: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
-    retirement_receipts_enabled: bool,
     retirement_reauthorization_enabled: bool,
 }
 
@@ -39,7 +37,6 @@ impl ManagedSandboxCredentials {
             tokens,
             custody,
             exact_connections: None,
-            retirement_receipts_enabled: false,
             retirement_reauthorization_enabled: false,
         })
     }
@@ -64,6 +61,7 @@ impl ManagedSandboxCredentials {
             })
     }
 
+    #[cfg(test)]
     async fn settle_queued(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         let revocations = self
             .custody
@@ -125,6 +123,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.retirement_reauthorization_enabled && sandbox.allows_retirement_credential_recovery()
     }
 
+    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,
@@ -186,6 +185,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
             .map_err(custody_error)
     }
 
+    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
@@ -193,6 +193,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.custody.list(sandbox_id).await.map_err(custody_error)
     }
 
+    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
         self.custody
             .delete(sandbox_id, generation)
@@ -211,13 +212,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         self.revoke_managed_key(sandbox, provider_key_id).await
     }
 
-    async fn retirement_authority_version(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        self.retirement_owner_version(sandbox).await
-    }
-
+    #[cfg(test)]
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         if let Some(intent) = self
             .custody
@@ -234,7 +229,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
                 ));
             }
             if intent.state == IssuanceState::Unknown {
-                self.settle_unknown_retirement(sandbox, &intent).await?;
+                return Err(CredentialError::Uncertain);
             }
         }
         self.settle_queued(sandbox).await
@@ -285,4 +280,4 @@ fn classify_issuer(error: KeyIssuerError) -> CredentialError {
 
 #[cfg(test)]
 #[path = "credential_tests.rs"]
-mod tests;
+pub(in crate::sandbox) mod tests;

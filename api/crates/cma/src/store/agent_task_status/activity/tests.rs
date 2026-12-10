@@ -4,15 +4,20 @@ use crate::store::{
 };
 use layer2_core::{
     resource_access::ResourceAccessStore,
-    sandbox::{
-        Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, HierarchyReadService,
-    },
+    sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, HierarchyReadService},
     Authorization, Caller, Capability, SubjectId,
 };
 use mongodb::{bson::doc, Client};
 use std::sync::Arc;
 
 use super::super::{batch::pipeline, read_workspace};
+
+fn retained_connection_publication() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
+        preparation_failure: None,
+    }
+}
 
 const YESTERDAY: &str = "2026-11-19T17:00:00Z";
 const TODAY: &str = "2026-11-20T09:00:00Z";
@@ -109,15 +114,7 @@ async fn task_activity_hierarchy_ignores_maintenance_and_tracks_later_turns() {
     turn(&store, &mut agent, YESTERDAY).await;
     let revision = agent.revision;
     for _ in 0..32 {
-        append(
-            &store,
-            &mut agent,
-            TODAY,
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            },
-        )
-        .await;
+        append(&store, &mut agent, TODAY, retained_connection_publication()).await;
     }
     let stored_before = store
         .agents
@@ -256,9 +253,7 @@ async fn task_activity_batches_project_headers_and_use_existing_index_with_head_
                     content: "above the snapshot head".into(),
                 }
             } else {
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
-                }
+                retained_connection_publication()
             };
             logs.push(
                 log_document(&AgentLogEntry {
@@ -408,15 +403,7 @@ async fn task_activity_missing_gap_and_inconsistent_evidence_stay_unknown() {
         .lineage
         .agent
         .unwrap();
-    append(
-        &store,
-        &mut agent,
-        TODAY,
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
-        },
-    )
-    .await;
+    append(&store, &mut agent, TODAY, retained_connection_publication()).await;
     assert!(summary(&store, &agent)
         .await
         .get("task_activity_at")

@@ -7,7 +7,10 @@ use super::{
 };
 use crate::retirement_archive::{Request, Result, REFUSED};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
+use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     retirement_archive::{RetirementArchiveReceipt, RetirementArchiveRequirement},
     Sandbox, SandboxStatus,
 };
@@ -22,7 +25,10 @@ mod census_catalog;
 mod completion;
 mod export;
 mod schema;
+pub(in crate::store) use completion::{archive_pending, retirement_allows_removal};
+#[cfg(test)]
 pub(crate) use export::capture;
+pub(crate) use export::read_census;
 #[cfg(test)]
 pub(crate) use schema::manifest_collections;
 pub(crate) use schema::{matches_current, schema_sha256, validate_manifest_census};
@@ -31,8 +37,10 @@ mod tests;
 #[cfg(test)]
 pub(super) use tests::{prepare_source, verify_legal_consent_census};
 const ORIGINAL: &str = "retirement_archive_original_v1";
+const ADMITTED: &str = "retirement_archive_admitted_sha256";
 const MANIFEST: &str = "retirement_archive_manifest_v1";
 const RESTORE: &str = "retirement_archive_restore_v1";
+const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
 
 pub(crate) struct ArchiveStore {
     pub client: Client,
@@ -73,6 +81,7 @@ impl ArchiveStore {
             _ => Err(REFUSED),
         }
     }
+    #[cfg(test)]
     pub(crate) async fn admit(&self, request: &Request, bytes: &[u8]) -> Result<()> {
         request.validate()?;
         let mut session = self.client.start_session().await.map_err(|_| REFUSED)?;
@@ -85,6 +94,7 @@ impl ArchiveStore {
         self.commit_or_reconcile(session, request, bytes, None)
             .await
     }
+    #[cfg(test)]
     async fn admit_in(
         &self,
         session: &mut ClientSession,
@@ -165,6 +175,7 @@ impl ArchiveStore {
         self.advance(session, &current, parent, doc! {ORIGINAL:original})
             .await
     }
+    #[cfg(test)]
     pub(crate) async fn retain_manifest(
         &self,
         request: &Request,
@@ -173,6 +184,7 @@ impl ArchiveStore {
     ) -> Result<()> {
         self.put_reference(request, bytes, MANIFEST, receipt).await
     }
+    #[cfg(test)]
     pub(crate) async fn retain_restore(
         &self,
         request: &Request,
@@ -181,6 +193,7 @@ impl ArchiveStore {
     ) -> Result<()> {
         self.put_reference(request, bytes, RESTORE, receipt).await
     }
+    #[cfg(test)]
     async fn put_reference(
         &self,
         request: &Request,
@@ -254,13 +267,14 @@ impl ArchiveStore {
         if current.contains_key("usage_capture_fence_v1") {
             return Err(REFUSED);
         }
+        let fence = retirement_fence(current)?;
         let revision = next.revision;
         next.revision = revision.checked_add(1).ok_or(REFUSED)?;
         next.updated_at = layer2_core::now_rfc3339();
         next.validate().map_err(|_| REFUSED)?;
         if fields.contains_key(ORIGINAL) {
             fields.insert(
-                "retirement_archive_admitted_sha256",
+                ADMITTED,
                 digest(&mongodb::bson::serialize_to_vec(&next).map_err(|_| REFUSED)?),
             );
         }
@@ -270,9 +284,19 @@ impl ArchiveStore {
             signed(next.revision, "archive revision").map_err(|_| REFUSED)?,
         );
         fields.insert("updated_at", &next.updated_at);
-        let changed=self.parents().update_one(doc!{"_id":next.id.as_str(),"revision":signed(revision,"archive revision").map_err(|_|REFUSED)?},doc!{"$set":fields,"$inc":{"runtime_writer_claim_fence":1_i64}})
-            .session(&mut *session).await.map_err(|_|REFUSED)?;
-        if changed.matched_count != 1 {
+        // The caller read the original archive and revision in this same
+        // transaction. A concurrent replacement also conflicts on this row.
+        let changed = guarded_update!(
+            &self.parents(),
+            session,
+            next.id.as_str(),
+            fence,
+            "retiring",
+            doc! { "$set": fields, "$inc": { "runtime_writer_claim_fence": 1_i64 } },
+        )
+        .await
+        .map_err(|_| REFUSED)?;
+        if changed != TransitionOutcome::Applied {
             return Err(REFUSED);
         }
         let sequence = u64::try_from(current.get_i64("last_seq").map_err(|_| REFUSED)?)
@@ -372,9 +396,7 @@ pub(crate) fn accepted(document: &Document, request: &Request, bytes: &[u8]) -> 
         return Err(REFUSED);
     }
     if parent.retirement_archive_pending() {
-        let admitted = document
-            .get_str("retirement_archive_admitted_sha256")
-            .map_err(|_| REFUSED)?;
+        let admitted = document.get_str(ADMITTED).map_err(|_| REFUSED)?;
         let record = document.get_document("record").map_err(|_| REFUSED)?;
         if parent.revision != request.expected_revision.checked_add(1).ok_or(REFUSED)?
             || digest(&mongodb::bson::serialize_to_vec(record).map_err(|_| REFUSED)?) != admitted
@@ -389,6 +411,20 @@ fn binary(bytes: &[u8]) -> Bson {
         subtype: mongodb::bson::spec::BinarySubtype::Generic,
         bytes: bytes.to_vec(),
     })
+}
+
+fn retirement_fence(row: &Document) -> Result<u64> {
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or(REFUSED)?.clone())
+            .map_err(|_| REFUSED)?;
+    if lease.op_kind != MajorOpKind::RetireSandbox
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_fence == 0
+        || row.get_bool("owner_slot_released").ok() != Some(true)
+    {
+        return Err(REFUSED);
+    }
+    Ok(lease.op_fence)
 }
 
 /// Old checkpoint tombstones retain only the content key. Resolve its existing

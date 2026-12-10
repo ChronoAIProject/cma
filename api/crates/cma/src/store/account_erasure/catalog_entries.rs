@@ -63,6 +63,16 @@ macro_rules! entry {
 pub(crate) const ERASURE: &[Entry] = &[
     entry!("account_deletions", Retained("deletion-receipt") => true),
     entry!("account_deletion_events", Retained("deletion-receipt") => true),
+    // Erasure control: receipt-bound progress and evidence, operator qualification.
+    entry!(crate::store::account_deletions::PROGRESS, Retained("deletion-receipt") => true),
+    entry!(crate::store::account_deletions::DRAIN_EVIDENCE, Retained("deletion-receipt") => true),
+    entry!(crate::store::account_erasure::qualification_record::QUALIFICATIONS, Retained("deletion-receipt") => true),
+    // The migration runner owns this operational ledger. Account erasure preserves its receipts.
+    entry!(cma_service_migrations::atomic_lifecycle::LEDGER, Reference(ReferenceRule::Identities) => false),
+    entry!(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS, Owner(&["owner_id"]) => true),
+    entry!(cma_service_migrations::warm_pool_v2::LANE_RELEASES, Global => true),
+    entry!(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2, Global => true),
+    entry!(cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES, Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("model_budget_reservations", Owner(&["record.owner"]) => false, OwnerKey(SubjectPrefix("owner:")) => true, LinkedKey(Agents, "request-turn:") => true),
     entry!("sandbox_metric_bindings", Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("sandbox_metric_rollups", Linked(Sandboxes, &["sandbox_id"]) => true),
@@ -85,7 +95,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("cma_document_artifacts", Owner(&["owner_subject", "audit_owner_subject"]) => true, Reference(ReferenceRule::Documents) => false),
     entry!("cma_document_quotas", ObjectAccounting => false),
     entry!("native_warm_pool_targets", Global => true),
-    entry!(crate::store::native_cold_pool_retirements::COLLECTION, Global => true),
+    entry!(crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS, Global => true),
     entry!("released_runtimes", Global => true),
     entry!("released_runtime_transitions", Global => true),
     entry!("cma_agent_manager_members", Global => true),

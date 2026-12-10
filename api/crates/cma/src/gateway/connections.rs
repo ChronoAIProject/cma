@@ -1,6 +1,6 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -27,8 +27,20 @@ pub(crate) struct Connection {
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
-    Collection { after: Option<&'a str> },
+    Collection {
+        after: Option<&'a str>,
+    },
     Record(&'a str),
+    /// The owner's complete record census.
+    Census,
+}
+
+/// The Gateway's complete count of records the owner holds, in any state.
+#[derive(Deserialize)]
+struct Census {
+    connections: u64,
+    channels: u64,
+    complete: bool,
 }
 
 impl ChannelConnections {
@@ -55,7 +67,7 @@ impl ChannelConnections {
         Ok(self)
     }
 
-    async fn request(
+    async fn send(
         &self,
         token: &str,
         owner: &ResourceOwner,
@@ -63,10 +75,14 @@ impl ChannelConnections {
         target: Target<'_>,
         body: Option<Value>,
         agent_credential: Option<&str>,
-    ) -> Result<Value, BotError> {
+    ) -> Result<Response, BotError> {
         let mut url = self.base.clone();
         let mut path = url.path_segments_mut().map_err(|_| BotError::Unavailable)?;
-        path.pop_if_empty().extend(["v1", "channel-connections"]);
+        let resource = match target {
+            Target::Census => "channel-connection-census",
+            Target::Collection { .. } | Target::Record(_) => "channel-connections",
+        };
+        path.pop_if_empty().extend(["v1", resource]);
         if let Target::Record(id) = target {
             reference(id)?;
             path.push(id);
@@ -89,7 +105,21 @@ impl ChannelConnections {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|_| BotError::Unavailable)?;
+        request.send().await.map_err(|_| BotError::Unavailable)
+    }
+
+    async fn request(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+        method: Method,
+        target: Target<'_>,
+        body: Option<Value>,
+        agent_credential: Option<&str>,
+    ) -> Result<Value, BotError> {
+        let response = self
+            .send(token, owner, method, target, body, agent_credential)
+            .await?;
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err(BotError::Forbidden);
         }
@@ -114,6 +144,24 @@ impl ChannelConnections {
         crate::auth::provider_http::read_json(response)
             .await
             .map_err(|_| BotError::Unavailable)
+    }
+
+    /// The owner's connection and channel records in any state. Only a
+    /// complete census counts; an older Gateway without it is unavailable.
+    pub(crate) async fn census(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+    ) -> Result<(u64, u64), BotError> {
+        let census: Census = serde_json::from_value(
+            self.request(token, owner, Method::GET, Target::Census, None, None)
+                .await?,
+        )
+        .map_err(|_| BotError::Unavailable)?;
+        if !census.complete {
+            return Err(BotError::Unavailable);
+        }
+        Ok((census.connections, census.channels))
     }
 
     pub(crate) async fn list(
@@ -220,13 +268,18 @@ impl ChannelConnections {
         owner: &ResourceOwner,
         id: &str,
     ) -> Result<(), BotError> {
-        match self
-            .request(token, owner, Method::DELETE, Target::Record(id), None, None)
+        let response = self.delete_connection(token, owner, id).await?;
+        super::unbind::interactive_delete(&response)
+    }
+
+    pub(super) async fn delete_connection(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+        id: &str,
+    ) -> Result<Response, BotError> {
+        self.send(token, owner, Method::DELETE, Target::Record(id), None, None)
             .await
-        {
-            Ok(_) | Err(BotError::NotFound) => Ok(()),
-            Err(error) => Err(error),
-        }
     }
 
     fn validate(&self, connection: &Connection) -> Result<(), BotError> {
@@ -274,7 +327,7 @@ impl ChannelConnections {
     }
 }
 
-fn reference(value: &str) -> Result<(), BotError> {
+pub(super) fn reference(value: &str) -> Result<(), BotError> {
     if value.is_empty()
         || value.len() > 4096
         || matches!(value, "." | "..")

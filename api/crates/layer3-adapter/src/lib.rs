@@ -36,6 +36,7 @@ mod capabilities;
 mod checkpoint;
 mod conversation;
 mod conversation_observation;
+pub mod create_allocation;
 pub mod terminal_observation;
 mod tool_diff;
 pub use conversation_observation::{
@@ -52,12 +53,15 @@ mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
+pub mod runtime_request_audit;
 mod runtime_startup;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;
 pub use inventory_cursor::InventoryCursor;
 mod github_repository_scope;
 pub mod ingress_budget;
+pub mod kube_requests;
+mod prepared_agent_status;
 mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
@@ -80,9 +84,10 @@ mod runtime_status;
 pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
 pub mod runtime_versions;
 mod tool_proxy;
+#[cfg(feature = "qualification-hooks")]
+pub mod warm_pool_qualification;
 mod workspace;
 pub mod workspace_prepare_observation;
-mod workspace_prepare_recovery;
 mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.
@@ -127,12 +132,7 @@ pub use agent_provider::{AgentProvider, ModelConnectionServices};
 pub use capabilities::{
     AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
-pub use checkpoint::{
-    valid_writer_resume_token, writer_resume_tokens_match, CheckpointHoldReceipt,
-    CheckpointHoldRequest, CheckpointReceipt, CheckpointRequest, CheckpointWriterResumeReceipt,
-    CheckpointWriterResumeRequest, ResourceReading, RestoreBootstrapReceipt,
-    RestoreBootstrapRequest, RestoreRequest, WriterState,
-};
+pub use checkpoint::{CheckpointReceipt, WriterState};
 pub use conversation::{
     has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
     reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
@@ -145,7 +145,7 @@ pub use conversation::{
     TurnStopReason, TurnUsage, UsageUpdate,
 };
 pub use error::RuntimeCapacityKind;
-pub use error::{AdapterError, Result, RuntimeContractMismatch};
+pub use error::{AdapterError, Result, RuntimeContractMismatch, RuntimeTargetStartupExit};
 pub use home_finality::{
     HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt,
 };
@@ -168,9 +168,10 @@ pub use home_snapshot_view::{
 };
 pub use home_volume::{
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeScope, HomeVolumeStore,
+    HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
+pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
 pub use prompt_identity::PromptIdentity;
 pub use provider_finality::{
     provider_request_digest, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
@@ -182,10 +183,10 @@ pub use released_runtime::{
 };
 pub use runtime::PlatformServiceRoute;
 pub use runtime::{
-    CommandReceipt, CredentialFrame, GithubCredentialRoute, InstallReceipt, InstallRequest,
-    RuntimeAdoptionRequest, RuntimeCredential, RuntimeHandle, RuntimeImage, RuntimeInspection,
-    RuntimeLifecycle, RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination,
-    SandboxCapacity, SandboxSpec, DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    CommandReceipt, GithubCredentialRoute, RetainedRuntimeAuthority, RuntimeAdoptionRequest,
+    RuntimeCredential, RuntimeHandle, RuntimeImage, RuntimeInspection, RuntimeLifecycle,
+    RuntimeObservation, RuntimeProvisionRequest, RuntimeTermination, RuntimeTransitionAction,
+    RuntimeTransitionPermit, SandboxCapacity, SandboxSpec, DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
     DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY, DEFAULT_SUPERVISOR_PROGRAM,
     DEFAULT_TOTAL_TIMEOUT_SECONDS,
 };
@@ -202,21 +203,18 @@ pub use runtime_recovery::{
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 pub use runtime_startup_policy::{
-    RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback,
-    RetainedStartupPolicyUpgrade, RuntimeStartupPolicyObservation,
-    RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+    RetainedStartupPolicyControl, RetainedStartupPolicyExpectation,
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade,
+    RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
 };
 pub use runtime_status::{
-    valid_home_identity, AgentRestartRuntime, RuntimeStatus, RuntimeStatusRequest,
+    valid_home_identity, ResourceReading, RuntimeStatus, RuntimeStatusRequest,
 };
 pub use tool_proxy::{ToolProxyRequest, ToolProxyStatus, LOCAL_TOOL_PROXY_URL};
 pub use workspace::{
     public_repository_archive_url, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveReceipt,
     WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource,
     WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
-};
-pub use workspace_prepare_recovery::{
-    WorkspacePrepareRecoveryFrame, WorkspacePrepareRecoveryReceipt, WorkspacePrepareRecoveryRequest,
 };
 pub use workspace_removal::{
     same_runtime_writer, WorkspaceRemovalObservation, WorkspaceRemovalOutcome,
@@ -238,7 +236,9 @@ pub mod owner_control;
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;
-pub use runtime_retirement::{RetirementPod, RetirementReceiverProbe, RuntimeRetirement};
+pub use runtime_retirement::{
+    RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence, RuntimeRetirement,
+};
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.

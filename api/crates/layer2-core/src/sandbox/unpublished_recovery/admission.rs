@@ -2,12 +2,14 @@ use super::{
     refused, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryMutation,
     SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
 };
+use crate::sandbox::lifecycle::ActiveOpLease;
 
 /// Store implementations must read/fence the complete child sets and compare the
 /// current snapshot with the verified one in the same transaction as this write.
 pub fn apply_unpublished_runtime_recovery(
     current: &SandboxUnpublishedRecoverySnapshot,
     request: &SandboxUnpublishedRecoveryRequest,
+    lease: ActiveOpLease,
 ) -> Result<SandboxUnpublishedRecoveryMutation, SandboxStoreError> {
     if current != &request.snapshot {
         return Err(SandboxStoreError::Conflict);
@@ -36,6 +38,7 @@ pub fn apply_unpublished_runtime_recovery(
             &request.target_runtime_version,
             request.automatic,
             &request.requested_at,
+            lease,
         )
         .map_err(|_| refused())?;
     Ok(SandboxUnpublishedRecoveryMutation {

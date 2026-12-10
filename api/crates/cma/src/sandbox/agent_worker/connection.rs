@@ -1,16 +1,19 @@
+use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
-use layer2_core::sandbox::store::{AgentWorkPublicationParents, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery, SandboxStatus, WorkspaceStatus,
+use layer2_core::agent_ownership::{
+    execution_authority, AgentPlacementTarget, Authority, OwnershipToken, WorkScope,
 };
+use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer2_core::SandboxId;
 
-use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
-use super::startup_support::{live_target, registry_failure};
-use super::support::{claimed_fence, AgentContext, WorkerFailure};
-use super::AgentWorker;
-
-const MAX_PUBLICATION_RETRIES: usize = 8;
+use super::attempt::scoped_store_unavailable;
+use super::startup_support::UPDATE_BUFFER;
+use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
+use super::{AgentWorker, ConnectionSweep};
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::worker::native_create::PreparedCreateReceipt;
+use crate::store::MongoSandboxStore;
 
 impl super::AgentWorkerConfig {
     pub(crate) fn with_parent_not_ready_pacing(mut self, enabled: bool) -> Self {
@@ -20,207 +23,281 @@ impl super::AgentWorkerConfig {
 }
 
 impl AgentWorker {
-    pub(super) async fn publish_connection(
+    pub(crate) async fn reconcile_connections_in(
         &self,
-        agent: Agent,
         now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let context = match self.connection_context(&agent).await {
-            Ok(context) => context,
-            Err(failure) => {
-                return self
-                    .handle_failure(agent, failure, now + started.elapsed())
-                    .await
-            }
-        };
-        let target = match live_target(&agent) {
-            Ok(target) => target,
-            Err(failure) => {
-                return self
-                    .handle_failure(agent, failure, now + started.elapsed())
-                    .await
-            }
-        };
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        if let Err(failure) = self.recorded_open_request(&agent, &context).await {
-            return self
-                .handle_failure(agent, failure, now + started.elapsed())
-                .await;
+        scope: &WorkScope<'_>,
+    ) -> Result<usize, SandboxStoreError> {
+        if scope.buckets.is_empty() {
+            return Ok(0);
         }
-        // The initial open has already negotiated this exact conversation. Keep
-        // that unpublished stream instead of opening it again. Settings replay
-        // and missing local state still require the full reconnect protocol.
-        let staged = if agent.conversation.settings.is_none() {
-            self.dependencies.registry.staged_attachment(&target, fence)
-        } else {
-            Ok(None)
-        };
-        let attachment = match staged {
-            Ok(Some(attachment)) => attachment,
-            Ok(None) => match self.reattach(&agent, &context, &target).await {
-                Ok(attachment) => attachment,
-                Err(failure) => {
-                    return self
-                        .handle_failure(agent, failure, now + started.elapsed())
-                        .await
-                }
-            },
-            Err(error) => {
-                return self
-                    .handle_failure(agent, registry_failure(error), now + started.elapsed())
-                    .await;
-            }
-        };
-        if let Err(error) = self.dependencies.registry.publish_and_activate(&attachment) {
-            self.dependencies.registry.rollback(&attachment);
-            return self
-                .handle_failure(agent, registry_failure(error), now + started.elapsed())
-                .await;
-        }
-        self.finish_connection_publication(
-            agent,
-            &attachment,
-            Some(context.publication_parents()),
-            now + started.elapsed(),
-        )
-        .await
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .effects
+            .connections
+            .reconcile_in(scope, now)
+            .await
     }
 
-    pub(super) async fn connection_context(
+    pub(crate) async fn reconcile_connection_slice_in(
         &self,
-        agent: &Agent,
-    ) -> Result<AgentContext, WorkerFailure> {
-        if !matches!(
-            agent.status,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-        ) || agent.requested_stop_reason.is_some()
-        {
-            return Err(WorkerFailure::terminal(
-                "agent_connection_state_invalid",
-                "connection publication requires an attachable live agent without stop intent",
-            ));
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+        scope: &WorkScope<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        if scope.buckets.is_empty() {
+            *sweep = ConnectionSweep::default();
+            return Ok(true);
         }
-        let context = self.context(agent).await?;
-        if (context.sandbox.status != SandboxStatus::Active
-            && !context.sandbox.restored_connection_is_ready(agent))
-            || context.workspace.status != WorkspaceStatus::Ready
-            || context.worktree.status != layer2_core::sandbox::WorktreeStatus::Ready
-        {
-            return Err(WorkerFailure::retryable(
-                "agent_parent_not_ready",
-                "the sandbox, workspace, or worktree is not ready for connection publication",
-            ));
-        }
-        Ok(context)
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .effects
+            .connections
+            .reconcile_slice_in(scope, now, sweep)
+            .await
+    }
+}
+
+struct ScopedConnections {
+    worker: Weak<AgentWorker>,
+    store: Arc<MongoSandboxStore>,
+}
+
+impl AgentWorker {
+    pub(crate) fn scoped_connections(
+        self: &Arc<Self>,
+        store: Arc<MongoSandboxStore>,
+    ) -> Arc<dyn ScopedAgentConnections> {
+        Arc::new(ScopedConnections {
+            worker: Arc::downgrade(self),
+            store,
+        })
     }
 
-    pub(super) async fn try_finish_connection_publication(
+    pub(in crate::sandbox) fn prepared_ready_targets(
+        receipt: &PreparedCreateReceipt,
+        runtime_generation: u64,
+    ) -> Vec<LiveAgentTarget> {
+        let fallback_conversation = receipt.resources.receipt.conversation_id.0.as_ref();
+        receipt
+            .lineage
+            .reserved
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.agents.iter())
+            .filter_map(|member| {
+                let conversation_id = member
+                    .conversation_id
+                    .as_deref()
+                    .unwrap_or(fallback_conversation);
+                (!conversation_id.is_empty()).then(|| LiveAgentTarget {
+                    agent_id: member.id.clone(),
+                    conversation_id: conversation_id.to_owned(),
+                    runtime_generation,
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::sandbox) async fn attach_prepared_ready(
         &self,
-        mut agent: Agent,
-        attachment: &crate::sandbox::live_agents::LiveAgentAttachment,
-        parents: Option<AgentWorkPublicationParents>,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        let started = tokio::time::Instant::now();
-        for attempt in 0..MAX_PUBLICATION_RETRIES {
-            // Reattachment may confirm settings/context after the original work
-            // claim. A refreshed revision must never be published at an older
-            // timestamp, including on later optimistic retries.
-            let durable_at = layer2_core::seconds_from_rfc3339(&agent.updated_at)
-                .map(|seconds| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
-                .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
-            let at = (now + started.elapsed()).max(durable_at);
-            let next =
-                if agent
-                    .conversation
-                    .first_message
-                    .as_ref()
-                    .is_some_and(|message| message.state == FirstMessageDelivery::Queued)
-                {
-                    AgentWorkStep::DispatchFirstMessage
-                } else if agent.work.live_skills.last().is_some_and(|s| {
-                    s.status == layer2_core::sandbox::AgentSkillInstallStatus::Pending
-                }) {
-                    AgentWorkStep::InstallSkill
-                } else {
-                    AgentWorkStep::None
-                };
-            let mutation =
-                self.progress_mutation(agent.clone(), next, at, None, Vec::new(), None, None)?;
-            let deadline = agent
-                .work
-                .lease
-                .as_ref()
-                .and_then(|lease| layer2_core::seconds_from_rfc3339(&lease.expires_at))
-                .and_then(|expires| {
-                    SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(expires))
-                })
-                .and_then(|expires| expires.duration_since(now).ok())
-                .and_then(|remaining| started.checked_add(remaining))
-                .unwrap_or(started);
-            let result = crate::store::PUBLISH_CONNECTION_DEADLINE
-                .scope(deadline, async {
-                    if let Some(parents) = parents {
-                        self.dependencies
-                            .store
-                            .commit_agent_connection_work(mutation, parents)
-                            .await
-                    } else {
-                        self.dependencies.store.commit_agent_work(mutation).await
-                    }
-                })
+        store: &MongoSandboxStore,
+        sandbox_id: &SandboxId,
+        targets: &[LiveAgentTarget],
+    ) {
+        let Some(coordinator) = self.config.ownership.as_ref() else {
+            store.notify_prepared_agent_command_ready(sandbox_id);
+            return;
+        };
+        for target in targets {
+            let placement = AgentPlacementTarget {
+                agent_id: target.agent_id.clone(),
+                sandbox_id: sandbox_id.clone(),
+            };
+            let authority = match coordinator.acquire_target(&placement).await {
+                Ok(Some(authority)) => authority,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        %error,
+                        "Prepared Agent immediate ownership acquisition failed"
+                    );
+                    continue;
+                }
+            };
+            if authority.placement_target() != Some(&placement) || !authority.is_current() {
+                continue;
+            }
+            let attached = authority
+                .run(Box::pin(self.attach_prepared_target(
+                    store, &authority, target, sandbox_id,
+                )))
                 .await;
-            match result {
-                Ok(()) => {
-                    self.dependencies
-                        .registry
-                        .recover_lost_publication(attachment)
-                        .await;
-                    self.wake_command_scheduler(&agent.id);
-                    return Ok(());
+            match attached {
+                Ok(Ok(_)) => self.wake_command_scheduler(&target.agent_id),
+                Ok(Err(error)) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        %error,
+                        "Prepared Agent immediate attach deferred to reconciliation"
+                    );
                 }
-                Err(error)
-                    if matches!(error, SandboxStoreError::Conflict)
-                        || (matches!(error, SandboxStoreError::Unavailable(_))
-                            && !is_ambiguous_commit(&error)) =>
-                {
-                    if attempt + 1 >= MAX_PUBLICATION_RETRIES {
-                        return Err(error);
-                    }
-                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
-                    let current = match self.dependencies.store.get_agent(&agent.id).await {
-                        Ok(Some(current)) => current,
-                        Ok(None) => return Err(SandboxStoreError::NotFound),
-                        Err(SandboxStoreError::Unavailable(_)) => continue,
-                        Err(read_error) => return Err(read_error),
-                    };
-                    if current.work.step != AgentWorkStep::PublishConnection
-                        && current.work.lease.is_none()
-                        && current.work.next_fence == agent.work.next_fence
-                    {
-                        self.dependencies
-                            .registry
-                            .recover_lost_publication(attachment)
-                            .await;
-                        self.wake_command_scheduler(&agent.id);
-                        return Ok(());
-                    }
-                    if !matches!(
-                        current.status,
-                        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-                    ) || current.work.step != AgentWorkStep::PublishConnection
-                        || !current.work.owns(&self.config.holder, fence)
-                        || live_target(&current).ok() != live_target(&agent).ok()
-                    {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    agent = current;
+                Err(_) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        "Prepared Agent ownership lost during immediate attach"
+                    );
                 }
-                Err(error) => return Err(error),
             }
         }
-        Err(SandboxStoreError::Conflict)
+        store.notify_prepared_agent_command_ready(sandbox_id);
+    }
+
+    async fn attach_prepared_target(
+        &self,
+        store: &MongoSandboxStore,
+        authority: &Authority,
+        target: &LiveAgentTarget,
+        sandbox_id: &SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        if authority.token.agent_id != target.agent_id || !authority.is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &self.dependencies.registry;
+        let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
+        let observed = store
+            .read_runtime_attachment(&authority.token, None)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        if observed.sandbox.id != *sandbox_id
+            || observed.attachment.conversation_id != target.conversation_id
+            || observed.attachment.conversation_generation != target.runtime_generation
+            || !authority.is_current()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let fence = observed.attachment.authority_fence;
+        let reuse = prepared_records_attachment(registry, target, &authority.token, fence);
+        if !reuse {
+            if registry
+                .published_attachment(target)
+                .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
+            let channel = self
+                .reconnect_runtime_witness(authority, &observed, updates, true)
+                .await
+                .map_err(SandboxStoreError::from)?;
+            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
+                return Err(SandboxStoreError::Conflict);
+            }
+            if !authority.is_current()
+                || registry
+                    .published_attachment(target)
+                    .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            registry
+                .attach_verified_runtime(
+                    &observed,
+                    channel.input,
+                    receive,
+                    self.dependencies.updates.clone(),
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        if !authority.is_current()
+            || !prepared_records_attachment(registry, target, &authority.token, fence)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(!reuse)
+    }
+}
+
+fn prepared_records_attachment(
+    registry: &LiveAgentRegistry,
+    target: &LiveAgentTarget,
+    owner: &OwnershipToken,
+    fence: u64,
+) -> bool {
+    let Some(recording) = registry.published_attachment(target) else {
+        return false;
+    };
+    recording.identity().authority_fence == fence
+        && registry.owned_target_is_recording(target, owner)
+        && registry.recovery_attachment_is_active(target, fence)
+        && registry.published_attachment(target).as_ref() == Some(&recording)
+}
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for ScopedConnections {
+    async fn reconcile_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker
+            .reconcile_scoped_connections(self.store.as_ref(), scope, now)
+            .await
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker
+            .reconcile_scoped_connection_slice(self.store.as_ref(), scope, now, sweep)
+            .await
+    }
+
+    async fn attach_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        receipt: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        let worker = self.worker.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let startup = claim
+            .startup
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let authority = execution_authority()
+            .filter(|authority| {
+                authority.token.agent_id == receipt.agent_id
+                    && Some(authority.token.epoch) == startup.receiver_epoch
+                    && authority.is_current()
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let target = LiveAgentTarget {
+            agent_id: receipt.agent_id.clone(),
+            conversation_id: receipt.conversation_id.clone(),
+            runtime_generation: receipt.runtime_generation,
+        };
+        worker
+            .attach_runtime_witness(
+                self.store.as_ref(),
+                &authority,
+                &target,
+                &startup.sandbox.id,
+                Some((startup, receipt)),
+            )
+            .await?;
+        if startup.first_command.is_some() {
+            worker.wake_command_scheduler(&receipt.agent_id);
+        }
+        Ok(())
     }
 }

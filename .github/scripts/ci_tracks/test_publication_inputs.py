@@ -106,7 +106,7 @@ class PublicationHistoryTests(unittest.TestCase):
 
     def test_runtime_packaging_changes_do_not_force_an_am_publication(self):
         seed = (self.root / RECIPE).read_text()
-        labels = ('LABEL dev.chrono.cma.runtime-contract=3 '
+        labels = ('LABEL dev.chrono.cma.runtime-contract=4 '
                   'dev.chrono.cma.runtime-bootstrap=1 dev.chrono.cma.home-layout=2\n')
         seed = seed.replace('FROM runtime AS omarchy\n', 'FROM scratch AS omarchy\n' + labels)
         seed = seed.replace('FROM runtime AS default-runtime\n', 'FROM runtime AS default-runtime\n' + labels)
@@ -125,7 +125,7 @@ class PublicationHistoryTests(unittest.TestCase):
         self.write(RECIPE, recipe.replace('dev.chrono.cma.runtime-bootstrap=1 ', '', 1))
         self.pin_recipes()
         missing_target_label = self.commit()
-        self.write(RECIPE, recipe.replace('runtime-contract=3', 'runtime-contract=4'))
+        self.write(RECIPE, recipe.replace('runtime-contract=4', 'runtime-contract=3'))
         self.pin_recipes()
         transition = self.commit()
         self.write(RECIPE, recipe + 'LABEL dev.chrono.cma.runtime-contract=5\n')

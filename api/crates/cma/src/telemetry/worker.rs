@@ -1,5 +1,5 @@
 //! Local scheduler liveness and phase health. Success can include an idle scan.
-const WORKERS: [&str; 9] = [
+const WORKERS: [&str; 8] = [
     "launches",
     "agent_commands",
     "sandbox_commands",
@@ -8,7 +8,6 @@ const WORKERS: [&str; 9] = [
     "workspaces",
     "sandbox_reconciliation",
     "agent_capacity_recovery",
-    "native_warm_pools",
 ];
 
 pub(super) fn initialize() {
@@ -83,9 +82,9 @@ fn idle_scan_is_phase_health_without_claiming_business_progress() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
     metrics::with_local_recorder(&recorder, || {
-        completed("native_warm_pools", "execution", "idle");
+        completed("sandbox_reconciliation", "execution", "idle");
         let before = handle.render();
-        completed("native_warm_pools", "execution", "error");
+        completed("sandbox_reconciliation", "execution", "error");
         let success = |text: &str| {
             text.lines()
                 .find(|line| line.starts_with("cma_worker_phase_success_timestamp_seconds{"))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Channel } from '../ChannelEditor';
-import { fieldError } from './fieldErrors';
+import { fieldError } from '../studio/fieldRegistry';
 import { channelRequest, type Fields } from './model';
 import {
   hmacCredentialIdMessage,
@@ -8,7 +8,7 @@ import {
   hmacReferenceMessage,
   hmacSecretMessage,
   validateHmacCredentials,
-} from './hmacCredentials';
+} from '../studio/contracts/credentials';
 
 const secret = btoa('synthetic signing material');
 const source = (key_id = 'events') => ({ type: 'custom', auth: { type: 'hmac', key_id } });

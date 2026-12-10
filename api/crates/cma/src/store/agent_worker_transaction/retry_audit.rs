@@ -22,7 +22,7 @@ struct Audit {
 }
 
 impl RetryAudits {
-    pub(super) fn recent(&self, agent: &Agent) -> bool {
+    pub(in crate::store) fn recent(&self, agent: &Agent) -> bool {
         self.0
             .lock()
             .expect("retry audit lock poisoned")
@@ -34,7 +34,7 @@ impl RetryAudits {
             })
     }
 
-    pub(super) fn record(&self, agent: &Agent, at: Instant) {
+    pub(in crate::store) fn record(&self, agent: &Agent, at: Instant) {
         let mut audits = self.0.lock().expect("retry audit lock poisoned");
         if audits.len() >= MAX_AUDITS {
             // Eviction can only cause an additional complete audit.

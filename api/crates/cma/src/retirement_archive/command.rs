@@ -5,7 +5,7 @@ use layer2_core::{
 };
 use layer3_adapter::{
     archive_source::{publish_private_file, read_private_file},
-    permanent_custody::{digest, CustodyPolicy, GcsCustody, ObjectReceipt, PermanentCustody},
+    permanent_custody::{digest, ObjectReceipt, PermanentCustody},
 };
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
@@ -39,24 +39,16 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
     if args.len() != 3 || !is_command(args) {
         return Err(REFUSED);
     }
+    let action = args[1].as_str();
+    if !matches!(action, "inspect" | "dry-run" | "complete" | "readback") {
+        return Err(REFUSED);
+    }
     let invocation: Invocation = serde_json::from_slice(&read_private_file(
         std::path::Path::new(&args[2]),
         1024 * 1024,
     )?)
     .map_err(|_| REFUSED)?;
-    let action = args[1].as_str();
-    if ![
-        "inspect",
-        "dry-run",
-        "hold",
-        "capture",
-        "restore-check",
-        "complete",
-        "readback",
-    ]
-    .contains(&action)
-        || (!invocation.enabled && !["inspect", "dry-run"].contains(&action))
-    {
+    if !invocation.enabled && matches!(action, "complete" | "readback") {
         return Err(REFUSED);
     }
     let bytes = read_private_file(&invocation.request_file, 1024 * 1024)?;
@@ -64,16 +56,7 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
     validate_paths(&invocation, &request, std::path::Path::new(&args[2]))?;
     if action == "readback" {
         request.validate()?;
-        let config = invocation.custody.ok_or(REFUSED)?;
-        if config.create_token_file.is_some() {
-            return Err(REFUSED);
-        }
-        let custody = GcsCustody::new(
-            config.bucket,
-            request.operation_id.clone(),
-            None,
-            config.verify_token_file,
-        )?;
+        let custody = read_only_custody(invocation.custody, &request)?;
         let result = verify::restore(
             &custody,
             &invocation.manifest_reference.ok_or(REFUSED)?,
@@ -106,43 +89,27 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
         return publish(&invocation.output_file, &evidence);
     }
     request.validate()?;
-    if action != "complete" {
-        export::exclusion(&request)?;
-    }
-    if action == "hold" {
-        store.admit(&request, &bytes).await?;
-        return publish(
-            &invocation.output_file,
-            &serde_json::json!({"format":1,"held":true,"request_sha256":digest(&bytes)}),
-        );
-    }
-    let custody: Box<dyn PermanentCustody> = if action == "dry-run" {
-        Box::new(DigestOnly)
-    } else {
-        let config = invocation.custody.ok_or(REFUSED)?;
-        Box::new(GcsCustody::new(
-            config.bucket,
-            request.operation_id.clone(),
-            config.create_token_file,
-            config.verify_token_file,
-        )?)
-    };
-    let blobs: Option<Arc<dyn DocumentBlobStore>> = if ["capture", "dry-run", "complete"]
-        .contains(&action)
-    {
+    let custody = read_only_custody(invocation.custody, &request)?;
+    let blobs: Option<Arc<dyn DocumentBlobStore>> =
         crate::config::DocumentStorageConfig::from_lookup(&mut |name| Ok(std::env::var(name).ok()))
             .map_err(|_| REFUSED)?
             .map(crate::document_storage::StorageDocuments::read_only)
             .transpose()
             .map_err(|_| REFUSED)?
-            .map(|s| s as Arc<dyn DocumentBlobStore>)
-    } else {
-        None
-    };
+            .map(|s| s as Arc<dyn DocumentBlobStore>);
+    let manifest_receipt = store.manifest(&request, &bytes).await?;
+    let manifest = verify::load(&custody, &manifest_receipt, &request, &bytes).await?;
     match action {
         "dry-run" => {
-            let manifest =
-                export::build(&store, &request, &bytes, custody.as_ref(), blobs.as_deref()).await?;
+            export::verify_current(
+                &store,
+                &request,
+                &bytes,
+                &custody,
+                blobs.as_deref(),
+                &manifest,
+            )
+            .await?;
             publish(
                 &invocation.output_file,
                 &serde_json::json!({"format":1,"dry_run":true,"apply_authority":false,"custody_verified":false,
@@ -150,39 +117,11 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
                 "external_objects":manifest.external.len(),"inventory_sha256":digest(&serde_json::to_vec(&manifest).map_err(|_|REFUSED)?)}),
             )
         }
-        "capture" => {
-            let receipt =
-                export::publish(&store, &request, &bytes, custody.as_ref(), blobs.as_deref())
-                    .await?;
-            publish(&invocation.output_file, &receipt)
-        }
-        "restore-check" => {
-            let manifest = store.manifest(&request, &bytes).await?;
-            let verification = verify::restore(
-                custody.as_ref(),
-                &manifest,
-                &request,
-                &bytes,
-                &invocation.restore_directory.ok_or(REFUSED)?,
-            )
-            .await?;
-            let receipt = custody
-                .retain(
-                    &request.operation_id,
-                    serde_json::to_vec(&verification).map_err(|_| REFUSED)?,
-                )
-                .await?;
-            store.retain_restore(&request, &bytes, &receipt).await?;
-            publish(&invocation.output_file, &verification)
-        }
         "complete" => {
-            let manifest_receipt = store.manifest(&request, &bytes).await?;
-            let manifest =
-                verify::load(custody.as_ref(), &manifest_receipt, &request, &bytes).await?;
             let restore_receipt = store.restore(&request, &bytes).await?;
+            let restore_bytes = custody.read(&restore_receipt).await?;
             let verification: Verification =
-                serde_json::from_slice(&custody.read(&restore_receipt).await?)
-                    .map_err(|_| REFUSED)?;
+                serde_json::from_slice(&restore_bytes).map_err(|_| REFUSED)?;
             if verification.format != 1
                 || verification.operation_id != request.operation_id
                 || verification.manifest != manifest_receipt
@@ -193,15 +132,20 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
             }
             let current = store.inspect(&request.sandbox_id).await?;
             let parent = crate::store::retirement_archive::accepted(&current, &request, &bytes)?;
-            if parent.retirement_archive_pending()
-                && !crate::store::retirement_archive::matches_current(
+            if parent.retirement_archive_pending() {
+                export::verify_current(
+                    &store,
+                    &request,
+                    &bytes,
+                    &custody,
+                    blobs.as_deref(),
                     &manifest,
-                    export::build(&store, &request, &bytes, custody.as_ref(), blobs.as_deref())
-                        .await?,
-                )?
-            {
-                return Err(REFUSED);
+                )
+                .await?;
             }
+            store
+                .retain_verification_evidence(&request, &bytes, &restore_bytes)
+                .await?;
             let receipt = RetirementArchiveReceipt {
                 manifest_sha256: manifest_receipt.sha256,
                 custody_sha256: verification.custody_sha256,
@@ -215,6 +159,21 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
         }
         _ => Err(REFUSED),
     }
+}
+
+fn read_only_custody(
+    config: Option<Custody>,
+    request: &Request,
+) -> Result<layer3_adapter::permanent_custody::GcsCustody> {
+    let config = config.ok_or(REFUSED)?;
+    if config.create_token_file.is_some() {
+        return Err(REFUSED);
+    }
+    verify::historical_custody(
+        config.bucket,
+        request.operation_id.clone(),
+        config.verify_token_file,
+    )
 }
 fn validate_paths(
     invocation: &Invocation,
@@ -261,30 +220,4 @@ fn publish<T: serde::Serialize>(path: &std::path::Path, value: &T) -> Result<Str
     let bytes = serde_json::to_vec(value).map_err(|_| REFUSED)?;
     publish_private_file(path, &bytes).map_err(|_| REFUSED)?;
     Ok(serde_json::json!({"format":1,"evidence_sha256":digest(&bytes),"evidence_bytes":bytes.len()}).to_string())
-}
-struct DigestOnly;
-#[async_trait::async_trait]
-impl PermanentCustody for DigestOnly {
-    async fn policy(&self) -> Result<CustodyPolicy> {
-        Ok(CustodyPolicy {
-            format: 1,
-            bucket: "dry-run".into(),
-            metageneration: "0".into(),
-            permanent_hold: false,
-            private_uniform_access: false,
-            independent_read_only: false,
-        })
-    }
-    async fn retain(&self, operation: &str, bytes: Vec<u8>) -> Result<ObjectReceipt> {
-        let sha = digest(&bytes);
-        Ok(ObjectReceipt {
-            key: format!("retirement-v1/{operation}/{sha}"),
-            generation: "0".into(),
-            sha256: sha,
-            bytes: bytes.len() as u64,
-        })
-    }
-    async fn read(&self, _: &ObjectReceipt) -> Result<Vec<u8>> {
-        Err(REFUSED)
-    }
 }

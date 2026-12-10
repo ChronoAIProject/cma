@@ -32,7 +32,12 @@ async fn backfill_cli_honors_authority_and_preserves_legacy_and_foreign_state() 
     result.unwrap();
 }
 
-async fn user(uri: &str, db: &Database, name: &str, roles: Vec<Document>) -> Result<String, Error> {
+pub(super) async fn user(
+    uri: &str,
+    db: &Database,
+    name: &str,
+    roles: Vec<Document>,
+) -> Result<String, Error> {
     let password = uuid::Uuid::new_v4().to_string();
     db.run_command(doc! {"createUser":name,"pwd":&password,"roles":roles})
         .await?;

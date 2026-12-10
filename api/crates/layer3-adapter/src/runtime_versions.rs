@@ -28,11 +28,11 @@ mod tests {
     fn malformed_or_ambiguous_versions_refuse_generation() {
         let source = include_str!("../runtime-versions.json");
         for bad in [
-            source.replace("\"3\"", "3"),
-            source.replace("\"3\"", "\"03\""),
-            source.replace("\"3\"", "\"0\""),
-            source.replace("\"3\"", "\"65536\""),
-            source.replace("\"3\"", "\"3\\n\""),
+            source.replace("\"4\"", "4"),
+            source.replace("\"4\"", "\"04\""),
+            source.replace("\"4\"", "\"0\""),
+            source.replace("\"4\"", "\"65536\""),
+            source.replace("\"4\"", "\"4\\n\""),
             source.replace("versions-v1", "versions-v2"),
             source.replace("\"home_layout\":", "\"unknown\":"),
             source.replace("\"bootstrap\": \"1\",", ""),

@@ -157,6 +157,7 @@ async fn cancellation_after_prelude_keeps_protection_and_releases_the_opportunit
             .unwrap(),
         Some(true)
     );
-    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
+    // The manual-update phase rereads the unheld candidate once more.
+    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
     assert_eq!(store.keys("pause"), ["sbx_001"]);
 }

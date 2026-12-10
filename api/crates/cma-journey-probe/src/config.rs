@@ -330,7 +330,7 @@ impl Config {
     }
 }
 
-fn secure_url(url: &Url) -> bool {
+pub(crate) fn secure_url(url: &Url) -> bool {
     let scheme_ok = url.scheme() == "https"
         || cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
     scheme_ok

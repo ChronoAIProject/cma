@@ -1209,13 +1209,13 @@
               "reason": "not_paused"
             },
             "operation": {
-              "purpose": "revive",
-              "phase": "checkpoint_verification",
-              "started_at": "2026-09-05T00:00:00Z"
+              "op_id": "sbx_route:revision:1",
+              "op_kind": "revive_sandbox",
+              "phase": "executing"
             },
             "result": {
               "state": "in_progress",
-              "operation_id": "sandbox-lifecycle-v1:sbx_route:1",
+              "operation_id": "sbx_route:revision:1",
               "started_at": "2026-09-05T00:00:00Z",
               "result_due_at": "2026-09-05T00:01:30Z",
               "continuing": true,

@@ -10,33 +10,44 @@ use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 mod admission;
+mod admission_health;
+mod admission_ready;
 mod adoption;
 mod agent_open_ready;
-mod agent_replay;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
 mod authority;
+mod consumption;
+pub(crate) use consumption::{
+    PreparedCommit, PreparedConsumption, PreparedConsumptionSink, PreparedConsumptions,
+    PreparedWake, WakeOrigin,
+};
 mod machine_origin;
 mod model;
 pub(super) use machine_origin::verify_machine_origin;
+#[cfg(test)]
 mod planning;
 #[cfg(test)]
 pub(crate) mod tests;
-#[cfg(test)]
-pub(crate) use tests::machine_tests::admit_machine_for_pointer_fixture;
 mod tools;
 mod work;
 mod workspace_proof;
 pub(super) use admission::{claim_ready, ClaimOutcome};
+pub(crate) use adoption::PREPARED_CLAIM_CLEANUP;
 pub(super) use adoption::{
     adopt_agent, adopt_workspace, completed_installation_digest, completed_workspace,
 };
-pub(super) use agent_replay::replay_proof_revision;
 pub(crate) use model::NativePreparedPlan;
 use model::Record;
 #[cfg(test)]
 pub(super) use tools::prepared_conversation;
 pub(super) use tools::prepared_conversation_transaction;
 pub(crate) use work::NativePreparedClaim;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReadyProofRequest {
+    pub(crate) id: SandboxId,
+    pub(crate) revision: u64,
+}
 pub(crate) use workspace_proof::NativePreparedWorkspaceProof;
 
 pub(super) const COLLECTION: &str = "native_prepared_sandboxes";
@@ -46,11 +57,6 @@ pub(super) const RETIREMENT_SETTLED_FIELD: &str = "retirement_settled";
 /// before being persisted or backfilled. Bump this version whenever stricter
 /// settlement validation would invalidate previously marked rows.
 pub(super) const RETIREMENT_SETTLED_VERSION: i32 = 1;
-
-pub(super) struct PreparedRetirementRow {
-    pub(super) unowned: Option<WarmSandbox>,
-    pub(super) backfill_cas: Option<Document>,
-}
 
 pub(super) fn non_int_marker_filter() -> Document {
     doc! {
@@ -72,8 +78,9 @@ pub(super) async fn ensure_indexes(
         opts.name = name.map(str::to_owned);
         IndexModel::builder().keys(keys).options(opts).build()
     };
-    collection
-        .create_indexes([
+    crate::store::schema::startup_indexes(
+        collection,
+        [
             IndexModel::builder()
                 .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
                 .build(),
@@ -102,10 +109,11 @@ pub(super) async fn ensure_indexes(
                 doc! {"record.payload.state.0":{"$exists":true}},
                 None,
             ),
-        ])
-        .await
-        .map(|_| ())
-        .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
 }
 
 fn is_terminal(state: WarmSandboxState) -> bool {
@@ -125,6 +133,61 @@ fn core_document(record: &Record) -> Result<Document, SandboxStoreError> {
         value.insert("machine", true);
     }
     Ok(value)
+}
+
+impl NativePreparedPlan {
+    pub(crate) fn adopted_slot_document(
+        &self,
+        sandbox: &SandboxId,
+        authority: &super::warm_pools_v2::adapter_contract::DetachedHomeAuthority,
+        at: &str,
+    ) -> Result<Document, SandboxStoreError> {
+        let origin = authority
+            .home_receipt
+            .native_authority
+            .as_deref()
+            .ok_or_else(|| model::corrupt("detached prepared Home lacks provider authority"))?;
+        let claim = &origin.claim;
+        if authority.home_attachment.receipt != authority.home_receipt
+            || authority.home_attachment.request != claim.request.home
+            || authority.claim_uid != claim.uid
+            || authority.claim_name != claim.name
+            || authority.sandbox_uid != origin.sandbox_uid
+            || claim.sandbox_name.as_deref() != Some(authority.sandbox_name.as_str())
+            || authority.pvc_uid != origin.pvc_uid
+            || authority.pvc_name != authority.home_receipt.storage_reference
+            || authority.pool_id != claim.request.pool.config_sha256
+            || authority.image != claim.request.pool.spec.image.uri
+            || authority.image != self.warm.runtime_version
+            || claim.request.runtime_generation != 1
+        {
+            return Err(model::corrupt(
+                "detached prepared Home identity differs from its claim",
+            ));
+        }
+        let mut payload = WarmSandbox::new(self.warm.clone(), at.to_owned())?;
+        payload.id = sandbox.clone();
+        payload.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+            request: authority.home_attachment.request.clone(),
+            receipt: Some(authority.home_receipt.clone()),
+            released: false,
+            native_pool: Some(Box::new(layer2_core::sandbox::SandboxNativePool {
+                request: claim.request.clone(),
+                claim: Some(claim.clone()),
+                cleanup: None,
+                cleaned: false,
+            })),
+        }));
+        let mut encoded = document(&Record {
+            plan: self.clone(),
+            payload,
+            ownership: None,
+        })?;
+        encoded.insert("lease_token", Bson::Null);
+        encoded.insert("lease_until", at);
+        encoded.insert("check_after", at);
+        Ok(encoded)
+    }
 }
 
 fn document(record: &Record) -> Result<Document, SandboxStoreError> {
@@ -151,6 +214,18 @@ fn validate_settlement_marker(
 }
 
 fn read(document: &Document) -> Result<Record, SandboxStoreError> {
+    read_with_workspace_proof(document).map(|(record, _)| record)
+}
+
+fn read_with_workspace_proof(
+    document: &Document,
+) -> Result<
+    (
+        Record,
+        Option<workspace_proof::NativePreparedWorkspaceProof>,
+    ),
+    SandboxStoreError,
+> {
     let record: Record = read_record(document).map_err(SandboxStoreError::Corrupt)?;
     let channel = match document.get("machine") {
         None | Some(Bson::Boolean(false)) => false,
@@ -170,98 +245,8 @@ fn read(document: &Document) -> Result<Record, SandboxStoreError> {
         return Err(model::corrupt("query fields disagree with record"));
     }
     validate_settlement_marker(document, record.payload.state)?;
-    workspace_proof::read(document, &record.payload)?;
-    Ok(record)
-}
-
-fn exact_bson_type(value: &Bson) -> Option<&'static str> {
-    match value {
-        Bson::String(_) => Some("string"),
-        Bson::Int32(_) => Some("int"),
-        Bson::Int64(_) => Some("long"),
-        Bson::Boolean(_) => Some("bool"),
-        Bson::Document(_) => Some("object"),
-        _ => None,
-    }
-}
-
-/// Build a compare-and-set filter pinned to `_id` that verifies the exact BSON
-/// value and BSON type (rejecting array wrapping, numeric widening, or missing
-/// vs null drift) of every validated field before stamping `retirement_settled`.
-pub(super) fn exact_settlement_cas(
-    core: Document,
-    document: &Document,
-    optional_fields: &[&str],
-) -> Result<Document, SandboxStoreError> {
-    let id = core
-        .get("_id")
-        .cloned()
-        .ok_or_else(|| model::corrupt("missing _id for settlement CAS"))?;
-    let mut exprs = Vec::new();
-    for (field, value) in &core {
-        let bson_type = exact_bson_type(value)
-            .ok_or_else(|| model::corrupt("unsupported BSON type in settlement CAS"))?;
-        let path = format!("${field}");
-        exprs.push(doc! { "$eq": [&path, { "$literal": value.clone() }] });
-        exprs.push(doc! { "$eq": [{ "$type": path }, bson_type] });
-    }
-    for &field in optional_fields {
-        if core.contains_key(field) {
-            continue;
-        }
-        let path = format!("${field}");
-        match document.get(field) {
-            Some(value) => {
-                let bson_type = exact_bson_type(value)
-                    .ok_or_else(|| model::corrupt("unsupported optional BSON type in CAS"))?;
-                exprs.push(doc! { "$eq": [&path, { "$literal": value.clone() }] });
-                exprs.push(doc! { "$eq": [{ "$type": path }, bson_type] });
-            }
-            None => {
-                exprs.push(doc! { "$eq": [{ "$type": path }, "missing"] });
-            }
-        }
-    }
-    let marker_path = format!("${RETIREMENT_SETTLED_FIELD}");
-    exprs.push(doc! { "$eq": [{ "$type": marker_path }, "missing"] });
-    Ok(doc! {
-        "_id": id,
-        RETIREMENT_SETTLED_FIELD: { "$exists": false },
-        "$expr": { "$and": exprs },
-    })
-}
-
-/// Validate a prepared reservation for retirement and, when an unmarked legacy
-/// terminal row passes full validation, return the exact compare-and-set filter
-/// matching every validated field (identity, revision, channel, workspace proof,
-/// and settlement payload).
-pub(super) fn inspect_for_retirement(
-    document: &Document,
-) -> Result<PreparedRetirementRow, SandboxStoreError> {
-    let record = read(document)?;
-    let backfill_cas = (is_terminal(record.payload.state)
-        && document.get(RETIREMENT_SETTLED_FIELD)
-            != Some(&Bson::Int32(RETIREMENT_SETTLED_VERSION)))
-    .then(|| {
-        exact_settlement_cas(
-            core_document(&record)?,
-            document,
-            &["machine", workspace_proof::FIELD],
-        )
-    })
-    .transpose()?;
-    Ok(PreparedRetirementRow {
-        unowned: record.ownership.is_none().then_some(record.payload),
-        backfill_cas,
-    })
-}
-
-/// Consumed reservations retain historical payloads; ownership now lives in the
-/// Sandbox aggregate. Retirement only considers still-unowned preparation work.
-pub(super) fn unowned_for_retirement(
-    document: &Document,
-) -> Result<Option<WarmSandbox>, SandboxStoreError> {
-    Ok(inspect_for_retirement(document)?.unowned)
+    let proof = workspace_proof::read(document, &record.payload)?;
+    Ok((record, proof))
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

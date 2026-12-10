@@ -83,7 +83,6 @@ impl ReceiverRevocation for ClassifiedReceiver {
     }
     async fn settle_typed(
         &self,
-        _: ReceiverConfirmationCustody,
         watch: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
         self.typed_calls.fetch_add(1, Ordering::AcqRel);

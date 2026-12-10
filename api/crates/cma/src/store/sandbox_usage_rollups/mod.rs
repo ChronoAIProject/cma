@@ -13,10 +13,8 @@ mod source;
 pub(crate) use cma_am_reporting::usage_rollups::COLLECTION;
 pub(crate) use source::AllocationDelta;
 use std::collections::BTreeMap;
-pub(crate) async fn initialize(store: &ReportingStore) -> Result<()> {
-    store
-        .index(COLLECTION, doc! {"sandbox_id":1,"day":1}, true, false)
-        .await?;
+pub(super) async fn prepare_schema(db: &mongodb::Database) -> Result<()> {
+    ReportingStore::index(db, COLLECTION, doc! {"sandbox_id":1,"day":1}, true, false).await?;
     Ok(())
 }
 impl ReportingStore {

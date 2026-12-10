@@ -192,10 +192,11 @@ impl AgentFileService {
         sandbox: &Sandbox,
         request: &BrowserControlRequest,
     ) -> Result<BrowserControlReceipt, AgentFileError> {
-        if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+        if !sandbox.status.accepts_work() {
             return Err(AgentFileError::NotReady);
         }
         let adapter = self.adapter.browser().ok_or(AgentFileError::Unsupported)?;
+        self.hydrate_runtime(sandbox).await?;
         let receipt = adapter
             .browser_control(&RuntimeHandle(runtime(sandbox)?), request)
             .await

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use std::sync::{atomic::AtomicBool, atomic::Ordering, mpsc, Mutex};
@@ -58,9 +59,10 @@ async fn issuance_read_keeps_marker_and_intent_at_one_snapshot() {
     tokio::time::timeout(Duration::from_secs(5), observed.notified())
         .await
         .expect("reader did not reach the empty intent response");
-    let lease = f.claim.work.lease.as_ref().unwrap();
+    let operation = f.operation.as_ref().unwrap();
+    let lease = &operation.lease;
     let intent = CredentialIssuance {
-        operation_id: format!("mint_{}", uuid::Uuid::new_v4().simple()),
+        operation_id: operation.keys().credential_issuance_key().to_string(),
         sandbox_id: f.claim.id.clone(),
         owner: f.claim.owner.clone(),
         generation: f.claim.credential.next_generation().unwrap(),
@@ -69,13 +71,21 @@ async fn issuance_read_keeps_marker_and_intent_at_one_snapshot() {
             request_digest: "b".repeat(64),
         },
         owner_authority: None,
-        original_holder: lease.holder.clone(),
-        original_fence: lease.fence,
+        original_holder: lease.owner_member.clone(),
+        original_fence: lease.originating_fence(),
         created_at: at(0),
         next_check_at: at(0),
         state: IssuanceState::Unknown,
     };
-    assert!(f.custody.begin_issuance(&f.claim, &intent).await.unwrap());
+    assert!(f
+        .custody
+        .reserve_issued_credential(
+            &f.claim,
+            CredentialIssuanceFence::Create(operation),
+            &intent,
+        )
+        .await
+        .unwrap());
     assert_eq!(
         f.custody.issuance(&f.claim).await.unwrap(),
         Some(intent.clone())

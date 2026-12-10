@@ -1,6 +1,5 @@
 use super::*;
 use crate::sandbox::credential::ManagedSandboxCredentials;
-use crate::sandbox::live_agent_stopper::DurableLiveAgentStopper;
 use crate::sandbox::worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies};
 use crate::sandbox::workspace_worker::{
     DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
@@ -55,13 +54,7 @@ pub(super) async fn start(
                 ),
                 workspace_worker.clone(),
             )),
-            agents: Arc::new(DurableLiveAgentStopper::new(
-                harness.store.clone(),
-                harness.registry.clone(),
-            )),
             registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
         SandboxWorkerConfig::new(
             "ticket19-sandbox",

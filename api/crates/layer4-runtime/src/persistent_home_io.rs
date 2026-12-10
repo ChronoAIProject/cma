@@ -1,6 +1,8 @@
-use std::fs::OpenOptions;
-use std::io::{Read as _, Write as _};
+use std::fs::{File, OpenOptions};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 use super::{invalid, Binding};
 use crate::config::RuntimeConfig;
@@ -31,6 +33,15 @@ pub(super) fn read(config: &RuntimeConfig) -> Result<Option<Binding>> {
 }
 
 fn read_file(path: &Path) -> Result<Option<Binding>> {
+    open_record(path)?
+        .map(|file| {
+            let bytes = read_bytes(&file)?;
+            serde_json::from_slice(&bytes).map_err(|_| invalid("home binding is malformed"))
+        })
+        .transpose()
+}
+
+fn open_record(path: &Path) -> Result<Option<File>> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -38,11 +49,14 @@ fn read_file(path: &Path) -> Result<Option<Binding>> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(unavailable(error)),
-    };
+    match options.open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unavailable(error)),
+    }
+}
+
+fn read_bytes(file: &File) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(unavailable)?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return Err(invalid("home binding is not a bounded regular file"));
@@ -54,9 +68,7 @@ fn read_file(path: &Path) -> Result<Option<Binding>> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(invalid("home binding exceeds its size bound"));
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid("home binding is malformed"))
+    Ok(bytes)
 }
 
 pub(super) fn uninitialized(config: &RuntimeConfig) -> Result<bool> {
@@ -93,18 +105,10 @@ pub(super) fn publish(config: &RuntimeConfig, record: &Binding, initial: bool) -
     check_directory(&config.state_root)?;
     check_directory(&root)?;
     crate::fs_durability::create_dir_all(&root).map_err(unavailable)?;
-    let temporary = root.join(format!(".home-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(unavailable)?;
     let bytes =
         serde_json::to_vec(record).map_err(|_| invalid("home binding cannot be serialized"))?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(unavailable)?;
-    drop(file);
+    let temporary = staged_path(&root, &bytes);
+    stage_exact(&temporary, &bytes)?;
     let canonical = root.join(CANONICAL);
     if initial {
         // Publish without replacing any concurrently established ownership.
@@ -119,6 +123,36 @@ pub(super) fn publish(config: &RuntimeConfig, record: &Binding, initial: bool) -
     } else {
         crate::fs_durability::rename(&temporary, &canonical).map_err(unavailable)
     }
+}
+
+fn staged_path(root: &Path, bytes: &[u8]) -> PathBuf {
+    // Native assignment publishes its lineage before lifecycle ingress can
+    // accept an operation. Its exact binding bytes are stable across retries.
+    root.join(format!(".home-{:x}.tmp", Sha256::digest(bytes)))
+}
+
+fn stage_exact(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path).map_err(unavailable)?;
+    file.lock().map_err(unavailable)?;
+    let staged = read_bytes(&file)?;
+    if !bytes.starts_with(&staged) {
+        return Err(invalid(
+            "staged home binding does not match its intended bytes",
+        ));
+    }
+    // The filename pins the complete bytes. A matching prefix is an
+    // interrupted write and can be completed before publishing authority.
+    file.seek(SeekFrom::End(0)).map_err(unavailable)?;
+    file.write_all(&bytes[staged.len()..])
+        .and_then(|_| file.sync_all())
+        .map_err(unavailable)
 }
 
 fn temporary_files(config: &RuntimeConfig) -> Result<Vec<PathBuf>> {
@@ -141,7 +175,12 @@ fn temporary_files(config: &RuntimeConfig) -> Result<Vec<PathBuf>> {
         let id = name
             .strip_prefix(".home-")
             .and_then(|s| s.strip_suffix(".tmp"));
-        if !id.is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+        if !id.is_some_and(|id| {
+            matches!(id.len(), 32 | 64)
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) {
             return Err(invalid("home binding directory has an unknown entry"));
         }
         let metadata = std::fs::symlink_metadata(entry.path()).map_err(unavailable)?;
@@ -167,4 +206,41 @@ fn unavailable(error: std::io::Error) -> RuntimeError {
         "persistent_home_unavailable",
         format!("home binding I/O: {error}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_binding_publication_only_reuses_exact_staged_bytes() {
+        let root = std::env::temp_dir().join(format!("home-binding-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let mut config = RuntimeConfig::for_test(root.join("home"));
+        config.home_identity = Some("a".repeat(43));
+        std::fs::create_dir_all(directory(&config)).unwrap();
+        let binding = Binding::new(&config).unwrap();
+        let bytes = serde_json::to_vec(&binding).unwrap();
+        let temporary = staged_path(&directory(&config), &bytes);
+        std::fs::write(&temporary, b"{truncated").unwrap();
+        let error = publish(&config, &binding, true).unwrap_err();
+        assert_eq!(error.code, "persistent_home_invalid");
+        assert!(read(&config).unwrap().is_none());
+        assert_eq!(std::fs::read(&temporary).unwrap(), b"{truncated");
+
+        std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
+        publish(&config, &binding, true).unwrap();
+        assert_eq!(read(&config).unwrap(), Some(binding.clone()));
+        assert!(!temporary.exists());
+
+        config.generation += 1;
+        let mut successor = binding;
+        successor.runtime_generation = config.generation;
+        let bytes = serde_json::to_vec(&successor).unwrap();
+        let temporary = staged_path(&directory(&config), &bytes);
+        std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
+        assert_eq!(super::super::initialize(&config).unwrap(), Some(successor));
+        assert!(!temporary.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

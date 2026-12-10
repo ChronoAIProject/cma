@@ -1,7 +1,6 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandStore, CommandLedgerError, CommandReservation,
@@ -9,14 +8,13 @@ use layer2_core::sandbox::agent_io::{
 };
 use mongodb::bson::doc;
 
-use super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, is_duplicate_key,
-    start_transaction, CommitOutcome, MongoSandboxStore,
-};
+use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) mod audit;
+pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -28,19 +26,24 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
-mod targeted_control;
+#[cfg(test)]
+mod retry_tests;
+mod startup;
+#[cfg(test)]
+mod startup_tests;
+pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
 #[cfg(test)]
 pub(super) use records::document as command_document;
-pub(super) use records::ensure_indexes;
 pub(super) use records::read as read_command;
 
 #[derive(Debug)]
-pub(super) enum ApplyError {
+pub enum ApplyError {
     Domain(CommandLedgerError),
     Driver(mongodb::error::Error),
 }
@@ -79,12 +82,6 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
 }
 
 impl MongoSandboxStore {
-    pub(super) fn notify_agent_command_admitted(&self) {
-        if let Some(wake) = &self.agent_command_admitted {
-            wake.notify_one();
-        }
-    }
-
     async fn response_identity_conflicts(
         &self,
         request: &CommandReservation,
@@ -101,6 +98,63 @@ impl MongoSandboxStore {
             .get_admitted_command(&request.scope(), &request.key_sha256)
             .await?
             .is_none())
+    }
+
+    async fn reserve_command_with_sandbox_fence(
+        &self,
+        request: CommandReservation,
+        sandbox_fence: Option<u64>,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        let mut observation = crate::telemetry::work::Admission::new("reserve_command");
+        let result = async {
+            request.require_non_channel()?;
+            request.validate()?;
+            request.require_current_authority()?;
+            // Local period-row writers are scheduled for the whole retry loop
+            // (concurrency rule 5); the guard drops with this block, before
+            // the admission telemetry below is recorded.
+            let _platform = match request.envelope.command {
+                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
+                    self.platform_write_guard().await
+                }
+                _ => None,
+            };
+            retry::reserve_command(self, &request, sandbox_fence).await
+        }
+        .await;
+        observation.reservation(&result);
+        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+            self.notify_agent_command_admitted_for_sandbox(&request.parent.sandbox_id);
+        }
+        result
+    }
+
+    pub(super) fn notify_agent_command_admitted(&self) {
+        if let Some(wake) = &self.agent_command_admitted {
+            wake.notify_one();
+        }
+    }
+
+    pub(in crate::store) fn notify_agent_command_admitted_for_sandbox(
+        &self,
+        sandbox_id: &layer2_core::SandboxId,
+    ) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.command_committed(sandbox_id);
+        } else {
+            self.notify_agent_command_admitted();
+        }
+    }
+
+    pub(in crate::store) fn notify_revived_agents(
+        &self,
+        sandbox_id: &layer2_core::SandboxId,
+        ready_agents: Vec<layer2_core::AgentId>,
+    ) {
+        for agent_id in ready_agents {
+            let _ = self.agent_turn_terminal.send(agent_id);
+        }
+        self.notify_agent_command_admitted_for_sandbox(sandbox_id);
     }
 }
 
@@ -122,12 +176,13 @@ impl AgentCommandStore for MongoSandboxStore {
     {
         let mut observation =
             crate::telemetry::work::Admission::new("reserve_interrupting_message");
+        let sandbox_id = request.message.parent.sandbox_id.clone();
         let result = interrupting_message::run(self, request).await;
         if result
             .as_ref()
             .is_ok_and(|accepted| !accepted.message.status.is_terminal())
         {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
         }
         observation.result(&result);
         result
@@ -147,7 +202,12 @@ impl AgentCommandStore for MongoSandboxStore {
         agent_id: &layer2_core::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         use futures_util::TryStreamExt;
-        let mut cursor = self.agent_commands.find(doc! { "agent_id": agent_id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }).sort(doc! { "agent_order": 1 }).await.map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut cursor = self
+            .agent_commands
+            .find(doc! { "agent_id": agent_id.as_str(), "status": records::claimable_status_filter() })
+            .sort(doc! { "agent_order": 1 })
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut result = Vec::new();
         while let Some(document) = cursor
             .try_next()
@@ -182,6 +242,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<layer2_core::sandbox::agent_io::AdmittedTargetedControl, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_targeted_control");
+        let sandbox_id = request.command.parent.sandbox_id.clone();
         let result = async {
             targeted_control::run(self, request, true)
                 .await?
@@ -192,7 +253,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .as_ref()
             .is_ok_and(|accepted| !accepted.record.status.is_terminal())
         {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
         }
         observation.result(&result);
         result
@@ -218,13 +279,12 @@ impl AgentCommandStore for MongoSandboxStore {
         scope: &str,
         key_sha256: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn read_control_receipt(
@@ -240,13 +300,12 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "external_event_key": key })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn get_operation_command(
@@ -277,158 +336,47 @@ impl AgentCommandStore for MongoSandboxStore {
         {
             return Err(CommandLedgerError::Corrupt);
         }
-        first.as_ref().map(records::read).transpose()
+        targeted_control::read_optional_command(self, first).await
     }
 
     async fn get_response_command(
         &self,
         id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "response_id": id.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn reserve_command(
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        let mut observation = crate::telemetry::work::Admission::new("reserve_command");
-        let result = async {
-            request.require_non_channel()?;
-            request.validate()?;
-            if self
-                .fleet_log_activation
-                .selected(&request.envelope.agent_id)
-                && matches!(
-                    request.envelope.command,
-                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-                )
-            {
-                request.require_current_authority()?;
-                self.prepare_fleet_log(&request.envelope.agent_id).await;
-            }
-            // Local period-row writers are scheduled for the whole retry loop
-            // (concurrency rule 5); the guard drops with this block, before
-            // the admission telemetry below is recorded.
-            let _platform = match request.envelope.command {
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
-                    self.platform_write_guard().await
-                }
-                _ => None,
-            };
-            let mut retries = retry::CommandAdmissionRetries::new(request.authority_deadline);
-            let mut transient_abort = false;
-            while retries.next().await {
-                request.require_current_authority()?;
-                let mut session = self
-                    .client
-                    .start_session()
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                start_transaction(&mut session)
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                let result = match reserve::apply(self, &request, &mut session).await {
-                    Ok(result) => result,
-                    Err(ApplyError::Domain(error)) => {
-                        if error == CommandLedgerError::Conflict
-                            && request.binding.is_none()
-                            && request.envelope.continuation.is_none()
-                        {
-                            abort_with_acknowledgment(&mut session)
-                                .await
-                                .map_err(|_| CommandLedgerError::Unavailable)?;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                transaction_disposition = "precommit_abort_acknowledged",
-                                "Command admission transaction refused");
-                            return Err(CommandLedgerError::KnownAborted);
-                        }
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        if is_confirmed_body_retry(&error) {
-                            if is_duplicate_key(&error)
-                                && self.response_identity_conflicts(&request).await?
-                            {
-                                tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                    condition = "response_id_exists",
-                                    "Command admission identity refused");
-                                return Err(CommandLedgerError::Conflict);
-                            }
-                            transient_abort = true;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                driver_code = super::member_write_diagnostics::driver_code(&error),
-                                transaction_disposition = "body_retry",
-                                "Command admission transaction refused");
-                            continue;
-                        }
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                };
-                if let Err(error) = request.require_current_authority() {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(result),
-                    CommitOutcome::Retry(error) => {
-                        transient_abort = true;
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            driver_code = super::member_write_diagnostics::driver_code(&error),
-                            transaction_disposition = "commit_retry",
-                            "Command admission transaction refused");
-                        continue;
-                    }
-                    // Nothing has executed. Never acknowledge an unconfirmed
-                    // reservation or discard its permanent idempotency identity.
-                    outcome @ (CommitOutcome::Unknown(_) | CommitOutcome::Failed(_)) => {
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            transaction_disposition = if matches!(outcome, CommitOutcome::Unknown(_)) {
-                                "commit_unknown"
-                            } else {
-                                "commit_failed"
-                            },
-                            "Command admission transaction refused");
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                }
-            }
-            Err(if transient_abort
-                && request.binding.is_none()
-                && request.envelope.continuation.is_none()
-                && matches!(request.envelope.command, layer2_core::sandbox::agent_io::AgentCommand::Message { .. })
-            {
-                CommandLedgerError::Unavailable
-            } else {
-                CommandLedgerError::Conflict
-            })
-        }
-        .await;
-        observation.reservation(&result);
-        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
-            self.notify_agent_command_admitted();
-        }
-        result
+        self.reserve_command_with_sandbox_fence(request, None).await
+    }
+
+    async fn reserve_command_at_sandbox_fence(
+        &self,
+        request: CommandReservation,
+        expected_fence: u64,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_command_with_sandbox_fence(request, Some(expected_fence))
+            .await
     }
 
     async fn get_command(
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn get_command_for_read(
@@ -440,13 +388,10 @@ impl AgentCommandStore for MongoSandboxStore {
             .find_one(doc! {"_id": id.as_str()})
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        row.as_ref()
-            .map(|row| {
-                let command = records::read(row)?;
-                let needs_review = command_requires_review(&command, row);
-                Ok((command, needs_review))
-            })
-            .transpose()
+        let Some(row) = row else { return Ok(None) };
+        let command = targeted_control::read_checked_command(self, &row).await?;
+        let needs_review = command_requires_review(&command, &row);
+        Ok(Some((command, needs_review)))
     }
 
     async fn command_review_page(
@@ -472,5 +417,85 @@ impl AgentCommandStore for MongoSandboxStore {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
+    }
+
+    fn supports_folded_outer_claim(&self) -> bool {
+        true
+    }
+
+    async fn reserve_direct_personal_command(
+        &self,
+        request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
+    ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
+    {
+        reserve::direct::run(self, request).await
+    }
+}
+
+#[cfg(test)]
+mod mongo_contracts {
+    use super::{lane_records, retry_tests, startup_tests};
+    use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
+    use mongodb::bson::{doc, Document};
+
+    pub(super) fn stop_agent_mutation(agent: &Agent, at: &str) -> Document {
+        let mut stopped = agent.clone();
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.into(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let fields = super::super::agents::agent_replacement_fields(&stopped).unwrap();
+        doc! {"$set": fields}
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c4_turn_replay_owns_one_debit() {
+        retry_tests::exercise_replay_race().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn captured_sandbox_fence_guards_only_fresh_admission() {
+        retry_tests::exercise_sandbox_fenced_admission().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn captured_sandbox_fence_accepts_settled_parent_counters() {
+        super::reserve::fences::exercise_retained_sandbox_fences().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c4_paused_turns_share_revive_and_settle_on_timeout() {
+        retry_tests::exercise_revive_release(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_release_matches_the_original_operation() {
+        retry_tests::exercise_revive_release(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cancelled_pause_releases_only_its_parked_messages() {
+        retry_tests::exercise_cancelled_pause_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn successor_startup_cannot_release_a_predecessor_prompt() {
+        startup_tests::exercise_startup_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn settle_unfinished_covers_historical_and_canonical_states() {
+        lane_records::exercise_destructive_settlement().await;
     }
 }

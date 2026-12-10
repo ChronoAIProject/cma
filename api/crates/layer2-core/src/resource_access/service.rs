@@ -3,9 +3,13 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
+use futures_util::future::BoxFuture;
+
 use crate::{Authorization, SubjectId};
 
 use super::{agent_projection::AgentProjectionOwner, *};
+
+mod deferred_standing;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceAccessError {
@@ -28,6 +32,13 @@ pub struct AuthorizedResource {
     pub decision: AccessDecision,
     pub(crate) caller: crate::Caller,
     pub(crate) binding: Option<crate::sandbox::binding::BindingConversationAuthority>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct OpeningAuthorization {
+    runtime: Option<crate::RuntimeCapability>,
+    caller_standing_checked: bool,
+    allow_deferred_opening: bool,
 }
 
 #[derive(Clone)]
@@ -57,6 +68,13 @@ impl ResourceAccessService {
         }
     }
 
+    pub async fn manual_startup_command_is_current(
+        &self,
+        envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        self.store.manual_startup_command_is_current(envelope).await
+    }
+
     pub(crate) fn for_control_receipt(&self) -> Self {
         Self {
             observation_snapshot: true,
@@ -64,17 +82,20 @@ impl ResourceAccessService {
         }
     }
 
-    pub(super) async fn read_snapshot(
-        &self,
-        target: &ResourceTarget,
-    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        if self.observation_snapshot {
-            self.store
-                .resource_access_observation_snapshot(target)
-                .await
-        } else {
-            self.store.resource_access_snapshot(target).await
-        }
+    pub(super) fn read_snapshot<'a>(
+        &'a self,
+        target: &'a ResourceTarget,
+    ) -> BoxFuture<'a, Result<ResourceAccessSnapshot, ResourceAccessStoreError>> {
+        // Keep the snapshot read out of its callers' poll frames.
+        Box::pin(async move {
+            if self.observation_snapshot {
+                self.store
+                    .resource_access_observation_snapshot(target)
+                    .await
+            } else {
+                self.store.resource_access_snapshot(target).await
+            }
+        })
     }
 
     /// Read current stores and obtain new evidence for all relevant organizations.
@@ -87,8 +108,107 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         purpose: AccessPurpose,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        self.authorize_initial(context, credential, target, capability, purpose, None)
-            .await
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            purpose,
+            OpeningAuthorization::default(),
+        )
+        .await
+    }
+
+    pub(crate) fn accepts_opening_standing(
+        &self,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+        caller: &crate::SubjectId,
+    ) -> bool {
+        opening.covers(&self.standing, caller)
+    }
+
+    pub(crate) fn supports_direct_personal_command_admission(&self) -> bool {
+        self.execution.is_none() && self.store.supports_direct_personal_command_admission()
+    }
+
+    pub(crate) async fn require_opening_standing(
+        &self,
+        subject: &crate::SubjectId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<(), ResourceAccessError> {
+        if opening.is_some_and(|proof| self.accepts_opening_standing(proof, subject)) {
+            return Ok(());
+        }
+        if let Some(deferred) = deferred_standing::claim_deferred_standing(subject) {
+            let covered = deferred.covers(&self.standing, subject);
+            deferred_standing::resolve_deferred_standing(deferred).await?;
+            if covered {
+                return Ok(());
+            }
+        }
+        self.require_account_available(subject, false).await
+    }
+
+    pub(crate) async fn authorize_sandbox_detail(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_with_opening_standing(
+            context,
+            credential,
+            target,
+            ResourceCapability::ViewDetails,
+            opening,
+        )
+        .await
+    }
+
+    pub(crate) async fn authorize_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_for_purpose_with_opening_standing(
+            context,
+            credential,
+            target,
+            capability,
+            AccessPurpose::Read,
+            Some(opening),
+        )
+        .await
+    }
+
+    pub(crate) async fn authorize_for_purpose_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let caller_standing_checked = opening
+            .is_some_and(|proof| self.accepts_opening_standing(proof, &context.caller.subject));
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            purpose,
+            OpeningAuthorization {
+                runtime: None,
+                caller_standing_checked,
+                allow_deferred_opening: !caller_standing_checked && opening.is_none(),
+            },
+        )
+        .await
     }
 
     pub(crate) async fn authorize_agent_projection(
@@ -105,7 +225,11 @@ impl ResourceAccessService {
             target,
             capability,
             AccessPurpose::Read,
-            Some(runtime),
+            OpeningAuthorization {
+                runtime: Some(runtime),
+                caller_standing_checked: false,
+                allow_deferred_opening: false,
+            },
         )
         .await
     }
@@ -117,22 +241,67 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-        runtime: Option<crate::RuntimeCapability>,
+        opening: OpeningAuthorization,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        self.authorize_read_caller(context).await?;
+        if !context.validate_principal() {
+            return Err(AccessError::NotFound.into());
+        }
+        if !opening.caller_standing_checked && opening.allow_deferred_opening {
+            if let Some(deferred) =
+                deferred_standing::claim_deferred_standing(&context.caller.subject)
+            {
+                return self
+                    .authorize_after_deferred_standing(
+                        context, credential, target, capability, purpose, deferred,
+                    )
+                    .await;
+            }
+        }
+        if !opening.caller_standing_checked {
+            self.require_account_available(&context.caller.subject, false)
+                .await?;
+        }
         if let Some(policy) = &self.execution {
             policy
                 .require_active()
                 .await
                 .map_err(execution::access_error)?;
         }
+        self.authorize_after_account_check(
+            context, credential, target, capability, purpose, opening,
+        )
+        .await
+    }
+
+    // Construct the heavier future after the account check, outside its polling frame.
+    fn authorize_after_account_check<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        target: &'a ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        opening: OpeningAuthorization,
+    ) -> BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>> {
+        Box::pin(self.authorize_resource(context, credential, target, capability, purpose, opening))
+    }
+
+    async fn authorize_resource(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        opening: OpeningAuthorization,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         if context.credential_source == CredentialSource::Binding {
             return self.authorize_binding(context, target, capability).await;
         }
         let snapshot = self
             .opening_snapshot(
                 target,
-                runtime.map(|runtime| AgentProjectionOwner {
+                opening.runtime.map(|runtime| AgentProjectionOwner {
                     caller: &context.caller,
                     context: Some(context),
                     capability,
@@ -140,6 +309,19 @@ impl ResourceAccessService {
                 }),
             )
             .await?;
+        self.authorize_with_snapshot(context, credential, target, capability, purpose, snapshot)
+            .await
+    }
+
+    async fn authorize_with_snapshot(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        snapshot: ResourceAccessSnapshot,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         let scope = snapshot.scope(target)?;
         let mut current = context.clone();
         // Admission/stream callers cannot smuggle old evidence into a new check.
@@ -153,7 +335,12 @@ impl ResourceAccessService {
                     .authorization
                     .allows(crate::Capability::UseOwnSandboxes))
         {
-            self.require_owner_available(&scope.owner, false).await?;
+            // Caller standing was already verified either by the opening proof
+            // or at the top of authorize_initial; skip re-checking the same owner.
+            if !matches!(&scope.owner, ResourceOwner::Person { subject } if subject == &context.caller.subject)
+            {
+                self.require_owner_available(&scope.owner, false).await?;
+            }
             return Ok(AuthorizedResource {
                 snapshot,
                 decision: independent,

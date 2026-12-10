@@ -101,6 +101,10 @@ async fn response(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_assessment_offers_only_the_verified_path_and_replays_after_disabling() {
+    pinned(owner_assessment_scenario).await
+}
+
+async fn owner_assessment_scenario() {
     let (client, name, store) = database().await;
     let idle =
         super::super::super::mongo_fixtures::reopen_fixture(&store, "sbx_consent_idle").await;

@@ -157,7 +157,7 @@ impl AgentFileService {
             .as_ref()
             .ok_or(AgentFileError::NotFound)?;
         let live = sandbox.status == SandboxStatus::Active
-            && sandbox.lifecycle.operation.is_none()
+            && sandbox.in_flight_operation().is_none()
             && agent.status.is_live()
             && agent.requested_stop_reason.is_none();
         let desktop = self.recovery_desktop_admitted
@@ -329,7 +329,7 @@ async fn revalidate_owner(
 }
 
 fn same_binding(before: &ResourceAccessSnapshot, current: &ResourceAccessSnapshot) -> bool {
-    let sandbox = |value: &Sandbox| (value.status, value.lifecycle.operation.is_some());
+    let sandbox = |value: &Sandbox| (value.status, value.in_flight_operation().is_some());
     let a = &before.lineage.sandbox;
     let b = &current.lineage.sandbox;
     before.fence() == current.fence()

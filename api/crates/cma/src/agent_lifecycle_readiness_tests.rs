@@ -94,7 +94,7 @@ async fn exact_and_discovered_workspaces_require_both_ready_gates() {
     for exact in [true, false] {
         let f = Fixture::new().await;
         assert_eq!(f.ready(exact).await.unwrap(), Some(f.workspace.id.clone()));
-        f.sandbox_status(SandboxStatus::Installing).await;
+        f.sandbox_status(SandboxStatus::Provisioning).await;
         assert_eq!(f.ready(exact).await.unwrap(), None);
         f.workspace_status(WorkspaceStatus::Preparing).await;
         f.sandbox_status(SandboxStatus::Active).await;

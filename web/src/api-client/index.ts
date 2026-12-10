@@ -156,6 +156,8 @@ export {
   AdmissionPolicySchema,
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
+  RoutingUpdateRequestSchema,
+  validateChannelUpdateProjection,
   ConnectionPageSchema,
   ConsumerStateSchema,
   EventWorkerProfileSchema,

@@ -45,7 +45,9 @@ pub(super) fn record_document(
     }
     Ok(document)
 }
-pub(super) fn read_record(mut document: Document) -> Result<AccountDeletion, AccountDeletionError> {
+pub(in crate::store) fn read_record(
+    mut document: Document,
+) -> Result<AccountDeletion, AccountDeletionError> {
     if document
         .remove("document_schema_version")
         .and_then(|version| version.as_i64())

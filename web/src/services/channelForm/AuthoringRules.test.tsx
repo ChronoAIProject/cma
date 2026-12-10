@@ -9,7 +9,7 @@ import {
   replyIssue,
   schemaIssue,
   validateAuthoringRules,
-} from './authoringRules';
+} from '../studio/contracts/grouping';
 import { channelCredentials, defaultSource, type Fields } from './model';
 
 afterEach(() => vi.unstubAllGlobals());

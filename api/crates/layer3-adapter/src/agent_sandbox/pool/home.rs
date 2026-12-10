@@ -24,7 +24,7 @@ impl AgentSandboxPools {
         }
         self.verify_explicit_template_policy(&original.request.pool)
             .await?;
-        let desired_claim = model::claim(&self.config, &original.request)?;
+        let desired_claim = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired_claim.name_any() {
             return Err(rejected("native claim receipt is invalid"));
         }
@@ -213,14 +213,52 @@ impl AgentSandboxPools {
             return Err(rejected("native Sandbox UID changed"));
         }
         let original_config = model::binding_config(&self.config, &origin.claim.request.pool);
-        let template = model::template(&original_config, &origin.claim.request.pool.spec)?;
-        let mut desired = model::sandbox_spec(&template, &origin.claim.request.pool);
-        if let Some(proof) =
-            super::runtime_upgrade::RuntimeUpgradeProof::from_member(member, origin)?
-        {
+        let template = if self.static_network_policy_mode {
+            model::template_v2(&original_config, &origin.claim.request.pool.spec)?
+        } else {
+            model::template(&original_config, &origin.claim.request.pool.spec)?
+        };
+        let mut desired = if self.static_network_policy_mode {
+            model::sandbox_spec_v2(&template)
+        } else {
+            model::sandbox_spec(&template, &origin.claim.request.pool)
+        };
+        let proof = super::runtime_upgrade::RuntimeUpgradeProof::from_member(member, origin)?;
+        if let Some(proof) = &proof {
             super::runtime_upgrade::replace_image(&mut desired, proof.image())?;
         }
-        if model::contains(&member.data["spec"], &desired) {
+        let allow_empty_init = super::runtime::member_resumed_native_vct(member, origin);
+        // In static-NetPol mode, pre-v2 paused Sandboxes still carry the legacy
+        // template-ref-hash label until their first Op 7 Revive re-stamps cma.io/netpol-profile.
+        let matches_desired =
+            if matches_member_spec(&member.data["spec"], &desired, allow_empty_init) {
+                true
+            } else if self.static_network_policy_mode
+                && origin.claim.name
+                    == super::home_origin::claim_name(
+                        &self.config.deployment,
+                        &origin.claim.request.home.sandbox_id,
+                        origin.claim.request.runtime_generation,
+                    )?
+                && origin
+                    .claim
+                    .request
+                    .pool
+                    .pod_policy
+                    .template_network_policy
+                    .is_some()
+            {
+                let legacy_template =
+                    model::template(&original_config, &origin.claim.request.pool.spec)?;
+                let mut legacy = model::sandbox_spec(&legacy_template, &origin.claim.request.pool);
+                if let Some(proof) = &proof {
+                    super::runtime_upgrade::replace_image(&mut legacy, proof.image())?;
+                }
+                matches_member_spec(&member.data["spec"], &legacy, allow_empty_init)
+            } else {
+                false
+            };
+        if matches_desired {
             if member.data["spec"]["podTemplate"]["spec"]
                 .get("volumes")
                 .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
@@ -330,6 +368,92 @@ impl AgentSandboxPools {
         }
         Ok(())
     }
+
+    /// Rolling-upgrade compatibility: accept a pre-rollout resumed native-VCT
+    /// Sandbox that still carries the exact canonical `initialize-home` initContainer
+    /// and/or canonical runtime `readinessProbe`.
+    pub(crate) fn legacy_init_containers_desired(
+        &self,
+        actual: &DynamicObject,
+        desired: &DynamicObject,
+    ) -> Result<Option<DynamicObject>> {
+        let Some(encoded) = desired.annotations().get(NATIVE_HOME_ANNOTATION) else {
+            return Ok(None);
+        };
+        let desired_empty = desired
+            .data
+            .pointer("/spec/podTemplate/spec/initContainers")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty);
+        let actual_non_empty = actual
+            .data
+            .pointer("/spec/podTemplate/spec/initContainers")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty());
+        let needs_legacy_init = desired_empty && actual_non_empty;
+        let needs_legacy_probe = !has_readiness_probe(&desired.data["spec"])
+            && has_readiness_probe(&actual.data["spec"]);
+        if !needs_legacy_init && !needs_legacy_probe {
+            return Ok(None);
+        }
+        let origin: NativePoolHomeOrigin =
+            serde_json::from_str(encoded).map_err(|_| rejected("invalid native runtime origin"))?;
+        if !origin.claim.request.home.policy.is_native_vct() {
+            return Ok(None);
+        }
+        let original_config = model::binding_config(&self.config, &origin.claim.request.pool);
+        let mut template_spec = if self.static_network_policy_mode {
+            let template = model::template_v2(&original_config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec_v2(&template)
+        } else {
+            let template = model::template(&original_config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec(&template, &origin.claim.request.pool)
+        };
+        if let Some(proof) =
+            super::runtime_upgrade::RuntimeUpgradeProof::from_member(actual, &origin)?
+        {
+            super::runtime_upgrade::replace_image(&mut template_spec, proof.image())?;
+        }
+        let mut legacy = desired.clone();
+        if needs_legacy_init {
+            legacy.data["spec"]["podTemplate"]["spec"]["initContainers"] =
+                template_spec["podTemplate"]["spec"]["initContainers"].clone();
+        }
+        if needs_legacy_probe {
+            // Restore the full canonical container entry so field order matches pre-rollout digests.
+            legacy.data["spec"]["podTemplate"]["spec"]["containers"] =
+                template_spec["podTemplate"]["spec"]["containers"].clone();
+        }
+        let digest = super::super::model::spec_digest(&legacy.data["spec"])?;
+        legacy
+            .annotations_mut()
+            .insert(super::super::SPEC_ANNOTATION.into(), digest);
+        Ok(Some(legacy))
+    }
+}
+
+fn has_readiness_probe(spec: &Value) -> bool {
+    spec.pointer("/podTemplate/spec/containers/0/readinessProbe")
+        .is_some_and(|value| !value.is_null())
+}
+
+fn matches_member_spec(actual: &Value, desired: &Value, allow_resumed_stripped: bool) -> bool {
+    if model::contains(actual, desired) {
+        return true;
+    }
+    if !allow_resumed_stripped {
+        return false;
+    }
+    let mut resumed = desired.clone();
+    resumed["podTemplate"]["spec"]["initContainers"] = json!([]);
+    if model::contains(actual, &resumed) {
+        return true;
+    }
+    if has_readiness_probe(actual) {
+        return false;
+    }
+    super::runtime::strip_resumed_native_vct_spec(&mut resumed);
+    model::contains(actual, &resumed)
 }
 
 pub(super) fn explicit_volumes(origin: &NativePoolHomeOrigin) -> Result<Value> {

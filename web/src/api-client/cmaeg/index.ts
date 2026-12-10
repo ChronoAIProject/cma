@@ -105,6 +105,9 @@ export class Cmaeg {
   createChannelConnection(body: CreateConnection, options: CreateConnectionOptions) {
     return this.#connections.createChannelConnection(body, options);
   }
+  getChannelConnectionCensus(options?: ConnectionOptions) {
+    return this.#connections.getChannelConnectionCensus(options);
+  }
   listChannelConnections(options?: ListConnectionsOptions) {
     return this.#connections.listChannelConnections(options);
   }

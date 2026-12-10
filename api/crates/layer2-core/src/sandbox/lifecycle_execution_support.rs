@@ -1,66 +1,16 @@
 use crate::seconds_from_rfc3339;
 
-use super::{
-    RuntimeBinding, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxModelError, SandboxReviveFailureClass, SandboxRevivePhase, SandboxWorkStep,
-};
+use super::lifecycle::{MajorOpKind, OpExecPhase};
+use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
 const MAX_RUNTIME_ID_BYTES: usize = 512;
 const MAX_RUNTIME_VERSION_BYTES: usize = 512;
 
 impl Sandbox {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn advance_recovery_phase(
-        &mut self,
-        revive_current: SandboxRevivePhase,
-        revive_next: SandboxRevivePhase,
-        rotation_current: SandboxImageRotationPhase,
-        rotation_next: SandboxImageRotationPhase,
-        holder: &str,
-        fence: u64,
-        at: String,
-    ) -> Result<(), SandboxModelError> {
-        self.apply_claimed(holder, fence, at.clone(), at, |next| {
-            match next.lifecycle.operation.as_mut() {
-                Some(SandboxLifecycleOperation::Revive { phase, .. })
-                    if *phase == revive_current =>
-                {
-                    *phase = revive_next;
-                }
-                Some(SandboxLifecycleOperation::ImageRotation { phase, .. })
-                    if *phase == rotation_current =>
-                {
-                    *phase = rotation_next;
-                }
-                _ => return Err(invalid_execution()),
-            }
-            Ok(())
-        })
-    }
-
     pub(super) fn apply_claimed<T>(
         &mut self,
         holder: &str,
         fence: u64,
-        ready_at: String,
-        at: String,
-        mutate: impl FnOnce(&mut Sandbox) -> Result<T, SandboxModelError>,
-    ) -> Result<T, SandboxModelError> {
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::RunLifecycleOperation,
-            ready_at,
-            at,
-            mutate,
-        )
-    }
-
-    pub(super) fn apply_claimed_with_step<T>(
-        &mut self,
-        holder: &str,
-        fence: u64,
-        next_step: SandboxWorkStep,
         ready_at: String,
         at: String,
         mutate: impl FnOnce(&mut Sandbox) -> Result<T, SandboxModelError>,
@@ -72,7 +22,14 @@ impl Sandbox {
         let expected_revision = self.revision.checked_add(1).ok_or_else(invalid_execution)?;
         let mut next = self.clone();
         let result = mutate(&mut next)?;
-        next.work.advance(holder, fence, next_step, ready_at)?;
+        if next.operation_lease() != self.operation_lease() {
+            return Err(invalid_execution());
+        }
+        if next.in_flight_operation().is_some() {
+            next.work.reset_schedule(ready_at);
+        } else {
+            next.work.settle(ready_at);
+        }
         if next.revision == self.revision {
             next.revision = expected_revision;
         } else if next.revision != expected_revision {
@@ -86,7 +43,15 @@ impl Sandbox {
 
     pub(super) fn require_lifecycle_claim(&self) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.work.step != SandboxWorkStep::RunLifecycleOperation || self.work.lease.is_none() {
+        if self.in_flight_operation().is_none_or(|lease| {
+            lease.phase != OpExecPhase::Executing
+                || !matches!(
+                    lease.op_kind,
+                    MajorOpKind::PauseSandbox
+                        | MajorOpKind::ReviveSandbox
+                        | MajorOpKind::UpdateSandboxImage
+                )
+        }) {
             return Err(invalid_execution());
         }
         Ok(())
@@ -98,39 +63,13 @@ impl Sandbox {
         fence: u64,
     ) -> Result<(), SandboxModelError> {
         self.require_lifecycle_claim()?;
-        if !self.work.owns(holder, fence) {
+        if self
+            .in_flight_operation()
+            .is_none_or(|lease| lease.owner_member != holder || lease.op_fence != fence)
+        {
             return Err(invalid_execution());
         }
         Ok(())
-    }
-}
-
-pub(super) fn queued_message_phase(operation: Option<&SandboxLifecycleOperation>) -> bool {
-    matches!(
-        operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::QueuedMessageDelivery,
-            ..
-        }) | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::QueuedMessageDelivery,
-            ..
-        })
-    )
-}
-
-pub(super) fn lifecycle_failure_class(
-    operation: &SandboxLifecycleOperation,
-) -> SandboxReviveFailureClass {
-    match operation {
-        SandboxLifecycleOperation::Pause { .. } => SandboxReviveFailureClass::RestoreFailed,
-        SandboxLifecycleOperation::Revive { phase, .. } => phase.failure_class(),
-        SandboxLifecycleOperation::ImageRotation { phase, .. } => match phase {
-            SandboxImageRotationPhase::RuntimeProvisioning
-            | SandboxImageRotationPhase::CredentialDelivery => {
-                SandboxReviveFailureClass::ProvisioningFailed
-            }
-            _ => SandboxReviveFailureClass::RestoreFailed,
-        },
     }
 }
 

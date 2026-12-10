@@ -6,9 +6,10 @@ use crate::{
     provider::ProviderSandboxRequest, Result, RuntimeFinalityReceipt, RuntimeHandle,
     RuntimeProviderIncarnation, RuntimeProvisionReceipt,
 };
+use k8s_openapi::api::core::v1::Pod;
 use kube::{
     api::{
-        DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams, Preconditions,
+        DeleteParams, DynamicObject, Patch, PatchParams, PostParams, Preconditions,
         PropagationPolicy,
     },
     ResourceExt,
@@ -17,6 +18,39 @@ use serde_json::json;
 use std::time::Duration;
 
 impl AgentSandboxClient {
+    /// Verify API server reachability and agent-sandbox CRD registration via
+    /// API discovery without issuing any Kubernetes resource LIST calls.
+    pub async fn preflight(&self) -> Result<()> {
+        self.client.apiserver_version().await.map_err(api_error)?;
+        let core = self
+            .client
+            .list_api_group_resources("agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !core.resources.iter().any(|r| r.name == "sandboxes") {
+            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
+        }
+        let extensions = self
+            .client
+            .list_api_group_resources("extensions.agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !extensions
+            .resources
+            .iter()
+            .any(|r| r.name == "sandboxclaims")
+            || !extensions
+                .resources
+                .iter()
+                .any(|r| r.name == "sandboxwarmpools")
+        {
+            return Err(unavailable(
+                "extensions.agents.x-k8s.io/v1beta1 warm pool CRDs missing",
+            ));
+        }
+        Ok(())
+    }
+
     async fn desired(&self, request: &ProviderSandboxRequest) -> Result<DynamicObject> {
         self.desired_at(request, &model::name(request)?).await
     }
@@ -26,6 +60,16 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         name: &str,
     ) -> Result<DynamicObject> {
+        self.desired_at_with_member(request, name)
+            .await
+            .map(|(desired, _)| desired)
+    }
+
+    pub(super) async fn desired_at_with_member(
+        &self,
+        request: &ProviderSandboxRequest,
+        name: &str,
+    ) -> Result<(DynamicObject, Option<DynamicObject>)> {
         let desired = model::desired_at(&self.config, request, &self.control_token(name), name)?;
         for volume in &request.volumes {
             let claim = self
@@ -34,7 +78,10 @@ impl AgentSandboxClient {
                 .await
                 .map_err(api_error)?;
             if let Some(origin) = self.pools.volume_origin(&claim).await? {
-                return self.pools.runtime_desired(&origin, request, name).await;
+                return self
+                    .pools
+                    .runtime_desired_with_member(&origin, request, name)
+                    .await;
             }
             let allocation: crate::HomeVolumeRequest = claim
                 .annotations()
@@ -65,7 +112,7 @@ impl AgentSandboxClient {
                 return Err(rejected("PVC UID differs from its admitted home binding"));
             }
         }
-        Ok(desired)
+        Ok((desired, None))
     }
 
     pub(super) fn matches(&self, actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
@@ -78,6 +125,8 @@ impl AgentSandboxClient {
                 return Err(rejected("native Sandbox UID differs from its adopted home"));
             }
         }
+        let legacy = self.pools.legacy_init_containers_desired(actual, desired)?;
+        let desired = legacy.as_ref().unwrap_or(desired);
         if actual
             .annotations()
             .get(super::pool::runtime_upgrade::UPGRADE_ANNOTATION)
@@ -89,9 +138,8 @@ impl AgentSandboxClient {
             || desired
                 .annotations()
                 .iter()
-                .any(|(k, v)| actual.annotations().get(k) != Some(v))
-            || actual.annotations().get(SPEC_ANNOTATION)
-                != desired.annotations().get(SPEC_ANNOTATION)
+                .any(|(k, v)| k != SPEC_ANNOTATION && actual.annotations().get(k) != Some(v))
+            || !model::spec_annotation_matches(actual, desired)?
         {
             return Err(rejected(
                 "Sandbox identity conflicts with its creation request",
@@ -116,6 +164,43 @@ impl AgentSandboxClient {
     pub async fn create(&self, request: &ProviderSandboxRequest) -> Result<RuntimeHandle> {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_ok()
+        {
+            let key = request
+                .metadata
+                .get(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+                .ok_or_else(|| rejected("journaled Create lacks an admitted allocation key"))?;
+            let identity = crate::hosted::provider_request_identity(request)?;
+            model::allocation_sandbox_id(key, &identity.sandbox_id)?;
+            let post = super::allocation_dispatch::recorded_post(
+                &identity.sandbox_id,
+                identity.generation,
+                &self.scope,
+                crate::create_allocation::AllocationResource::Sandbox,
+                &desired,
+            )?
+            .ok_or_else(|| rejected("journaled Create lacks dispatch authority"))?;
+            let object = super::allocation_dispatch::create(
+                &self.sandboxes,
+                &desired,
+                post,
+                async |desired| {
+                    super::allocation_dispatch::send_once(&self.sandboxes, desired).await
+                },
+                |actual, desired| self.matches(actual, desired),
+            )
+            .await?;
+            return handle(&object);
+        }
+        if let Some(key) = request
+            .metadata
+            .get(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
+        {
+            let identity = crate::hosted::provider_request_identity(request)?;
+            model::allocation_sandbox_id(key, &identity.sandbox_id)?;
+        }
         let object = match self.sandboxes.get_opt(&name).await.map_err(api_error)? {
             Some(object) => object,
             None => match self
@@ -142,10 +227,10 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
     ) -> Result<Option<DynamicObject>> {
         let (name, _) = parse_handle(runtime)?;
-        let desired = self.desired_at(request, name).await?;
         let Some(actual) = self.get(runtime).await? else {
             return Ok(None);
         };
+        let desired = self.desired_at(request, name).await?;
         self.matches(&actual, &desired)?;
         Ok(Some(actual))
     }
@@ -155,34 +240,28 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<super::PodBinding> {
-        match self.wait_ready_outcome(runtime, timeout).await? {
-            super::WaitReadyOutcome::Ready(binding) => Ok(binding),
+        self.wait_ready_objects(runtime, timeout)
+            .await
+            .map(|(_, _, binding)| binding)
+    }
+
+    pub(super) async fn wait_ready_objects(
+        &self,
+        runtime: &RuntimeHandle,
+        timeout: Duration,
+    ) -> Result<(DynamicObject, Pod, super::PodBinding)> {
+        match self
+            .wait_ready_for_target_generation(runtime, timeout, None, None)
+            .await?
+        {
+            super::WaitReadyOutcome::Ready(ready) => Ok(ready),
+            super::WaitReadyOutcome::TargetStartupExited(exit) => {
+                Err(crate::AdapterError::RuntimeTargetStartupExited(exit))
+            }
             super::WaitReadyOutcome::WaitingBlocked { reason, .. } => Err(unavailable(&format!(
                 "Sandbox runtime container is stuck in {reason}"
             ))),
         }
-    }
-
-    pub(crate) async fn wait_ready_outcome(
-        &self,
-        runtime: &RuntimeHandle,
-        timeout: Duration,
-    ) -> Result<super::WaitReadyOutcome> {
-        tokio::time::timeout(timeout, async {
-            let started = tokio::time::Instant::now();
-            loop {
-                match self.poll_ready_binding(runtime).await {
-                    Ok(Some(outcome)) => return Ok(outcome),
-                    Ok(None) | Err(crate::AdapterError::Unavailable(_)) => {
-                        tokio::time::sleep(super::observation::refresh_delay(started.elapsed()))
-                            .await
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        })
-        .await
-        .map_err(|_| unavailable("Sandbox readiness is still pending"))?
     }
 
     /// The caller coordinates its Agent writers before changing operating mode.
@@ -253,25 +332,18 @@ impl AgentSandboxClient {
     ) -> Result<RuntimeProvisionReceipt> {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
-        let before = self
+        if self
             .sandboxes
-            .list(
-                &ListParams::default()
-                    .labels(&self.selector())
-                    .fields(&format!("metadata.name={name}"))
-                    .limit(2),
-            )
+            .get_opt(&name)
             .await
-            .map_err(api_error)?;
-        if !before.items.is_empty() || before.metadata.continue_.is_some_and(|s| !s.is_empty()) {
+            .map_err(api_error)?
+            .is_some()
+        {
             return Err(rejected(
                 "existing Sandbox cannot acquire a new creation receipt",
             ));
         }
-        let before_version = before
-            .metadata
-            .resource_version
-            .ok_or_else(|| unavailable("pre-create observation has no version"))?;
+        let before_version = "absent-get".to_owned();
         // Receipts require the successful original response. Read-after-timeout
         // can recover ordinary allocation, but cannot forge a dispatch receipt.
         let object = self
@@ -355,41 +427,22 @@ impl AgentSandboxClient {
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
             loop {
-                let objects = self
-                    .sandboxes
-                    .list(
-                        &ListParams::default()
-                            .fields(&format!("metadata.name={name}"))
-                            .limit(2),
-                    )
-                    .await
-                    .map_err(api_error)?;
-                if objects
-                    .metadata
-                    .continue_
+                let observed = self.sandboxes.get_opt(name).await.map_err(api_error)?;
+                let original_exists = observed
                     .as_ref()
-                    .is_some_and(|s| !s.is_empty())
-                {
-                    return Err(unavailable("deletion observation is incomplete"));
-                }
-                let original_exists = objects
-                    .items
-                    .iter()
-                    .any(|object| object.uid().as_deref() == Some(uid));
+                    .is_some_and(|object| object.uid().as_deref() == Some(uid));
                 let pod_absence = if original_exists {
                     None
                 } else {
-                    self.pools.member_pod_absence_version(uid).await?
+                    self.pools.member_pod_absence_version(name, uid).await?
                 };
                 if let Some(pod_version) = pod_absence {
-                    return Ok((
-                        objects
-                            .metadata
-                            .resource_version
-                            .filter(|version| !version.is_empty())
-                            .ok_or_else(|| unavailable("missing Sandbox list version"))?,
-                        pod_version,
-                    ));
+                    let sandbox_version = observed
+                        .as_ref()
+                        .and_then(|object| object.resource_version())
+                        .filter(|version| !version.is_empty() && version != "0")
+                        .unwrap_or_else(|| "absent-get".into());
+                    return Ok((sandbox_version, pod_version));
                 }
                 tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
             }
@@ -399,7 +452,7 @@ impl AgentSandboxClient {
     }
 }
 
-fn delete_parameters(object: &DynamicObject) -> DeleteParams {
+pub(super) fn delete_parameters(object: &DynamicObject) -> DeleteParams {
     DeleteParams {
         propagation_policy: Some(PropagationPolicy::Foreground),
         preconditions: Some(Preconditions {
@@ -409,3 +462,7 @@ fn delete_parameters(object: &DynamicObject) -> DeleteParams {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle_tests.rs"]
+mod tests;

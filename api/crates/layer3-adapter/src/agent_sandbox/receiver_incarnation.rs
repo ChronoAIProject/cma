@@ -9,6 +9,7 @@ pub(crate) struct ReceiverIncarnation {
     started_at: String,
     runtime_generation: Option<u64>,
     sandbox_generation: Option<i64>,
+    pub(crate) runtime_contract: Option<String>,
 }
 
 impl ReceiverIncarnation {
@@ -32,7 +33,7 @@ impl AgentSandboxClient {
         expected: &PodBinding,
     ) -> Result<ReceiverIncarnation> {
         let (sandbox, pod) = self.ready_runtime_pod(runtime).await?;
-        if model::pod_binding(&sandbox, &pod)? != *expected {
+        if model::runtime_pod_binding(&sandbox, &pod)? != *expected {
             return Err(rejected("runtime receiver incarnation changed"));
         }
         let invalid = || rejected("runtime receiver incarnation is incomplete");
@@ -95,11 +96,15 @@ impl AgentSandboxClient {
                     .ok_or_else(invalid)
             })
             .transpose()?;
+        // Retain the contract in the same evidence as the running container so
+        // the post-read incarnation comparison also detects contract drift.
+        let runtime_contract = sandbox.annotations().get("cma/runtime-contract").cloned();
         Ok(ReceiverIncarnation {
             image_id: container.image_id.clone(),
             started_at: started_at.0.to_string(),
             runtime_generation,
             sandbox_generation: sandbox.metadata.generation,
+            runtime_contract,
         })
     }
 }

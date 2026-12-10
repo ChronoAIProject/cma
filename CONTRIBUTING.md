@@ -71,6 +71,10 @@ Run the relevant Rust checks from `api/` and web checks from `web/` using the
 pinned toolchains and lockfiles. Run the public repository boundary regression
 suite with `ruby .github/scripts/check-public-tree-tests.rb`.
 
+Pull requests into `develop` are merged with a merge commit, so each commit of
+the branch stays in the history of `develop`. Do not squash a branch when
+merging it.
+
 ## Data migrations
 
 For each selected release batch, inventory affected stores, formats and every

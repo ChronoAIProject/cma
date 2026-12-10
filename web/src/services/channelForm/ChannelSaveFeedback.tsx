@@ -1,18 +1,10 @@
 import { Button } from '../../ui/Button';
-import type { EditorSection } from './model';
+import type { PreparedSubmission } from '../studio/types';
 
-export interface PendingChannelSave {
-  uncertain?: boolean;
-  versionConflict?: boolean;
-  key: string;
-  body: string;
-  record: string;
-  path: string;
-  method: 'POST' | 'PUT';
-  section: EditorSection;
-  kind: 'channel' | 'routing';
-  credentialKeys: readonly string[];
-}
+export type PendingChannelSave = PreparedSubmission & {
+  readonly uncertain?: boolean;
+  readonly versionConflict?: boolean;
+};
 
 export function ChannelSaveFeedback({
   notice,

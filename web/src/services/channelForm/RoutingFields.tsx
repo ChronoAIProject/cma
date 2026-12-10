@@ -1,98 +1,19 @@
 import { ConsumerTargetsField } from './ConsumerTargetsField';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
 import { RoutingRulesSection } from './RoutingRulesSection';
+import { object, optional, strings, type Fields } from './model';
 import {
-  object,
-  optional,
-  records,
-  strings,
-  without,
-  type EditorSection,
-  type Fields,
-} from './model';
-import {
+  consumerNameError,
+  consumerNamePattern,
+  routingLimitErrors,
+  routingLimits,
+  replyLabelError,
+  telegramReplyUnavailable,
   channelConsumers,
   defaultTargetsValidation,
   effectiveMaxTargets,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 
-export const consumerNamePattern = '[a-z][a-z0-9_-]{1,31}';
-const consumerNameRegex = new RegExp(`^${consumerNamePattern}$`);
-export const consumerNameErrorMessage =
-  'Use 2 to 32 characters: start with a lowercase letter, followed by lowercase letters, digits, _ or -.';
-
-export function consumerNameError(value: unknown): string | undefined {
-  return typeof value === 'string' && consumerNameRegex.test(value)
-    ? undefined
-    : consumerNameErrorMessage;
-}
-
-export function selectedConsumer(
-  routing: Fields,
-  section: EditorSection,
-): { consumer?: Fields; path?: string } {
-  if (section.kind !== 'consumer') return {};
-  if (section.id === 'default')
-    return { consumer: object(routing.default_consumer), path: '/routing/default_consumer' };
-  const consumers = records(routing.consumers);
-  const index = consumers.findIndex((v) => v.id === section.id);
-  return index >= 0 ? { consumer: consumers[index], path: `/routing/consumers/${index}` } : {};
-}
-
-const routingLimits = {
-  max_targets: 8,
-  max_hops: 4,
-  per_consumer_per_minute: 30,
-  per_channel_per_minute: 60,
-} as const;
-
-export function routingLimitErrors(value: Fields) {
-  const events = object(value.agent_events);
-  const invalid = (candidate: unknown, maximum: number) =>
-    typeof candidate !== 'number' ||
-    !Number.isInteger(candidate) ||
-    candidate < 1 ||
-    candidate > maximum
-      ? `Enter a whole number from 1 to ${maximum}.`
-      : undefined;
-  return {
-    max_targets: invalid(value.max_targets ?? 4, routingLimits.max_targets),
-    max_hops: invalid(events.max_hops ?? 2, routingLimits.max_hops),
-    per_consumer_per_minute: invalid(
-      events.per_consumer_per_minute ?? 10,
-      routingLimits.per_consumer_per_minute,
-    ),
-    per_channel_per_minute: invalid(
-      events.per_channel_per_minute ?? 30,
-      routingLimits.per_channel_per_minute,
-    ),
-  };
-}
-
-export const initialRouting = (): Fields => ({
-  version: 1,
-  default_consumer: { name: 'default' },
-  consumers: [],
-  rules: [],
-  default_targets: ['default'],
-  max_targets: 4,
-  reply_label: 'auto',
-});
-export function routingRequest(value: Fields): Fields {
-  return {
-    ...value,
-    consumers: records(value.consumers).map((v) =>
-      without(v, [
-        'profile',
-        'profile_digest',
-        'provider',
-        'agent_key_hash',
-        'pending',
-        'created_at',
-      ]),
-    ),
-  };
-}
 export function ConsumerPolicyFields({
   value,
   onChange,
@@ -124,6 +45,7 @@ export function ConsumerPolicyFields({
       <TextField
         path={path ? `${path}/label` : undefined}
         label="Reply display name"
+        validationMessage={replyLabelError(value.label)}
         value={value.label}
         onChange={(v) => set('label', v || undefined)}
       />
@@ -195,9 +117,7 @@ export function RoutingFields({
   const consumers = channelConsumers(value);
   const maxTargets = effectiveMaxTargets(value);
   const defaultTargets = defaultTargetsValidation(value);
-  const telegramUnavailable = records(sources).some((source) => source.type === 'telegram')
-    ? undefined
-    : 'Requires a Direct Telegram bot attached to this channel.';
+  const telegramUnavailable = telegramReplyUnavailable(sources);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   return (
     <>
@@ -275,6 +195,7 @@ export function RoutingFields({
         />
         {['telegram_chat', 'relay_conversation'].includes(String(destination.type)) ? (
           <TextField
+            path="/routing/default_reply/source_id"
             label="Reply source ID"
             value={destination.source_id}
             hint={destination.type === 'telegram_chat' ? telegramUnavailable : undefined}

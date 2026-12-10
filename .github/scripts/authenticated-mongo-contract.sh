@@ -97,7 +97,11 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # Migration contracts require isolated credentials, real DDL and a replica set.
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cma) and test(=store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows)'
+contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cma-service-migrations) and kind(lib)'
+contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cma) and kind(test) and binary(=migration_operator_cli) and test(=activation_checks_database_privileges_and_records_the_shared_principal)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~migrations::)'
 
@@ -204,11 +208,6 @@ CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI" \
 
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cma) and test(=auth::account_standing::mongo_tests::replicas::fresh_snapshot_cannot_mask_real_database_permission_failure)'
-
-# Fixed-pin retirement verifies a denial using the restricted runtime role.
-CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI" \
-  contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cma) and test(=store::native_warm_pools::retirement::machine_selection::tests::fixed_pin_machine_selection_works_without_released_runtime_grant)'
 
 CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI" \
   CMA_TEST_CMA_EXECUTABLE="${CARGO_TARGET_DIR:-$PWD/target}/debug/cma" \

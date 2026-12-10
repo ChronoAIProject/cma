@@ -1,30 +1,25 @@
-use layer2_core::sandbox::{Agent, AgentWorkStep};
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction, WorktreeReceipt, WorktreeRequest};
+use layer2_core::agent_ownership::{Authority, OwnershipToken};
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
+#[cfg(test)]
+use layer2_core::sandbox::Agent;
+use layer3_adapter::owner_protocol::TransportAuthority;
+#[cfg(test)]
+use layer3_adapter::AgentProcessAction;
+use layer3_adapter::{AdapterError, AgentOpenRequest};
+use tokio::sync::mpsc;
 
-use super::support::{runtime_options, AgentContext, WorkerFailure};
-use crate::sandbox::live_agents::{LiveAgentRegistryError, LiveAgentTarget};
+use super::same_recovery_observation;
+use super::support::runtime_options;
+#[cfg(test)]
+use super::support::{AgentContext, WorkerFailure};
+#[cfg(test)]
+use crate::sandbox::live_agents::LiveAgentRegistryError;
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::store::MongoSandboxStore;
 
-pub(super) fn live_target(agent: &Agent) -> Result<LiveAgentTarget, WorkerFailure> {
-    match (
-        agent.conversation.conversation_id.as_ref(),
-        agent.conversation.runtime_generation,
-    ) {
-        (Some(conversation_id), Some(runtime_generation))
-            if !conversation_id.trim().is_empty() && runtime_generation > 0 =>
-        {
-            Ok(LiveAgentTarget {
-                agent_id: agent.id.clone(),
-                conversation_id: conversation_id.clone(),
-                runtime_generation,
-            })
-        }
-        _ => Err(WorkerFailure::terminal(
-            "agent_conversation_state_invalid",
-            "agent conversation identity is incomplete",
-        )),
-    }
-}
+pub(super) const UPDATE_BUFFER: usize = 256;
 
+#[cfg(test)]
 pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
     id.filter(|value| !value.trim().is_empty() && value.len() <= 512)
         .ok_or_else(|| {
@@ -35,20 +30,7 @@ pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, Worker
         })
 }
 
-pub(super) fn valid_worktree_receipt(
-    context: &AgentContext,
-    request: &WorktreeRequest,
-    receipt: &WorktreeReceipt,
-) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace == request.workspace
-        && receipt.name == request.name
-        && receipt.path == context.worktree.path
-        && receipt.branch == context.worktree.branch
-        && receipt.base_commit == context.worktree.base_commit
-}
-
+#[cfg(test)]
 pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
     match error {
         LiveAgentRegistryError::StaleGeneration | LiveAgentRegistryError::NotAttached => {
@@ -60,19 +42,413 @@ pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
     }
 }
 
-pub(super) fn has_startup_evidence(agent: &Agent, step: AgentWorkStep) -> bool {
-    agent
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == step)
-        || agent.work.cleanup_debt.iter().any(|debt| debt.step == step)
-}
-
+#[cfg(test)]
 pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
     AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
         runtime_options(agent, &context.sandbox, &context.worktree),
         None,
     )
+}
+
+fn records_attachment(
+    registry: &LiveAgentRegistry,
+    target: &LiveAgentTarget,
+    owner: &OwnershipToken,
+    fence: u64,
+) -> bool {
+    let Some(recording) = registry.published_attachment(target) else {
+        return false;
+    };
+    // Hold the same recording identity across both observations. A successor
+    // with the same conversation and generation receives a different nonce.
+    recording.identity().authority_fence == fence
+        && registry.owned_target_is_recording(target, owner)
+        && registry.recovery_attachment_is_active(target, fence)
+        && registry.published_attachment(target).as_ref() == Some(&recording)
+}
+
+fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
+    match error {
+        AdapterError::AtCapacity(_) | AdapterError::RuntimeCapacity(_) => {
+            SandboxStoreError::SessionCapacityUnavailable
+        }
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            SandboxStoreError::TransactionCleanupCapacityExhausted
+        }
+        AdapterError::AccessRevoked
+        | AdapterError::StaleFence { .. }
+        | AdapterError::OperationIdentityConflict(_) => SandboxStoreError::Conflict,
+        error => SandboxStoreError::Unavailable(error.to_string()),
+    }
+}
+
+pub(super) enum AttachmentFailure {
+    Store(SandboxStoreError),
+    InspectionUnavailable(SandboxStoreError),
+}
+
+impl From<SandboxStoreError> for AttachmentFailure {
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<AttachmentFailure> for SandboxStoreError {
+    fn from(error: AttachmentFailure) -> Self {
+        match error {
+            AttachmentFailure::Store(error) | AttachmentFailure::InspectionUnavailable(error) => {
+                error
+            }
+        }
+    }
+}
+
+impl super::AgentWorker {
+    /// Returns whether this attempt installed a recording. Recovery callers
+    /// can skip a redundant wake when the exact recording was already live.
+    pub(super) async fn attach_runtime_witness(
+        &self,
+        store: &MongoSandboxStore,
+        authority: &Authority,
+        target: &LiveAgentTarget,
+        sandbox_id: &layer2_core::SandboxId,
+        startup: Option<(&AgentStartupClaim, &AgentStartupReady)>,
+    ) -> Result<bool, AttachmentFailure> {
+        if authority.token.agent_id != target.agent_id || !authority.is_current() {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        let registry = &self.dependencies.registry;
+        // The provider replaces its previous link during Attach. Hold this
+        // Agent's lock through readback and publication to preserve that order.
+        let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
+        if startup.is_none() {
+            authority
+                .check()
+                .await
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        let observed = store
+            .read_runtime_attachment(&authority.token, startup)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        if observed.sandbox.id != *sandbox_id
+            || observed.attachment.conversation_id != target.conversation_id
+            || observed.attachment.conversation_generation != target.runtime_generation
+            || !authority.is_current()
+        {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        let fence = observed.attachment.authority_fence;
+        let reuse = records_attachment(registry, target, &authority.token, fence);
+        if !reuse {
+            if registry
+                .published_attachment(target)
+                .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+            let channel = self
+                .reconnect_runtime_witness(authority, &observed, updates, startup.is_some())
+                .await?;
+            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            let witness = if startup.is_some() {
+                if !authority.is_current()
+                    || registry
+                        .published_attachment(target)
+                        .is_some_and(|recording| recording.identity().authority_fence > fence)
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                observed
+            } else {
+                let current = store
+                    .read_runtime_attachment(&authority.token, startup)
+                    .await?
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if !authority.is_current()
+                    || current.attachment != observed.attachment
+                    || current.worktree != observed.worktree
+                    || !same_recovery_observation(&observed.agent, &current.agent)
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                current
+            };
+            registry
+                .attach_verified_runtime(
+                    &witness,
+                    channel.input,
+                    receive,
+                    self.dependencies.updates.clone(),
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
+        {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        Ok(!reuse)
+    }
+
+    pub(super) async fn reconnect_runtime_witness(
+        &self,
+        authority: &Authority,
+        observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
+        updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        skip_inspection: bool,
+    ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
+        use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+
+        let receipt = &observed.attachment;
+        let offered =
+            super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
+        offered
+            .require(observed.agent.capabilities.iter())
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction(
+                    "startup receiver does not provide admitted capabilities",
+                )
+            })?;
+        let runtime = if skip_inspection {
+            layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
+        } else {
+            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
+                self.dependencies.adapter.as_ref(),
+                &observed.sandbox,
+                &self.config.deployment_id,
+                &layer3_adapter::InspectionAdmission::claimed_agent_start(),
+            )
+            .await
+            .map_err(|error| {
+                if matches!(error, AdapterError::Unavailable(_)) {
+                    AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
+                } else {
+                    AttachmentFailure::Store(attachment_refusal(error))
+                }
+            })?;
+            if runtime.as_str() != receipt.runtime_id {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            runtime
+        };
+        let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
+        let identity = HostedAttachmentIdentity {
+            runtime: runtime.clone(),
+            slot: options.slot.clone(),
+            authority_fence: receipt.authority_fence,
+            boot_id: receipt.boot_id.clone(),
+            rt_op_id: receipt.rt_op_id.clone(),
+            conversation_id: layer3_adapter::ConversationId::new(receipt.conversation_id.as_str()),
+            stream_id: receipt.stream_id,
+        };
+        let request = AgentOpenRequest::new(
+            &receipt.rt_op_id,
+            options,
+            Some(receipt.conversation_id.clone()),
+        );
+        let prompt = observed.agent.conversation.active_turn.map(|turn| {
+            layer3_adapter::PromptIdentity::new(
+                &receipt.conversation_id,
+                receipt.conversation_generation,
+                turn,
+            )
+        });
+        if !authority.is_current() {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        let attach = with_hosted_attachment_identity(
+            identity,
+            self.dependencies.adapter.reconnect_agent_with_prompt(
+                &runtime,
+                receipt.authority_fence,
+                &request,
+                &receipt.conversation_id,
+                prompt,
+                updates,
+            ),
+        );
+        tokio::time::timeout(self.config.open_timeout, attach)
+            .await
+            .map_err(|_| {
+                SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
+            })?
+            .map_err(|error| attachment_refusal(error).into())
+    }
+}
+
+#[cfg(test)]
+impl super::AgentWorker {
+    pub(in crate::sandbox) async fn attach_memory_startup(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+        use layer3_adapter::{ConversationId, RuntimeHandle};
+
+        let ready = self
+            .dependencies
+            .store
+            .get_agent(&claim.agent.id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        if ready.id != proof.agent_id
+            || ready.status != layer2_core::sandbox::AgentStatus::Ready
+            || ready.conversation.conversation_id.as_ref() != Some(&proof.conversation_id)
+            || ready.conversation.runtime_generation != Some(proof.runtime_generation)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let binding = claim
+            .sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let runtime = RuntimeHandle(binding.runtime_id.clone());
+        let options = runtime_options(&ready, &claim.sandbox, &claim.worktree);
+        let identity = HostedAttachmentIdentity {
+            runtime: runtime.clone(),
+            slot: options.slot.clone(),
+            authority_fence: proof.authority_fence,
+            boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
+            rt_op_id: proof.effect_key.clone(),
+            conversation_id: ConversationId::new(proof.conversation_id.as_str()),
+            stream_id: None,
+        };
+        let request = AgentOpenRequest::new(
+            &proof.effect_key,
+            options,
+            Some(proof.conversation_id.clone()),
+        );
+        let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+        let channel = with_hosted_attachment_identity(
+            identity,
+            self.dependencies.adapter.reconnect_agent(
+                &runtime,
+                proof.authority_fence,
+                &request,
+                &proof.conversation_id,
+                updates,
+            ),
+        )
+        .await
+        .map_err(attachment_refusal)?;
+        if channel.conversation_id.as_ref() != Some(&proof.conversation_id) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &self.dependencies.registry;
+        let attachment = registry
+            .attach(
+                ready.id,
+                proof.conversation_id.clone(),
+                proof.runtime_generation,
+                proof.authority_fence,
+                ready.capabilities,
+                channel.input,
+                receive,
+                self.dependencies.updates.clone(),
+            )
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if registry.publish_and_activate(&attachment).is_err() {
+            registry.rollback(&attachment);
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use layer2_core::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::{store::InMemorySandboxStore, DurableAgentUpdateRecorder};
+    use layer2_core::{AgentId, RuntimeCapabilities};
+    use layer3_adapter::ConversationInputSender;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn startup_reuses_only_the_published_fence_under_the_same_owner() {
+        let registry = Arc::new(LiveAgentRegistry::default());
+        let coordinator = OwnershipCoordinator::register(
+            Arc::new(MemoryOwnershipStore::default()),
+            Member {
+                instance_id: "attachment-owner".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://attachment-owner.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 8,
+            },
+        )
+        .await
+        .unwrap();
+        registry.install_ownership(coordinator.clone());
+        let target = LiveAgentTarget {
+            agent_id: AgentId::generate(),
+            conversation_id: "original-conversation".into(),
+            runtime_generation: 3,
+        };
+        let owner = coordinator
+            .acquire(&target.agent_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let recorder = DurableAgentUpdateRecorder::new(Arc::new(InMemorySandboxStore::default()));
+        let mut senders = Vec::new();
+        for fence in [6, 7, 8] {
+            let (sender, updates) = mpsc::channel(1);
+            let attachment = owner
+                .run(async {
+                    registry.attach(
+                        target.agent_id.clone(),
+                        target.conversation_id.clone(),
+                        target.runtime_generation,
+                        fence,
+                        RuntimeCapabilities::default(),
+                        ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                        updates,
+                        recorder.clone(),
+                    )
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            registry.publish_and_activate(&attachment).unwrap();
+            senders.push(sender);
+            assert!(registry.owned_target_is_recording(&target, &owner.token));
+            assert_eq!(
+                records_attachment(&registry, &target, &owner.token, 7),
+                fence == 7
+            );
+        }
+    }
+
+    #[test]
+    fn attachment_keeps_capacity_custody_and_transport_failures_distinct() {
+        assert_eq!(
+            attachment_refusal(AdapterError::AtCapacity("stream slots in use".into())),
+            SandboxStoreError::SessionCapacityUnavailable
+        );
+        assert_eq!(
+            attachment_refusal(AdapterError::AccessRevoked),
+            SandboxStoreError::Conflict
+        );
+        assert_eq!(
+            attachment_refusal(AdapterError::StaleFence { current_fence: 8 }),
+            SandboxStoreError::Conflict
+        );
+        assert!(matches!(
+            attachment_refusal(AdapterError::Unavailable("receiver disconnected".into())),
+            SandboxStoreError::Unavailable(_)
+        ));
+    }
 }

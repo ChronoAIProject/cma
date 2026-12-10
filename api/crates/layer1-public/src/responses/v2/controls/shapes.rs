@@ -114,7 +114,7 @@ impl From<layer2_core::sandbox::agent_io::CommandFailureCode> for V2CommandFailu
             Core::ConnectionsRequired => Self::ConnectionsRequired,
             Core::AgentUnavailable => Self::AgentUnavailable,
             Core::TargetTurnChanged => Self::TargetTurnChanged,
-            Core::RuntimeUnavailable => Self::RuntimeUnavailable,
+            Core::RuntimeUnavailable | Core::SandboxReviveTimeout => Self::RuntimeUnavailable,
             Core::RuntimeLost => Self::RuntimeLost,
             Core::ExecutionFailed => Self::ExecutionFailed,
             Core::OwnerBudgetExhausted
@@ -251,6 +251,15 @@ mod compatibility_tests {
     use layer2_core::sandbox::agent_io::{
         AgentResponseStatus, CommandFailureCode, CommandReceiptView,
     };
+
+    #[test]
+    fn revive_timeout_uses_the_existing_control_status_failure() {
+        let failure = V2CommandFailure::from(CommandFailureCode::SandboxReviveTimeout);
+        assert_eq!(
+            serde_json::to_value(failure).unwrap(),
+            "runtime_unavailable"
+        );
+    }
 
     #[test]
     fn retained_precise_failures_project_to_legacy_status_without_changing_the_read() {

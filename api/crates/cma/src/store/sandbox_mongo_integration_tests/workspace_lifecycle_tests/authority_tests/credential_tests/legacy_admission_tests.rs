@@ -173,23 +173,29 @@ async fn managed_raw_insert_cannot_follow_retirement_final_scan_and_committed_pu
         delayed.insert(material).await
     });
     waiting.await.unwrap();
-    let (worker, scans) = super::retirement_fixture::retire(&f).await;
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
-    let purging = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(purging.work.step, SandboxWorkStep::Purge);
-    let before = scans.scans.load(std::sync::atomic::Ordering::SeqCst);
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
+    let retired = super::retirement_fixture::retire_without_credential_debt(&f).await;
+    let stranded = retained(&f);
+    f.custody.seed_retained_for_test(&stranded).await;
+    let now = layer2_core::now_rfc3339();
     assert_eq!(
-        scans.scans.load(std::sync::atomic::Ordering::SeqCst),
-        before + 1,
-        "final empty custody scan ran"
+        f.store
+            .purge_sandbox(&retired.id, retired.revision, &now)
+            .await,
+        Err(SandboxStoreError::Conflict)
     );
+    assert_eq!(
+        f.store.get_sandbox(&retired.id).await.unwrap(),
+        Some(retired.clone())
+    );
+    f.custody
+        .delete(&retired.id, stranded.authority.generation)
+        .await
+        .unwrap();
+    assert_empty(&f).await;
+    f.store
+        .purge_sandbox(&retired.id, retired.revision, &now)
+        .await
+        .unwrap();
     assert!(
         peer(&f.name)
             .await
@@ -219,7 +225,7 @@ async fn stale_legacy_claim_and_retired_parent_cannot_admit_raw_managed_custody(
     let f = Fixture::new_mode("legacy_stale_retired", false).await;
     assert!(f.custody.insert(retained(&f)).await.is_err());
     let captured = f.claim.clone();
-    let _ = super::retirement_fixture::retire(&f).await;
+    super::retirement_fixture::retire_without_credential_debt(&f).await;
     assert!(f.custody.insert(retained(&f)).await.is_err());
     assert!(matches!(
         f.controller.issue(&captured, 1, SystemTime::now()).await,
@@ -243,8 +249,14 @@ async fn protected_late_result_refuses_after_retirement_and_takeover_without_los
         if takeover {
             f.takeover().await;
         } else {
+            let owner_store = f
+                .store
+                .clone()
+                .enable_agent_ownership("fixture-manager".into())
+                .await
+                .unwrap();
             let service = SandboxService::new(
-                Arc::new(f.store.clone()),
+                Arc::new(owner_store),
                 Arc::new(InMemoryProfileStore::default()),
                 SandboxPolicy::default(),
                 Arc::new(FixedSandboxCredentialPrerequisite::Ready),

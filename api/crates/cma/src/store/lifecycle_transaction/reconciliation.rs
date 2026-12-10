@@ -1,6 +1,35 @@
 //! Exact original lifecycle effects in the original commit snapshot.
 use super::*;
 
+pub(super) async fn reconcile_unknown(
+    store: &MongoSandboxStore,
+    receipt: LifecycleReceipt,
+    operation_time: Option<Timestamp>,
+    error: mongodb::error::Error,
+) -> Result<(), SandboxStoreError> {
+    let snapshot_time = operation_time.ok_or_else(|| {
+        SandboxStoreError::Unavailable(format!(
+            "sandbox lifecycle commit remained unknown without an operation time: {error}"
+        ))
+    })?;
+    let commit_error = error.to_string();
+    let unresolved = commit_error.clone();
+    let store = store.clone();
+    wait_for_reconciliation("sandbox lifecycle commit", async move {
+        if after_unknown(&store, &receipt, snapshot_time).await? {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Unavailable(format!(
+                "sandbox lifecycle commit remained unknown: {unresolved}"
+            )))
+        }
+    })
+    .await
+    .map_err(|deadline| {
+        SandboxStoreError::Unavailable(format!("{deadline}; ambiguous commit: {commit_error}"))
+    })?
+}
+
 pub(super) async fn after_unknown(
     store: &MongoSandboxStore,
     receipt: &LifecycleReceipt,

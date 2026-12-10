@@ -251,10 +251,13 @@ pub(super) async fn seed(store: &MongoSandboxStore) {
         runtime_id: "runtime-settings".into(),
         runtime_version: "fixture-image".into(),
         provision_generation: Some(1),
-        boot_id: None,
+        boot_id: Some("a".repeat(32)),
         bound_at: sandbox.created_at.clone(),
     });
     sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.lifecycle.home = Some(Box::new(super::super::file_read_retry::native_home(
+        &sandbox.id,
+    )));
     store.create_sandbox(sandbox).await.unwrap();
     store
         .create_workspace(resources::workspace("wsp-settings", "sbx-settings", OWNER))
@@ -297,10 +300,8 @@ pub(super) async fn seed(store: &MongoSandboxStore) {
 pub(super) async fn acquire(replicas: &[Replica]) -> (usize, Arc<Authority>) {
     let coordinator = replicas[0].coordinator.as_ref().unwrap();
     let id = AgentId(AGENT.into());
-    let membership = coordinator.store.membership().await.unwrap();
-    let preferred = candidates(&id, &membership, None).unwrap()[0]
-        .instance_id
-        .clone();
+    let preferred =
+        crate::agent_manager::relay::tests::preferred_member(coordinator.store.as_ref(), &id).await;
     let owner = replicas
         .iter()
         .position(|replica| replica.coordinator.as_ref().unwrap().instance_id == preferred)

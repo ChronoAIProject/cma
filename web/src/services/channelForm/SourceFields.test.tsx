@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { channelCapabilities } from '../../../build/fixtures/eventGateway';
+import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { SourceFields } from './SourceFields';
 import type { Fields } from './model';
 
@@ -26,6 +28,24 @@ function selectPlatform(value: Fields, platform: string): Fields {
   expect(onChange).toHaveBeenCalledTimes(1);
   return onChange.mock.calls[0]![0] as Fields;
 }
+
+it('keeps Slack last in the messaging platform picker when unavailable', () => {
+  render(
+    <RelayCapabilitiesContext.Provider
+      value={{ status: 'ready', authoring: channelCapabilities.relay_authoring }}
+    >
+      <SourceFields value={source('telegram', {})} onChange={vi.fn()} />
+    </RelayCapabilitiesContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Messaging platform' }));
+  const platforms = ['telegram', 'lark', 'feishu', 'discord', 'whatsapp', 'slack'];
+  expect(screen.getAllByRole('option')).toEqual(
+    platforms.map((platform) =>
+      screen.getByRole('option', { name: new RegExp(`^${platform}\\b`) }),
+    ),
+  );
+  expect(screen.getByRole('option', { name: /^slack\b/ })).toHaveAttribute('aria-disabled', 'true');
+});
 
 it.each(
   ['discord', 'whatsapp', 'slack'].flatMap((from) =>

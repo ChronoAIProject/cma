@@ -187,6 +187,8 @@ it('keeps scope controls constrained to narrow containers while preserving pause
   expect(
     screen.getByText('The Sandbox is paused. Saved access will be applied when you resume it.'),
   ).toBeVisible();
+  await screen.findByText('Search to find services.');
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'GitHub');
   await userEvent.click(await screen.findByRole('checkbox', { name: 'GitHub' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save scope' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Save scope' }));

@@ -72,15 +72,7 @@ impl Context {
                 .pragma_query_value(None, name, |r| r.get(0))
                 .map_err(|_| invalid())?;
         }
-        let version: i64 = db
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .map_err(|_| invalid())?;
-        let application: i64 = db
-            .pragma_query_value(None, "application_id", |r| r.get(0))
-            .map_err(|_| invalid())?;
-        if version != 2 || application != 0x434d4132 {
-            return Err(invalid());
-        }
+        crate::mutation_ledger::schema::verify_historical(db)?;
         context.validate(config)?;
         Ok(context)
     }

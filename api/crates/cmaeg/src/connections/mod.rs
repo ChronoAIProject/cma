@@ -2,6 +2,7 @@
 pub(crate) mod binding;
 #[cfg(test)]
 mod capability_tests;
+mod census;
 mod completion;
 #[cfg(test)]
 mod consumer_tests;
@@ -21,6 +22,7 @@ pub(crate) use tests::connection as fixture_connection;
 #[cfg(test)]
 mod tool_catalog_tests;
 mod webhook;
+pub use census::OwnerCensus;
 pub use service::ConnectionService;
 
 #[derive(Debug)]

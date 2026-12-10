@@ -42,42 +42,14 @@ pub(super) async fn publish_agent_ready(
     f: &Fixture,
     launch: &Launch,
 ) -> layer2_core::sandbox::Agent {
-    let mut agent = f
+    let agent = f
         .resources
         .get_agent(launch.resolution.agent.id().unwrap())
         .await
         .unwrap()
         .unwrap();
-    agent.status = AgentStatus::Ready;
-    agent.ready_at = Some(layer2_core::now_rfc3339());
-    agent.conversation.conversation_id = Some("publisher-erasure-conversation".into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
-    agent.revision += 1;
-    let db = f.seed.client.database(&f.seed.database);
-    let mut tree = f
-        .resources
-        .get_worktree(&agent.worktree_id)
+    f.publish_trigger_startup(&agent, "publisher-erasure-conversation", None)
         .await
-        .unwrap()
-        .unwrap();
-    tree.status = WorktreeStatus::Ready;
-    tree.revision += 1;
-    db.collection::<Document>("worktrees")
-        .replace_one(
-            doc! {"_id":tree.id.as_str()},
-            crate::store::worktrees::worktree_document(&tree).unwrap(),
-        )
-        .await
-        .unwrap();
-    db.collection::<Document>("agents")
-        .replace_one(
-            doc! {"_id":agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
-        )
-        .await
-        .unwrap();
-    agent
 }
 
 async fn waiting_for_ready() -> (

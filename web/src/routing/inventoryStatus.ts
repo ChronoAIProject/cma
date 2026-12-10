@@ -6,7 +6,10 @@ export const inventoryStatuses = [
   'working',
   'waiting_approval',
   'paused',
+  'stopping',
   'stopped',
+  'restarting',
+  'deleting',
   'failed',
   'deleted',
 ] as const satisfies readonly AgentStatus[];

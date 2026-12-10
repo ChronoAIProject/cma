@@ -1,13 +1,12 @@
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use layer2_core::sandbox::store::{
-    AgentControlStore, AgentControlTarget, AgentStopRequest, AgentStore, AgentWorkMutation,
-    AgentWorkerStore, InMemorySandboxStore,
+    AgentControlResult, AgentControlStore, AgentControlTarget, AgentLogStore, AgentStopRequest,
+    AgentStore, InMemorySandboxStore, SandboxEventStore,
 };
 use layer2_core::sandbox::{
-    AgentLogKind, AgentOperationDelivery, AgentStatus, AgentStopReason, AgentWorkStep,
-    SandboxEventKind,
+    AgentLogKind, AgentOperationDelivery, AgentStatus, AgentStopReason, SandboxEventKind,
 };
 use layer2_core::AgentId;
 
@@ -32,7 +31,7 @@ pub(super) async fn after_acknowledgement(
     })
     .await
     .expect("runtime dispatch must acknowledge before stop scheduling");
-    store
+    let admitted = store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: reason.clone(),
@@ -41,64 +40,41 @@ pub(super) async fn after_acknowledgement(
         .await
         .unwrap();
 
-    // Match the worker's legal fenced cleanup path; the seed has no adapter receipts.
-    for next in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-        AgentWorkStep::None,
-    ] {
-        let now = SystemTime::now();
-        let at = layer2_core::rfc3339_at(now);
-        let mut agent = store
-            .claim_agent_work(
-                &id,
-                "contract-stop-worker",
-                at.clone(),
-                layer2_core::rfc3339_at(now + Duration::from_secs(60)),
-            )
-            .await
-            .unwrap()
-            .expect("scheduled stop work is claimable");
-        let expected_agent_revision = agent.revision;
-        let fence = agent.work.lease.as_ref().unwrap().fence;
-        let current = agent.work.step;
-        agent
-            .work
-            .advance("contract-stop-worker", fence, next, at.clone())
-            .unwrap();
-        let (log, sandbox_event) = if next == AgentWorkStep::None {
-            let from = agent.status;
-            agent
-                .transition(AgentStatus::Stopped, at.clone(), Some(reason.clone()))
-                .unwrap();
-            (
-                AgentLogKind::Stopped {
-                    reason: reason.as_str().into(),
-                },
-                Some(SandboxEventKind::AgentStatusChanged {
-                    agent_id: id.clone(),
-                    from,
-                    to: AgentStatus::Stopped,
-                }),
-            )
-        } else {
-            agent.revision += 1;
-            agent.updated_at = at.clone();
-            (AgentLogKind::WorkStepCompleted { step: current }, None)
-        };
-        agent.conversation.last_seq += 1;
-        store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision,
-                holder: "contract-stop-worker".into(),
-                fence,
-                agent,
-                worktree: None,
-                appended_at: at,
-                sandbox_event,
-                agent_logs: vec![log],
-            })
-            .await
-            .unwrap();
-    }
+    let AgentControlResult::Scheduled(mut stopping) = admitted else {
+        panic!("the acknowledged turn must admit one stop");
+    };
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    assert_eq!(stopping.requested_stop_reason.as_ref(), Some(&reason));
+
+    // The public stream observes settlement. Physical Stop proof is exercised at the worker boundary.
+    let at = layer2_core::now_rfc3339();
+    let revision = stopping.revision;
+    let sandbox_id = stopping.sandbox_id.clone();
+    stopping
+        .transition(AgentStatus::Stopped, at.clone(), Some(reason.clone()))
+        .unwrap();
+    let event = store
+        .append_agent_log(
+            &id,
+            at.clone(),
+            AgentLogKind::Stopped {
+                reason: reason.as_str().into(),
+            },
+        )
+        .await
+        .unwrap();
+    stopping.conversation.last_seq = event.seq;
+    store.save_agent(revision, stopping).await.unwrap();
+    store
+        .append_sandbox_event(
+            &sandbox_id,
+            at,
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: id,
+                from: AgentStatus::Stopping,
+                to: AgentStatus::Stopped,
+            },
+        )
+        .await
+        .unwrap();
 }

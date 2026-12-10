@@ -1,16 +1,13 @@
 use super::*;
 use crate::store::adoption_probe::{self, Boundary};
-use layer2_core::sandbox::store::{
-    AgentLogPublicationIdentity, AgentWorkMutation, VersionedWorktree, WorktreeStore,
-};
-use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::sandbox::store::{AgentLogPublicationIdentity, WorktreeStore};
 use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_reopen() {
     let fixture = Fixture::with_adoption(None, true).await;
-    let full = initialize_connection(&fixture).await;
+    let full = initialize_ready(&fixture).await;
     adoption_policy(&fixture.client, &fixture.name, full.id.as_str(), 0, true).await;
     let store = fixture.store.clone();
     let now = SystemTime::now();
@@ -32,18 +29,7 @@ async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_r
         .unwrap()
         .unwrap()
         .revision;
-    let original = fixture
-        .worker
-        .progress_mutation(
-            claimed.clone(),
-            AgentWorkStep::DispatchFirstMessage,
-            now,
-            None,
-            Vec::new(),
-            None,
-            None,
-        )
-        .unwrap();
+    let original = ready_proposal(&fixture, &claimed, now);
     let barrier = adoption_probe::arm(&fixture.name, Boundary::BeforeCommit);
     let attempted = tokio::spawn({
         let store = store.clone();
@@ -80,22 +66,11 @@ async fn publication_lease_expiry_allows_replacement_only_after_abort_and_gate_r
         .is_err());
     // The registered worker's original operation and first input still bind
     // this storage proposal. Only its claim authority and timestamp change.
-    let next = fixture
-        .worker
-        .progress_mutation(
-            replacement,
-            AgentWorkStep::DispatchFirstMessage,
-            SystemTime::now(),
-            None,
-            Vec::new(),
-            None,
-            None,
-        )
-        .unwrap();
+    let next = ready_proposal(&fixture, &replacement, SystemTime::now());
     on.commit_agent_connection_work(next, parents)
         .await
         .unwrap();
-    check_publication(&fixture, &full, 1).await;
+    check_publication(&fixture, &full, 2).await;
     assert_eq!(
         fixture
             .client
@@ -126,28 +101,7 @@ async fn replacement_claim(store: &MongoSandboxStore, agent: &Agent) -> Option<A
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writes() {
     let fixture = Fixture::with_adoption(None, true).await;
-    let request = layer3_adapter::AgentOpenRequest::new(
-        format!("agent:{}:open:v1", fixture.agent.id),
-        crate::sandbox::runtime_options(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &fixture.context.worktree,
-        ),
-        None,
-    );
-    fixture
-        .worker
-        .retain_completed_open_after_conflict(
-            &fixture.agent,
-            &fixture.context.sandbox,
-            &request,
-            &fixture.attachment,
-            at(),
-        )
-        .await
-        .unwrap();
-    let original = current(&fixture).await;
-    fill_count_boundary(&fixture, &original).await;
+    let original = initialize_ready(&fixture).await;
     adoption_policy(
         &fixture.client,
         &fixture.name,
@@ -157,7 +111,7 @@ async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writ
     )
     .await;
     let claimed = replacement_claim(&fixture.store, &original).await.unwrap();
-    let proposal = ready_proposal(&fixture, claimed.clone());
+    let proposal = ready_proposal(&fixture, &claimed, SystemTime::now());
     let parents = fixture.context.publication_parents();
     fixture
         .store
@@ -225,46 +179,108 @@ async fn restarted_ready_replay_requires_original_sandbox_event_after_later_writ
     fixture.cleanup().await;
 }
 
-fn ready_proposal(fixture: &Fixture, claimed: Agent) -> AgentWorkMutation {
-    let target = target(fixture);
-    let now = SystemTime::now();
-    let stamp = rfc3339_at(now);
-    let mut worktree = fixture.context.worktree.clone();
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    let logs = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id: target.conversation_id,
-            runtime_generation: target.runtime_generation,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    let event = SandboxEventKind::AgentStatusChanged {
-        agent_id: claimed.id.clone(),
-        from: AgentStatus::Starting,
-        to: AgentStatus::Ready,
+pub(super) async fn refuse_foreign_retained_output() {
+    use layer2_core::sandbox::store::AgentConversationStore as _;
+    use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let fixture = ScopedStartupFixture::with_segment_adoption(client.clone(), true).await;
+    let agent = fixture.admit("foreign-retained-output", None).await;
+    assert_eq!(
+        fixture.run_startup(&agent.id).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = fixture.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    fill_count_boundary(&fixture.database, &ready).await;
+    adoption_policy(&client, fixture.database.name(), ready.id.as_str(), 0, true).await;
+    let before = fixture.stored(&ready.id).await;
+    assert_eq!(before.conversation.last_seq, 10_000);
+    adoption_races::assert_no_publication(&fixture.database, &ready.id).await;
+    let store = fixture.store();
+    let authority = fixture.authority(&ready).await;
+    let witness = store
+        .read_runtime_attachment(&authority.token, None)
+        .await
+        .unwrap()
+        .unwrap();
+    fixture.detach(&authority);
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: witness.attachment.conversation_id,
+        runtime_generation: witness.attachment.conversation_generation,
     };
-    let mut proposal = fixture
-        .worker
-        .progress_mutation(
-            claimed,
-            AgentWorkStep::PublishConnection,
-            now,
-            None,
-            logs,
-            Some(VersionedWorktree {
-                expected_revision: fixture.context.worktree.revision,
-                worktree,
-            }),
-            Some(event),
-        )
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(fixture.coordinator.clone());
+    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+    let stream = witness.attachment.stream_id.map_or_else(
+        || "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+        |id| id.to_string(),
+    );
+    let source = |cursor, conversation_id| RuntimeOutputSource {
+        stream_id: stream.clone(),
+        cursor,
+        native_conversation_id: conversation_id,
+        payload_sha256: format!("{cursor:064x}"),
+    };
+    let (updates, input) = tokio::sync::mpsc::channel(1);
+    let (ack, mut received_ack) = tokio::sync::mpsc::channel(1);
+    let checkpoint = authority
+        .run(async {
+            let mut recovery = registry
+                .begin_recovery(
+                    &target,
+                    witness.attachment.authority_fence,
+                    ready.capabilities.clone(),
+                    input,
+                    recorder,
+                )
+                .unwrap();
+            let accepted = source(1, target.conversation_id.clone());
+            updates
+                .send(ConversationUpdate::RuntimeOutput {
+                    receipt: RuntimeOutputReceipt::new(accepted.clone(), ack.clone()),
+                    update: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), received_ack.recv())
+                    .await
+                    .expect("the recorder must acknowledge the retained conversation"),
+                Some(accepted.clone()),
+            );
+            let checkpoint = store.agent_message_checkpoint(&ready.id).await.unwrap();
+            assert_eq!(
+                checkpoint.as_ref().and_then(|value| value.output.as_ref()),
+                Some(&accepted),
+            );
+            updates
+                .send(ConversationUpdate::RuntimeOutput {
+                    receipt: RuntimeOutputReceipt::new(
+                        source(2, "different-synthetic-conversation".into()),
+                        ack,
+                    ),
+                    update: None,
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), recovery.stopped())
+                .await
+                .expect("the live recorder must reject the foreign output");
+            drop(updates);
+            assert!(received_ack.try_recv().is_err());
+            assert!(!registry.target_is_attached(&target));
+            checkpoint
+        })
+        .await
         .unwrap();
-    proposal.agent.revision -= 1;
-    proposal
-        .agent
-        .transition(AgentStatus::Ready, stamp, None)
-        .unwrap();
-    proposal
+    assert_eq!(fixture.stored(&ready.id).await, before);
+    assert_eq!(
+        store.agent_message_checkpoint(&ready.id).await.unwrap(),
+        checkpoint
+    );
+    adoption_races::assert_no_publication(&fixture.database, &ready.id).await;
+    fixture.database.drop().await.unwrap();
 }

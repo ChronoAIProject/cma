@@ -21,10 +21,23 @@ impl AgentReadService {
         cursor: &mut AgentHistoryCursor,
         through: Option<u64>,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
+        self.event_stream_page_with_opening(authorization, cursor, through, None)
+            .await
+    }
+
+    pub async fn event_stream_page_with_opening(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        cursor: &mut AgentHistoryCursor,
+        through: Option<u64>,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         let mut next = cursor.clone();
         let result = authorization
             .bounded(async {
-                let snapshot = self.current_event_stream_snapshot(authorization).await?;
+                let snapshot = self
+                    .current_event_stream_snapshot_with_opening(authorization, opening)
+                    .await?;
                 let agent = snapshot
                     .lineage
                     .agent

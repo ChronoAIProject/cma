@@ -3,7 +3,7 @@ use crate::trigger::{
     LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError, LaunchWorker,
     LaunchWorkerConfig,
 };
-use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
+use layer2_core::sandbox::store::SandboxStore;
 
 struct Driver(Arc<Fixture>);
 #[async_trait::async_trait]
@@ -132,7 +132,7 @@ fn run_launch_after_admission(stopped: bool) -> impl std::future::Future<Output 
 }
 
 async fn run_launch_scenario(stopped: bool) {
-    let (f, launch, _) = pending().await;
+    let (f, launch, admitted) = pending().await;
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
         crate::store::admission_control::MongoAdmissionControlStore::open(
@@ -170,52 +170,29 @@ async fn run_launch_scenario(stopped: bool) {
     assert_eq!(durable.work.step, LaunchWorkStep::WaitForAgent);
     assert!(durable.work.effect.is_none());
     assert!(durable.input_binding_sha256.is_some());
-    let mut agent = f
+    assert_eq!(durable.initiation, launch.initiation);
+    let agent = f
         .resources
         .get_agent(durable.resolution.agent.id().unwrap())
         .await
         .unwrap()
         .unwrap();
-    let receipt = agent
-        .conversation
-        .first_message
-        .as_ref()
-        .unwrap()
+    assert_eq!(agent.owner, launch.owner);
+    assert_eq!(agent.workspace_id, admitted.workspace_id);
+    assert_eq!(agent.creation_key, admitted.creation_key);
+    assert_eq!(agent.origin, admitted.origin);
+    let first_message = agent.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first_message.origin_key, admitted.creation_key);
+    let payload_sha256 = first_message.payload_sha256.clone();
+    let receipt = first_message
         .common_binding
         .as_ref()
         .unwrap()
         .receipt()
         .clone();
-    agent.status = AgentStatus::Ready;
-    agent.ready_at = Some(layer2_core::now_rfc3339());
-    agent.conversation.conversation_id = Some("worker-common-input".into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
-    agent.revision += 1;
-    let mut tree = f
-        .resources
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    tree.status = WorktreeStatus::Ready;
-    tree.revision += 1;
-    f.resources
-        .worktrees
-        .replace_one(
-            doc! {"_id":tree.id.as_str()},
-            crate::store::worktrees::worktree_document(&tree).unwrap(),
-        )
-        .await
-        .unwrap();
-    f.resources
-        .agents
-        .replace_one(
-            doc! {"_id":agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
-        )
-        .await
-        .unwrap();
+    let agent = f
+        .publish_trigger_startup(&agent, "worker-common-input", Some(&receipt))
+        .await;
     let runtime = Runtime::new(false, false);
     let operations = AgentOperationService::new(f.resources.clone(), runtime.clone());
     let claim = f
@@ -229,6 +206,7 @@ async fn run_launch_scenario(stopped: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(claim.receipt, receipt);
     operations.execute_trigger_claim(&claim).await.unwrap();
     DurableAgentUpdateRecorder::new(f.resources.clone())
         .record_update(
@@ -261,10 +239,10 @@ async fn run_launch_scenario(stopped: bool) {
         durable.work.step,
         durable.failure
     );
-    assert_eq!(
-        durable.first_message_evidence.as_ref().unwrap().agent_id,
-        agent.id
-    );
+    let evidence = durable.first_message_evidence.as_ref().unwrap();
+    assert_eq!(evidence.agent_id, agent.id);
+    assert_eq!(evidence.origin_key, admitted.creation_key);
+    assert_eq!(evidence.payload_sha256, payload_sha256);
     assert_eq!(runtime.sends.load(Ordering::SeqCst), 1);
     let command = f
         .resources

@@ -11,11 +11,10 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
-      status: purpose === 'revive' ? 'reviving' : 'rotating',
+      status: purpose === 'revive' ? 'paused' : 'active',
       lifecycle: {
         pause: { allowed: false },
         revive: { allowed: false },
-        operation: { purpose, phase: 'conversation_reopen', started_at: localTime },
         result: {
           state: 'failed',
           code: 'runtime_update_parked',
@@ -23,7 +22,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
           operation_id: 'original-runtime-update',
           started_at: localTime,
           result_due_at: '2026-09-05T00:01:30Z',
-          actions: ['observe'],
+          actions: ['observe', 'retire'],
         },
       },
       runtime_update: {
@@ -33,9 +32,9 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
         latest_version: 'image-newer',
         state: 'failed',
         can_update: true,
+        started_at: localTime,
         update_available: true,
         preserves_home: true,
-        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         failure: { code: 'terminal_validation', message: 'The runtime update stopped safely.' },
       },
     };
@@ -68,6 +67,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       boundary.sandbox = {
         ...boundary.sandbox,
         revision: boundary.sandbox.revision + 1,
+        status: 'rotating',
         runtime_update: {
           ...boundary.sandbox.runtime_update!,
           state: 'updating',
@@ -76,10 +76,16 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
         },
         lifecycle: {
           ...boundary.sandbox.lifecycle!,
+          operation: {
+            op_id: 'successor-runtime-update',
+            op_kind: 'update_sandbox_image',
+            phase: 'executing',
+          },
           result: {
             ...boundary.sandbox.lifecycle!.result!,
             state: 'in_progress',
             code: undefined,
+            operation_id: 'successor-runtime-update',
             continuing: true,
             retry_after_seconds: 5,
           },
@@ -109,16 +115,30 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await resourceRow(page, 'agent', boundary.agent.id)
       .getByRole('button', { name: /^Options for/ })
       .click();
-    await expect(page.getByRole('menuitem', { name: /^Stop\b/ })).toContainText(
-      'Retry runtime update',
-    );
+    const stop = page.getByRole('menuitem', { name: /^Stop\b/ });
+    if (purpose === 'revive') {
+      await expect(stop).toHaveAttribute('aria-disabled', 'true');
+      await expect(stop).toContainText('Retry runtime update');
+    } else {
+      await expect(stop).toHaveAttribute('aria-disabled', 'false');
+    }
     await page.getByRole('menuitem', { name: /^Retry runtime update/ }).click();
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);
     expect(writes).toEqual([]);
     await page.getByRole('tab', { name: 'Activity', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Sandbox progress' })).toContainText(
-      'Last confirmed stage',
-    );
+    const activity = page.getByRole('region', { name: 'Activity', exact: true });
+    if (purpose === 'revive') {
+      await expect(activity.getByRole('region', { name: 'Sandbox progress' })).toContainText(
+        'Runtime update needs attention',
+      );
+    } else {
+      await expect(activity).toContainText('No Sandbox operation is in progress.');
+      await expect(
+        page.getByRole('main').locator('header').getByText('Runtime update needs attention', {
+          exact: true,
+        }),
+      ).toBeVisible();
+    }
     await expect(page.getByText('Preparation continues if you close this page.')).toHaveCount(0);
     await expect(page.getByText(/Resuming —|recovery is continuing/)).toHaveCount(0);
     await page.getByRole('button', { name: 'Review runtime update', exact: true }).click();

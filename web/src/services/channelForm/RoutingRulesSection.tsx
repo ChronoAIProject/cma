@@ -8,6 +8,7 @@ import { Section, StringList, TextField, Toggle } from './Fields';
 import { object, optional, records, strings, type Fields } from './model';
 import {
   activityKinds,
+  wildcardError,
   channelConsumers,
   effectiveMaxTargets,
   isActivityKind,
@@ -18,7 +19,7 @@ import {
   ruleIdPattern,
   type ActivityKind,
   type RuleValidation,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 import { useServerFieldError } from './ValidationPath';
 
 const activityKindLabels: Record<ActivityKind, string> = {
@@ -34,12 +35,6 @@ const ruleMatchLists = [
   ['event_types', 'Event types'],
   ['event_sources', 'Event origins'],
 ] as const;
-
-function wildcardError(value: string) {
-  const star = value.indexOf('*');
-  if (star !== -1 && star !== value.length - 1)
-    return 'Use a single trailing asterisk for a prefix match, such as qa.order.*.';
-}
 
 function ActivityKindsField({
   ruleIndex,

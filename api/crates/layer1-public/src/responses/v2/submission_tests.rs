@@ -256,7 +256,7 @@ async fn canonical_alias_disconnect_and_retrieval_keep_one_durable_receipt() {
         Some(json!({"conversation":"agt_fixture","input":"changed","stream":true})),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(conflict["error"]["code"], "agent_command_key_conflict");
 }
 

@@ -129,5 +129,9 @@ async fn agent_control_concurrent_identical_stop_requests_mutate_once() {
     assert_eq!(scheduled, 1);
     let stored = store.get_agent(&creation.agent.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, creation.agent.revision + 1);
-    assert_eq!(stored.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stored.status, AgentStatus::Stopping);
+    assert_eq!(
+        stored.operation_lease().unwrap().op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+    );
 }

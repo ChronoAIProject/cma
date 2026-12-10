@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::Workspace;
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::WriteConcern;
 
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
@@ -20,6 +20,17 @@ impl MongoSandboxStore {
     pub(in crate::store) async fn defer_orphaned_workspace(
         &self,
         workspace: &Workspace,
+    ) -> Result<OrphanDeferral, SandboxStoreError> {
+        self.defer_orphaned_workspace_operation(workspace, None)
+            .await
+    }
+
+    /// `operation` is the exact `op_lease` observed with this revision, or
+    /// `None` when the observation had none.
+    pub(in crate::store) async fn defer_orphaned_workspace_operation(
+        &self,
+        workspace: &Workspace,
+        operation: Option<&Document>,
     ) -> Result<OrphanDeferral, SandboxStoreError> {
         // The claim's snapshot may predate a repair. A later repair can race this
         // read, so the child update only delays the next parent check.
@@ -40,13 +51,37 @@ impl MongoSandboxStore {
         let revision = signed(workspace.revision, "orphaned workspace revision")
             .map_err(SandboxStoreError::Corrupt)?;
         let next_revision = revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        let step = mongodb::bson::serialize_to_bson(&workspace.work.step)
+        let status = mongodb::bson::serialize_to_bson(&workspace.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let lease_expiry = workspace
             .work
             .lease
             .as_ref()
             .map_or(Bson::Null, |lease| Bson::String(lease.expires_at.clone()));
+        let custody = match operation {
+            // An unadmitted observation must not defer custody acquired since its read.
+            None => doc! {"op_lease": {"$exists": false}},
+            // Admitted custody is deferred only while its exact captured lease
+            // is current, matches the Workspace status, and has an integer
+            // expiry that has passed by Mongo time.
+            Some(lease) => doc! {
+                "op_lease": lease.clone(),
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
+                    {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$or": [
+                        {"$and": [
+                            {"$eq": ["$status", "preparing"]},
+                            {"$eq": ["$op_lease.op_kind", "create_workspace"]},
+                        ]},
+                        {"$and": [
+                            {"$eq": ["$status", "removing"]},
+                            {"$eq": ["$op_lease.op_kind", "remove_workspace"]},
+                        ]},
+                    ]},
+                ]},
+            },
+        };
         let result = self
             .workspaces
             .update_one(
@@ -60,7 +95,8 @@ impl MongoSandboxStore {
                         "document_schema_version": work_schema::versions(),
                         "revision": revision,
                         "record.revision": revision,
-                        "record.work.step": step,
+                        "status": &status,
+                        "record.status": &status,
                         "work_ready_at": &workspace.work.ready_at,
                         "record.work.ready_at": &workspace.work.ready_at,
                         "work_lease_expires_at": &lease_expiry,
@@ -68,6 +104,7 @@ impl MongoSandboxStore {
                         "channel_reuse_cleanup_execution": {"$exists": false},
                         "owned_workspace_cleanup_admission_v1": {"$exists": false},
                     },
+                    custody,
                     work_claim_authority::due_unleased(),
                 ]},
                 vec![doc! {"$set": {

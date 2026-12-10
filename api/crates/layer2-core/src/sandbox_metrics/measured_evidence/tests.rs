@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox_metrics::tests::binding;
-use layer3_adapter::sandbox_metrics::{decode_raw_export, Selection};
+use layer3_adapter::sandbox_metrics::{decode_raw_export, Selection, SOURCE_JOB, VOLUME_UID_LABEL};
 
 fn series(binding: &Binding, metric: SourceMetric, samples: &[(u64, f64)]) -> RawPhysicalSeries {
     exported_series(binding, metric, samples, None)
@@ -16,12 +16,12 @@ fn exported_series(
         ("cluster".into(), binding.cluster.clone()),
         ("namespace".into(), binding.namespace.clone()),
         ("__name__".into(), metric.name().into()),
-        ("job".into(), "kubelet".into()),
+        ("job".into(), SOURCE_JOB.into()),
         ("metrics_path".into(), metric.metrics_path().into()),
     ]);
-    let name = if metric.is_pvc() {
-        labels.insert("pvc_uid".into(), binding.pvc_uid.clone());
-        binding.pvc_name.clone()
+    let name = if metric.is_volume() {
+        labels.insert(VOLUME_UID_LABEL.into(), binding.volume_uid.clone());
+        binding.volume_name.clone()
     } else {
         labels.insert("container".into(), "runtime".into());
         labels.insert("pod_uid".into(), binding.pod_uid.clone().unwrap());
@@ -176,9 +176,14 @@ fn container_restart_and_pod_reuse_create_distinct_physical_samples() {
 #[test]
 fn shared_home_replays_across_generations_but_conflicting_attribution_refuses() {
     let mut b = binding(BindingKind::Home);
-    let metric = SourceMetric::PvcUsed;
+    let metric = SourceMetric::VolumeUsed;
     let source = series(&b, metric, &[(30_000, 1024.0)]);
     let first = capture(&b, metric, source.clone());
+    // Existing captures remain readable under their original physical sample IDs.
+    assert_eq!(
+        first.physical_sample_id(),
+        "b828b8afe0692700aa43e905dfd9d9379047be573ea221fc53979af880226892"
+    );
     b.runtime_generation = Some(2);
     b.revision = 2;
     let replay = capture(&b, metric, source.clone());
@@ -192,7 +197,7 @@ fn shared_home_replays_across_generations_but_conflicting_attribution_refuses() 
         first.verify_replay(&disputed),
         Err(EvidenceError::ConflictingObservation)
     );
-    b.pvc_uid = "replacement-volume".into();
+    b.volume_uid = "replacement-volume".into();
     assert_eq!(
         capture_observations(&b, 1, metric, &[source], WINDOW),
         Err(EvidenceError::Attribution)
@@ -360,7 +365,7 @@ mod intervals {
         let original = binding(BindingKind::Home);
         let mut competitor = original.clone();
         competitor.owner_subject = "owner-b".into();
-        let metric = SourceMetric::PvcUsed;
+        let metric = SourceMetric::VolumeUsed;
         let (first, _) = retained(&original, metric, 30_000, 15.0, 1);
         let (disputed, _) = retained(&original, metric, 60_000, 28.0, 1);
         let (other_owner, _) = retained(&competitor, metric, 60_000, 28.0, 1);
@@ -416,7 +421,7 @@ mod intervals {
     #[test]
     fn equal_binding_revisions_must_agree_and_gauges_require_integer_bytes() {
         let initial = binding(BindingKind::Home);
-        for metric in [SourceMetric::PvcUsed, SourceMetric::PvcCapacity] {
+        for metric in [SourceMetric::VolumeUsed, SourceMetric::VolumeCapacity] {
             let (first, _) = retained(&initial, metric, 20_000, 17.0, 1);
             let (next, _) = retained(&initial, metric, 21_003, 25.0, 1);
             let interval = pair(&first, &next).unwrap();

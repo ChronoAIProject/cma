@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
+use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 use serde_json::{json, Value};
 
 #[path = "settings_tests/fixture.rs"]
@@ -14,6 +15,26 @@ mod access;
 mod guards;
 #[path = "settings_tests/lifecycle.rs"]
 mod lifecycle;
+
+pub(super) fn pause_with_retained_home(parent: &mut Sandbox) {
+    let runtime = parent
+        .runtime
+        .take()
+        .expect("fixture has a running runtime");
+    let attachment = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .expect("fixture has a retained Home");
+    parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: attachment.identity().unwrap(),
+        source_generation: runtime.provision_generation.unwrap(),
+        resume_pause: None,
+    }));
+    parent.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    parent.status = SandboxStatus::Paused;
+}
 
 fn changed() -> Value {
     json!({"model":"gpt-6", "reasoning_effort":"medium", "permission_mode":"guarded"})

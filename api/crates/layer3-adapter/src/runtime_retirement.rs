@@ -1,5 +1,24 @@
 //! Optional exact finality for an owner-admitted whole-runtime retirement.
-use crate::{AdapterError, Result, RuntimeAdoptionRequest};
+use crate::{AdapterError, Result, RuntimeAdoptionRequest, RuntimeProviderIncarnation};
+
+/// A fresh observation of an original allocation name and all Pods owned by its UID.
+/// Receipt-bound deletion has a separate acknowledgement contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeAllocationAbsence {
+    pub(crate) original: RuntimeProviderIncarnation,
+    pub(crate) runtime_version: String,
+    pub(crate) pods_version: String,
+}
+
+impl RuntimeAllocationAbsence {
+    pub fn original(&self) -> &RuntimeProviderIncarnation {
+        &self.original
+    }
+
+    pub fn observation_versions(&self) -> (&str, &str) {
+        (&self.runtime_version, &self.pods_version)
+    }
+}
 
 /// Provider identity of the receiver, excluding its address and credentials.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -97,4 +116,8 @@ pub trait RuntimeRetirement: Send + Sync {
     /// Fresh read-only proof that the original runtime, processes and claims are absent.
     /// Call after capturing the observation boundary, even after successful deletion.
     async fn verify_retired(&self, request: &RuntimeAdoptionRequest) -> Result<()>;
+
+    /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
+    /// for `handle` without deleting the remote runtime or mutating its binding state.
+    async fn release_idle_transport(&self, _handle: &crate::RuntimeHandle) {}
 }

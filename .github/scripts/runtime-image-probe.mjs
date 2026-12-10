@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
 
-export const checks = [
+export const historicalChecks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization', 'credential-before-install-refused',
   'install-exact-replay', 'credential-after-install', 'agent-resource-pair-replay', 'github-api-proxy', 'daemon-writer-active',
   'agent-home-helper-aliases', 'agent-shell-inherited-path', 'escaping-helper-refused',
@@ -17,30 +17,22 @@ export const checks = [
   'checkpoint-local-release', 'retired-hold-refused', 'checkpoint-reimport',
   'whole-home-restore', 'restore-local-release',
 ];
-const checkpointFailures = [
-  'writer_fence_failed', 'checkpoint_io_failed', 'checkpoint_changed',
-  'checkpoint_manifest_failed', 'checkpoint_too_large', 'checkpoint_task_failed',
-  'checkpoint_store_invalid', 'checkpoint_collision', 'checkpoint_hold_retired',
-  'checkpoint_hold_conflict', 'writer_resume_token_invalid',
-  'checkpoint_home_invalid', 'checkpoint_path_invalid', 'checkpoint_symlink_escape',
-  'checkpoint_symlink_invalid', 'checkpoint_entry_unsupported', 'checkpoint_invalid',
-  'invalid_path', 'checkpoint_writer_state_invalid', 'checkpoint_writer_state_unavailable',
-  'checkpoint_writers_held',
+export const checks = [
+  'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization',
+  'fenced-bootstrap-replay', 'workspace-replay-retains-files', 'slot-replay-retains-files',
+  'slot-prepare-retains-identity', 'slot-restart-retains-conversation',
+  'slot-purge-removes-live-paths', 'github-api-proxy',
+  'daemon-writer-active', 'agent-home-helper-aliases', 'agent-shell-inherited-path',
+  'retained-home-content',
 ];
 export const diagnosticStages = [
-  'runtime-ready', ...checks, 'complete', 'checkpoint-request',
+  'runtime-ready', ...checks, 'complete',
   'empty-volume-public-seed', 'empty-volume-first-initialization',
   'empty-volume-owned-layout', 'empty-volume-seeded-skills',
   'empty-volume-retained-replay', 'empty-volume-content-preserved',
   'empty-volume-uncommitted-layout-refused',
-  'agent-resource-workspace', 'agent-resource-worktree', 'agent-resource-home',
-  'agent-resource-replay', 'agent-resource-stale-fence', 'agent-resource-retained-files',
   'agent-home-helper-process', 'agent-home-helper-layout', 'agent-home-helper-targets',
   'agent-home-helper-target-read', 'agent-home-helper-target-mismatch',
-  'checkpoint-receipt-type', 'checkpoint-receipt-writers', 'checkpoint-receipt-token',
-  'checkpoint-writer-stable',
-  'checkpoint-refused-codex-temporary-symlink-escape',
-  ...checkpointFailures.map((code) => `checkpoint-refused-${code.replaceAll('_', '-')}`),
 ];
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -222,85 +214,129 @@ export function assertAgentShellPath(agentHome, toolDirectory, command = execFil
   }
 }
 
-export function assertCheckpointHoldReceipt(receipt, hold, onStage) {
-  const code = checkpointFailures.find((value) => receipt?.t === 'failure' && receipt.code === value);
-  onStage(code ? `checkpoint-refused-${code.replaceAll('_', '-')}` : 'checkpoint-receipt-type');
-  if (code === 'checkpoint_symlink_escape' && /^checkpoint symlink \.codex\/tmp\/[^\r\n]+ escapes the sandbox home$/.test(receipt.detail ?? '')) {
-    onStage('checkpoint-refused-codex-temporary-symlink-escape');
-  }
-  assert.equal(receipt.t, hold.t);
-  onStage('checkpoint-receipt-writers');
-  assert.equal(receipt.checkpoint.writers, 'held');
-  onStage('checkpoint-receipt-token');
-  assert.equal(receipt.writer_resume_token, hold.writer_resume_token);
-}
+// Serialized U2 keys for the isolated image probe, with origin fences 1–4.
+const operation = {
+  bootstrap: '31656876fa4b3c47c5a325c013ecec50a5eba0c5f8a1bd46ee525efbdb86ae66',
+  workspace: '16b5858c6f5c2aa9bbe0cf04cb966e99394853da6a6e4fd82a543d32bf58389a',
+  slotOpen: '35f017c57151b005ef0c5414b196446c2654247b85699d7dccead7f10d9ed5eb',
+  slotPurge: '3b8a2198c8a029587542b2162c2c604ef51f54414590489998dbc551c2f5553c',
+  github2: '7b3c1417bec9c43e364b7018819ce716c2aeb0ddf5b5db7a3287e172a51328b5',
+  github3: '8efd15bfebc644e0bf2307b264c684ffc26ea320c34e796f0acfc7e8440fc40c',
+  // DeterministicKeyTree("release-image-probe", "release-image-slot-operation", 3).
+  prepare: 'aa3bd7536df40c68089ba192dbe558a68d177b3c3bd41771461ed7f8bf935ea7',
+  stop: '3a8deac291cd24bb4d0eedb5eb3bb673621fe405f2a7a2e2ff13a0b374bb0c33',
+  restart: 'f6733c934d6213049fbdf30c1306344af45c5cf2e7c73d7140ddd07da906c715',
+};
 
-export function installRequest(commands) {
-  const parts = [Buffer.from('chrono.install.request.v2\0')];
-  for (const value of [30, 60]) {
-    const bytes = Buffer.alloc(8);
-    bytes.writeBigUInt64BE(BigInt(value));
-    parts.push(bytes);
-  }
-  for (const value of [4096, commands.length]) {
-    const bytes = Buffer.alloc(4);
-    bytes.writeUInt32BE(value);
-    parts.push(bytes);
-  }
-  for (const command of commands) {
-    const value = Buffer.from(command);
-    const size = Buffer.alloc(4);
-    size.writeUInt32BE(value.length);
-    parts.push(size, value);
-  }
-  return {
-    t: 'install', operation_id: 'ci-install', request_sha256: sha256(Buffer.concat(parts)),
-    commands, timeout_s: 30, total_timeout_s: 60, output_limit: 4096,
+async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
+  const envelope = { authority_fence: 2, provenance: { originating_fence: 2, runtime },
+    request: { rt_op_id: operation.workspace,
+      workspace: { workspace_id: 'release-probe-workspace', name: 'ci-batch',
+        source: { type: 'init' }, clone_depth: 1 },
+      setup: { commands: ['printf setup >> setup-count'], timeout_s: 30, total_timeout_s: 60,
+        output_limit: 4096 } } };
+  const issue = async () => {
+    const reply = await requestHttp(base + '/runtime/workspaces/initialize', envelope, token);
+    assert.equal(reply.status, 200);
+    return responseJson(reply, [token]);
   };
-}
-
-// Exercise the shipped executable, including each original journal receipt.
-async function agentResourceProof(control, onStage) {
-  const field = value => {
-    const bytes = Buffer.from(value), size = Buffer.alloc(4);
-    size.writeUInt32BE(bytes.length);
-    return Buffer.concat([size, bytes]);
-  };
-  const workspace = { t: 'prepare_workspace', operation_id: 'workspace:ci_batch:prepare:v1',
-    workspace_id: 'ci_batch', name: 'ci-batch', source: { type: 'init' }, clone_depth: 50 };
-  const depth = Buffer.alloc(4); depth.writeUInt32BE(50);
-  workspace.request_sha256 = sha256(Buffer.concat([Buffer.from('chrono.workspace.prepare.v2\0'),
-    depth, field(workspace.workspace_id), field(workspace.name), Buffer.from([2])]));
-  onStage('agent-resource-workspace');
-  const prepared = await control(workspace);
-  assert.equal(prepared.t, 'prepare_workspace');
-  const worktree = { operation_id: 'worktree:ci-batch:ci-batch:add:v1', workspace: 'ci-batch',
-    name: 'ci-batch', base: prepared.resolved_commit };
-  worktree.request_sha256 = sha256(Buffer.concat([Buffer.from('chrono.worktree.add.v1\0'),
-    ...[worktree.workspace, worktree.name, worktree.base].map(field)]));
-  const home = { operation_id: 'agent:ci-batch:home:create:v1', request_sha256: 'a'.repeat(64),
-    agent_id: 'ci-batch', files: [{ path: 'AGENTS.md', bytes: [...Buffer.from('prepared profile')] }],
-    symlinks: [], skills: [] };
-  onStage('agent-resource-worktree');
-  const treeReceipt = await control({ t: 'add_worktree', authority_fence: 1, request: worktree });
-  assert.equal(treeReceipt.t, 'add_worktree');
-  onStage('agent-resource-home');
-  const homeReceipt = await control({ t: 'materialize_agent_home', authority_fence: 1, request: home });
-  assert.equal(homeReceipt.t, 'materialize_agent_home');
-  const dirty = `${treeReceipt.receipt.path}/owner-work.txt`;
+  const published = await issue();
+  assert.equal(published.authority_fence, envelope.authority_fence);
+  assert.equal(published.receipt.rt_op_id, operation.workspace);
+  assert.equal(published.receipt.workspace.workspace_id, envelope.request.workspace.workspace_id);
+  assert.equal(published.receipt.workspace.path, '/home/cma/ci-batch');
+  const dirty = join(published.receipt.workspace.path, 'owner-work.txt');
   writeFileSync(dirty, 'retained work');
-  writeFileSync(`${homeReceipt.receipt.path}/AGENTS.md`, 'owner-edited profile');
-  const frame = { t: 'prepare_agent_resources', authority_fence: 2, request: { worktree, home } };
-  const expected = { t: frame.t, authority_fence: 2,
-    receipt: { worktree: treeReceipt.receipt, home: homeReceipt.receipt } };
-  onStage('agent-resource-replay');
-  assert.deepEqual(await control(frame), expected);
-  assert.deepEqual(await control({ ...frame, authority_fence: 3 }), { ...expected, authority_fence: 3 });
-  onStage('agent-resource-stale-fence');
-  assert.equal((await control(frame)).t, 'failure');
-  onStage('agent-resource-retained-files');
+  assert.deepEqual(await issue(), published);
+  assert.equal(readFileSync(join(published.receipt.workspace.path, 'setup-count'), 'utf8'), 'setup');
   assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
-  assert.equal(readFileSync(`${homeReceipt.receipt.path}/AGENTS.md`, 'utf8'), 'owner-edited profile');
+  return published.receipt.workspace;
+}
+
+export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete) {
+  const authority_fence = provenance.originating_fence;
+  const { resources, conversation_id } = opened;
+  const { launch } = plan;
+  const slot = resources.agent_id;
+  const control = async (t, request, receipt) => {
+    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
+      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+  };
+  await control('prepare_agent_resources_v4', {
+    rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
+  }, { resources, conversation_id });
+  complete('slot-prepare-retains-identity');
+  await control('stop_agent', { rt_op_id: operation.stop, slot }, { slot, live_processes: 0 });
+  await control('restart_agent', { rt_op_id: operation.restart, agent: {
+    agent_id: slot, conversation_id, cwd: resources.worktree_path, home: resources.home, launch,
+  } }, { reopened: { agent_id: slot, conversation_id } });
+  complete('slot-restart-retains-conversation');
+}
+
+async function slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete) {
+  const slot = 'ci-batch-agent';
+  const worktree = { workspace: workspace.name, name: slot };
+  const shell = [
+    'while IFS= read -r request; do',
+    '  case "$request" in',
+    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
+    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
+    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
+    `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
+    '  esac',
+    '  id=$(printf "%s\n" "$request" | jq -c .id)',
+    `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
+    'done',
+  ].join('\n');
+  const issue = async (path, request) => {
+    const response = await requestHttp(base + path, request, token);
+    assert.equal(response.status, 200);
+    return responseJson(response, [token, credential.value]);
+  };
+  const origin = { originating_fence: 2, runtime, workspace_id: workspace.workspace_id };
+  const open = { authority_fence: 2, provenance: origin, request: {
+    rt_op_id: operation.slotOpen, resources: { agent_id: slot, worktree,
+      base: workspace.resolved_commit, files: [{ path: 'AGENTS.md', bytes: [...Buffer.from('profile')] }] },
+    launch: { program: '/bin/sh', args: ['-c', shell] },
+  } };
+  const openPath = '/runtime/agents/open-complete';
+  const saved = await issue(openPath, open);
+  assert.equal(saved.authority_fence, 2);
+  assert.equal(saved.receipt.rt_op_id, operation.slotOpen);
+  assert.equal(saved.receipt.conversation_id, 'smoke-conversation');
+  const resources = saved.receipt.resources;
+  assert.equal(resources.agent_id, slot);
+  assert.equal(resources.base_commit, workspace.resolved_commit);
+  assert.equal(resources.worktree_path, join(workspace.path, '.worktrees', slot));
+  assert.equal(resources.home, join('/home/cma/.cma/agents', slot, 'home'));
+  assert.ok(lstatSync(resources.worktree_path).isDirectory());
+  assert.ok(lstatSync(resources.home).isDirectory());
+  const dirty = join(resources.worktree_path, 'owner-work.txt');
+  const instructions = join(resources.home, 'AGENTS.md');
+  assert.equal(readFileSync(instructions, 'utf8'), 'profile');
+  writeFileSync(dirty, 'retained work');
+  writeFileSync(instructions, 'owner-edited profile');
+  assert.deepEqual(await issue(openPath, { ...open, authority_fence: 3 }),
+    { ...saved, authority_fence: 3 });
+  const stale = await requestHttp(base + openPath, open, token);
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await responseJson(stale, [token]), { code: 'stale_fence', current_fence: 3 });
+  assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
+  assert.equal(readFileSync(instructions, 'utf8'), 'owner-edited profile');
+  complete('slot-replay-retains-files');
+  await qualifySlotControls(issue, { ...origin, originating_fence: 3 }, open.request, saved.receipt, credential, complete);
+  assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
+  const purged = await issue('/runtime/agents/' + slot + '/purge', {
+    authority_fence: 4, provenance: { ...origin, originating_fence: 4 },
+    request: { rt_op_id: operation.slotPurge, slot, worktree },
+  });
+  assert.deepEqual(purged, { authority_fence: 4, receipt: { rt_op_id: operation.slotPurge, slot } });
+  assert.equal(existsSync(resources.home), false);
+  assert.equal(existsSync(resources.worktree_path), false);
+  complete('slot-purge-removes-live-paths');
+  return { slotSha256: sha256(slot), bootId: runtime.boot_id, fence: purged.authority_fence,
+    operationSha256: sha256(operation.slotPurge), outcome: 'purged' };
 }
 
 export async function probe(onStage = () => {}) {
@@ -312,28 +348,26 @@ export async function probe(onStage = () => {}) {
   };
   onStage('runtime-ready');
   const secret = randomBytes(32).toString('hex');
-  const control = async (frame) => {
-    const response = await fetch('http://127.0.0.1:9090/runtime/control', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(frame), signal: AbortSignal.timeout(60_000), redirect: 'error',
-    });
-    assert.equal(response.status, 200);
-    const body = await response.text();
-    assert.ok(body.length < 65536 && !body.includes(secret));
-    return JSON.parse(body);
-  };
+  const token = process.env.CHRONO_RUNTIME_CONTROL_TOKEN;
+  const homeIdentity = process.env.CHRONO_RUNTIME_HOME_IDENTITY;
+  const base = 'http://127.0.0.1:9090';
+  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, assertReadiness, negotiatedStatus,
+    requestHttp, responseJson } = await import('./runtime-bootstrap-probe.mjs');
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.match(homeIdentity, /^[A-Za-z0-9_-]{43}$/);
+  let ready;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const response = await fetch('http://127.0.0.1:9090/ready', {
-        signal: AbortSignal.timeout(1000), redirect: 'error',
-      });
-      assert.deepEqual(await response.json(), { status: 'ready', phase: 'provisioned' });
+      const response = await fetch(base + '/readyz', { signal: AbortSignal.timeout(1000), redirect: 'error' });
+      assert.equal(response.status, 200);
+      ready = await responseJson(response);
       break;
     } catch {
       assert.ok(attempt < 29, 'runtime did not become provisioned');
       await delay(1000);
     }
   }
+  assertReadiness(ready, 'provisioned');
   onStage(checks[0]);
   const artifacts = {};
   for (const [name, path] of Object.entries({
@@ -341,7 +375,7 @@ export async function probe(onStage = () => {}) {
     gh: '/usr/local/bin/gh',
     launcher: '/usr/local/lib/node_modules/@openai/codex/bin/codex.js',
     native: '/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex',
-    acp: '/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js',
+    acp: '/usr/local/bin/codex-acp',
   })) artifacts[name] = sha256(readFileSync(path));
   if (process.env.CMA_RUNTIME_NATIVE_PACKAGE_PROOF === '1') {
     const vendor = '/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl';
@@ -352,7 +386,8 @@ export async function probe(onStage = () => {}) {
     })) artifacts[name] = sha256(readFileSync(vendor + '/' + relative));
   }
   artifacts.codexVersion = installedCodexVersion('/home/cma');
-  artifacts.acpVersion = JSON.parse(readFileSync('/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/package.json')).version;
+  const acpVersion = execFileSync('/usr/local/bin/codex-acp', ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  artifacts.acpVersion = /^cma-codex-acp ([0-9]+\.[0-9]+\.[0-9]+)$/.exec(acpVersion)?.[1];
   const ghVersion = execFileSync('/usr/local/bin/gh', ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
   artifacts.ghVersion = /^gh version ([0-9]+\.[0-9]+\.[0-9]+) /.exec(ghVersion)?.[1];
   Object.assign(artifacts, runtimeToolVersions(localToolRunner));
@@ -363,10 +398,10 @@ export async function probe(onStage = () => {}) {
   initializeEmptyVolume(onStage);
   initializeEmptyVolume(onStage, true);
   complete('empty-volume-initialization');
-  let credential = { t: 'credential', operation_id: 'ci-credential', value: secret, custody_generation: 1 };
-  assert.equal((await control(credential)).code, 'install_not_completed');
-  complete('credential-before-install-refused');
-
+  const runtime = await negotiatedStatus(base, { t: 'runtime_status',
+    sandbox_id: process.env.CHRONO_SANDBOX_ID, generation: 1, home_identity: homeIdentity },
+    token, ready.boot_id);
+  const credential = { value: secret, custody_generation: 1 };
   // The detached writer remains an adopted supervisor child after installation.
   const writer = [
     'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
@@ -376,22 +411,38 @@ export async function probe(onStage = () => {}) {
     ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
     ' time.sleep(0.02)',
   ].join('\n');
-  const request = installRequest([
+  const request = bootstrapRequest(runtime, secret, [
     'test "$(id -u)" = 10001 && test -z "${CHRONO_SANDBOX_ID+x}"',
-    `python3 -c '${writer}' </dev/null >/dev/null 2>&1`,
+    "python3 -c '" + writer + "' </dev/null >/dev/null 2>&1",
   ]);
-  const installed = await control(request);
-  assert.equal(installed.t, 'install');
-  assert.equal(installed.request_sha256, request.request_sha256);
-  assert.equal(installed.commands.length, 2);
-  assert.ok(installed.commands.every((command) => command.exit_code === 0));
-  assert.deepEqual(await control(request), installed);
-  complete('install-exact-replay');
-  assert.deepEqual(await control(credential), { t: 'credential', operation_id: credential.operation_id, installed: true });
-  complete('credential-after-install');
-  await agentResourceProof(control, onStage);
-  complete('agent-resource-pair-replay');
-  credential = await githubProxyProbe(credential, control);
+  request.request.rt_op_id = operation.bootstrap;
+  const bootstrap = async () => {
+    const reply = await requestHttp(base + bootstrapPath, request, token);
+    assert.equal(reply.status, 200);
+    return responseJson(reply, [secret, token]);
+  };
+  const installed = await bootstrap();
+  assertInstallReceipt(installed, request);
+  assert.deepEqual(await bootstrap(), installed);
+  complete('fenced-bootstrap-replay');
+  const workspace = await workspaceProof(base, token, runtime, requestHttp, responseJson);
+  complete('workspace-replay-retains-files');
+  const slot = await slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete);
+  await githubProxyProbe(credential, async (fixture) => {
+    const generation = fixture.custody_generation;
+    const fence = generation + 1;
+    const rt_op_id = generation === 2 ? operation.github2 : operation.github3;
+    const response = await requestHttp(base + '/runtime/control', {
+      t: 'rotate_credential', d: { authority_fence: fence,
+        provenance: { originating_fence: fence, runtime },
+        request: { rt_op_id, credential: { value: fixture.value, custody_generation: generation } } },
+    }, token);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await responseJson(response, [token, fixture.value]),
+      { t: 'rotate_credential', d: { authority_fence: fence, receipt: { rt_op_id, installed: true } } });
+    // The isolated GitHub fixture still expects its original test-only callback shape.
+    return { t: 'credential', operation_id: fixture.operation_id, installed: true };
+  });
   complete('github-api-proxy');
   const counter = () => readFileSync('/home/cma/ci-writer', 'utf8');
   await waitForWriterProgress(counter);
@@ -415,10 +466,15 @@ export async function probe(onStage = () => {}) {
     encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, HOME: agentHome, CODEX_HOME: agentHome },
   }).trim(), artifacts.codexVersion);
-  const aliasRoot = `${agentHome}/tmp/arg0`;
-  const aliases = readdirSync(aliasRoot, { recursive: true, withFileTypes: true }).filter((entry) => entry.isSymbolicLink());
-  assert.deepEqual(aliases.map((entry) => entry.name).sort(), ['apply_patch', 'applypatch', 'codex-execve-wrapper', 'codex-linux-sandbox']);
-  for (const entry of aliases) assert.equal(readlinkSync(join(entry.parentPath, entry.name)), '/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex');
+  if (artifacts.codexVersion === 'codex-cli 0.165.0') {
+    const { codexAliases } = await import('./omarchy-codex-aliases.mjs');
+    await codexAliases(agentHome, artifacts.codexVersion, onStage);
+  } else {
+    const aliasRoot = `${agentHome}/tmp/arg0`;
+    const aliases = readdirSync(aliasRoot, { recursive: true, withFileTypes: true }).filter((entry) => entry.isSymbolicLink());
+    assert.deepEqual(aliases.map((entry) => entry.name).sort(), ['apply_patch', 'applypatch', 'codex-execve-wrapper', 'codex-linux-sandbox']);
+    for (const entry of aliases) assert.equal(readlinkSync(join(entry.parentPath, entry.name)), '/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex');
+  }
   complete('agent-home-helper-aliases');
   const toolDirectory = '/home/cma/ci-user-tools/bin with spaces';
   mkdirSync(toolDirectory, { recursive: true });
@@ -430,65 +486,11 @@ export async function probe(onStage = () => {}) {
     env: { ...process.env, HOME: agentHome, CODEX_HOME: agentHome },
   }), `/home/cma/owner-profile-bin:${process.env.PATH}`);
   complete('agent-shell-inherited-path');
-  const rejectedHold = { t: 'checkpoint_for_teardown', checkpoint: { epoch: 1, exclusions: [] }, writer_resume_token: '0'.repeat(64) };
-  assert.equal((await control(rejectedHold)).code, 'checkpoint_symlink_escape');
-  await waitForWriterProgress(counter);
-  complete('escaping-helper-refused');
-  const hold = { t: 'checkpoint_for_teardown', checkpoint: { epoch: 1, exclusions: ['.cma/agents/ci-agent/home/tmp/arg0', '.codex/tmp/arg0'] }, writer_resume_token: 'a'.repeat(64) };
-  onStage('checkpoint-request');
-  const receipt = await control(hold);
-  assertCheckpointHoldReceipt(receipt, hold, onStage);
-  onStage('checkpoint-writer-stable');
-  const heldCounter = counter();
-  await delay(150);
-  assert.equal(counter(), heldCounter);
-  complete('checkpoint-writers-held');
-  assert.deepEqual(await control(hold), receipt);
-  complete('checkpoint-exact-replay');
-  assert.equal((await control({ t: 'resume_checkpoint_writers', writer_resume_token: 'b'.repeat(64) })).code, 'checkpoint_hold_conflict');
-  complete('wrong-resume-token-refused');
-  assert.equal((await control(credential)).code, 'checkpoint_writers_held');
-  complete('mutation-while-held-refused');
-  assert.match(receipt.checkpoint.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(receipt.checkpoint.object_reference, `home-${receipt.checkpoint.sha256}.cma`);
-  const download = await fetch(`http://127.0.0.1:9090/runtime/checkpoints/${receipt.checkpoint.object_reference}`, { signal: AbortSignal.timeout(30000), redirect: 'error' });
-  assert.equal(download.status, 200);
-  const retainedArchive = Buffer.from(await download.arrayBuffer());
-  assert.equal(sha256(retainedArchive), receipt.checkpoint.sha256);
-  complete('checkpoint-download-digest');
-  const resume = { t: 'resume_checkpoint_writers', writer_resume_token: hold.writer_resume_token };
-  assert.equal((await control(resume)).writers_resumed, true);
-  assert.ok(BigInt(await waitForWriterProgress(counter)) > BigInt(heldCounter));
-  complete('writer-resumed');
-  const archiveUrl = `http://127.0.0.1:9090/runtime/checkpoints/${receipt.checkpoint.object_reference}`;
-  const archivePath = join(tmpdir(), 'cma-checkpoints', receipt.checkpoint.object_reference);
-  assert.equal(existsSync(archivePath), false);
-  assert.equal((await fetch(archiveUrl, { signal: AbortSignal.timeout(30000) })).status, 404);
-  complete('checkpoint-local-release');
-  assert.equal((await control(hold)).code, 'checkpoint_hold_retired');
-  complete('retired-hold-refused');
-  // Production imports the durable remote recovery point before each restore.
-  // The retired transfer itself must not stay on the outgoing runtime's disk.
-  const imported = await fetch(archiveUrl, {
-    method: 'PUT', headers: { 'content-type': 'application/octet-stream' },
-    body: retainedArchive, signal: AbortSignal.timeout(30000), redirect: 'error',
-  });
-  assert.equal(imported.status, 204);
-  assert.equal(existsSync(archivePath), true);
-  complete('checkpoint-reimport');
-  for (const [path] of retained) writeFileSync(path, 'changed-after-checkpoint');
-  assert.deepEqual(await control({ t: 'restore', object_reference: receipt.checkpoint.object_reference, sha256: receipt.checkpoint.sha256 }), { t: 'restore', accepted: true });
   for (const [path, bytes] of retained) assert.equal(readFileSync(path, 'utf8'), bytes);
-  assert.equal(readlinkSync(`${agentHome}/auth.json`), '/home/cma/.cma/provider/codex/auth.json');
-  assert.equal(readFileSync(`${agentHome}/auth.json`, 'utf8'), '{"fixture":"retained-auth-fixture"}');
-  assert.equal(existsSync(aliasRoot), false);
-  complete('whole-home-restore');
-  assert.equal(existsSync(archivePath), false);
-  assert.equal((await fetch(archiveUrl, { signal: AbortSignal.timeout(30000) })).status, 404);
-  assert.equal(readdirSync(join(tmpdir(), 'cma-checkpoints')).some(name => /^\.restore-(?:staging|backup)-/.test(name)), false);
-  complete('restore-local-release');
-  assert.deepEqual(completed, checks);
-  return { checks: completed, artifacts };
+  assert.equal(readlinkSync(agentHome + '/auth.json'), '/home/cma/.cma/provider/codex/auth.json');
+  await waitForWriterProgress(counter);
+  complete('retained-home-content');
+  return { checks: completed, artifacts, slot };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

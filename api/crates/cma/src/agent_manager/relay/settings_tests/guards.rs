@@ -2,29 +2,11 @@ use super::*;
 use layer2_core::sandbox::*;
 use std::sync::atomic::Ordering;
 
-fn pause(parent: &mut Sandbox) {
-    parent.status = SandboxStatus::Paused;
-    parent.runtime = None;
-    parent.lifecycle.checkpoints.latest = Some(
-        SandboxCheckpointRef::seal(
-            &layer3_adapter::CheckpointReceipt {
-                epoch: 1,
-                object_reference: "settings-fixture-checkpoint".into(),
-                sha256: "a".repeat(64),
-                writers: layer3_adapter::WriterState::Resumed,
-            },
-            &[],
-            parent.created_at.clone(),
-        )
-        .unwrap(),
-    );
-}
-
 async fn queue_message(store: &MongoSandboxStore, agent: &Agent) {
     let original = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut paused = original.clone();
     paused.revision += 1;
-    pause(&mut paused);
+    pause_with_retained_home(&mut paused);
     store
         .save_sandbox(original.revision, paused.clone())
         .await
@@ -96,7 +78,7 @@ async fn routed_settings_keep_busy_parent_and_generation_refusals() {
                     SandboxStatus::Retiring
                 };
                 if condition == "paused" {
-                    pause(&mut parent);
+                    pause_with_retained_home(&mut parent);
                 }
                 durable.save_sandbox(revision, parent).await.unwrap();
             }

@@ -6,7 +6,7 @@ import { NodeInspector } from '../NodeInspector';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { SourceFields } from './SourceFields';
 import { defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 import {
   available,
   identity,

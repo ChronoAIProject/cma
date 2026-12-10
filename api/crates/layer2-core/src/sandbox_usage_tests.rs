@@ -19,11 +19,11 @@ fn sandbox_usage_start_pause_resume_terminate_counts_runtime_intervals_once() {
     value.status = SandboxStatus::Provisioning;
     let (created, _) = observe(None, &value, 1, &at(0), false).unwrap().unwrap();
     value.runtime = runtime.clone();
-    value.status = SandboxStatus::Installing;
     let (started, event) = observe(Some(&created), &value, 2, &at(10), false)
         .unwrap()
         .unwrap();
     assert_eq!(event.kind, UsageEventKind::Started);
+    assert_eq!(event.status, "provisioning");
     assert_eq!(event.quantity.uptime_seconds, 0);
     value.status = SandboxStatus::Pausing;
     let (pausing, _) = observe(Some(&started), &value, 3, &at(50), false)

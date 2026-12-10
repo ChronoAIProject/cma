@@ -18,6 +18,7 @@ use mongodb::{
 };
 use std::collections::BTreeMap;
 
+mod activation;
 #[path = "reclamation_discovery.rs"]
 mod discovery;
 #[path = "reclamation_identity.rs"]
@@ -72,18 +73,19 @@ impl ReclamationStore {
     }
 
     pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
-        self.ledger.create_index(IndexModel::builder().keys(
-            doc! { "kind": 1, "authority_version": 1, "state": 1, "claim_until": 1, "_id": 1 },
-        ).build()).await.map_err(quota::unavailable)?;
-        self.ledger
-            .create_index(
+        crate::store::schema::startup_indexes(
+            &self.ledger,
+            [
+                IndexModel::builder()
+                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1})
+                    .build(),
                 IndexModel::builder()
                     .keys(doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1})
                     .build(),
-            )
-            .await
-            .map_err(quota::unavailable)?;
-        Ok(())
+            ],
+        )
+        .await
+        .map_err(quota::unavailable)
     }
 
     pub(super) async fn expired_entries(
@@ -194,45 +196,6 @@ impl ReclamationStore {
             page.push(AccountingEntry::from_result(key, candidate));
         }
         Ok(page)
-    }
-
-    pub(super) async fn ready(&self) -> Result<bool, DocumentError> {
-        let Some(state) = self
-            .ledger
-            .find_one(doc! { "_id": quota::STATE })
-            .max_time(quota::IO)
-            .await
-            .map_err(quota::unavailable)?
-        else {
-            return Ok(false);
-        };
-        Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
-    }
-
-    pub(super) async fn enable_generations(&self) -> Result<(), DocumentError> {
-        let state = self
-            .ledger
-            .find_one(doc! { "_id": quota::STATE })
-            .max_time(quota::IO)
-            .await
-            .map_err(quota::unavailable)?
-            .filter(quota::ready)
-            .ok_or(DocumentError::Unavailable)?;
-        Binding::read(&state, &self.namespace)?;
-        if !quota::generation_enabled(&state)? {
-            let updated = self
-                .ledger
-                .update_one(
-                    doc! { "_id": quota::STATE, "phase": "ready" },
-                    doc! { "$set": { "source_generations": true } },
-                )
-                .await
-                .map_err(quota::unavailable)?;
-            if updated.matched_count != 1 {
-                return Err(DocumentError::Unavailable);
-            }
-        }
-        Ok(())
     }
 
     pub(super) async fn claim(

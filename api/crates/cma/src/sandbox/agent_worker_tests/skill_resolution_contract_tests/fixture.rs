@@ -1,8 +1,12 @@
+use super::super::{
+    lifecycle_failure_tests::owner, startup_scheduling_tests::install_memory_startup,
+};
 use super::*;
 use crate::auth::persistence::SecretValue;
 use crate::sandbox::credential::{
     CredentialError, CredentialMaterial, SandboxCredentialController,
 };
+use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
 
 pub(super) struct Custody {
     material: Mutex<Option<CredentialMaterial>>,
@@ -104,9 +108,19 @@ pub(super) fn reply(request: crate::dependency_test_support::Exchange, version: 
 }
 
 pub(super) async fn ready(peer: &mut Peer) -> (Harness, Agent, Arc<Custody>) {
+    let (harness, agent, custody, _) = ready_with_ownership(peer).await;
+    (harness, agent, custody)
+}
+
+pub(super) async fn ready_with_ownership(
+    peer: &mut Peer,
+) -> (Harness, Agent, Arc<Custody>, Arc<MemoryOwnershipStore>) {
     let custody = Custody::new();
     let resolver = crate::sandbox::agent_skills::test_support::scoped_peer(peer, custody.clone());
     let mut harness = Harness::with_upgrade_support(resolver.clone()).await;
+    let (ownership, coordinator) = owner().await;
+    harness.registry.install_ownership(coordinator.clone());
+    harness.now = SystemTime::now();
     // Keep the worker lease longer than the 30-second dependency budget under test.
     let dependencies = AgentWorkerDependencies {
         store: harness.store.clone(),
@@ -116,11 +130,13 @@ pub(super) async fn ready(peer: &mut Peer) -> (Harness, Agent, Arc<Custody>) {
         updates: harness.updates.clone(),
         operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
     };
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
+        .with_ownership(Some(coordinator));
     config.lease_duration = Duration::from_secs(60);
     config.retry_delay = Duration::from_secs(1);
     config.open_timeout = Duration::from_secs(2);
     harness.worker = AgentWorker::new(dependencies, config);
+    install_memory_startup(&harness.worker, harness.store.clone());
     let sandbox = harness
         .store
         .get_sandbox(&harness.workspace.sandbox_id)
@@ -131,10 +147,11 @@ pub(super) async fn ready(peer: &mut Peer) -> (Harness, Agent, Arc<Custody>) {
     let admitted = harness
         .admit("original", vec![reference("research", "1.0")])
         .await;
+    ownership.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let (ready, ()) = tokio::join!(harness.drive_ready(&admitted.id), async {
         reply(peer.next().await, "1.0")
     },);
-    (harness, ready, custody)
+    (harness, ready, custody, ownership)
 }
 
 pub(super) fn operations(harness: &Harness) -> (Arc<AgentOperationService>, Caller) {

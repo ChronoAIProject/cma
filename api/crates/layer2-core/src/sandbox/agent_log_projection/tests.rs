@@ -2,7 +2,7 @@ use super::*;
 #[path = "response_tests.rs"]
 mod response_tests;
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
-use crate::sandbox::{AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState};
+use crate::sandbox::{AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
 use crate::{
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SubjectId,
     WorkspaceId, WorktreeId,
@@ -59,7 +59,7 @@ fn fixture(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

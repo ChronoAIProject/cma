@@ -1,6 +1,7 @@
 //! Owner-facing Sandbox routes.
 
 pub(super) mod creation;
+mod deletion;
 #[path = "sandbox_enrichment.rs"]
 mod enrichment;
 
@@ -9,8 +10,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::store::PageRequest;
 use layer2_core::sandbox::{OwnerSandboxQuery, SandboxStatus};
 use layer2_core::{Capability, SandboxId};
@@ -99,6 +101,7 @@ pub(super) async fn list(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     params: Result<Query<SandboxPageParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<AccessibleSandboxPageView>, HierarchyProblem> {
     let params = params.map_err(|_| HierarchyProblem::InvalidQuery)?.0;
@@ -176,26 +179,44 @@ pub(super) async fn list(
             next: stored.next,
         }));
     }
+    if !caller.authorization.allows(Capability::UseOwnSandboxes) {
+        return Err(HierarchyProblem::Forbidden);
+    }
+    let query = OwnerSandboxQuery {
+        exclude_retired: params.exclude_retired,
+        status: params.status,
+        page,
+    };
     let page = state
         .hierarchy
-        .list_sandboxes(
+        .list_sandboxes_with_opening_standing(
             &caller,
-            &OwnerSandboxQuery {
-                exclude_retired: params.exclude_retired,
-                status: params.status,
-                page,
-            },
+            &query,
+            opening.as_ref().map(|Extension(proof)| proof),
         )
         .await
         .map_err(HierarchyProblem::sandbox_read)?;
-    let subjects: Vec<_> = page
-        .items
-        .iter()
-        .map(|row| row.sandbox.owner.clone())
-        .collect();
-    let names = super::public_names::resolve(&state.users, &subjects).await;
+    if page.items.is_empty() {
+        return Ok(Json(AccessibleSandboxPageView {
+            items: Vec::new(),
+            next: page.next,
+        }));
+    }
     let listed: Vec<_> = page.items.iter().map(|row| &row.sandbox).collect();
-    let colors = super::sandbox_colors::colors(&state, &caller.subject, &listed).await;
+    let (names, colors) = tokio::join!(
+        super::public_names::resolve(&state.users, std::slice::from_ref(&caller.subject)),
+        async {
+            match &state.colors {
+                Some(service) => service
+                    .colors(&caller.subject, &listed)
+                    .await
+                    .into_iter()
+                    .map(|(sandbox, color)| (sandbox.to_string(), color.to_string()))
+                    .collect::<std::collections::BTreeMap<String, String>>(),
+                None => std::collections::BTreeMap::new(),
+            }
+        },
+    );
     Ok(Json(AccessibleSandboxPageView {
         items: page
             .items
@@ -233,6 +254,7 @@ pub(super) async fn read(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleSandboxDetailView>, HierarchyProblem> {
     let state = state.capture_detail_policy();
@@ -241,10 +263,11 @@ pub(super) async fn read(
         Some(resource) => {
             state
                 .hierarchy
-                .sandbox_authorized(
+                .sandbox_authorized_with_opening_standing(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
+                    opening.as_ref().map(|Extension(proof)| proof),
                 )
                 .await
         }
@@ -295,24 +318,7 @@ pub(super) async fn remove(
     Path(id): Path<String>,
     key: IdempotencyKey,
 ) -> Response {
-    let command_state = state.clone();
-    let command_caller = caller.clone();
-    execute_empty_command(
-        &state,
-        &caller,
-        Capability::DeleteOwnSandbox,
-        key,
-        format!("sandbox:delete:{id}"),
-        move || async move {
-            let sandbox = command_state
-                .sandboxes
-                .delete(&command_caller, &SandboxId(id))
-                .await
-                .map_err(HierarchyProblem::sandbox)?;
-            Ok((StatusCode::ACCEPTED, Json(SandboxView::from(&sandbox))).into_response())
-        },
-    )
-    .await
+    deletion::remove(state, caller, id, key).await
 }
 
 #[utoipa::path(

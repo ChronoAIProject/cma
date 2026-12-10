@@ -102,7 +102,7 @@ describe('anonymous deployment discovery', () => {
         'x-cma-public': true,
       },
       components: { schemas: { Conformance: { type: 'object' } } },
-      'x-cma-runtime-contract': 3,
+      'x-cma-runtime-contract': 4,
     };
     const test = transport();
     test.answer(document);

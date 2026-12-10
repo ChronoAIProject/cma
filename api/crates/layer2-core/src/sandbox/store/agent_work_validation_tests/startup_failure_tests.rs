@@ -1,20 +1,23 @@
+use super::super::agent_work_identity::{first_message_matches, validate_agent_delta};
+use super::super::agent_work_transition_validation::PublicationKind;
 use super::*;
+use crate::sandbox::event::AgentPreparationStage;
 
 #[test]
 fn failed_open_requires_exact_atomic_settlement_of_the_undispatched_message() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::OpenConversation,
+    let (mut current, worktree) = claimed_operation(
+        MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
     );
-    current.work.receipts = vec![
-        receipt(&current, AgentWorkStep::AddWorktree),
-        receipt(&current, AgentWorkStep::MaterializeHome),
-    ];
-    current
-        .work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::OpenConversation));
+    let lease = current.operation_lease().unwrap();
+    current.work.cleanup_debt.push(AgentCleanupDebt::open(
+        lease
+            .effect_keys(current.id.as_str())
+            .supervisor_operation_key("open_agent_complete")
+            .to_string(),
+        "a".repeat(64),
+    ));
     current.conversation.first_message =
         Some(FirstMessageRecord::new("first", "Wait for input", NOW).unwrap());
     let mut next = current.clone();
@@ -24,9 +27,7 @@ fn failed_open_requires_exact_atomic_settlement_of_the_undispatched_message() {
         .unwrap()
         .fail_startup(AT.into())
         .unwrap();
-    next.work
-        .advance("worker", fence(&current), AgentWorkStep::None, AT.into())
-        .unwrap();
+    next.work.settle(AT.into());
     let failure = typed("agent_runtime_unsupported");
     next.fail(failure.clone(), AT.into()).unwrap();
     let mut failed_worktree = worktree.clone();
@@ -34,8 +35,8 @@ fn failed_open_requires_exact_atomic_settlement_of_the_undispatched_message() {
     let failed = publication(
         &current,
         next,
-        vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::OpenConversation,
+        vec![AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::OpenConversation,
             failure,
         }],
         Some(SandboxEventKind::AgentStatusChanged {
@@ -45,46 +46,49 @@ fn failed_open_requires_exact_atomic_settlement_of_the_undispatched_message() {
         }),
         Some(versioned(&worktree, failed_worktree)),
     );
-    assert_valid(&current, &worktree, &failed);
-    for mutation in ["queued", "removed", "timestamp", "turn", "input"] {
+    assert_eq!(failed.agent.work.cleanup_debt, current.work.cleanup_debt);
+    assert_eq!(
+        validate_agent_delta(
+            &current,
+            &failed.agent,
+            &failed,
+            PublicationKind::StartupFailure
+        ),
+        Ok(())
+    );
+    for variant in ["queued", "removed", "timestamp", "turn", "input"] {
         let mut invalid = failed.clone();
-        match mutation {
-            "queued" => {
-                invalid.agent.conversation.first_message =
-                    current.conversation.first_message.clone()
-            }
-            "removed" => invalid.agent.conversation.first_message = None,
-            "timestamp" => {
-                invalid
-                    .agent
-                    .conversation
-                    .first_message
-                    .as_mut()
-                    .unwrap()
-                    .failed_at = Some(RETRY_AT.into())
-            }
-            "turn" => {
-                invalid
-                    .agent
-                    .conversation
-                    .first_message
-                    .as_mut()
-                    .unwrap()
-                    .turn_sequence = Some(1)
-            }
-            "input" => {
-                invalid
-                    .agent
-                    .conversation
-                    .first_message
-                    .as_mut()
-                    .unwrap()
-                    .text = "Changed input".into()
-            }
+        let first = &mut invalid.agent.conversation.first_message;
+        match variant {
+            "queued" => *first = current.conversation.first_message.clone(),
+            "removed" => *first = None,
+            "timestamp" => first.as_mut().unwrap().failed_at = Some(RETRY_AT.into()),
+            "turn" => first.as_mut().unwrap().turn_sequence = Some(1),
+            "input" => first.as_mut().unwrap().text = "Changed input".into(),
             _ => unreachable!(),
         }
-        assert_conflict(&current, &worktree, &invalid);
+        assert_eq!(
+            validate_agent_delta(
+                &current,
+                &invalid.agent,
+                &invalid,
+                PublicationKind::StartupFailure
+            ),
+            Err(SandboxStoreError::Conflict),
+            "{variant}",
+        );
     }
+    let mut without_open_evidence = current.clone();
+    without_open_evidence.work.cleanup_debt.clear();
+    assert_eq!(
+        first_message_matches(
+            &without_open_evidence,
+            &failed.agent,
+            &failed,
+            PublicationKind::StartupFailure
+        ),
+        Ok(false)
+    );
 }
 
 #[test]

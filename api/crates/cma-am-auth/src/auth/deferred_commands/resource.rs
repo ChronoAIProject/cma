@@ -22,7 +22,7 @@ impl AuthState {
                 .authorize_command_revival(&context, "", command)
                 .await?);
         }
-        let mut state = self.retained_command_state(envelope).await?;
+        let mut state = self.retained_command_state_inner(envelope, false).await?;
         let request = self.verify_command_custody(&mut state).await?;
         let mut context = self.resource_request_context(&request);
         context.actor = envelope.actor.clone();
@@ -44,8 +44,18 @@ impl AuthState {
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Result<super::custody::CommandCustody, CommandAuthorizationError> {
-        self.require_actor_owner_accounts(&envelope.actor, &envelope.owner)
-            .await?;
+        self.retained_command_state_inner(envelope, true).await
+    }
+
+    async fn retained_command_state_inner(
+        &self,
+        envelope: &AgentCommandEnvelope,
+        check_accounts: bool,
+    ) -> Result<super::custody::CommandCustody, CommandAuthorizationError> {
+        if check_accounts {
+            self.require_actor_owner_accounts(&envelope.actor, &envelope.owner)
+                .await?;
+        }
         envelope
             .validate_integrity()
             .map_err(|_| CommandAuthorizationError::Revoked)?;
@@ -68,7 +78,7 @@ impl AuthState {
         {
             return Err(CommandAuthorizationError::Revoked);
         }
-        self.command_actor_custody(&envelope.actor, &envelope.authorization)
+        self.command_actor_custody_inner(&envelope.actor, &envelope.authorization, false)
             .await
     }
 
@@ -110,13 +120,16 @@ impl AuthState {
     ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
         self.require_actor_owner_accounts(&envelope.actor, &envelope.owner)
             .await?;
+        if envelope.has_startup_command_authority() {
+            return self.retained_startup_command(access, envelope).await;
+        }
         if envelope.authorization.authority_id.starts_with("binding:") {
             let context = self.retained_binding_context(envelope).await?;
             return Ok(access
                 .authorize_command_execution(&context, "", envelope)
                 .await?);
         }
-        let mut state = self.retained_command_state(envelope).await?;
+        let mut state = self.retained_command_state_inner(envelope, false).await?;
         let request = self.verify_command_custody(&mut state).await?;
         let mut context = self.resource_request_context(&request);
         // Authentication proved the actual subject. Preserve the admitted human

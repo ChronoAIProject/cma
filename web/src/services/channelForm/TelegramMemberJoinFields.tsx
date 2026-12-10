@@ -2,7 +2,10 @@ import { Section, Toggle } from './Fields';
 import { optional, strings, type Fields } from './model';
 import { useRelayCapabilities } from '../RelayCapabilities';
 
-import { telegramMemberJoinGroupIds, telegramRelayJoinIdentityReady } from './telegramMemberJoins';
+import {
+  telegramMemberJoinGroupIds,
+  telegramRelayJoinIdentityReady,
+} from '../studio/contracts/sources';
 
 export function TelegramMemberJoinFields({
   value,

@@ -9,7 +9,7 @@ from staging_cd_common import Refusal
 from staging_cd_compatibility import ContractPolicy, GROUP, RECIPE, VERSION_FILE, runtime_labels
 from staging_cd_history import DevelopHistory
 
-LABELS = ('LABEL dev.chrono.cma.runtime-contract="3" \\\n'
+LABELS = ('LABEL dev.chrono.cma.runtime-contract="4" \\\n'
           ' dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"\n')
 
 
@@ -21,7 +21,7 @@ class CompatibilityTests(unittest.TestCase):
         self.git("init", "-q", "-b", "develop")
         self.git("config", "user.name", "Synthetic Test")
         self.git("config", "user.email", "test@example.invalid")
-        self.versions = {'schema': 'cma-runtime-versions-v1', 'runtime_contract': '3', 'bootstrap': '1', 'home_layout': '2'}
+        self.versions = {'schema': 'cma-runtime-versions-v1', 'runtime_contract': '4', 'bootstrap': '1', 'home_layout': '2'}
         self.write(VERSION_FILE, json.dumps(self.versions))
         self.write(RECIPE, 'FROM scratch\n' + LABELS)
         self.base = self.commit()
@@ -82,15 +82,15 @@ class CompatibilityTests(unittest.TestCase):
                 self.assertEqual(policy.group_reason(self.tasks(changed), receipts), 'contract-group-mismatch')
 
     def test_version_or_bootstrap_label_changes_are_transitions(self):
-        for old, new in (('contract="3"', 'contract="4"'), ('bootstrap="1"', 'bootstrap="2"')):
+        for old, new in (('contract="4"', 'contract="3"'), ('bootstrap="1"', 'bootstrap="2"')):
             with self.subTest(old=old):
                 self.write(RECIPE, 'FROM scratch\n' + LABELS.replace(old, new))
                 changed = self.commit()
                 self.assertTrue(self.policy().transition(changed))
 
     def test_unknown_or_incomplete_contract_evidence_never_proves_independence(self):
-        for text in ('FROM scratch\n', LABELS + LABELS.replace('contract="3"', 'contract="4"'),
-                     LABELS.replace('contract="3"', 'contract="$DYNAMIC"'), 'LABEL "unterminated'):
+        for text in ('FROM scratch\n', LABELS + LABELS.replace('contract="4"', 'contract="3"'),
+                     LABELS.replace('contract="4"', 'contract="$DYNAMIC"'), 'LABEL "unterminated'):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 runtime_labels(text)
         self.write(VERSION_FILE, json.dumps(dict(self.versions, bootstrap='2')))

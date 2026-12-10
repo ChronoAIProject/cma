@@ -12,11 +12,23 @@ const POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ProcessRecord {
     pub parent: i32,
+    pub group: i32,
     pub session: i32,
     pub state: char,
+    pub started: u64,
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[path = "slot_process_members.rs"]
+mod slot_process_members;
+#[cfg(any(target_os = "linux", test))]
+use slot_process_members::slot_live_members;
+
 #[cfg(target_os = "linux")]
+#[path = "slot_process_group.rs"]
+pub(crate) mod slot_process_group;
+
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn quiesce(
     roots: &BTreeSet<i32>,
     supervisor: Option<i32>,
@@ -65,7 +77,7 @@ pub(super) fn quiesce(
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn writer_states(
     table: &BTreeMap<i32, ProcessRecord>,
     roots: &BTreeSet<i32>,
@@ -101,8 +113,7 @@ fn writer_states(
 }
 
 /// Unlike checkpoint quiescence, recovery does not stop or trust an unknown
-/// writer, including an older supervisor ancestor. The pinned runtime executes
-/// as the container's PID 1; every other live process must already have exited.
+/// writer, including an older supervisor ancestor.
 #[cfg(any(target_os = "linux", test))]
 fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i32) -> Vec<i32> {
     table
@@ -114,19 +125,157 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn require_no_other_processes(supervisor: i32) -> Result<(), String> {
-    let mut processes = Vec::new();
-    for pid in unexpected_live_processes(&process_table()?, supervisor) {
-        if !crate::writer_control_relay::is_nonwriting_relay(pid)? {
-            processes.push(pid);
+pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+    let supervisor = std::process::id() as i32;
+    let relay = crate::writer_control_relay::is_nonwriting_relay;
+    let started = Instant::now();
+    let mut quiet = false;
+    loop {
+        match verify_fallback_absence(&process_table()?, supervisor, siblings, relay) {
+            Ok(()) if quiet => return Ok(()),
+            Ok(()) => quiet = true,
+            Err(error) if started.elapsed() >= TIMEOUT => return Err(error),
+            Err(_) => quiet = false,
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// `is_relay` decides whether a live process is the fixed non-writing control
+/// relay. Production passes `writer_control_relay::is_nonwriting_relay`.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn verify_fallback_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    siblings: &[(i32, u64)],
+    mut is_relay: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut ancestors = BTreeSet::new();
+    let mut next = supervisor;
+    while next > 0 && ancestors.insert(next) {
+        let current = table
+            .get(&next)
+            .ok_or("supervisor ancestry changed during slot scan")?;
+        next = current.parent;
+    }
+    let verified = siblings
+        .iter()
+        .copied()
+        .filter(|&(pid, started)| live_session_leader(table, pid, started).is_some())
+        .collect::<BTreeMap<_, _>>();
+    let sibling_processes = session_processes(table, &verified);
+    for (pid, record) in table {
+        if matches!(record.state, 'Z' | 'X')
+            || ancestors.contains(pid)
+            || sibling_processes.contains(pid)
+        {
+            continue;
+        }
+        // Relay children and processes whose custody cannot be established
+        // still prevent the proof.
+        if !is_relay(*pid)? {
+            return Err("unattributed live processes prevent process-zero proof by session".into());
         }
     }
-    if processes.is_empty() {
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn live_session_leader(
+    table: &BTreeMap<i32, ProcessRecord>,
+    pid: i32,
+    started: u64,
+) -> Option<&ProcessRecord> {
+    table.get(&pid).filter(|root| {
+        root.started == started
+            && root.session == pid
+            && root.group == pid
+            && !matches!(root.state, 'Z' | 'X')
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn session_processes(
+    table: &BTreeMap<i32, ProcessRecord>,
+    leaders: &BTreeMap<i32, u64>,
+) -> BTreeSet<i32> {
+    let mut processes = table
+        .iter()
+        .filter_map(|(&pid, record)| {
+            leaders
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = processes.len();
+        let detached_sessions = processes
+            .iter()
+            .filter_map(|&pid| {
+                let record = table.get(&pid)?;
+                (pid > 1 && record.session == pid).then_some((pid, record.started))
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (&pid, record) in table {
+            if pid <= 1 {
+                continue;
+            }
+            let by_parent = processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started);
+            let by_session = detached_sessions
+                .get(&record.session)
+                .is_some_and(|&started| record.started >= started);
+            if by_parent || by_session {
+                processes.insert(pid);
+            }
+        }
+        if processes.len() == before {
+            break;
+        }
+    }
+    processes
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn require_no_other_processes(
+    supervisor: i32,
+    desktop: Option<(i32, u64)>,
+) -> Result<(), String> {
+    verify_writer_absence(
+        &process_table()?,
+        supervisor,
+        desktop,
+        crate::writer_control_relay::is_nonwriting_relay,
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn verify_writer_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    desktop: Option<(i32, u64)>,
+    mut is_relay: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<(), String> {
+    let desktop_processes = desktop
+        .filter(|&(pid, started)| {
+            live_session_leader(table, pid, started).is_some_and(|root| root.parent == supervisor)
+        })
+        .map(|leader| session_processes(table, &BTreeMap::from([leader])))
+        .unwrap_or_default();
+    let mut remaining = 0;
+    for pid in unexpected_live_processes(table, supervisor) {
+        if !desktop_processes.contains(&pid) && !is_relay(pid)? {
+            remaining += 1;
+        }
+    }
+    if remaining == 0 {
         Ok(())
     } else {
         Err(format!(
-            "{} live processes remain alongside the supervisor",
-            processes.len()
+            "{remaining} live processes remain alongside the supervisor"
         ))
     }
 }
@@ -162,48 +311,59 @@ fn process_table_from(
             }
             Err(error) => return Err(format!("inspect process {pid}: {error}")),
         };
-        let fields = stat
-            .rsplit_once(')')
-            .map(|(_, fields)| fields.trim())
-            .ok_or_else(|| format!("process {pid} has malformed stat"))?;
-        let mut fields = fields.split_whitespace();
-        let state = fields
-            .next()
-            .and_then(|field| field.chars().next())
-            .ok_or_else(|| format!("process {pid} has no state"))?;
-        let parent = number(&mut fields, pid, "parent")?;
-        let _group = number(&mut fields, pid, "group")?;
-        let session = number(&mut fields, pid, "session")?;
-        table.insert(
-            pid,
-            ProcessRecord {
-                parent,
-                session,
-                state,
-            },
-        );
+        table.insert(pid, parse_stat(pid, &stat)?);
     }
     Ok(table)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn number<'a>(
+fn parse_stat(pid: i32, stat: &str) -> Result<ProcessRecord, String> {
+    let (prefix, fields) = stat
+        .rsplit_once(')')
+        .ok_or_else(|| format!("process {pid} has malformed stat"))?;
+    let observed_pid = prefix
+        .split_once(" (")
+        .and_then(|(pid, _)| pid.parse().ok());
+    if observed_pid != Some(pid) {
+        return Err(format!("process {pid} has contradictory stat identity"));
+    }
+    let mut fields = fields.split_whitespace();
+    let state = fields
+        .next()
+        .filter(|field| field.len() == 1)
+        .and_then(|field| field.chars().next())
+        .ok_or_else(|| format!("process {pid} has no state"))?;
+    let parent = number(&mut fields, pid, "parent")?;
+    let group = number(&mut fields, pid, "group")?;
+    let session = number(&mut fields, pid, "session")?;
+    let started = number(&mut fields.skip(15), pid, "start time")?;
+    Ok(ProcessRecord {
+        parent,
+        group,
+        session,
+        state,
+        started,
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn number<'a, T: std::str::FromStr>(
     fields: &mut impl Iterator<Item = &'a str>,
     pid: i32,
     name: &str,
-) -> Result<i32, String> {
+) -> Result<T, String> {
     fields
         .next()
         .and_then(|field| field.parse().ok())
         .ok_or_else(|| format!("process {pid} has no {name}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn quiet(state: char) -> bool {
     matches!(state, 'T' | 't' | 'Z' | 'X')
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     if unsafe { libc::kill(pid, signal) } == 0 {
         return Ok(true);
@@ -215,7 +375,7 @@ fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     Err(format!("{operation} writer process {pid}: {error}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     for pid in members {
         signal(*pid, libc::SIGCONT, "resume")?;
@@ -240,22 +400,22 @@ pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume(_members: &[i32]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume_best_effort(members: &[i32]) {
     for pid in members {
         let _ = signal(*pid, libc::SIGCONT, "resume");
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume_best_effort(_members: &[i32]) {}
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn resume_best_effort_set(members: &BTreeSet<i32>) {
     resume_best_effort(&members.iter().copied().collect::<Vec<_>>());
 }
@@ -263,43 +423,3 @@ fn resume_best_effort_set(members: &BTreeSet<i32>) {
 #[cfg(test)]
 #[path = "writer_process_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
-    let mut table = BTreeMap::from([
-        (
-            1,
-            ProcessRecord {
-                parent: 0,
-                session: 1,
-                state: 'S',
-            },
-        ),
-        (
-            10,
-            ProcessRecord {
-                parent: 1,
-                session: 10,
-                state: 'S',
-            },
-        ),
-    ]);
-    assert_eq!(unexpected_live_processes(&table, 10), [1]);
-    table.remove(&1);
-    for (pid, parent, state) in [(20, 10, 'S'), (21, 1, 'S'), (22, 10, 'T')] {
-        table.insert(
-            pid,
-            ProcessRecord {
-                parent,
-                session: pid,
-                state,
-            },
-        );
-    }
-    assert_eq!(unexpected_live_processes(&table, 10), [20, 21, 22]);
-    for record in table.values_mut() {
-        record.state = 'Z';
-    }
-    assert!(unexpected_live_processes(&table, 10).is_empty());
-}

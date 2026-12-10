@@ -3,13 +3,16 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct OwnerSession {
     pub(super) gate: Arc<Gate>,
-    pub(super) owner: Option<TransportOwner>,
+    pub(super) owner: Option<Owner>,
     pub(super) revision: u64,
 }
 
 impl OwnerSession {
     pub(crate) fn owner(&self) -> Option<TransportOwner> {
-        self.owner.clone()
+        match self.owner.as_ref() {
+            Some(Owner::Agent(owner)) => Some(owner.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
@@ -31,6 +34,26 @@ impl OwnerSession {
                 _effect: effect,
                 deadline: state.deadline,
             })
+        } else {
+            Err(refused())
+        }
+    }
+
+    pub(crate) async fn check_current(&self) -> Result<()> {
+        let state = self.gate.state.lock().await;
+        let current = match &self.owner {
+            None => !state.record.required && state.record.revision == self.revision,
+            Some(owner) => {
+                state.record.required
+                    && !state.record.retired
+                    && state.record.owner.as_ref() == Some(owner)
+                    && state
+                        .deadline
+                        .is_some_and(|deadline| deadline > Instant::now())
+            }
+        };
+        if current {
+            Ok(())
         } else {
             Err(refused())
         }

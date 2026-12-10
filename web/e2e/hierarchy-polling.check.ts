@@ -21,7 +21,7 @@ for (const surface of ['sandboxes/sbx_route', 'workspaces/wks_route']) {
           Array.from({ length: tabs }, async () => {
             const page = await context.newPage();
             const fixture = new LocalStartup();
-            fixture.sandbox = { ...fixture.sandbox, status: 'credential_rotating' };
+            fixture.sandbox = { ...fixture.sandbox, status: 'pausing' };
             fixture.workspace = { ...fixture.workspace, status: 'ready' };
             await fixture.route(page, baseURL!);
             await page.route('**/api/v1/resource-access/workspace/wks_route', (route) =>

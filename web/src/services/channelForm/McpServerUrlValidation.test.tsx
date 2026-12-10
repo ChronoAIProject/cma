@@ -8,7 +8,7 @@ import {
   mcpServerUrlError,
   mcpServerUrlErrorMessage,
   mcpServerUrlLengthErrorMessage,
-} from './mcpServerUrl';
+} from '../studio/contracts/profile';
 
 const exactMaxLengthUrl =
   'https://tools.example/' + 'x'.repeat(maxMcpServerUrlBytes - 'https://tools.example/'.length);

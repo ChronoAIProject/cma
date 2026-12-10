@@ -28,7 +28,7 @@ const permissions = {
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 function fixture(surface: 'Sandbox' | 'Workspace') {
-  let sandbox = { ...sandboxFixture('credential_rotating'), workspaces: [] };
+  let sandbox = { ...sandboxFixture('pausing'), workspaces: [] };
   let workspace = workspaceFixture();
   const starts: number[] = [];
   const readSandbox = vi.fn(async () => {

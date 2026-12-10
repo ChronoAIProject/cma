@@ -1,4 +1,4 @@
-import { focusTarget } from '../ui/focus';
+import { focusLostToDocument, focusTarget } from '../ui/focus';
 import { Resources } from './Resources';
 import type { SandboxResourceAvailability } from './sandboxInput';
 import { useEffect, useRef } from 'react';
@@ -42,9 +42,16 @@ export function AgentDetails({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
+    const panel = heading.current?.closest('aside');
     focusTarget(heading.current);
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) focusTarget(previous);
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        (focusLostToDocument() || panel?.contains(document.activeElement))
+      ) {
+        focusTarget(previous);
+      }
     };
   }, [open]);
   if (detail === undefined) {

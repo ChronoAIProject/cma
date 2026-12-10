@@ -14,12 +14,11 @@ use layer2_core::sandbox::store::{
     AgentStore, PageRequest, SandboxEventStore, SandboxStore, SandboxStoreError, WorkspaceStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-    RuntimeBinding, Sandbox, SandboxAdminQuery, SandboxAdminStore, SandboxCheckpointRef,
-    SandboxCredentialState, SandboxEventKind, SandboxLimits, SandboxOrigin, SandboxRetirement,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep, StoredSandboxRetirement,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, RuntimeBinding, Sandbox,
+    SandboxAdminQuery, SandboxAdminStore, SandboxCheckpointRef, SandboxCredentialState,
+    SandboxEventKind, SandboxLimits, SandboxOrigin, SandboxRetirement, SandboxSignInState,
+    SandboxStatus, SandboxWorkState, StoredSandboxRetirement, TypedFailure, Workspace,
+    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer3_adapter::{CheckpointReceipt, WriterState};
 use mongodb::Client;
@@ -62,7 +61,7 @@ pub(super) fn sandbox(
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -93,15 +92,12 @@ pub(super) fn sandbox(
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -109,9 +105,9 @@ pub(super) fn sandbox(
         purge_after: None,
         revision: 1,
     };
+    value.lifecycle.runtime_generation_high_water = 1;
     if status == SandboxStatus::Paused {
         value.runtime = None;
-        value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
         value.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {
@@ -153,7 +149,7 @@ fn workspace(sandbox: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -203,7 +199,7 @@ pub(super) fn agent(sandbox: &Sandbox, id: &str, status: AgentStatus) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: (status == AgentStatus::Failed).then(|| TypedFailure {
             class: "startup_failed".into(),
             detail: "startup failed".into(),

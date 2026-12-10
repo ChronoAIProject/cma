@@ -51,7 +51,7 @@ mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
-    AgentRestartWork,
+    AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
 pub use agent_control::{
@@ -117,10 +117,9 @@ pub use agent_cleanup_capacity::{
 };
 mod agent_sign_in;
 pub use agent_lifecycle::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation,
-    AgentWorkDiscovery, AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
+    AgentConnectionRecoveryCandidate, AgentCreateAdmission, AgentRetryObservation,
+    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery,
+    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
     AgentWorkPublicationParents, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
     VersionedWorktree,
 };
@@ -131,7 +130,6 @@ mod agent_restart_ready;
 pub use agent_restart_ready::owner_restart_ready;
 mod agent_work_evidence_validation;
 mod agent_work_prepared_open_ready;
-mod agent_work_prepared_pair;
 pub use agent_work_prepared_open_ready::{
     validate_prepared_agent_open_ready, PreparedAgentOpenContext,
 };
@@ -142,7 +140,6 @@ mod agent_worktree_validation;
 mod missing_runtime_stop;
 mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
-pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
     missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
     retiring_sandbox_process_is_absent, validate_agent_work_mutation,
@@ -180,7 +177,6 @@ mod agent_work_validation_tests;
 mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
-mod lifecycle_queue_recovery_validation;
 
 pub const MAX_PAGE_SIZE: u16 = 200;
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
@@ -244,7 +240,7 @@ impl WorkspaceAdmissionKind {
     pub const fn allowed_status(self) -> SandboxStatus {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Installing,
+            Self::SandboxProfile => SandboxStatus::Provisioning,
         }
     }
 }
@@ -275,6 +271,16 @@ pub trait WorkspaceAdmissionStore: Send + Sync {
         admission: WorkspaceAdmission,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         self.admit_workspace(admission).await
+    }
+    async fn admit_claimed_lifecycle_workspace(
+        &self,
+        _admission: WorkspaceAdmission,
+        _operation: &str,
+        _token: &str,
+    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "claimed Workspace admission is unsupported".into(),
+        ))
     }
     /// Explicitly recover only an original never-ready Workspace; all guards are atomic.
     async fn begin_workspace_prepare_recovery(
@@ -309,79 +315,12 @@ pub trait WorktreeStore: Send + Sync {
     ) -> Result<Page<Worktree>, SandboxStoreError>;
 }
 
-#[derive(Debug, Clone)]
-pub struct RepositoryPreparationRuntime {
-    pub binding: super::RuntimeBinding,
-    pub generation: u64,
-    pub key_generation: u64,
-}
-
-#[derive(Debug, Clone)]
-pub enum SandboxTransaction {
-    CreateWorktreeAndAgent {
-        worktree: Box<Worktree>,
-        agent: Box<Agent>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveSandboxAndAppend {
-        /// Internal authority for deferred command revival; absent on legacy
-        /// owner/system lifecycle transactions. Never serialized into aggregates.
-        command_revival: Option<Arc<super::agent_io::CommandRevivalAuthorization>>,
-        released_runtime: Option<layer3_adapter::ReleasedRuntime>,
-        expected_revision: u64,
-        sandbox: Box<Sandbox>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-    SaveWorkspaceAndAppend {
-        /// Runtime that returned a terminal initial repository preparation failure.
-        repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
-        expected_revision: u64,
-        workspace: Box<Workspace>,
-        event_at: String,
-        event: SandboxEventKind,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SandboxTransactionOutcome {
-    Applied,
-    /// The last Agent stopped under this claim and the save made retirement due.
-    RetirementMadeDue,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SandboxTransactionError {
-    #[error("sandbox transaction did not commit: {0}")]
-    Aborted(String),
-    #[error("sandbox transaction commit is unresolved: {0}")]
-    Unresolved(String),
-    #[error(transparent)]
-    Store(#[from] SandboxStoreError),
-}
-
-impl From<SandboxTransactionError> for SandboxStoreError {
-    fn from(error: SandboxTransactionError) -> Self {
-        match error {
-            SandboxTransactionError::Store(error) => error,
-            error => Self::Unavailable(error.to_string()),
-        }
-    }
-}
-
-#[async_trait]
-pub trait SandboxTransactionStore: Send + Sync {
-    async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
-
-    async fn commit_with_outcome(
-        &self,
-        transaction: SandboxTransaction,
-    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
-        self.commit(transaction).await?;
-        Ok(SandboxTransactionOutcome::Applied)
-    }
-}
+mod transactions;
+pub use transactions::{
+    operator_retirement_operation_id, DirectRetireWithClaim, RepositoryPreparationRuntime,
+    RetireOutcomeEncoder, SandboxTransaction, SandboxTransactionError, SandboxTransactionOutcome,
+    SandboxTransactionStore,
+};
 
 #[derive(Clone, Default)]
 pub struct InMemorySandboxStore {
@@ -396,6 +335,31 @@ pub struct InMemorySandboxStore {
     desktop_runtime_version: Option<String>,
     state: Arc<Mutex<State>>,
     profiles: crate::profiles::InMemoryProfileStore,
+}
+
+#[derive(Clone)]
+struct WorkspaceEffectState {
+    lease: super::lifecycle::ActiveOpLease,
+    originating_fence: u64,
+    discarded_initialization: Option<(String, u64)>,
+    target: Option<WorkspaceEffectTarget>,
+    agents: Vec<AgentId>,
+    worktrees: Vec<WorktreeId>,
+    directory_removal: Option<WorkspaceDirectoryRemoval>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct WorkspaceEffectTarget {
+    runtime: String,
+    generation: u64,
+    boot: String,
+    home: String,
+}
+
+#[derive(Clone)]
+struct WorkspaceDirectoryRemoval {
+    home_identity: String,
+    paths: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -439,8 +403,11 @@ struct State {
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
+    workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
+    agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
+    agent_delete_witnesses: HashMap<AgentId, workspace_worker::MemoryAgentDeleteWitness>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,

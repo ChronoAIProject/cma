@@ -7,7 +7,7 @@ use layer3_adapter::runtime_ledger_retirement::{
 
 impl Fixture {
     async fn active(&self, create: bool) -> Ledger {
-        Ledger::open(
+        Ledger::open_historical_fixture(
             self.root.join("active"),
             self.config.clone(),
             create,
@@ -246,7 +246,8 @@ async fn indexed_deactivation_abort_rolls_back_rows_and_accounting_then_recovers
     let before = source.snapshot().await.unwrap();
     let retained = fingerprint(&source, "").await;
     source.test_retirement_storage(|db| {
-        db.execute_batch("CREATE TRIGGER fail_deactivation BEFORE DELETE ON authority BEGIN SELECT RAISE(ABORT,'injected'); END").unwrap();
+        // Inject the write fault without changing the verified persistent schema.
+        db.execute_batch("CREATE TEMP TRIGGER fail_deactivation BEFORE DELETE ON authority BEGIN SELECT RAISE(ABORT,'injected'); END").unwrap();
         Ok(())
     }).await.unwrap();
     let error = deactivate_held(
@@ -259,11 +260,7 @@ async fn indexed_deactivation_abort_rolls_back_rows_and_accounting_then_recovers
     .await
     .unwrap_err();
     assert_eq!(error.code, "mutation_ledger_storage_hold");
-    // Remove only the test-owned trigger before the strict schema reader opens.
-    rusqlite::Connection::open(fixture.root.join("active/ledger.sqlite3"))
-        .unwrap()
-        .execute_batch("DROP TRIGGER fail_deactivation")
-        .unwrap();
+    // Closing the source discards the connection-local fault trigger.
     let source = fixture.active(false).await;
     let after = source.snapshot().await.unwrap();
     assert_eq!(
@@ -285,8 +282,7 @@ async fn indexed_deactivation_abort_rolls_back_rows_and_accounting_then_recovers
     assert_eq!(after.emergency_remaining_bytes, 0);
     assert_eq!(fingerprint(&source, "").await, retained);
     source.close().await.unwrap();
-    // Removing the trigger can change geometry. The retained original context
-    // must still match; this fixture's tiny schema fits in the same pages.
+    // Retry the same verified source and original selection after rollback.
     fixture.apply(proof, observation).await.unwrap();
 }
 

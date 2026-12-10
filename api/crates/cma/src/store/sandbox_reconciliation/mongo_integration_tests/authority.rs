@@ -6,12 +6,10 @@ async fn runtime_authority_pages_every_owner_and_lifecycle_state_and_validates_r
     let (client, name, store) = database().await;
     let states = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
@@ -21,25 +19,33 @@ async fn runtime_authority_pages_every_owner_and_lifecycle_state_and_validates_r
         let mut value = active_sandbox(&format!("sbx_authority_{index:02}"));
         value.owner = SubjectId(format!("owner-{index}"));
         value.lifecycle.checkpoints.latest = Some(checkpoint(&[]));
-        match status {
-            SandboxStatus::Pausing => value.begin_pause(BEFORE.into(), None).unwrap(),
-            SandboxStatus::Reviving => {
-                value.status = SandboxStatus::Paused;
-                value.runtime = None;
-                value.work.schedule(SandboxWorkStep::None, BEFORE.into());
-                value
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
-                    .unwrap();
-            }
-            SandboxStatus::Rotating => {
-                let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
-                value
-                    .begin_image_rotation("new-image".into(), identity, BEFORE.into())
-                    .unwrap();
-            }
-            _ => value.status = status,
+        value.status = status;
+        let operation = match status {
+            SandboxStatus::Pausing => Some(MajorOpKind::PauseSandbox),
+            SandboxStatus::Reviving => Some(MajorOpKind::ReviveSandbox),
+            SandboxStatus::Rotating => Some(MajorOpKind::UpdateSandboxImage),
+            _ => None,
+        };
+        if let Some(kind) = operation {
+            let lease = sandbox_operation(&value, kind, &format!("fixture-{index}"), BEFORE);
+            retain_home(&mut value);
+            value.lifecycle.home_recovery =
+                Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
+                    home_identity: value
+                        .lifecycle
+                        .home
+                        .as_ref()
+                        .unwrap()
+                        .attachment()
+                        .unwrap()
+                        .identity()
+                        .unwrap(),
+                    source_generation: value.lifecycle.runtime_generation_high_water,
+                    resume_pause: None,
+                }));
+            value.hydrate_operation_lease(Some(lease));
         }
-        if status == SandboxStatus::Paused {
+        if matches!(status, SandboxStatus::Paused | SandboxStatus::Reviving) {
             value.runtime = None;
         }
         if status == SandboxStatus::Failed {
@@ -51,11 +57,15 @@ async fn runtime_authority_pages_every_owner_and_lifecycle_state_and_validates_r
         if status == SandboxStatus::Retired {
             value.retired_at = Some(BEFORE.into());
         }
-        store
-            .sandboxes
-            .insert_one(sandbox_document(&value, 0).unwrap())
-            .await
-            .unwrap();
+        let mut document = sandbox_document(&value, 0).unwrap();
+        if let Some(lease) = value.operation_lease() {
+            document.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_document(lease).unwrap(),
+            );
+            document.insert("owner_epoch", 1_i64);
+        }
+        store.sandboxes.insert_one(document).await.unwrap();
     }
     let mut cursor = None;
     let mut found = Vec::new();

@@ -1,6 +1,10 @@
 use super::*;
-use layer2_core::sandbox::store::AgentRetryObservation;
-use std::time::{Duration, SystemTime};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::store::{plan_agent_repeated_failure, AgentRetryObservation};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, SystemTime},
+};
 
 const PARENT: &str = "agent_parent_not_ready";
 const FIELD: &str = "worker_failure_pacing_v1";
@@ -15,6 +19,15 @@ fn stamp(seconds: u64) -> String {
 }
 
 async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &str) {
+    let at = stamp(seconds);
+    store
+        .append_agent_log(
+            id,
+            at.clone(),
+            super::fixture::retained_connection_failure(class, "read-only parent observation"),
+        )
+        .await
+        .unwrap();
     let current = store
         .claim_agent_work(id, "worker", stamp(seconds), stamp(seconds + 600))
         .await
@@ -46,34 +59,24 @@ async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &
             .unwrap()
             .revision,
     };
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let mut next = current.clone();
-    next.work
-        .retry("worker", fence, stamp(seconds + 30))
+    let marker = store
+        .agent_log_entry(id, current.conversation.last_seq)
+        .await
+        .unwrap()
         .unwrap();
-    next.revision += 1;
-    next.updated_at = stamp(seconds);
-    next.conversation.last_seq += 1;
+    let retry = plan_agent_repeated_failure(
+        &current,
+        Some(&marker),
+        class,
+        "worker",
+        current.work.lease.as_ref().unwrap().fence,
+        &at,
+        &stamp(seconds + 30),
+    )
+    .unwrap()
+    .expect("retained failure must authorize exactly one retry");
     store
-        .commit_agent_work_retry(
-            AgentWorkMutation {
-                expected_agent_revision: current.revision,
-                holder: "worker".into(),
-                fence,
-                agent: next,
-                appended_at: stamp(seconds),
-                worktree: None,
-                sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::PublishConnection,
-                    failure: TypedFailure {
-                        class: class.into(),
-                        detail: "read-only parent observation".into(),
-                    },
-                }],
-            },
-            observed,
-        )
+        .commit_agent_work_repeated_failure(retry, Some(observed))
         .await
         .unwrap();
 }
@@ -178,12 +181,38 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
         })
         .await
         .unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let buckets = [shard_id];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&stamp(121)).unwrap());
     assert_eq!(
-        store.due_agent_work(&stamp(121), 1).await.unwrap(),
-        vec![agent.id.clone()]
+        store
+            .due_scoped_agent_controls(&scope, due, 1, &BTreeSet::new())
+            .await
+            .unwrap(),
+        vec![ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id,
+            placement_revision: scope.placement_revision,
+        }]
     );
     let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stopped.status, AgentStatus::Stopping);
+    let admitted = stopped
+        .operation_lease()
+        .expect("numbered Stop must retain custody");
+    assert_eq!(
+        admitted.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+    );
+    assert_eq!(admitted.op_fence, stopped.operation_fence());
     client.database(&name).drop().await.unwrap();
 }

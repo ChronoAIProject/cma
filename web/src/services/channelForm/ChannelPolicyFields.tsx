@@ -1,10 +1,12 @@
+import { channelNameError, channelNameLimit } from '../studio/contracts/fields';
 import { useLayoutEffect, useRef } from 'react';
 import {
   ackDelayHint,
   ackDelayMessage,
   maxAckDelay,
   supportsVerifiedThreads,
-} from './replyValidation';
+  synchronousReplyUnavailable,
+} from '../studio/contracts/replies';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
@@ -18,21 +20,13 @@ import {
   partitionIssue,
   partitionKeyUnavailable,
   sinkTypeUsedBy,
-  synchronousReplyUnavailable,
-} from './authoringRules';
+} from '../studio/contracts/grouping';
 import { automaticRepliesRequired, hasCustomSource } from './customExecution';
 import { object, optional, records, strings, text, type Fields } from './model';
 import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
   ['fixed', 'event_subject', 'per_event'].includes(option.value),
 );
-const channelNameLimit = 'Use no more than 80 UTF-8 bytes.';
-
-export function channelNameError(name: string) {
-  if (!name) return 'Enter a channel name.';
-  if (new TextEncoder().encode(name).length > 80) return channelNameLimit;
-}
-
 export function ChannelPolicyFields({
   value,
   onChange,

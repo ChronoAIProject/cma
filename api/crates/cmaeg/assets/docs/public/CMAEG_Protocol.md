@@ -2045,8 +2045,11 @@ synchronous stream without setting the durable Custom channel marker.
 For an admitted ordinary routed stream, the original ingress observes the
 primary target once per second while its waiter remains live. If the durable
 target expires before starting, the waiter receives `cmaeg.failed` with detail
-`event_expired_before_start`. Other terminal states without confirmed stream
-delivery close the waiter with `sync_delivery_lost`. Status reads, including
+`event_expired_before_start`. When preparation proves the binding is missing or
+retired before the provider turn starts, the waiter receives `cmaeg.failed`
+with detail `binding_not_found` or `binding_resources_unavailable`. Other
+terminal states without confirmed stream delivery close the waiter with
+`sync_delivery_lost`. Status reads, including
 access to a shared pool of 32 observers, have a two-second bound. A failed
 observation closes the connection with `sync_delivery_observation_unavailable`
 while durable work can continue. These controls preserve durable delivery
@@ -4033,6 +4036,7 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `GET /v1/whatsapp/{channel_id}` | `verifyNativeWhatsappWebhook` |
 | `POST /v1/whatsapp/{channel_id}` | `receiveNativeWhatsappWebhook` |
 | `GET /v1/channel-capabilities` | `getChannelCapabilities` |
+| `GET /v1/channel-connection-census` | `getChannelConnectionCensus` |
 | `POST /v1/channel-connections` | `createChannelConnection` |
 | `GET /v1/channel-connections` | `listChannelConnections` |
 | `GET /v1/channel-connections/{connection_ref}` | `getChannelConnection` |
@@ -4269,6 +4273,7 @@ The provider-facing connection operations are generic:
 | `POST /v1/channel-connections` | Creator bearer plus `X-CMAEG-Agent-Authorization: Bearer …`; body contains a caller-reserved UUID v4 `record_id`, original `event_ref` and optional `suggested_name`. Both the channel agent and the digest-verified private human event are checked. Connection setup is the default consumer's only: an `event_ref` issued to another consumer of a routed channel returns `403 forbidden`, detail `consumer_not_supported`. |
 | `GET /v1/channel-connections/{connection_ref}` | Owner-scoped status, label, optional public entry URL and gateway setup URL; no platform credentials. |
 | `GET /v1/channel-connections` | Owner-scoped ready connections with bounded cursor pagination. |
+| `GET /v1/channel-connection-census` | Owner-scoped census for account erasure verification: `{"connections": n, "channels": n, "complete": true}`. `connections` counts every record the owner holds in the connection record store, in every status and record kind, including pending, bound and cancelled connections that the listing omits. `channels` counts the channel records the owner holds plus any record the owner's connections still reference. Both stores are read to their end; a failed or inconsistent page returns an error, never a smaller count. Older gateways return `404`, which callers treat as unavailable. |
 | `DELETE /v1/channel-connections/{connection_ref}` | Cancel an unbound operation. A live matching channel must be deleted through channel management first. |
 
 The default error response for these operations and relay-resource connection

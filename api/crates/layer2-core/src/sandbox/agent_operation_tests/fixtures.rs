@@ -98,7 +98,7 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -116,19 +116,30 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
 pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox {
     let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
     sandbox.id = SandboxId("sbx_operations".into());
+    sandbox.lifecycle.home = Some(Box::new(
+        crate::sandbox::lifecycle_test_support::retained_launch_home(&sandbox.id),
+    ));
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    let binding = sandbox.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
     sandbox.revision = 1;
     store.create_sandbox(sandbox.clone()).await.unwrap();
     sandbox
 }
 
 pub(super) fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
-    agent.work.step = AgentWorkStep::DispatchFirstMessage;
-    agent.work.next_fence = fence + 1;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: WORKER.into(),
-        fence,
-        expires_at: "2026-09-05T00:05:00Z".into(),
-    });
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("first-input:{}", agent.id),
+        MajorOpKind::Turn,
+        WORKER.into(),
+        crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000,
+    )
+    .unwrap();
+    lease.op_fence = fence;
+    agent.hydrate_operation_lease(Some(lease));
 }
 
 pub(super) fn work_authority(fence: u64) -> AgentWorkAuthority {

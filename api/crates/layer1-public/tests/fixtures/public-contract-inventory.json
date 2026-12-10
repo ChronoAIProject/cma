@@ -4,12 +4,16 @@
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/command_review.rs # Read authorized command review rows from the Agent ledger.",
+      "source": "api/crates/layer1-public/src/responses/v2/command_review.rs# Owners read bounded pages of parked response commands through current resource authorization.",
       "required_problems": [
         "authentication_required",
         "invalid_command_review_page",
-        "response_not_found"
-      ]
+        "response_not_found",
+        "response_unavailable"
+      ],
+      "unreachable_problems": {
+        "response_forbidden": "api/crates/layer2-core/src/resource_access/policy.rs# Agent view grants always include history. A caller without a view grant receives the same 404 as an absent Agent. The review service also conceals Agents whose history is visible to a non-owner."
+      }
     },
     "POST /auth/logout": {
       "classification": "supplemental_auth",

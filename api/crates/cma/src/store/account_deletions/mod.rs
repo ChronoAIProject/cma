@@ -8,6 +8,7 @@ use mongodb::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
+mod completion_proof;
 mod events;
 mod indexes;
 mod records;
@@ -22,8 +23,15 @@ mod writes;
 
 pub(crate) const RECORDS: &str = "account_deletions";
 pub(crate) const EVENTS: &str = "account_deletion_events";
+/// Erasure control state, keyed by receipt: never owner data, and removed by
+/// the transaction that completes the receipt.
+pub(crate) const PROGRESS: &str = "account_erasure_progress";
+/// The identity-free drain evidence each completed receipt commits.
+pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
+pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
-use records::{key_hash, read_record, record_document};
+pub(super) use records::read_record;
+use records::{key_hash, record_document};
 
 #[derive(Clone)]
 pub(crate) struct MongoAccountDeletionStore {
@@ -32,6 +40,11 @@ pub(crate) struct MongoAccountDeletionStore {
     events: Collection<Document>,
 }
 impl MongoAccountDeletionStore {
+    /// The database this store and the erasure it records live in.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
     pub(crate) fn from_database(database: &Database) -> Self {
         Self {
             database: database.clone(),
@@ -182,6 +195,7 @@ impl AccountDeletionStore for MongoAccountDeletionStore {
         events: Vec<ErasureEvent>,
         expected_revision: u64,
         expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError> {
         writes::commit(
             self,
@@ -190,8 +204,16 @@ impl AccountDeletionStore for MongoAccountDeletionStore {
             expected_revision,
             None,
             expected_lease_token,
+            checkpoint.as_ref(),
         )
         .await
+    }
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        writes::committed(self, intended, checkpoint).await
     }
 }
 /// Read standing from the transaction snapshot. Fence the subject first only

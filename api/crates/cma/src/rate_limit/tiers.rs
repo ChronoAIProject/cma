@@ -38,7 +38,7 @@ pub(super) fn request_tier(
         .map(MatchedPath::as_str)
         .unwrap_or_else(|| request.uri().path());
     if matches!(request.method(), &Method::GET | &Method::HEAD)
-        && matches!(path, "/livez" | "/ready")
+        && matches!(path, "/livez" | "/ready" | "/readyz")
     {
         return RequestTier::Health;
     }
@@ -153,6 +153,7 @@ pub(super) fn uses_client_operation_key(path: &str) -> bool {
     }
     path == "/openapi.json"
         || path == "/api/v1/conformance"
+        || path == "/api/v1/account/deletion"
         || is_public_trigger_preview(path)
         || path == "/.well-known/agent-card.json"
         || path == "/auth"

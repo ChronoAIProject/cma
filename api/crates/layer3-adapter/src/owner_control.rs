@@ -1,6 +1,6 @@
 //! Optional routing of Agent control calls made by distributed Sandbox workers.
 use crate::{
-    wire::{RequestFrame, ResponseFrame},
+    wire::{v4, RequestFrame, ResponseFrame},
     RuntimeHandle,
 };
 use std::sync::{Arc, OnceLock, Weak};
@@ -19,6 +19,18 @@ pub trait OwnerControlRouter: Send + Sync {
         handle: &RuntimeHandle,
         request: &RequestFrame,
     ) -> Option<crate::Result<ResponseFrame>>;
+
+    /// An owned slot's fenced companion operation must reach its current owner.
+    async fn route_v4(
+        &self,
+        _transport: &str,
+        _handle: &RuntimeHandle,
+        _request: &v4::ControlRequest,
+    ) -> Option<crate::Result<v4::ControlResponse>> {
+        Some(Err(crate::AdapterError::Unsupported(
+            "fenced Agent owner routing is unavailable".into(),
+        )))
+    }
 }
 
 pub struct OwnerControlRoute {
@@ -54,23 +66,43 @@ impl OwnerControlRoute {
             ))),
         }
     }
+
+    pub async fn route_v4(
+        &self,
+        handle: &RuntimeHandle,
+        request: &v4::ControlRequest,
+    ) -> Option<crate::Result<v4::ControlResponse>> {
+        if v4_agent_target(request).is_none()
+            || crate::owner_protocol::current_authority().is_some()
+        {
+            return None;
+        }
+        match self.router.get().and_then(Weak::upgrade) {
+            Some(router) => router.route_v4(&self.name, handle, request).await,
+            None => Some(Err(crate::AdapterError::Unavailable(
+                "Agent owner router unavailable".into(),
+            ))),
+        }
+    }
 }
 
 pub fn agent_target(request: &RequestFrame) -> Option<&str> {
     Some(match request {
-        RequestFrame::PrepareAgentResources(request) => request.request.home.agent_id.as_str(),
-        RequestFrame::MaterializeAgentHome(request) => request.request.agent_id.as_str(),
-        RequestFrame::RemoveAgentHome(request) => request.request.agent_id.as_str(),
-        RequestFrame::InstallAgentSkill(request) => request.request.agent_id.as_str(),
-        RequestFrame::OpenAgent(request) => request.request.agent_id.as_str(),
-        RequestFrame::CloseAgent(request) => request.request.agent_id.as_str(),
-        RequestFrame::CloseConfirmedAgentOpen(request) => request.request.close.agent_id.as_str(),
-        RequestFrame::CaptureAgent(request) => request.agent_id.as_str(),
-        RequestFrame::ProveAgentProcessClosed(request) => request.close.agent_id.as_str(),
-        RequestFrame::FenceAgentRestart(request) => request.predecessor.close.agent_id.as_str(),
         RequestFrame::UploadAgentAttachment(request) => request.request.agent_id.as_str(),
         RequestFrame::Browser(request) => request.agent_id.as_str(),
         RequestFrame::BrowserControl(request) => request.agent_id.as_str(),
         _ => return None,
+    })
+}
+
+pub fn v4_agent_target(request: &v4::ControlRequest) -> Option<&str> {
+    Some(match request {
+        v4::ControlRequest::PrepareAgentResources(request) => {
+            request.request.resources.agent_id.as_str()
+        }
+        v4::ControlRequest::RestartAgent(request) => request.request.agent.agent_id.as_str(),
+        v4::ControlRequest::StopAgent(request) => request.request.slot.as_str(),
+        v4::ControlRequest::InstallSkill(request) => request.request.install.agent_id.as_str(),
+        v4::ControlRequest::RotateCredential(_) => return None,
     })
 }

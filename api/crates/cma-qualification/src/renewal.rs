@@ -1,12 +1,15 @@
 //! Exact one-use renewal with authentic store and caller-cancellation evidence.
 
-use super::{ArmError, Registry, MAX_LIFETIME};
+use super::{ArmError, CaptureBinding, Registry, SelectedObservation, MAX_LIFETIME};
 use layer2_core::{
     agent_ownership::{Authority, CapturedOwner, OwnershipError, OwnershipStore, RenewalWindow},
-    qualification::{RenewalAttempt, RenewalHook},
+    qualification::{ControlContext, RenewalAttempt, RenewalHook},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::watch, time::Instant};
+use tokio::{
+    sync::watch,
+    time::{timeout_at, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,22 +37,48 @@ pub(crate) struct Entry {
 struct SelectedRenewal {
     owner: CapturedOwner,
     isolated_store: Arc<dyn OwnershipStore>,
-    evidence: watch::Sender<RenewalEvidence>,
+    evidence: watch::Sender<RenewalCapture>,
+    capture: Option<(ControlContext, CaptureBinding)>,
+    expires_at: Instant,
+}
+
+#[derive(Default)]
+struct RenewalCapture {
+    summary: RenewalEvidence,
+    observation: Option<SelectedObservation>,
 }
 
 pub struct RenewalArm {
     registration: RenewalRegistration,
-    evidence: watch::Receiver<RenewalEvidence>,
+    evidence: watch::Receiver<RenewalCapture>,
+    expires_at: Instant,
 }
 
 impl RenewalArm {
     pub fn evidence(&self) -> RenewalEvidence {
-        *self.evidence.borrow()
+        self.evidence.borrow().summary
     }
 
     pub async fn changed(&mut self) -> Option<RenewalEvidence> {
         self.evidence.changed().await.ok()?;
-        Some(*self.evidence.borrow_and_update())
+        Some(self.evidence.borrow_and_update().summary)
+    }
+
+    pub(super) async fn qualification_observation(&mut self) -> Option<SelectedObservation> {
+        timeout_at(self.expires_at, async {
+            loop {
+                {
+                    let snapshot = self.evidence.borrow_and_update();
+                    if snapshot.summary.result.is_some() {
+                        return snapshot.observation.clone();
+                    }
+                }
+                self.evidence.changed().await.ok()?;
+            }
+        })
+        .await
+        .ok()?
+        .filter(|_| Instant::now() < self.expires_at)
     }
 
     pub fn disarm(self) {
@@ -82,6 +111,16 @@ impl Registry {
         isolated_store: Arc<dyn OwnershipStore>,
         lifetime: Duration,
     ) -> Result<RenewalArm, ArmError> {
+        self.arm_selected_renewal(owner, isolated_store, lifetime, None)
+    }
+
+    pub(super) fn arm_selected_renewal(
+        &self,
+        owner: CapturedOwner,
+        isolated_store: Arc<dyn OwnershipStore>,
+        lifetime: Duration,
+        capture: Option<(ControlContext, CaptureBinding)>,
+    ) -> Result<RenewalArm, ArmError> {
         if lifetime.is_zero() || lifetime > MAX_LIFETIME {
             return Err(ArmError::InvalidLifetime);
         }
@@ -90,15 +129,18 @@ impl Registry {
         if entry.as_ref().is_some_and(|entry| entry.expires_at > now) {
             return Err(ArmError::AlreadyArmed);
         }
-        let (sender, evidence) = watch::channel(RenewalEvidence::default());
+        let (sender, evidence) = watch::channel(RenewalCapture::default());
         let generation = Arc::new(());
+        let expires_at = now + lifetime;
         *entry = Some(Entry {
             generation: generation.clone(),
-            expires_at: now + lifetime,
+            expires_at,
             work: Some(SelectedRenewal {
                 owner,
                 isolated_store,
                 evidence: sender,
+                capture,
+                expires_at,
             }),
         });
         Ok(RenewalArm {
@@ -107,6 +149,7 @@ impl Registry {
                 generation,
             },
             evidence,
+            expires_at,
         })
     }
 
@@ -154,7 +197,7 @@ impl RenewalHook for Registry {
         let dropped = work.evidence.clone();
         let write = async move {
             work.evidence
-                .send_modify(|evidence| evidence.started = true);
+                .send_modify(|evidence| evidence.summary.started = true);
             let outcome = work.isolated_store.renew(&token).await;
             let observed = match &outcome {
                 Ok(lease) if window.accepts(&token, lease) => RenewalOutcome::Committed,
@@ -164,12 +207,23 @@ impl RenewalHook for Registry {
                 Err(OwnershipError::IncompatibleProtocol) => RenewalOutcome::Incompatible,
                 Err(OwnershipError::Invalid(_)) => RenewalOutcome::Invalid,
             };
-            work.evidence
-                .send_modify(|evidence| evidence.result = Some(observed));
+            let observation = work.capture.and_then(|(context, binding)| {
+                if Instant::now() >= work.expires_at {
+                    return None;
+                }
+                binding
+                    .scope
+                    .observe_renewal(context, &token, window, &outcome)
+                    .map(|observation| binding.record(observation))
+            });
+            work.evidence.send_modify(|evidence| {
+                evidence.summary.result = Some(observed);
+                evidence.observation = observation;
+            });
             outcome
         };
         Some(RenewalAttempt::new(write, move || {
-            dropped.send_modify(|evidence| evidence.caller_dropped = true);
+            dropped.send_modify(|evidence| evidence.summary.caller_dropped = true);
             drop(registration);
         }))
     }

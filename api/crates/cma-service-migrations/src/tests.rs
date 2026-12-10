@@ -1,5 +1,8 @@
 use super::*;
-use mongodb::{Client, IndexModel};
+use mongodb::{
+    options::{ClientOptions, Credential},
+    Client, IndexModel,
+};
 
 const FIRST: Manifest = Manifest {
     id: "fixture-v1",
@@ -53,29 +56,31 @@ fn manifest_checksum_covers_order_and_definition_and_release_requires_digest() {
 }
 
 pub(super) async fn fixture() -> Database {
-    let client = Client::with_uri_str(std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap())
-        .await
-        .unwrap();
+    fixture_clients(None).await.1
+}
+
+pub(super) async fn fixture_clients(app_name: Option<String>) -> (Database, Database) {
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
     let db = client.database(&format!(
         "migration_fixture_{}",
         uuid::Uuid::new_v4().simple()
     ));
-    grant_fixture_operator(&db, LEDGER).await;
-    db
-}
-async fn grant_fixture_operator(db: &Database, ledger: &str) {
-    db.run_command(operator_role(db.name(), ledger))
+    let password = uuid::Uuid::new_v4().to_string();
+    db.run_command(doc! {"createUser":"worker", "pwd":&password, "roles":["readWrite","dbAdmin"]})
         .await
         .unwrap();
-    let message = db.run_command(doc! {"connectionStatus":1}).await.unwrap();
-    let user = message
-        .get_document("authInfo")
-        .unwrap()
-        .get_array("authenticatedUsers")
-        .unwrap()[0]
-        .as_document()
-        .unwrap();
-    db.client().database(user.get_str("db").unwrap()).run_command(doc! {"grantRolesToUser":user.get_str("user").unwrap(),"roles":[{"role":format!("{ledger}_operator"),"db":db.name()}]}).await.unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = app_name;
+    options.credential = Some(
+        Credential::builder()
+            .username("worker".to_owned())
+            .password(password)
+            .source(db.name().to_owned())
+            .build(),
+    );
+    let worker = Client::with_options(options).unwrap().database(db.name());
+    (db, worker)
 }
 async fn expire(runner: &Runner) {
     runner

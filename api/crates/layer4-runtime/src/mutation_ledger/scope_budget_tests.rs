@@ -1,8 +1,8 @@
 use super::processes_tests::open;
 use super::tests::{close, Fixture};
 use super::*;
+use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
 use crate::mutation_journal::{Record, Status, Subject};
-use layer3_adapter::wire::{AgentCloseReceipt, AgentOpenReceipt};
 use layer3_adapter::{AgentCloseRequest, AgentSlot};
 
 async fn rows(ledger: &Ledger) -> Vec<(Vec<u8>, i64, i64)> {
@@ -24,7 +24,7 @@ async fn rows(ledger: &Ledger) -> Vec<(Vec<u8>, i64, i64)> {
 
 fn terminal(record: Record, operation: &Operation, agent: &str) -> Record {
     record
-        .completed(&AgentCloseReceipt {
+        .completed(&HistoricalAgentRemoval {
             operation_id: operation.operation_id.clone(),
             request_sha256: operation.request_sha256.clone(),
             agent_id: AgentSlot::new(agent),
@@ -87,7 +87,7 @@ async fn settled_generation_budgets_stay_empty_across_both_legacy_history_bounds
     assert_eq!(
         replay
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap()
             .agent_id,
         AgentSlot::new("slot-0")
@@ -124,7 +124,7 @@ async fn empty_budget_pruning_keeps_live_processes_and_other_pending_work() {
     ledger
         .finish(
             record
-                .completed(&AgentOpenReceipt {
+                .completed(&HistoricalAgentOpen {
                     operation_id: operation.operation_id.clone(),
                     request_sha256: operation.request_sha256.clone(),
                     agent_id: AgentSlot::new("agent"),

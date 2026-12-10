@@ -26,8 +26,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 #[tokio::test(start_paused = true)]
 async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
     use layer3_adapter::owner_protocol::{
-        ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation,
-        ReceiverSettlementFailure as Failure, ReceiverSettlementWatch, TransportAuthority,
+        ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure as Failure,
+        ReceiverSettlementWatch, TransportAuthority,
     };
     use sha2::{Digest, Sha256};
 
@@ -45,7 +45,6 @@ async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
         }
         async fn settle_typed(
             &self,
-            _: ReceiverConfirmationCustody,
             _: &ReceiverSettlementWatch,
         ) -> Result<ReceiverCleanup, Failure> {
             Err(self.0)

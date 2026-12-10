@@ -67,7 +67,7 @@ async function fixture() {
 
 test('idle endpoint migration retains native conversation, history, capability, settings and process', { timeout: 150000 }, async () => {
   const binary = '/usr/local/bin/codex';
-  const bridgePath = '/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js';
+  const bridgePath = process.env.CMA_ACP_TEST_BRIDGE ?? '/usr/local/bin/codex-acp';
   const version = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim();
   assert.match(version, /^codex-cli 0\.(147|165)\.0$/);
   const dir = mkdtempSync(join(tmpdir(), 'cma-endpoint-proof-')); const home = join(dir, 'agent-home'); mkdirSync(home);

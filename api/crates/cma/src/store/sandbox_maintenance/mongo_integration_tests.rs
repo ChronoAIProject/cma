@@ -13,9 +13,9 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     inactivity_pause_notice, Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus,
-    AgentWorkState, AgentWorkStep, ConversationState, RuntimeBinding, Sandbox, SandboxEvent,
-    SandboxEventKind, SandboxLifecycleOperation, SandboxStatus, Workspace, WorkspaceOrigin,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    AgentWorkState, ConversationState, RuntimeBinding, Sandbox, SandboxEvent, SandboxEventKind,
+    SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use mongodb::options::ClientOptions;
 use mongodb::Client;
@@ -109,7 +109,7 @@ pub(in crate::store) fn ready_agent(sandbox: &Sandbox, id: &str) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, IDLE_AT.into()),
+        work: AgentWorkState::settled(IDLE_AT.into()),
         failure: None,
         title: None,
         created_at: IDLE_AT.into(),

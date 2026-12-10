@@ -115,3 +115,22 @@ impl TransportAuthority for TestAuthority {
         self.revoked.send_replace(true);
     }
 }
+
+#[tokio::test]
+async fn revoked_authority_cannot_emit_an_ownership_header() {
+    let authority = TestAuthority::new(7);
+    super::scope(authority.clone(), async {
+        let header = super::current_header().unwrap().unwrap();
+        assert_eq!(
+            super::TransportOwner::from_header(&header).unwrap(),
+            authority.owner
+        );
+        authority.revoke();
+        assert_eq!(
+            super::current_header(),
+            Err(crate::AdapterError::AccessRevoked)
+        );
+    })
+    .await;
+    assert_eq!(super::current_header(), Ok(None));
+}

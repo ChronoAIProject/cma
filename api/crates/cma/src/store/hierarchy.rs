@@ -19,7 +19,7 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-fn owner_filter(
+pub(self) fn owner_filter(
     owner: &SubjectId,
     status: Option<SandboxStatus>,
     exclude_retired: bool,
@@ -36,6 +36,34 @@ fn owner_filter(
         filter.insert("_id", doc! { "$gt": cursor });
     }
     filter
+}
+
+fn validate_inventory_policy(
+    document: &Document,
+    sandbox: &Sandbox,
+) -> Result<(), SandboxStoreError> {
+    let policies = document
+        .get_array("inventory_policy")
+        .map_err(|_| SandboxStoreError::Corrupt("missing inventory policy lookup".into()))?;
+    if policies.len() > 1 {
+        return Err(SandboxStoreError::Corrupt(
+            "duplicate inventory policy".into(),
+        ));
+    }
+    if let Some(policy) = policies.first() {
+        let policy = policy
+            .as_document()
+            .ok_or_else(|| SandboxStoreError::Corrupt("invalid inventory policy".into()))?;
+        let personal = super::resource_access::read_inventory_policy(policy)
+            .and_then(|policy| policy.personal_owner_of(sandbox))
+            .map_err(|_| SandboxStoreError::Corrupt("invalid inventory ownership policy".into()))?;
+        if !personal {
+            return Err(SandboxStoreError::Corrupt(
+                "personal inventory selected an organization".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn count(
@@ -158,29 +186,7 @@ impl HierarchyReadStore for MongoSandboxStore {
         let mut items = Vec::new();
         while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
             let sandbox = read_sandbox(&document)?;
-            let policies = document.get_array("inventory_policy").map_err(|_| {
-                SandboxStoreError::Corrupt("missing inventory policy lookup".into())
-            })?;
-            if policies.len() > 1 {
-                return Err(SandboxStoreError::Corrupt(
-                    "duplicate inventory policy".into(),
-                ));
-            }
-            if let Some(policy) = policies.first() {
-                let policy = policy
-                    .as_document()
-                    .ok_or_else(|| SandboxStoreError::Corrupt("invalid inventory policy".into()))?;
-                let personal = super::resource_access::read_inventory_policy(policy)
-                    .and_then(|policy| policy.personal_owner_of(&sandbox))
-                    .map_err(|_| {
-                        SandboxStoreError::Corrupt("invalid inventory ownership policy".into())
-                    })?;
-                if !personal {
-                    return Err(SandboxStoreError::Corrupt(
-                        "personal inventory selected an organization".into(),
-                    ));
-                }
-            }
+            validate_inventory_policy(&document, &sandbox)?;
             items.push(sandbox);
         }
         let has_more = items.len() > usize::from(page.limit);
@@ -195,6 +201,17 @@ impl HierarchyReadStore for MongoSandboxStore {
                 .to_string()
         });
         Ok(Page { items, next })
+    }
+
+    async fn list_owner_sandbox_details_page(
+        &self,
+        owner: &SubjectId,
+        status: Option<SandboxStatus>,
+        exclude_retired: bool,
+        page: &PageRequest,
+    ) -> Result<Option<Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>, SandboxStoreError>
+    {
+        snapshot::list_owner_details_page(self, owner, status, exclude_retired, page).await
     }
 
     async fn read_sandbox_hierarchy(
@@ -240,6 +257,14 @@ impl HierarchyReadStore for MongoSandboxStore {
             snapshot::Reading::Detail(value) => Ok(value.map(|value| *value)),
             _ => unreachable!("requested Sandbox detail"),
         }
+    }
+
+    async fn read_sandbox_details_batch(
+        &self,
+        ids: &[SandboxId],
+    ) -> Result<Option<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>>, SandboxStoreError>
+    {
+        snapshot::read_batch(self, ids).await.map(Some)
     }
 
     async fn read_workspace_hierarchy(

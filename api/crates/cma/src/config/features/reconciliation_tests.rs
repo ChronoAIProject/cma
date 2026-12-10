@@ -59,9 +59,9 @@ fn sandbox_profile_readability_and_binding_hold_metrics_are_independent_opt_ins(
 }
 
 #[test]
-fn batch_ownership_renewal_is_strict_and_default_off() {
+fn mandatory_batch_renewal_accepts_previous_boolean_configuration() {
     const KEY: &str = "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL";
-    for (value, enabled) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+    for value in [None, Some("false"), Some("true")] {
         let flags = FeatureFlags::from_lookup(&mut |key| {
             Ok(if key == KEY {
                 value.map(str::to_owned)
@@ -70,7 +70,6 @@ fn batch_ownership_renewal_is_strict_and_default_off() {
             })
         })
         .unwrap();
-        assert_eq!(flags.batch_ownership_renewal, enabled);
         assert!(flags.ownership_cleanup_pacing);
     }
     assert!(FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".into()))).is_err());
@@ -90,7 +89,6 @@ fn member_write_admission_is_strict_and_default_off() {
         })
         .unwrap();
         assert_eq!(flags.am_member_write_admission, enabled);
-        assert!(!flags.batch_ownership_renewal);
     }
     assert!(FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".into()))).is_err());
 }

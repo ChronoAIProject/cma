@@ -2,7 +2,7 @@
 //! a response; only the provider's idempotent conversation PUT may create state.
 use super::{
     dispatcher::validate_current, DefaultDestination, ExecutionError, FrozenDelivery, FrozenTurn,
-    FrozenTurnBuilder,
+    FrozenTurnBuilder, PrepareOutcome,
 };
 use crate::{
     channels::resolver::ResolvedChannel,
@@ -68,7 +68,7 @@ impl ProductionFrozenTurnBuilder {
         target: &StoredTarget,
         current: &ResolvedChannel,
         generation: Option<u64>,
-    ) -> Result<FrozenTurn, ExecutionError> {
+    ) -> Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError> {
         if !plan.targets.contains(target) {
             return Err(ExecutionError::Invalid);
         }
@@ -124,7 +124,8 @@ impl ProductionFrozenTurnBuilder {
         tokio::time::timeout_at(deadline.into(), async {
             // PUT is the existing durable, idempotent get-or-create. Never use
             // a Responses POST as a probe or create a detached preparation task.
-            self.providers
+            if let Err(error) = self
+                .providers
                 .ensure_conversation_at_generation(
                     &target.launch.provider.slug,
                     &target.launch.provider.binding_id,
@@ -133,14 +134,9 @@ impl ProductionFrozenTurnBuilder {
                     generation,
                 )
                 .await
-                .map_err(|error| {
-                    crate::telemetry::provider_failure::start_failed(
-                        target.launch.provider.slug.as_str(),
-                        crate::telemetry::provider_failure::ProviderCall::Conversation,
-                        &error,
-                    );
-                    provider_error(error)
-                })?;
+            {
+                return preparation_failure(target.launch.provider.slug.as_str(), error);
+            }
             let media = preparation::prepare_or_empty(
                 self.media.as_deref(),
                 &self.prepare,
@@ -194,7 +190,7 @@ impl ProductionFrozenTurnBuilder {
                 &self.keys,
                 time::OffsetDateTime::now_utc().unix_timestamp(),
             )?;
-            Ok(body)
+            Ok(PrepareOutcome::Ready(Box::new(body)))
         })
         .await
         .unwrap_or(Err(ExecutionError::Unavailable))
@@ -207,7 +203,7 @@ impl FrozenTurnBuilder for ProductionFrozenTurnBuilder {
         target: &'a StoredTarget,
         current: &'a ResolvedChannel,
     ) -> BoxFuture<'a, Result<FrozenTurn, ExecutionError>> {
-        Box::pin(self.build(plan, target, current, None))
+        self.prepare_at_generation(plan, target, current, None)
     }
     fn prepare_at_generation<'a>(
         &'a self,
@@ -216,7 +212,57 @@ impl FrozenTurnBuilder for ProductionFrozenTurnBuilder {
         current: &'a ResolvedChannel,
         generation: Option<u64>,
     ) -> BoxFuture<'a, Result<FrozenTurn, ExecutionError>> {
+        Box::pin(async move {
+            match self.build(plan, target, current, generation).await? {
+                PrepareOutcome::Ready(body) => Ok(*body),
+                PrepareOutcome::Refused { .. } => Err(ExecutionError::AuthorityChanged),
+            }
+        })
+    }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<Box<FrozenTurn>>, ExecutionError>> {
         Box::pin(self.build(plan, target, current, generation))
+    }
+}
+pub(super) fn preparation_failure<T>(
+    provider: &str,
+    error: ProviderError,
+) -> Result<PrepareOutcome<T>, ExecutionError> {
+    crate::telemetry::provider_failure::start_failed(
+        provider,
+        crate::telemetry::provider_failure::ProviderCall::Conversation,
+        &error,
+    );
+    match terminal_preparation_refusal(&error) {
+        Some(code) => Ok(PrepareOutcome::Refused { code }),
+        None => Err(provider_error(error)),
+    }
+}
+
+fn terminal_preparation_refusal(error: &ProviderError) -> Option<String> {
+    match error {
+        ProviderError::Rejected {
+            status: 404 | 410,
+            code,
+        } => Some(bounded_refusal_code(code)),
+        ProviderError::Rejected { status: 409, code }
+            if code == "binding_resources_unavailable" =>
+        {
+            Some(code.clone())
+        }
+        _ => None,
+    }
+}
+fn bounded_refusal_code(code: &str) -> String {
+    if !code.is_empty() && code.len() <= 128 {
+        code.to_owned()
+    } else {
+        "provider_rejected".into()
     }
 }
 pub(super) fn provider_error(error: ProviderError) -> ExecutionError {

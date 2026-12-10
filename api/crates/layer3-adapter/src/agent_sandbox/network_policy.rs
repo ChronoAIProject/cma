@@ -49,11 +49,54 @@ impl NativeTemplateNetworkPolicy {
         serde_json::from_str(raw).map_err(|_| rejected("invalid native Template network policy"))
     }
 
+    pub(crate) fn from_rules(
+        ingress: Vec<NetworkPolicyIngressRule>,
+        egress: Vec<NetworkPolicyEgressRule>,
+    ) -> Result<Self> {
+        let policy = Self { ingress, egress };
+        policy.validate()?;
+        Ok(policy)
+    }
+
+    pub(crate) fn ingress(&self) -> &[NetworkPolicyIngressRule] {
+        &self.ingress
+    }
+
+    pub(crate) fn egress(&self) -> &[NetworkPolicyEgressRule] {
+        &self.egress
+    }
+
+    /// Canonical 64-character lowercase hex digest identifying this static isolation profile.
+    pub fn isolation_profile_sha256(&self) -> Result<String> {
+        self.validate()?;
+        crate::provider_request_digest(&("cma-static-netpol-v1", self))
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        struct ByteCounter {
+            len: usize,
+            limit: usize,
+        }
+        impl std::io::Write for ByteCounter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.len = self.len.saturating_add(buf.len());
+                if self.len > self.limit {
+                    return Err(std::io::Error::other("oversized"));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let invalid = || rejected("invalid or oversized native Template network policy");
+        let mut counter = ByteCounter {
+            len: 0,
+            limit: 64 * 1024,
+        };
         if self.ingress.len() > 64
             || self.egress.len() > 64
-            || serde_json::to_vec(self).map_err(|_| invalid())?.len() > 64 * 1024
+            || serde_json::to_writer(&mut counter, self).is_err()
         {
             return Err(invalid());
         }

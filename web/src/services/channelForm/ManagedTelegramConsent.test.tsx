@@ -4,7 +4,7 @@ import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { ChannelMap } from '../ChannelMap';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelDraft, channelRequest, object } from './model';
-import { nodeCredentials } from './NodeFields';
+import { nodeCredentials } from '../studio/contracts/credentials';
 
 afterEach(() => vi.unstubAllGlobals());
 const available: RelayDiscovery = {

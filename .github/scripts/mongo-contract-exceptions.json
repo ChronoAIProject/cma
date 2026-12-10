@@ -3,6 +3,10 @@
     "kind": "helper",
     "reason": "Invoked only by .github/scripts/acceptance/usage_shadow_drill.py with an isolated MongoDB replica set and the pinned receiver fixture."
   },
+  "agent_manager::drain::drain_sigterm_child": {
+    "kind": "helper",
+    "reason": "Invoked only by sigterm_publishes_draining_before_handoff_and_exits_within_25s with its disposable Mongo fixture."
+  },
   "agent_manager::relay::tests::mongo::preferences::process_recovery::child::preferences_replica_child": {
     "kind": "helper",
     "reason": "Invoked only by rename_replays_after_owner_process_loss with its owned Mongo fixture and pipe protocol."
@@ -111,6 +115,10 @@
     "kind": "fixture",
     "reason": "Requires actual restricted credentials in the authenticated disposable replica set; selected by authenticated-mongo-contract.sh."
   },
+  "store::isolation::tests::real_erasure_lifetime_denial_blocks_instead_of_reading_as_absent": {
+    "kind": "fixture",
+    "reason": "Requires enforced Mongo authorization so a denied transactionLifetimeLimitSeconds read is a real refusal; selected by authenticated-mongo-contract.sh."
+  },
   "store::isolation::tests::real_measured_custody_role_can_be_added_and_revoked_with_capture_off": {
     "kind": "fixture",
     "reason": "Requires the authenticated disposable service Mongo fixture. The authenticated Mongo contract runner selects this test."
@@ -118,6 +126,10 @@
   "store::isolation::tests::real_progress_grants_cannot_delete_receipts_or_access_another_service": {
     "kind": "fixture",
     "reason": "Requires authenticated disposable service Mongo fixture."
+  },
+  "store::isolation::tests::real_runtime_without_release_grants_cannot_write_or_bypass_release_authority": {
+    "kind": "fixture",
+    "reason": "Requires actual restricted credentials in the authenticated disposable replica set; selected by authenticated-mongo-contract.sh."
   },
   "store::isolation::tests::real_transaction_barrier_is_authorized_by_the_exact_runtime_grant": {
     "kind": "fixture",
@@ -127,13 +139,13 @@
     "kind": "fixture",
     "reason": "Requires authenticated disposable service Mongo fixture; selected by authenticated-mongo-contract.sh am."
   },
+  "store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows": {
+    "kind": "fixture",
+    "reason": "Requires the authenticated migration operator and writer roles. Selected by authenticated-mongo-contract.sh am."
+  },
   "store::migrations::tests::segments_runtime::canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work": {
     "kind": "fixture",
     "reason": "Requires authenticated disposable service Mongo fixture."
-  },
-  "store::native_warm_pools::retirement::machine_selection::tests::fixed_pin_machine_selection_works_without_released_runtime_grant": {
-    "kind": "fixture",
-    "reason": "Requires enforced Mongo authorization for the fixed-pin runtime role; selected by authenticated-mongo-contract.sh am."
   },
   "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::native_stop_trace::native_stop_trace_recorder_ack_matches_a_fresh_checkpoint": {
     "kind": "fixture",

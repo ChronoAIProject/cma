@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { hmacReferenceErrors } from './hmacCredentials';
+import { hmacReferenceErrors } from '../studio/contracts/credentials';
 import type { Fields } from './model';
 import { useValidationPath } from './ValidationPath';
 

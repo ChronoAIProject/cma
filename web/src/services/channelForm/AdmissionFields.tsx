@@ -1,6 +1,6 @@
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { triggerScopeDescription } from './AdmissionSummary';
-import { missingLarkAllowedSender } from './connectorValidation';
+import { missingLarkAllowedSender } from '../studio/contracts/fields';
 import { Choice, Section, StringList } from './Fields';
 import { object, strings, type Fields } from './model';
 function IdentityFields({

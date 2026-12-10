@@ -44,7 +44,7 @@ async fn stale_turn_boundary_uses_the_last_acknowledged_payload_before_the_marke
                 prompt_id: prompt.clone(),
             });
         }
-        let receipt = "a".repeat(32);
+        let receipt = "a".repeat(64);
         *pending_stop.lock().await = Some(Stop {
             target: target.clone(),
             prompt: prompt.clone(),
@@ -248,7 +248,11 @@ async fn a_gapped_stream_keeps_the_ordinary_terminal_path() {
     bridge.retained_output.gap().await;
     assert_eq!(
         bridge
-            .request_stale_turn_stop(&target, own(&owners, target.writer_epoch).await)
+            .request_stale_turn_stop(
+                &target,
+                &"a".repeat(64),
+                own(&owners, target.writer_epoch).await
+            )
             .await,
         Err(StaleTurnHold::Unconfirmed)
     );
@@ -280,24 +284,25 @@ async fn a_gapped_stream_keeps_the_ordinary_terminal_path() {
 async fn a_successor_retries_only_the_stop_discarded_by_the_writer() {
     let mut bridge = fixture_bridge(true);
     let mut target = active_target(&bridge).await;
+    let operation_id = "a".repeat(64);
     let root = OwnerFixture::new();
     let owners = ManagerOwnership::new(root.0.clone());
     let (sender, queued) = mpsc::channel(4);
     let _original_input = std::mem::replace(&mut bridge.input, sender);
     bridge
-        .request_stale_turn_stop(&target, own(&owners, target.writer_epoch).await)
+        .request_stale_turn_stop(
+            &target,
+            &operation_id,
+            own(&owners, target.writer_epoch).await,
+        )
         .await
         .unwrap();
-    let discarded = bridge
-        .stale_turn
-        .as_ref()
-        .unwrap()
-        .lock()
-        .await
-        .as_ref()
-        .unwrap()
-        .discarded
-        .clone();
+    let discarded = {
+        let stop = bridge.stale_turn.as_ref().unwrap().lock().await;
+        let first = stop.as_ref().unwrap();
+        assert_eq!(first.receipt, operation_id);
+        first.discarded.clone()
+    };
     target.writer_epoch += 1;
     let successor = own(&owners, target.writer_epoch).await;
     let (writer, peer) = tokio::io::duplex(4096);
@@ -311,11 +316,11 @@ async fn a_successor_retries_only_the_stop_discarded_by_the_writer() {
     .unwrap();
 
     bridge
-        .request_stale_turn_stop(&target, successor.clone())
+        .request_stale_turn_stop(&target, &operation_id, successor.clone())
         .await
         .unwrap();
     bridge
-        .request_stale_turn_stop(&target, successor)
+        .request_stale_turn_stop(&target, &operation_id, successor.clone())
         .await
         .unwrap();
     let mut peer = BufReader::new(peer).lines();
@@ -326,9 +331,40 @@ async fn a_successor_retries_only_the_stop_discarded_by_the_writer() {
         .unwrap();
     let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(frame["method"], STOP);
+    assert_eq!(frame["params"]["receipt"], operation_id);
     let state = bridge.stale_turn.as_ref().unwrap().lock().await;
     assert_eq!(frame["params"]["receipt"], state.as_ref().unwrap().receipt);
     drop(state);
+    let fence = serde_json::json!({"jsonrpc":"2.0","method":FENCE,"params":{
+        "version":1, "threadId":target.conversation_id, "turnId":"turn",
+        "listenerIncarnation":"listener", "dispatchSequence":1,
+        "dispatchKey":target.prompt().as_str(), "receipt":operation_id
+    }});
+    publish(
+        serde_json::to_vec(&fence).unwrap(),
+        &bridge.output,
+        &bridge.pending,
+        &bridge.retained_output,
+        &bridge.observation,
+        bridge.stale_turn.as_deref(),
+    )
+    .await;
+    let sealed = bridge.observe_stale_turn_stop(&target).await.unwrap();
+    assert_eq!(sealed.stop_receipt_id, operation_id);
+    bridge
+        .request_stale_turn_stop(&target, &operation_id, successor.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        bridge
+            .request_stale_turn_stop(&target, &"b".repeat(64), successor)
+            .await,
+        Err(StaleTurnHold::Unconfirmed)
+    );
+    assert_eq!(
+        bridge.observe_stale_turn_stop(&target).await.unwrap(),
+        sealed
+    );
     assert!(
         tokio::time::timeout(Duration::from_millis(20), peer.next_line())
             .await

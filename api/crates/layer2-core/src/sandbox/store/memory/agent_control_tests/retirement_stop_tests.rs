@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle_tests::lease;
 
 #[tokio::test]
 async fn owner_stop_replays_only_an_exact_retiring_parent_stop() {
@@ -23,27 +25,26 @@ async fn owner_stop_replays_only_an_exact_retiring_parent_stop() {
             .unwrap_err(),
         AgentControlStoreError::StopReasonConflict
     );
-    store
-        .lock()
-        .sandboxes
-        .get_mut(&original.sandbox_id)
-        .unwrap()
-        .begin_retirement(MINUTE.into())
-        .unwrap();
-    for step in [
-        AgentWorkStep::FenceInteraction,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-    ] {
-        let mut stopping = pending.clone();
-        stopping.work.schedule(step, MINUTE.into());
-        replace_agent(&store, stopping.clone());
-        assert_eq!(
-            store.schedule_agent_stop(owner_stop.clone()).await.unwrap(),
-            AgentControlResult::Existing(stopping.clone())
+    {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.get_mut(&original.sandbox_id).unwrap();
+        let retirement = lease(
+            sandbox.operation_lease(),
+            "retirement-stop-parent",
+            MajorOpKind::RetireSandbox,
+            MINUTE,
         );
-        assert_eq!(store.get_agent(&original.id).await.unwrap(), Some(stopping));
+        sandbox.begin_retirement(MINUTE.into(), retirement).unwrap();
     }
+    assert_eq!(
+        pending.operation_lease().unwrap().op_kind,
+        MajorOpKind::StopAgent,
+    );
+    assert_eq!(
+        store.schedule_agent_stop(owner_stop.clone()).await.unwrap(),
+        AgentControlResult::Existing(pending.clone()),
+    );
+    assert_eq!(store.get_agent(&original.id).await.unwrap(), Some(pending));
     let mut wrong_parent = owner_stop.clone();
     wrong_parent.target.sandbox_id = SandboxId::generate();
     assert_eq!(

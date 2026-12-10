@@ -34,6 +34,7 @@ pub use interruption::*;
 mod lane;
 mod ledger;
 mod ledger_store;
+mod outer_completion;
 mod queued_cancellation;
 mod queued_input;
 pub use queued_input::*;
@@ -63,10 +64,12 @@ pub use admission::{
 };
 pub use admission_service::{
     AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
+    DirectPersonalAdmission, DirectPersonalRequest,
 };
 pub use authorization::{
     AgentCommandAdmissionAuthority, AgentCommandAuthorizer, CommandAuthorizationError,
-    DeferredCommandError, PersonalCommandAdmissionAuthority, ResourceCommandAuthorizationError,
+    DeferredCommandError, DirectAuthorityConfirmation, DirectAuthorityCurrentCheck,
+    DirectPersonalAuthority, PersonalCommandAdmissionAuthority, ResourceCommandAuthorizationError,
 };
 pub use authorization_audit::{
     AgentCommandAuditStore, CommandAuthorizationAudit, CommandAuthorizationEffect,
@@ -90,7 +93,13 @@ pub use ledger::{
     command_key_digest, validate_command_reservation, AdmittedAgentCommand, CommandLedgerError,
     CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
 };
-pub use ledger_store::AgentCommandStore;
+pub use ledger_store::{
+    AgentCommandStore, DirectPersonalCommandOutcome, DirectPersonalCommandRequest,
+};
+pub use outer_completion::{
+    current_outer_completion_needs_fallback, current_outer_operation_completion,
+    scope_outer_operation_completion, OuterOperationCompletion,
+};
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
     QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,

@@ -5,9 +5,8 @@ const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { processRpc } = require('./native_tools_fixture.cjs');
+const { bridgePath, processRpc } = require('./native_tools_fixture.cjs');
 const { controlledBinary, control } = require('./native_control_fixture.cjs');
-const { bridgePath } = require('./persist_conversations.cjs');
 
 test('pinned native provider retains the exact scenario suggestion once across process reload', { timeout: 120000 }, async () => {
   const binary = process.env.CMA_CODEX_TEST_BINARY ?? '/usr/local/bin/codex';

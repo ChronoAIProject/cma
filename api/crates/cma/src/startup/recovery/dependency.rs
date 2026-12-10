@@ -1,8 +1,10 @@
 //! Coalesce connectivity loss into the existing readiness monitor.
 use mongodb::{
+    bson::{doc, Document},
     error::{Error, ErrorKind},
     event::{sdam::SdamEvent, EventHandler},
-    options::ClientOptions,
+    options::{ClientOptions, ReadConcern, ReadPreference},
+    Database,
 };
 use std::{
     sync::{Arc, Mutex, Weak},
@@ -17,6 +19,7 @@ struct State {
     observation: Mutex<Observation>,
     probe: Notify,
     database: Option<mongodb::Database>,
+    initial_check: Option<crate::health::CompletedCheck>,
     fatal: tokio::sync::watch::Sender<bool>,
 }
 
@@ -24,7 +27,6 @@ struct State {
 struct Observation {
     checked: Option<Instant>,
     lost: Option<Instant>,
-    typed_outage: bool,
     startup_io_failure: bool,
     manager: Weak<crate::agent_manager::AgentManager>,
 }
@@ -35,6 +37,7 @@ impl Default for State {
             observation: Mutex::default(),
             probe: Notify::new(),
             database: None,
+            initial_check: None,
             fatal: tokio::sync::watch::channel(false).0,
         }
     }
@@ -46,11 +49,24 @@ tokio::task_local! {
 }
 
 impl Dependency {
-    pub(super) fn with_database(database: mongodb::Database) -> Self {
+    pub(super) fn with_database(
+        database: Database,
+        initial_check: crate::health::CompletedCheck,
+    ) -> Self {
+        let started = initial_check.started;
         Self(Arc::new(State {
             database: Some(database),
+            initial_check: Some(initial_check),
+            observation: Mutex::new(Observation {
+                checked: Some(started),
+                ..Observation::default()
+            }),
             ..State::default()
         }))
+    }
+
+    pub(crate) fn initial_check(&self) -> Option<crate::health::CompletedCheck> {
+        self.0.initial_check.clone()
     }
 
     pub(crate) fn readiness_database() -> Option<mongodb::Database> {
@@ -92,7 +108,6 @@ impl Dependency {
     pub(crate) fn connectivity_lost(&self) {
         let mut observation = self.0.observation.lock().unwrap();
         observation.lost = Some(Instant::now());
-        observation.typed_outage = true;
         if let Some(manager) = observation.manager.upgrade() {
             manager.coordinator.hold_new_ownership(true);
         }
@@ -138,12 +153,7 @@ impl Dependency {
         }
         if available {
             observation.lost = None;
-            observation.typed_outage = false;
         }
-    }
-
-    pub(super) fn waiting_for_connectivity(&self) -> bool {
-        self.0.observation.lock().unwrap().typed_outage
     }
 
     pub(crate) fn incompatible(&self) {
@@ -166,6 +176,142 @@ impl Dependency {
     pub(super) fn startup_failed_temporarily(&self) -> bool {
         let state = self.0.observation.lock().unwrap();
         state.startup_io_failure && !*self.0.fatal.borrow()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn track_for_test(&self, manager: &Arc<crate::agent_manager::AgentManager>) {
+        self.track(manager);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn available_for_test(&self) -> bool {
+        self.available()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lost_since_for_test(&self) -> Option<Instant> {
+        self.lost_since()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_scope_for_test<R>(&self, f: impl FnOnce() -> R) -> R {
+        OBSERVE.sync_scope(self.clone(), f)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_generation_for_test(
+        &self,
+        app: axum::Router,
+        manager: Arc<crate::agent_manager::AgentManager>,
+    ) -> axum::Router {
+        let gate = super::gate::Gate::new();
+        let generation = super::gate::Generation::new(app, Some(manager), None, Some(self.clone()));
+        assert!(
+            gate.publish(generation),
+            "generation must be available at publication"
+        );
+        gate.router()
+    }
+}
+
+pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String> {
+    use cma_service_migrations::{atomic_lifecycle as migration, indexes, inspect};
+
+    let manifest = migration::manifest(db).await?;
+    let ledger = db.collection::<Document>(migration::LEDGER);
+    let common = doc! {
+        "schema": 1,
+        "service": migration::SERVICE,
+        "migration": migration::MIGRATION_ID,
+        "checksum": manifest.checksum(),
+    };
+    let read_receipt = |id: &str| {
+        ledger
+            .find_one(doc! {"_id": id})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .max_time(Duration::from_secs(2))
+    };
+    let completion_id = format!("completed:{}", migration::MIGRATION_ID);
+    let complete = read_receipt(&completion_id)
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .ok_or("Lifecycle migration completion is missing")?;
+    let mut completion_identity = common.clone();
+    completion_identity.extend(doc! {"_id": completion_id, "kind": "completion"});
+    let attempt = complete
+        .get_str("attempt")
+        .map_err(|_| "Invalid migration attempt")?;
+    let fence = complete
+        .get_i64("fence")
+        .map_err(|_| "Invalid migration fence")?;
+    if attempt.is_empty() || fence <= 0 || !receipt_matches(&complete, &completion_identity) {
+        return Err("Invalid lifecycle migration completion".into());
+    }
+    let attempt_receipt = read_receipt(attempt)
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .ok_or("Lifecycle migration attempt receipt is missing")?;
+    let mut attempt_identity = common;
+    attempt_identity
+        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
+    if !receipt_matches(&attempt_receipt, &attempt_identity) {
+        return Err("Invalid lifecycle migration attempt receipt".into());
+    }
+
+    let indexes_ready = inspect(async {
+        indexes(
+            db,
+            migration::OUTBOX_DEBTS,
+            migration::outbox_debt_indexes(),
+        )
+        .await
+        .map_err(|error| startup_read_error(&error))?;
+        indexes(db, "agent_log", vec![migration::agent_log_sequence_index()])
+            .await
+            .map_err(|error| startup_read_error(&error))
+    })
+    .await?;
+    if !indexes_ready {
+        return Err("Required lifecycle indexes are missing".into());
+    }
+    migration::require_revive_predecessor_evidence(db)
+        .await
+        .map_err(|error| match error {
+            migration::ReviveDrainError::Read(error) => startup_read_error(&error).into(),
+            error => error.to_string(),
+        })
+}
+
+fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
+    expected
+        .iter()
+        .all(|(key, value)| receipt.get(key) == Some(value))
+}
+
+fn startup_read_error(error: &Error) -> &'static str {
+    Dependency::observe_bounded_startup_io(error, false);
+    "Lifecycle migration or index verification failed"
+}
+
+impl Dependency {
+    pub(crate) fn observe_bounded_startup_io(error: &Error, ambiguous_write: bool) -> bool {
+        let retryable = temporary(error)
+            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50)
+            || ambiguous_write
+                && (error.contains_label("RetryableWriteError")
+                    || matches!(
+                        error.kind.as_ref(),
+                        ErrorKind::Write(mongodb::error::WriteFailure::WriteConcernError(_))
+                    ));
+        Self::record_startup_io(retryable);
+        retryable
+    }
+
+    pub(crate) fn record_startup_io(retryable: bool) {
+        if let Some(dependency) = Self::current() {
+            dependency.0.observation.lock().unwrap().startup_io_failure = retryable;
+        }
     }
 }
 
@@ -223,3 +369,6 @@ pub(crate) fn temporary(error: &Error) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+pub(super) mod profile;

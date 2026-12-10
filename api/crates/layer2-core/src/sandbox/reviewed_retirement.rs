@@ -74,12 +74,9 @@ impl ReviewedRetirementMember {
         };
         home.request.policy.is_native_vct()
             && self.runtime.runtime_id == format!("agent-sandbox:{name}:{}", origin.sandbox_uid)
-            && self.home.native_pool.as_ref().is_some_and(|native| {
-                !native.cleaned
-                    && native.cleanup.is_none()
-                    && native.request == origin.claim.request
-                    && native.claim.as_ref() == Some(&origin.claim)
-                    && native.request.pool.spec.image.uri == self.runtime.runtime_version
+            && self.home.retained_native_claim().is_some_and(|claim| {
+                claim == &origin.claim
+                    && claim.request.pool.spec.image.uri == self.runtime.runtime_version
             })
     }
 

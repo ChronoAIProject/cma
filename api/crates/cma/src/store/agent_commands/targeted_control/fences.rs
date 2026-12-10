@@ -3,7 +3,10 @@ use layer2_core::sandbox::agent_io::{
     TargetedControlReservation,
 };
 use layer2_core::sandbox::{Agent, Sandbox};
-use mongodb::{bson::doc, ClientSession};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession,
+};
 
 use super::super::ApplyError;
 use super::trace_rejection;
@@ -134,28 +137,36 @@ pub(super) async fn resources(
 pub(super) async fn response(
     store: &MongoSandboxStore,
     response: &AdmittedAgentCommand,
+    row: &Document,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
+) -> Result<u64, ApplyError> {
+    let previous = match row.get("explicit_control_admission_fence") {
+        None => 0,
+        Some(Bson::Int64(value)) if *value > 0 => *value,
+        _ => return Err(CommandLedgerError::Corrupt.into()),
+    };
+    let next = previous.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
     let revision =
         signed(response.revision, "response revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let dispatch = record_bson(&response.work.dispatch).map_err(|_| CommandLedgerError::Corrupt)?;
+    let filter = doc! {
+        "_id": response.receipt.envelope.command_id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "revision": revision,
+        "agent_id": response.receipt.envelope.agent_id.as_str(),
+        "response_id": response.receipt.response_id.as_ref().map(|id| id.as_str()),
+        "record.work.dispatch": dispatch,
+    };
     let result = store
         .agent_commands
         .update_one(
-            doc! {
-                "_id": response.receipt.envelope.command_id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": revision,
-                "agent_id": response.receipt.envelope.agent_id.as_str(),
-                "response_id": response.receipt.response_id.as_ref().map(|id| id.as_str()),
-                "record.work.dispatch": dispatch,
-            },
-            doc! { "$inc": { "explicit_control_admission_fence": 1_i64 } },
+            filter,
+            doc! {"$inc": {"explicit_control_admission_fence": 1_i64}},
         )
         .session(&mut *session)
         .await?;
     if result.matched_count != 1 {
         return Err(CommandLedgerError::Conflict.into());
     }
-    Ok(())
+    Ok(next as u64)
 }

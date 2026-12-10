@@ -6,7 +6,7 @@ use layer2_core::profiles::{
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
     RepositoryCredentialRequirement, Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin,
-    SandboxStatus, SandboxStoreError, SandboxWorkStep,
+    SandboxStatus, SandboxStoreError,
 };
 use mongodb::{bson::doc, ClientSession};
 
@@ -100,24 +100,19 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
     ) || sandbox.lifecycle.runtime_image_origin.is_some()
         || sandbox.lifecycle.custom_runtime.is_some()
         || sandbox.lifecycle.runtime_migration_admission.is_some()
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.pending_followup_update().is_some()
+        || sandbox.credential.pending.is_some()
         || sandbox.work.lease.is_some()
-        || !matches!(
-            sandbox.work.step,
-            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-        )
+        || sandbox.in_flight_operation().is_some()
     {
         return None;
     }
     let home = sandbox.lifecycle.home.as_ref()?;
-    let native = home.native_pool.as_ref()?;
+    let claim = home.retained_native_claim()?;
     let original = sandbox.profile.content.runtime_image.as_deref()?;
     let binding = sandbox.retained_runtime_binding()?;
-    (native.claim.is_some()
-        && !native.cleaned
-        && native.cleanup.is_none()
-        && binding.runtime_version == original
-        && native.request.pool.spec.image.uri == original
+    (binding.runtime_version == original
+        && claim.request.pool.spec.image.uri == original
         && crate::agent_lifecycle::valid_immutable_image(original))
     .then_some(original)
 }

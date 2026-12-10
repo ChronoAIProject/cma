@@ -11,6 +11,7 @@ import { object, list, text, type ChannelSelection } from './channelTopology';
 import { ServiceError, type Denied } from './client';
 import { outboundPath, requestOutboundReceipt } from '../data/services/outbound';
 import { useRelayCapabilities } from './RelayCapabilities';
+import { routeAddressability } from './studio/contracts/sources';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { OutboundMediaFields, OutboundMediaReview } from './OutboundMediaFields';
 import {
@@ -97,6 +98,8 @@ function Composer({
   const routes = list(source.route_ids).filter(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
   );
+  // The saved route list carries identifiers only.
+  const addressability = routeAddressability();
   const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
   const base = outboundPath(channel.channel_id);
   const enabled = capabilities.authoring?.outbound_messages_writes_enabled === true;
@@ -230,8 +233,10 @@ function Composer({
     <section className="channel-inspector__test" aria-label="Send to saved destination">
       <h3>Send a message</h3>
       <p>
-        Send through a saved NyxID conversation that permits initiated messages. Review the message
-        before sending it.
+        Review the message before sending it through a saved NyxID conversation.
+        {addressability === 'unknown' && routes.length > 0
+          ? ' The gateway has not verified whether this destination accepts initiated messages.'
+          : ''}
       </p>
       {!draft && canStart && !routes.length ? (
         <div>

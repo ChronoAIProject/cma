@@ -41,11 +41,7 @@ impl Fixture {
         ledger.close().await.unwrap();
         crate::fs_durability::sync_tree(&stage).unwrap();
         let descriptor = Descriptor::new(&config, store).unwrap();
-        super::create(
-            &config.state_root.join(publication::INTENT),
-            &descriptor.bytes().unwrap(),
-        )
-        .unwrap();
+        publication::begin(&config, &descriptor).unwrap();
         drop(outer);
         publication::inspect(&config).unwrap();
         Self {

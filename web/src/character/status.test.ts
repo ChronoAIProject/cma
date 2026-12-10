@@ -4,12 +4,12 @@ import { characterForStatus, characterForTurn, type ResourceStatus } from './sta
 
 const ALL: readonly ResourceStatus[] = [
   'provisioning',
-  'installing',
+
   'active',
   'pausing',
   'paused',
   'reviving',
-  'credential_rotating',
+
   'rotating',
   'failed',
   'retiring',
@@ -22,7 +22,10 @@ const ALL: readonly ResourceStatus[] = [
   'starting',
   'working',
   'waiting_approval',
+  'stopping',
   'stopped',
+  'restarting',
+  'deleting',
   'deleted',
 ];
 
@@ -35,7 +38,10 @@ describe('characterForStatus', () => {
     ['paused', 'paused'],
     ['reviving', 'resuming'],
     ['failed', 'failed'],
+    ['stopping', 'paused'],
     ['stopped', 'paused'],
+    ['restarting', 'resuming'],
+    ['deleting', 'paused'],
   ] as const)('poses %s as %s', (status, pose) => {
     expect(characterForStatus(status).pose).toBe(pose);
   });

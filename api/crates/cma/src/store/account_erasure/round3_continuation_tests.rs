@@ -1,8 +1,8 @@
 //! Existing immutable parent declarations remain authority through erasure.
 use super::*;
-use crate::store::trigger_definitions::integration_tests::seeded;
-use futures_util::TryStreamExt;
+use crate::store::{trigger_definitions::integration_tests::seeded, MongoSandboxStore};
 use layer2_core::{
+    agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION},
     profiles::{
         AgentProfileSnapshot, AgentProfileStore, SandboxProfileSnapshot, SandboxProfileStore,
     },
@@ -12,15 +12,16 @@ use layer2_core::{
     sandbox::{
         self,
         store::{
-            AgentAdmission, AgentAdmissionStore, AgentLogStore, AgentStore, SandboxStore,
-            SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
-            WorkspaceStore,
+            AgentAdmission, AgentAdmissionStore, AgentStartupPublication, AgentStartupReady,
+            AgentWorkDiscovery, AgentWorkerStore, SandboxStore, SandboxStoreError,
+            StartupWorkFilter, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
-        AgentLogKind, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, SandboxOrigin,
-        SandboxStatus, SandboxWorkState, SandboxWorkStep, WorkspaceOrigin, WorkspaceStatus,
-        WorkspaceWorkState, WorkspaceWorkStep,
+        AgentOrigin, SandboxStatus, WorkspaceOrigin,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorktreeId,
+};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
 };
 use mongodb::bson::{doc, Document};
 use std::sync::Arc;
@@ -48,6 +49,7 @@ async fn continuation(organization: bool, finish_erasure: bool) {
             .await
             .unwrap(),
     );
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let revision = seed
         .profiles
         .sandbox_profile_revision(&seed.target.sandbox_profile.id, 1)
@@ -62,12 +64,8 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     } else {
         "visitor"
     });
-    parent.origin = SandboxOrigin::Manual;
     parent.profile = SandboxProfileSnapshot::from(&revision);
-    parent.status = SandboxStatus::Installing;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::CreateProfileWorkspace(0), NOW.into());
-    parent.validate().unwrap();
-    store.create_sandbox(parent.clone()).await.unwrap();
+    tests::seed_admitted_provisioning_parent(&db, &mut parent).await;
     if organization {
         let policy = ResourcePolicyRecord {
             sandbox_id: parent.id.clone(),
@@ -154,7 +152,7 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     }
     let workspaces = sandbox::WorkspaceService::new(store.clone(), seed.profiles.clone());
     let reference = &parent.profile.content.workspace_profiles[0];
-    let mut workspace = workspaces
+    let workspace = workspaces
         .create_profile_workspace(&parent, reference, 0)
         .await
         .expect("an existing Sandbox declaration survives a fenced or retired Profile");
@@ -166,15 +164,16 @@ async fn continuation(organization: bool, finish_erasure: bool) {
             .await,
         Err(sandbox::WorkspaceServiceError::OriginConflict)
     ));
+    let mut manual = workspace.clone();
+    let workspace = tests::publish_fixture_workspace_ready(&store, &parent, &workspace.id).await;
+    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let expected_parent = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     parent.revision += 1;
     store
         .save_sandbox(expected_parent, parent.clone())
         .await
         .unwrap();
-    let mut manual = workspace.clone();
     manual.id = layer2_core::WorkspaceId::generate();
     manual.name = "new-manual-reference".into();
     manual.path = "/home/cma/new-manual-reference".into();
@@ -190,16 +189,6 @@ async fn continuation(organization: bool, finish_erasure: bool) {
             .await,
         Err(SandboxStoreError::Conflict)
     ));
-    let expected_workspace = workspace.revision;
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
-    workspace.revision += 1;
-    store
-        .save_workspace(expected_workspace, workspace.clone())
-        .await
-        .unwrap();
     let exact = seed
         .profiles
         .agent_profile_revision(&seed.target.agent_profile.id, 1)
@@ -285,43 +274,10 @@ async fn continuation(organization: bool, finish_erasure: bool) {
         .await
         .unwrap()
         .is_some());
-    // Complete the admitted Agents' bootstrap, then exercise actual committed
-    // maintenance rather than an intentionally aborted busy-Agent preview.
-    let rows: Vec<Document> = db
-        .collection::<Document>("agents")
-        .find(doc! {"sandbox_id":parent.id.as_str()})
-        .await
-        .unwrap()
-        .try_collect()
-        .await
-        .unwrap();
-    assert_eq!(rows.len(), 1);
-    for row in rows {
-        let mut agent = crate::store::agents::read_agent(&row).unwrap();
-        let expected = agent.revision;
-        agent.status = AgentStatus::Ready;
-        agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
-        agent.ready_at = Some(NOW.into());
-        let conversation_id = format!("declared-{}", agent.id);
-        agent.conversation.conversation_id = Some(conversation_id.clone());
-        agent.conversation.runtime_generation = Some(1);
-        agent.revision += 1;
-        store.save_agent(expected, agent.clone()).await.unwrap();
-        store
-            .append_agent_log(
-                &agent.id,
-                NOW.into(),
-                AgentLogKind::ConversationOpened {
-                    conversation_id,
-                    runtime_generation: 1,
-                },
-            )
-            .await
-            .unwrap();
-    }
+    let startup_at = finish_declared_agent_startup(&store, &parent.id).await;
     use sandbox::store::{SandboxInactivityPauseRequest, SandboxMaintenanceStore};
-    // Profile Agent admission records the owner's activity on the Sandbox at
-    // admission time; inactivity is measured a full interval after it (#1330).
+    // The pause requires a full idle interval after both Sandbox admission
+    // activity and the Agent's Ready log. Erasure can delay the publication.
     let activity = store
         .get_sandbox(&parent.id)
         .await
@@ -333,6 +289,7 @@ async fn continuation(organization: bool, finish_erasure: bool) {
             + std::time::Duration::from_secs(
                 layer2_core::seconds_from_rfc3339(&activity)
                     .unwrap()
+                    .max(layer2_core::seconds_from_rfc3339(&startup_at).unwrap())
                     .saturating_add(901)
                     .max(layer2_core::seconds_from_rfc3339("2026-11-14T01:00:00Z").unwrap()),
             ),
@@ -376,14 +333,133 @@ async fn continuation(organization: bool, finish_erasure: bool) {
     );
     db.drop().await.unwrap();
 }
+
+async fn finish_declared_agent_startup(
+    store: &MongoSandboxStore,
+    parent: &layer2_core::SandboxId,
+) -> String {
+    const MEMBER: &str = "fixture-manager";
+    let store = Arc::new(
+        store
+            .clone()
+            .enable_agent_ownership(MEMBER.into())
+            .await
+            .unwrap(),
+    );
+    let ownership = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    let bucket = [layer2_core::sandbox_shard_id(parent.as_str())];
+    let scope = WorkScope {
+        member_instance_id: MEMBER,
+        protocol: PROTOCOL_VERSION,
+        buckets: &bucket,
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let holds = Default::default();
+    let due = store
+        .due_in(
+            &scope,
+            now,
+            None,
+            2,
+            AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
+        )
+        .await
+        .unwrap();
+    assert_eq!(due.candidates.len(), 1);
+    let candidate = &due.candidates[0];
+    assert_eq!(&candidate.sandbox_id, parent);
+    let writes = store.scoped_agent_startup_writes().unwrap();
+    let authority = ownership.acquire(&candidate.id).await.unwrap().unwrap();
+    authority
+        .run(async {
+            let now = std::time::SystemTime::now();
+            let claim = store
+                .claim_in(&scope, candidate, now, None)
+                .await
+                .map_err(|error| error.store_error)
+                .unwrap()
+                .unwrap();
+            let effect_key = claim
+                .lease
+                .effect_keys(claim.agent.id.as_str())
+                .supervisor_operation_key("open_agent_complete");
+            let base_commit = claim.workspace.resolved_commit.clone().unwrap();
+            let payload = OpenAgentCompletePayload {
+                rt_op_id: effect_key.to_string(),
+                resources: AgentResourcePlan {
+                    agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
+                    worktree: WorktreeTarget {
+                        workspace: claim.workspace.name.clone(),
+                        name: claim.worktree.name.clone(),
+                    },
+                    base: base_commit.clone(),
+                    files: vec![],
+                    symlinks: vec![],
+                    skills: vec![],
+                },
+                launch: AgentProcessPlan {
+                    program: "fixture-agent".into(),
+                    args: vec![],
+                    env: Default::default(),
+                },
+            };
+            writes
+                .pin_fixture_startup_open(&claim, &payload)
+                .await
+                .unwrap();
+            let proof = AgentStartupReady {
+                agent_id: claim.agent.id.clone(),
+                effect_key: effect_key.to_string(),
+                open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
+                authority_fence: claim.lease.op_fence,
+                runtime_generation: claim
+                    .agent
+                    .conversation
+                    .runtime_generation
+                    .unwrap_or_default()
+                    .checked_add(1)
+                    .unwrap(),
+                conversation_id: format!("declared-{}", claim.agent.id),
+                worktree_path: claim.worktree.path.clone(),
+                worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+                worktree_base_commit: base_commit,
+            };
+            let published_at = layer2_core::rfc3339_at(now);
+            assert_eq!(
+                store
+                    .publish_startup_ready(&claim, &proof, &published_at)
+                    .await
+                    .unwrap(),
+                AgentStartupPublication::Committed,
+            );
+            published_at
+        })
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn installing_personal_sandbox_finishes_declared_children_during_erasure() {
+async fn provisioning_personal_sandbox_finishes_declared_children_during_erasure() {
     continuation(false, false).await;
 }
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn installing_personal_sandbox_finishes_declared_children_after_erasure() {
+async fn provisioning_personal_sandbox_finishes_declared_children_after_erasure() {
     continuation(false, true).await;
 }
 #[tokio::test]

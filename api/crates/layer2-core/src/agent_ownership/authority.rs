@@ -43,6 +43,7 @@ pub struct Authority {
     pub(super) retry_evidence:
         std::sync::OnceLock<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>>,
     pub token: OwnershipToken,
+    pub(super) placement_target: std::sync::OnceLock<super::AgentPlacementTarget>,
     pub(super) policy: super::MaintenancePolicy,
     // Diagnostic lineage only. Ownership fences use the token and receiver settlement.
     pub(super) sandbox_sha256: std::sync::OnceLock<String>,
@@ -72,6 +73,7 @@ impl Authority {
         Arc::new(Self {
             retry_evidence: Default::default(),
             token,
+            placement_target: Default::default(),
             policy: super::MaintenancePolicy::Legacy,
             sandbox_sha256: Default::default(),
             retiring: AtomicBool::new(false),
@@ -112,6 +114,7 @@ impl Authority {
         Arc::new(Self {
             retry_evidence: Default::default(),
             token,
+            placement_target: Default::default(),
             policy,
             sandbox_sha256: Default::default(),
             retiring: AtomicBool::new(false),
@@ -144,12 +147,20 @@ impl Authority {
         authority
     }
 
+    pub fn placement_target(&self) -> Option<&super::AgentPlacementTarget> {
+        self.placement_target.get()
+    }
+
     pub fn is_unpublished(&self) -> bool {
         self.observe_validity() == Validity::Unpublished
     }
 
     pub fn is_current(&self) -> bool {
         self.observe_validity().deadline().is_some()
+    }
+
+    pub fn has_active_work(&self) -> bool {
+        *self.active_work.borrow() > 0
     }
 
     fn observe_validity(&self) -> Validity {
@@ -163,7 +174,8 @@ impl Authority {
         observed
     }
 
-    pub(super) fn established_deadline(&self) -> Option<Instant> {
+    /// The current local custody cutoff for bounding an already-admitted effect.
+    pub fn established_deadline(&self) -> Option<Instant> {
         self.observe_validity().deadline()
     }
 

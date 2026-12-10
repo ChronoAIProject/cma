@@ -47,11 +47,14 @@ it('recovers a failed catalog with an explicit read and never changes scope on r
   render(picker(catalog, onChange));
   await screen.findByRole('alert');
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByRole('checkbox', { name: 'GitHub' })).toBeEnabled();
+  await screen.findByText('Search to find services.');
+  expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-  expect(screen.getByRole('textbox', { name: 'Search services' })).toBeEnabled();
+  const search = screen.getByRole('textbox', { name: 'Search services' });
+  expect(search).toBeEnabled();
   expect(catalog.listServices).toHaveBeenCalledTimes(2);
   expect(onChange).not.toHaveBeenCalled();
+  await userEvent.type(search, 'GitHub');
   await userEvent.click(screen.getByRole('checkbox', { name: 'GitHub' }));
   expect(onChange).toHaveBeenCalledWith(['api-github']);
 });
@@ -71,6 +74,22 @@ it('shows an empty catalog even when required services remain visible', async ()
   expect(screen.getByRole('checkbox', { name: 'ornn-api Required' })).toBeDisabled();
 });
 
+it('shows an empty catalog when it contains only model connections', async () => {
+  render(
+    picker({
+      listServices: vi.fn().mockResolvedValue([
+        { id: 'chrono-llm-public', name: 'Chrono LLM' },
+        { id: 'cma:codex-subscription', name: 'Codex subscription' },
+      ]),
+    }),
+  );
+  expect(await screen.findByText('No services available')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Codex');
+  expect(screen.getByRole('status')).toHaveTextContent('No services match your search.');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
 it('aborts old catalogs and hides their rows while the next owner catalog loads', async () => {
   let finish!: (entries: readonly ServiceCatalogEntry[]) => void;
   const first = { listServices: vi.fn().mockResolvedValue([service]) };
@@ -83,11 +102,16 @@ it('aborts old catalogs and hides their rows while the next owner catalog loads'
     ),
   };
   const { rerender } = render(picker(first));
-  await screen.findByRole('checkbox', { name: 'GitHub' });
+  await screen.findByText('Search to find services.');
+  const search = screen.getByRole('textbox', { name: 'Search services' });
+  await userEvent.type(search, 'GitHub');
+  expect(screen.getByRole('checkbox', { name: 'GitHub' })).toBeVisible();
   rerender(picker(second));
   expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Search services' })).toBeDisabled();
+  expect(search).toBeDisabled();
+  expect(search).toHaveValue('');
   await act(async () => finish([{ id: 'second-owner', name: 'Second owner service' }]));
+  await userEvent.type(search, 'Second owner');
   expect(screen.getByRole('checkbox', { name: 'Second owner service' })).toBeVisible();
 });
 
@@ -140,7 +164,7 @@ it('honors Retry-After without automatically reading or changing scope', async (
   }
 });
 
-it('announces zero matches and restores matches while retaining selected and required services', async () => {
+it('shows optional matches after search and retains selected, required and requested services', async () => {
   const user = userEvent.setup();
   const catalog = {
     listServices: vi.fn().mockResolvedValue([service, { id: 'storage', name: 'Storage' }]),
@@ -149,24 +173,38 @@ it('announces zero matches and restores matches while retaining selected and req
   render(
     <ServicePicker
       catalog={catalog}
-      value={['storage']}
-      fixed={[{ id: 'ornn-api', reason: 'Required' }]}
+      value={['storage', 'retained-service']}
+      fixed={[
+        { id: 'ornn-api', reason: 'Required' },
+        { id: 'requested-service', reason: 'Requested' },
+      ]}
       disabled={false}
       onChange={onChange}
     />,
   );
-  await screen.findByRole('checkbox', { name: 'GitHub' });
+  await screen.findByText('Search to find services.');
   const search = screen.getByRole('textbox', { name: 'Search services' });
   const status = screen.getByRole('status');
+  expect(search).toHaveAccessibleDescription(/^Search to find services\./);
+  expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
+  await user.type(search, '   ');
+  expect(status).toHaveTextContent('Search to find services.');
+  expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
   await user.type(search, 'missing');
   expect(status).toHaveTextContent('No services match your search.');
   expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
   expect(screen.getByRole('checkbox', { name: 'Storage' })).toBeChecked();
   expect(screen.getByRole('checkbox', { name: 'ornn-api Required' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'requested-service Requested' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'requested-service Requested' })).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: 'Service unavailable' })).toBeChecked();
   expect(search).toHaveFocus();
   await user.clear(search);
   expect(screen.getByRole('status')).toBe(status);
-  expect(status).toHaveTextContent('3 services');
+  expect(status).toHaveTextContent('Search to find services.');
+  expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
+  await user.type(search, ' GiThUb ');
+  expect(status).toHaveTextContent('1 service matches your search');
   expect(screen.getByRole('checkbox', { name: 'GitHub' })).toBeVisible();
   expect(search).toHaveFocus();
   expect(onChange).not.toHaveBeenCalled();

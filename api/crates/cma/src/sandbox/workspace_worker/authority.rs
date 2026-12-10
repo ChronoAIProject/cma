@@ -10,6 +10,7 @@ impl WorkspaceWorker {
         workspace: Workspace,
         now: SystemTime,
         claiming: tokio::time::Instant,
+        may_dispatch: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
         let parent = tokio::time::timeout(
             Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
@@ -27,9 +28,22 @@ impl WorkspaceWorker {
         // Keep the authority scope's stack frame bounded: workspace execution
         // is a large state machine and must not be embedded in the renewal loop.
         let executing = AtomicBool::new(false);
+        let renewal_snapshot = tokio::sync::Mutex::new(workspace.clone());
         let work = Box::pin(async {
+            if !may_dispatch() {
+                return Ok(());
+            }
             executing.store(true, Ordering::Relaxed);
-            self.execute(workspace.clone(), now).await
+            let workspace = {
+                // The policy save advances the revision under the same numbered
+                // claim. Renew against that revision only after the save commits.
+                let mut snapshot = renewal_snapshot.lock().await;
+                if snapshot.status == WorkspaceStatus::Preparing {
+                    *snapshot = self.pin_execution(snapshot.clone()).await?;
+                }
+                snapshot.clone()
+            };
+            self.execute(workspace, now).await
         });
         self.dependencies
             .store
@@ -37,7 +51,6 @@ impl WorkspaceWorker {
                 let result = authority
                     .run_observed(work, || {
                         Box::pin(async {
-                            let at = now + claiming.elapsed();
                             let renewal = if executing.load(Ordering::Relaxed) {
                                 "periodic"
                             } else {
@@ -47,6 +60,8 @@ impl WorkspaceWorker {
                                 .deadline()?
                                 .saturating_duration_since(tokio::time::Instant::now())
                                 .as_millis() as u64;
+                            let workspace = renewal_snapshot.lock().await;
+                            let at = now + claiming.elapsed();
                             let grant = self
                                 .dependencies
                                 .store
@@ -68,7 +83,7 @@ impl WorkspaceWorker {
                         })
                     })
                     .await;
-                result.map(|()| true).map_err(|failure| {
+                result.map(|()| executing.load(Ordering::Relaxed)).map_err(|failure| {
                     let outcome = match &failure {
                         WorkAuthorityFailure::Authority(_) => "authority_closed",
                         WorkAuthorityFailure::RenewalTimeout => "renewal_timeout",
@@ -82,7 +97,7 @@ impl WorkspaceWorker {
                     tracing::warn!(
                         workspace_id = %workspace.id,
                         sandbox_id = %workspace.sandbox_id,
-                        step = ?workspace.work.step,
+                        workspace_status = ?workspace.status,
                         claim_fence = workspace.work.lease.as_ref().map(|lease| lease.fence),
                         parent_fence,
                         execution_started = executing.load(Ordering::Relaxed),

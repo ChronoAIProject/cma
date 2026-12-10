@@ -34,13 +34,23 @@ pub trait AccountDeletionStore: Send + Sync {
         now: &str,
         lease: Duration,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError>;
+    /// Write the receipt, events and supplied effect progress atomically.
     async fn commit(
         &self,
         deletion: AccountDeletion,
         events: Vec<ErasureEvent>,
         expected_revision: u64,
         expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError>;
+    /// After an uncertain commit: whether exactly this transition is the
+    /// durable state, including its effect progress. A competing transition
+    /// from the same revision is never mistaken for it.
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError>;
 }
 #[async_trait]
 pub trait AccountErasureEffects: Send + Sync {
@@ -49,6 +59,9 @@ pub trait AccountErasureEffects: Send + Sync {
         deletion: &AccountDeletion,
         step: ErasureStep,
     ) -> Result<StepOutcome, ErasureFailure>;
+    /// Called once by the replica whose commit completed the erasure, after
+    /// that commit. Not called again if the process stops first.
+    async fn completed(&self, _deletion: &AccountDeletion) {}
 }
 pub struct AccountDeletionService {
     store: Arc<dyn AccountDeletionStore>,
