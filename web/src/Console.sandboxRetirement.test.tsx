@@ -256,9 +256,9 @@ it('submits Delete after an owner Resume is accepted but conversation reopening 
         pause: { allowed: false, reason: 'work_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
         operation: {
-          opId: 'revive-fixture',
-          opKind: 'revive_sandbox',
-          phase: 'executing',
+          purpose: 'revive',
+          phase: 'conversation_reopen',
+          startedAt: '2026-11-18T00:00:00Z',
         },
         result: {
           state: 'recoverable_pending',

@@ -1,18 +1,19 @@
 use super::super::{
-    lifecycle::MajorOpKind, AgentLogKind, AgentStatus, AgentStopReason, FirstMessageFailure,
-    SandboxModelError,
+    AgentLogKind, AgentStopReason, AgentWorkStep, FirstMessageFailure, SandboxModelError,
 };
 use super::Agent;
 
 impl Agent {
-    /// Derive the terminal event once the caller has proved the current fenced Stop acknowledgement.
+    /// Derive the terminal event once the caller has proved the current native Close.
     /// The command record still carries the exact delivery outcome before the Stop.
     pub fn settle_owner_stop_turn(&mut self) -> Option<AgentLogKind> {
-        if self.status != AgentStatus::Stopping
+        if self.work.step != AgentWorkStep::PublishStopped
             || self.requested_stop_reason != Some(AgentStopReason::Owner)
-            || self
-                .operation_lease()
-                .is_none_or(|lease| lease.op_kind != MajorOpKind::StopAgent)
+            || !self
+                .work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.step == AgentWorkStep::CloseProcess)
         {
             return None;
         }

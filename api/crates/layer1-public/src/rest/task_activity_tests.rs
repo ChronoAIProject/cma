@@ -11,7 +11,7 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
     agent.status = AgentStatus::Ready;
     agent.conversation.conversation_id = Some("activity-conversation".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::settled(NOW.into());
+    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
     insert_hierarchy(
         &fixture.store,
         &sandbox,
@@ -45,8 +45,8 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
             .append_agent_log(
                 &agent.id,
                 today.into(),
-                AgentLogKind::RuntimeMetadataChanged {
-                    metadata: Default::default(),
+                AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::PublishConnection,
                 },
             )
             .await
@@ -181,9 +181,8 @@ fn task_activity_memory_allowlist_head_and_gap_contract() {
         assert_eq!(from_log(&agent, &entries).as_deref(), Some(yesterday));
     }
     for (index, kind) in [
-        AgentLogKind::ConversationOpened {
-            conversation_id: "activity-conversation".into(),
-            runtime_generation: 1,
+        AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::PublishConnection,
         },
         AgentLogKind::Usage {
             input_tokens: 1,

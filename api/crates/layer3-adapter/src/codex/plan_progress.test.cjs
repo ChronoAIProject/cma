@@ -7,11 +7,11 @@ const { createInterface } = require("node:readline");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath, bridgeCommand, stop } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { stop } = require("./native_tools_fixture.cjs");
 
 function connect(program, directory, home, binary, frames) {
-  const [exec, args] = bridgeCommand(program);
-  const child = spawn(exec, args, {
+  const child = spawn(process.execPath, [program], {
     cwd: directory,
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
     detached: true,
@@ -50,7 +50,7 @@ test("pinned provider reports a real plan change and resumes without inventing c
   const provider = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
   assert.match(provider, /^codex-cli 0\.(147|165)\.0$/);
   const bridgeSha256 = createHash("sha256").update(readFileSync(program)).digest("hex");
-  assert.match(bridgeSha256, /^[a-f0-9]{64}$/);
+  assert(['84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c', '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4'].includes(bridgeSha256));
   const directory = mkdtempSync(join(tmpdir(), "cma-plan-proof-"));
   const home = join(directory, "agent-home");
   mkdirSync(home);

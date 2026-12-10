@@ -1,35 +1,49 @@
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::{AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus};
+use crate::sandbox::queued_message::{
+    QUEUED_MESSAGE_RECOVERY_DETAIL, QUEUED_MESSAGE_RECOVERY_EVENT_CLASS,
+};
+use crate::sandbox::{
+    AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxStatus,
+    SandboxWorkStep,
+};
 
+use super::lifecycle_agent_validation::AgentPhase;
 use super::{SandboxLifecycleMutation, SandboxStoreError};
 
 pub(super) fn validate_lifecycle_events(
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
-    operation: Option<MajorOpKind>,
+    phase: AgentPhase,
 ) -> Result<(), SandboxStoreError> {
-    let mut expected = sandbox_events(current, mutation)?;
-    if matches!(
-        operation,
-        Some(
-            MajorOpKind::PauseSandbox
-                | MajorOpKind::ReviveSandbox
-                | MajorOpKind::UpdateSandboxImage
-        )
-    ) {
-        expected.extend(mutation.agents.iter().filter_map(|change| {
-            let from = if operation == Some(MajorOpKind::PauseSandbox) {
-                previous_status(&change.logs)?
-            } else {
-                AgentStatus::Paused
-            };
-            Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: change.agent.id.clone(),
-                from,
-                to: change.agent.status,
-            })
-        }));
-    }
+    let expected = match phase {
+        AgentPhase::Pause | AgentPhase::Reopen | AgentPhase::QueueProgress => {
+            let mut events = mutation
+                .agents
+                .iter()
+                .filter(|change| !matches!(phase, AgentPhase::Pause) || !change.logs.is_empty())
+                .map(|change| SandboxEventKind::AgentStatusChanged {
+                    agent_id: change.agent.id.clone(),
+                    from: match phase {
+                        AgentPhase::Pause => previous_status(&change.logs),
+                        AgentPhase::Reopen => AgentStatus::Paused,
+                        AgentPhase::QueueProgress => AgentStatus::Ready,
+                        _ => unreachable!(),
+                    },
+                    to: change.agent.status,
+                })
+                .collect::<Vec<_>>();
+            events.push(work_completed());
+            events
+        }
+        AgentPhase::QueueRecovery => vec![SandboxEventKind::WorkStepFailed {
+            step: SandboxWorkStep::RunLifecycleOperation,
+            failure: crate::sandbox::TypedFailure {
+                class: QUEUED_MESSAGE_RECOVERY_EVENT_CLASS.into(),
+                detail: QUEUED_MESSAGE_RECOVERY_DETAIL.into(),
+            },
+        }],
+        AgentPhase::QueueCompletion => vec![work_completed()],
+        AgentPhase::SandboxOnly => sandbox_only_events(current, mutation)?,
+    };
     if mutation.events != expected {
         return Err(invalid(
             "lifecycle events do not exactly describe the transition",
@@ -38,7 +52,7 @@ pub(super) fn validate_lifecycle_events(
     Ok(())
 }
 
-fn sandbox_events(
+fn sandbox_only_events(
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
 ) -> Result<Vec<SandboxEventKind>, SandboxStoreError> {
@@ -56,13 +70,30 @@ fn sandbox_events(
                 .is_some_and(|recovery| recovery.quiescence.is_none())
         })
     {
-        return Ok(vec![SandboxEventKind::RuntimeRecoveryQuiesced {
-            receipt: Box::new(receipt.clone()),
-        }]);
+        return Ok(vec![
+            SandboxEventKind::RuntimeRecoveryQuiesced {
+                receipt: Box::new(receipt.clone()),
+            },
+            work_completed(),
+        ]);
     }
     if current.credential.current != next.credential.current {
         return Ok(vec![SandboxEventKind::CredentialChanged {
             key_generation: next.credential.key_generation,
+        }]);
+    }
+    if let Some(failure) = next
+        .runtime_update_request()
+        .and_then(|request| request.failure.as_ref())
+        .filter(|_| {
+            current
+                .runtime_update_request()
+                .is_some_and(|request| request.failure.is_none())
+        })
+    {
+        return Ok(vec![SandboxEventKind::WorkStepFailed {
+            step: SandboxWorkStep::RunLifecycleOperation,
+            failure: failure.clone(),
         }]);
     }
     if next.status == SandboxStatus::Failed {
@@ -72,49 +103,57 @@ fn sandbox_events(
             .ok_or_else(|| invalid("failed lifecycle has no failure"))?;
         return Ok(vec![SandboxEventKind::Failed { failure }]);
     }
+    if next.work.attempts == current.work.attempts.saturating_add(1) {
+        return match mutation.events.as_slice() {
+            [SandboxEventKind::WorkStepFailed {
+                step: SandboxWorkStep::RunLifecycleOperation,
+                failure,
+            }] => Ok(vec![SandboxEventKind::WorkStepFailed {
+                step: SandboxWorkStep::RunLifecycleOperation,
+                failure: failure.clone(),
+            }]),
+            _ => Err(invalid("lifecycle retry has invalid failure evidence")),
+        };
+    }
     if current.status != next.status {
         let mut events = vec![SandboxEventKind::StatusChanged {
             from: current.status,
             to: next.status,
         }];
         if next.status == SandboxStatus::Active {
-            let lease = current
-                .operation_lease()
-                .ok_or_else(|| invalid("active publication has no recovery lease"))?;
-            match (current.status, lease.op_kind, lease.phase) {
-                (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox, OpExecPhase::Executing) => {
-                    events.push(SandboxEventKind::Revived);
+            match current.lifecycle.operation.as_ref() {
+                Some(SandboxLifecycleOperation::Revive { .. }) => {
+                    events.push(SandboxEventKind::Revived)
                 }
-                (
-                    SandboxStatus::Pausing,
-                    MajorOpKind::PauseSandbox,
-                    OpExecPhase::FencingRollback,
-                ) => {}
-                (
-                    SandboxStatus::Rotating,
-                    MajorOpKind::UpdateSandboxImage,
-                    OpExecPhase::Executing,
-                ) => {
-                    let update = current.runtime_update_request().ok_or_else(|| {
-                        invalid("rotation publication has no pinned update target")
-                    })?;
-                    events.push(SandboxEventKind::Rotated {
-                        runtime_version: update.target_version.clone(),
-                    });
-                }
+                Some(SandboxLifecycleOperation::Pause {
+                    phase: crate::sandbox::SandboxPausePhase::ResumeWriters,
+                    ..
+                }) => {}
+                Some(SandboxLifecycleOperation::ImageRotation {
+                    target_runtime_version,
+                    ..
+                }) => events.push(SandboxEventKind::Rotated {
+                    runtime_version: target_runtime_version.clone(),
+                }),
                 _ => return Err(invalid("active publication has no recovery operation")),
             }
         }
         return Ok(events);
     }
-    Ok(Vec::new())
+    Ok(vec![work_completed()])
 }
 
-fn previous_status(logs: &[AgentLogKind]) -> Option<AgentStatus> {
-    logs.iter().find_map(|log| match log {
-        AgentLogKind::StatusChanged { from, .. } => Some(*from),
-        _ => None,
-    })
+fn previous_status(logs: &[AgentLogKind]) -> AgentStatus {
+    match logs.first() {
+        Some(AgentLogKind::StatusChanged { from, .. }) => *from,
+        _ => AgentStatus::Paused,
+    }
+}
+
+fn work_completed() -> SandboxEventKind {
+    SandboxEventKind::WorkStepCompleted {
+        step: SandboxWorkStep::RunLifecycleOperation,
+    }
 }
 
 const fn invalid(detail: &'static str) -> SandboxStoreError {

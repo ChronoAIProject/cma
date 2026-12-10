@@ -1,20 +1,13 @@
 //! The parent serializes erasure with retention admission and ordinary purge.
 use super::{context::Context, guards, ErasureBlock, Error};
 use crate::store::{
-    account_deletions::{fence_subject_in_session, MongoAccountDeletionStore},
-    channel_storage_retention,
-    durability::majority_collection,
-    ledger_collection_progress,
-    outbox_debts::{DebtWriter, OutboxDebtStore},
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
-    sandboxes::read_sandbox,
-    transaction_terminal::GuardedTerminal as _,
+    account_deletions::MongoAccountDeletionStore, channel_storage_retention,
+    durability::majority_collection, ledger_collection_progress, sandboxes::read_sandbox,
 };
 use layer2_core::{
     account_deletion::{
         AccountDeletionId, AccountDeletionStatus, AccountDeletionStore, ErasureStep,
     },
-    sandbox::SandboxStatus,
     SubjectId,
 };
 use mongodb::{
@@ -22,7 +15,7 @@ use mongodb::{
     Database,
 };
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(in crate::store) const FIELD: &str = "account_erasure_claim_v1";
 
@@ -73,7 +66,7 @@ pub(super) async fn confirm_page(
                 .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))?;
             if ledger_collection_progress::retention_required(row)
                 .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))?
-                || archive_holds(row)
+                || sandbox.retirement_archive_pending()
                 || channel_storage_retention::required(db, sandbox.id.as_str(), Some(row), None)
                     .await?
             {
@@ -114,160 +107,3 @@ pub(super) async fn confirm_page(
     }
     Ok(true)
 }
-
-pub(super) fn archive_holds(row: &Document) -> bool {
-    use crate::store::retirement_archive::archive_pending;
-
-    if let Ok(record) = row.get_document("record") {
-        if !record.contains_key("lifecycle") {
-            // Historical aggregates decode this missing field as an empty
-            // lifecycle. Preserve the outer archive evidence for validation.
-            let mut legacy = row.clone();
-            let mut record = record.clone();
-            record.insert("lifecycle", Document::new());
-            legacy.insert("record", record);
-            return archive_pending(&legacy).unwrap_or(true);
-        }
-    }
-    archive_pending(row).unwrap_or(true)
-}
-
-pub(super) async fn acknowledge_owner_release(
-    db: &Database,
-    owner: &SubjectId,
-) -> Result<(), Error> {
-    if majority_collection::<Document>(db, "sandboxes")
-        .find_one(doc! {
-            "owner": owner.as_str(), "owner_slot_released": true,
-            "quota_release_acknowledgement": {"$exists": false},
-            "$expr": {"$eq": ["$owner_slot_released", true]},
-        })
-        .projection(doc! {"_id": 1})
-        .await?
-        .is_none()
-    {
-        return Ok(());
-    }
-    // The local offset must survive an unrelated external settlement failure.
-    let mut session = db.client().start_session().await?;
-    start_transaction(&mut session).await?;
-    let result = async {
-        if !fence_subject_in_session(db, owner, &mut session).await? {
-            return Err(Error::blocked(
-                owner.as_str(),
-                ErasureBlock::OwnerAuthorityUnavailable,
-            ));
-        }
-        OutboxDebtStore::new(db)
-            .offset_quota_release(&mut session, owner)
-            .await
-            .map_err(guards::debt_error)?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = result {
-        session.abort_guarded().await?;
-        return Err(error);
-    }
-    match commit_transaction(&mut session).await {
-        CommitOutcome::Committed => Ok(()),
-        CommitOutcome::Retry(error)
-        | CommitOutcome::Unknown(error)
-        | CommitOutcome::Failed(error) => Err(error.into()),
-    }
-}
-
-pub(super) async fn erase_sandbox_page(db: &Database, filter: Document) -> Result<u64, Error> {
-    use super::retirement_deferral::{erasure_error, qualify, Removal};
-
-    enum Page {
-        Removed(u64),
-        Deferred,
-        Blocked,
-    }
-    let mut session = db.client().start_session().await?;
-    start_transaction(&mut session).await?;
-    let sandboxes = majority_collection::<Document>(db, "sandboxes");
-    let result = async {
-        let debts = OutboxDebtStore::new(db);
-        let mut owners = BTreeSet::new();
-        let mut matched = sandboxes.find(filter.clone()).session(&mut session).await?;
-        while let Some(row) = matched.next(&mut session).await.transpose()? {
-            let released =
-                guards::released_owner_slot(&row).map_err(|error| match row.get_str("owner") {
-                    Ok(owner)
-                        if row
-                            .get_document("record")
-                            .and_then(|record| record.get_str("owner"))
-                            .ok()
-                            == Some(owner) =>
-                    {
-                        error.attribute(owner)
-                    }
-                    _ => error,
-                })?;
-            let sandbox = read_sandbox(&row).map_err(|_| Error::InvalidRecord("sandboxes"))?;
-            if sandbox.status != SandboxStatus::Retired || archive_holds(&row) {
-                return Ok(Page::Blocked);
-            }
-            let owner = &sandbox.owner;
-            let lease =
-                guards::retirement_lease(&row).map_err(|error| error.attribute(owner.as_str()))?;
-            let quota_required = lease.is_some()
-                || released
-                || row.contains_key("quota_release_acknowledgement")
-                || row.contains_key("owner_slot_release_origin");
-            if quota_required
-                && !OutboxDebtStore::verify_quota_release_acknowledgement(&row)
-                    .map_err(guards::debt_error)?
-            {
-                return Ok(Page::Blocked);
-            }
-            if owners.insert(owner.clone())
-                && !debts
-                    .erasure_closed_for_owner(&mut session, owner)
-                    .await
-                    .map_err(guards::debt_error)?
-                    .is_closed()
-            {
-                return Ok(Page::Blocked);
-            }
-            match qualify(db, &mut session, &row, &sandbox)
-                .await
-                .map_err(|error| erasure_error(error).attribute(owner.as_str()))?
-            {
-                Removal::Ready => {}
-                Removal::Deferred => return Ok(Page::Deferred),
-                Removal::Blocked => return Ok(Page::Blocked),
-            }
-        }
-        let count = sandboxes
-            .delete_many(filter)
-            .session(&mut session)
-            .await?
-            .deleted_count;
-        Ok(Page::Removed(count))
-    }
-    .await;
-    match result {
-        Ok(page @ (Page::Removed(_) | Page::Deferred)) => {
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(match page {
-                    Page::Removed(count) => count,
-                    Page::Deferred | Page::Blocked => 0,
-                }),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(error.into()),
-            }
-        }
-        refused => {
-            session.abort_guarded().await?;
-            refused.map(|_| 0)
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "sandbox_claims_tests.rs"]
-mod tests;

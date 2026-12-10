@@ -1,270 +1,12 @@
 use super::HostedAgentOpenSettings;
 use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
-use crate::wire::v4;
-use crate::wire::{FencedRequest, RequestFrame, ResponseFrame};
-use crate::{AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle};
-use std::sync::{Arc, OnceLock};
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::{AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle};
 use tokio::sync::mpsc;
-
-/// Identity from the accepted mutation receipt for one retained conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostedAttachmentIdentity {
-    pub runtime: RuntimeHandle,
-    pub slot: crate::AgentSlot,
-    pub authority_fence: u64,
-    pub boot_id: String,
-    pub rt_op_id: String,
-    pub conversation_id: crate::ConversationId,
-    pub stream_id: Option<uuid::Uuid>,
-}
-
-struct AttachmentContext {
-    identity: HostedAttachmentIdentity,
-    observed_stream: Option<Arc<OnceLock<uuid::Uuid>>>,
-}
-
-tokio::task_local! {
-    static ATTACHMENT_CONTEXT: AttachmentContext;
-    static MUTATION_HOME: (RuntimeHandle, String);
-}
-
-pub(in crate::hosted) async fn with_mutation_home<F: std::future::Future>(
-    handle: &RuntimeHandle,
-    home_directory: &str,
-    mutation: F,
-) -> F::Output {
-    MUTATION_HOME
-        .scope((handle.clone(), home_directory.to_owned()), mutation)
-        .await
-}
-
-pub(super) fn current_mutation_home(handle: &RuntimeHandle) -> Option<String> {
-    MUTATION_HOME
-        .try_with(|(target, home)| (target == handle).then(|| home.clone()))
-        .ok()
-        .flatten()
-}
-
-/// Carry accepted receipt identity through the hosted backend to the WebSocket.
-pub async fn with_hosted_attachment_identity<F: std::future::Future>(
-    identity: HostedAttachmentIdentity,
-    attachment: F,
-) -> F::Output {
-    ATTACHMENT_CONTEXT
-        .scope(
-            AttachmentContext {
-                identity,
-                observed_stream: None,
-            },
-            attachment,
-        )
-        .await
-}
-
-pub(super) async fn observe_attachment_stream<F: std::future::Future>(
-    identity: HostedAttachmentIdentity,
-    observed_stream: Arc<OnceLock<uuid::Uuid>>,
-    attachment: F,
-) -> F::Output {
-    ATTACHMENT_CONTEXT
-        .scope(
-            AttachmentContext {
-                identity,
-                observed_stream: Some(observed_stream),
-            },
-            attachment,
-        )
-        .await
-}
-
-pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> {
-    ATTACHMENT_CONTEXT
-        .try_with(|context| context.identity.clone())
-        .ok()
-}
-
-fn pin_attachment_stream(stream: uuid::Uuid) -> crate::Result<()> {
-    ATTACHMENT_CONTEXT.with(|context| {
-        if let Some(observed) = &context.observed_stream {
-            if *observed.get_or_init(|| stream) != stream {
-                return Err(AdapterError::Rejected(
-                    "runtime Ready changed the pinned output stream".into(),
-                ));
-            }
-        }
-        Ok(())
-    })
-}
-
-/// Contract-4 operations sent to an authenticated runtime.
-#[derive(Debug, Clone)]
-pub enum HostedMutation {
-    Bootstrap(v4::BootstrapRuntimeRequest),
-    BootstrapPrepared(v4::BootstrapPreparedRuntimeRequest),
-    InitializeWorkspace(v4::InitializeWorkspaceRequest),
-    RemoveWorkspace(v4::RemoveWorkspaceRequest),
-    OpenComplete(v4::OpenAgentCompleteRequest),
-    PurgeSlot(v4::PurgeAgentSlotRequest),
-    RestoreAndReopen(v4::RestoreAndReopenBatchRequest),
-    PrepareResources(v4::PrepareAgentResourcesRequest),
-    Restart(v4::RestartAgentRequest),
-    Stop(v4::StopAgentRequest),
-    InstallSkill(v4::InstallSkillRequest),
-    RotateCredential(v4::RotateCredentialRequest),
-}
-
-/// Correlated mutation receipts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostedMutationReceipt {
-    Bootstrap(v4::BootstrapRuntimeResponse),
-    BootstrapPrepared(v4::BootstrapPreparedRuntimeResponse),
-    InitializeWorkspace(v4::InitializeWorkspaceResponse),
-    RemoveWorkspace(v4::RemoveWorkspaceResponse),
-    OpenComplete(v4::OpenAgentCompleteResponse),
-    PurgeSlot(v4::PurgeAgentSlotResponse),
-    RestoreAndReopen(v4::RestoreAndReopenBatchResponse),
-    PrepareResources(v4::PrepareAgentResourcesResponse),
-    Restart(v4::RestartAgentResponse),
-    Stop(v4::StopAgentResponse),
-    InstallSkill(v4::InstallSkillResponse),
-    RotateCredential(v4::RotateCredentialResponse),
-}
-
-impl HostedMutation {
-    pub(super) fn control_request(&self) -> Option<v4::ControlRequest> {
-        Some(match self {
-            Self::PrepareResources(request) => {
-                v4::ControlRequest::PrepareAgentResources(Box::new(request.clone()))
-            }
-            Self::Restart(request) => v4::ControlRequest::RestartAgent(request.clone()),
-            Self::Stop(request) => v4::ControlRequest::StopAgent(request.clone()),
-            Self::InstallSkill(request) => v4::ControlRequest::InstallSkill(request.clone()),
-            Self::RotateCredential(request) => {
-                v4::ControlRequest::RotateCredential(request.clone())
-            }
-            _ => return None,
-        })
-    }
-
-    pub(super) fn encode(&self) -> crate::Result<Vec<u8>> {
-        #[derive(serde::Serialize)]
-        struct ControlBody<T> {
-            t: &'static str,
-            d: T,
-        }
-        match self {
-            Self::Bootstrap(request) => serde_json::to_vec(request),
-            Self::BootstrapPrepared(request) => serde_json::to_vec(request),
-            Self::InitializeWorkspace(request) => serde_json::to_vec(request),
-            Self::RemoveWorkspace(request) => serde_json::to_vec(request),
-            Self::OpenComplete(request) => serde_json::to_vec(request),
-            Self::PurgeSlot(request) => serde_json::to_vec(request),
-            Self::RestoreAndReopen(request) => serde_json::to_vec(request),
-            Self::PrepareResources(request) => serde_json::to_vec(&ControlBody {
-                t: "prepare_agent_resources_v4",
-                d: request,
-            }),
-            Self::Restart(request) => serde_json::to_vec(&ControlBody {
-                t: "restart_agent",
-                d: request,
-            }),
-            Self::Stop(request) => serde_json::to_vec(&ControlBody {
-                t: "stop_agent",
-                d: request,
-            }),
-            Self::InstallSkill(request) => serde_json::to_vec(&ControlBody {
-                t: "install_skill",
-                d: request,
-            }),
-            Self::RotateCredential(request) => serde_json::to_vec(&ControlBody {
-                t: "rotate_credential",
-                d: request,
-            }),
-        }
-        .map_err(|_| AdapterError::Rejected("runtime v4 request could not be encoded".into()))
-    }
-
-    pub(super) fn authority(&self) -> (u64, &str, Option<&v4::MutationProvenance>) {
-        fn fields<'a, T>(
-            request: &'a FencedRequest<T>,
-            id: &'a str,
-        ) -> (u64, &'a str, Option<&'a v4::MutationProvenance>) {
-            (request.authority_fence, id, request.provenance.as_ref())
-        }
-        match self {
-            Self::Bootstrap(request) => fields(request, &request.request.rt_op_id),
-            Self::BootstrapPrepared(request) => fields(request, &request.request.rt_op_id),
-            Self::InitializeWorkspace(request) => fields(request, &request.request.rt_op_id),
-            Self::RemoveWorkspace(request) => fields(request, &request.request.rt_op_id),
-            Self::OpenComplete(request) => fields(request, &request.request.rt_op_id),
-            Self::PurgeSlot(request) => fields(request, &request.request.rt_op_id),
-            Self::RestoreAndReopen(request) => fields(request, &request.request.rt_op_id),
-            Self::PrepareResources(request) => fields(request, &request.request.rt_op_id),
-            Self::Restart(request) => fields(request, &request.request.rt_op_id),
-            Self::Stop(request) => fields(request, &request.request.rt_op_id),
-            Self::InstallSkill(request) => fields(request, &request.request.rt_op_id),
-            Self::RotateCredential(request) => fields(request, &request.request.rt_op_id),
-        }
-    }
-
-    pub(super) fn slot(&self) -> Option<&crate::AgentSlot> {
-        match self {
-            Self::OpenComplete(request) => Some(&request.request.resources.agent_id),
-            Self::PurgeSlot(request) => Some(&request.request.slot),
-            Self::PrepareResources(request) => Some(&request.request.resources.agent_id),
-            Self::Restart(request) => Some(&request.request.agent.agent_id),
-            Self::Stop(request) => Some(&request.request.slot),
-            Self::InstallSkill(request) => Some(&request.request.install.agent_id),
-            _ => None,
-        }
-    }
-}
-
-impl From<v4::ControlResponse> for HostedMutationReceipt {
-    fn from(response: v4::ControlResponse) -> Self {
-        match response {
-            v4::ControlResponse::PrepareAgentResources(receipt) => Self::PrepareResources(receipt),
-            v4::ControlResponse::RestartAgent(receipt) => Self::Restart(receipt),
-            v4::ControlResponse::StopAgent(receipt) => Self::Stop(receipt),
-            v4::ControlResponse::InstallSkill(receipt) => Self::InstallSkill(receipt),
-            v4::ControlResponse::RotateCredential(receipt) => Self::RotateCredential(receipt),
-        }
-    }
-}
 
 /// Runtime control-link implementation paired with the provider lifecycle.
 #[async_trait::async_trait]
 pub trait HostedControlTransport: Send + Sync {
-    async fn read_sandbox_owner_watermark(
-        &self,
-        _handle: &RuntimeHandle,
-        _receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
-        Err(crate::AdapterError::Unsupported(
-            "Sandbox ownership watermark is unavailable".into(),
-        ))
-    }
-
-    async fn challenge_sandbox_owner(
-        &self,
-        _handle: &RuntimeHandle,
-        _owner: &crate::owner_protocol::SandboxTransportOwner,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        Err(crate::AdapterError::Unsupported(
-            "Sandbox ownership exchange is unavailable".into(),
-        ))
-    }
-
-    async fn confirm_sandbox_owner(
-        &self,
-        _handle: &RuntimeHandle,
-        _confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
-        Err(crate::AdapterError::Unsupported(
-            "Sandbox ownership exchange is unavailable".into(),
-        ))
-    }
-
     async fn probe_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
@@ -336,56 +78,11 @@ pub trait HostedControlTransport: Send + Sync {
         self.bind_runtime(handle, sandbox_id).await
     }
 
-    async fn prove_native_runtime_boot(
-        &self,
-        _: &RuntimeHandle,
-        _: &crate::agent_sandbox::PodBinding,
-        _: &str,
-        _: &crate::RuntimeStatusRequest,
-        _: &str,
-    ) -> crate::Result<()> {
-        Err(crate::AdapterError::Unsupported(
-            "retained runtime boot proof is unavailable".into(),
-        ))
-    }
-
-    async fn publish_native_runtime(
-        &self,
-        _: &RuntimeHandle,
-        _: &str,
-        _: &str,
-        _: &mut (dyn FnMut() + Send),
-    ) -> crate::Result<()> {
-        Err(crate::AdapterError::Unsupported(
-            "native runtime publication is unavailable".into(),
-        ))
-    }
-
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame>;
-
-    async fn read_open_agent_notice(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
-    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
-        Err(crate::AdapterError::Unsupported(
-            "pre-Ready Open notices are unavailable".into(),
-        ))
-    }
-
-    async fn exchange_mutation(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &HostedMutation,
-    ) -> crate::Result<HostedMutationReceipt> {
-        Err(AdapterError::Unsupported(
-            "fenced runtime mutations are unavailable".into(),
-        ))
-    }
 
     /// Dispatch a checked read only to the observed native Pod and assignment.
     async fn exchange_bound_file_read(
@@ -411,6 +108,16 @@ pub trait HostedControlTransport: Send + Sync {
         ))
     }
 
+    /// Revalidate a published checkpoint's writer hold without requiring export.
+    async fn verify_checkpoint_hold(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::CheckpointHoldRequest,
+    ) -> crate::Result<ResponseFrame> {
+        self.exchange(handle, RequestFrame::CheckpointForTeardown(request.clone()))
+            .await
+    }
+
     async fn export_agent_history(
         &self,
         _handle: &RuntimeHandle,
@@ -422,7 +129,7 @@ pub trait HostedControlTransport: Send + Sync {
     }
 
     /// Attach an existing native conversation for capacity recovery. This is
-    /// separate from ordinary attachment so a runtime cannot replay input or
+    /// separate from `open_agent` so a runtime cannot launch, replay input or
     /// infer native state from a durable active-turn field.
     async fn reattach_existing_capacity_recovery(
         &self,
@@ -438,32 +145,14 @@ pub trait HostedControlTransport: Send + Sync {
         Err(crate::agent_capacity_recovery::CapacityRecoveryError::Unsupported)
     }
 
-    /// Attach to the exact previously opened conversation without starting a process.
-    #[allow(clippy::too_many_arguments)]
-    async fn attach_agent(
+    async fn open_agent(
         &self,
-        _handle: &RuntimeHandle,
-        _slot: &crate::AgentSlot,
-        _authority_fence: u64,
-        _conversation_id: &str,
-        _cwd: &str,
-        _settings: HostedAgentOpenSettings,
-        _updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<ConversationChannel> {
-        Err(crate::AdapterError::Unsupported(
-            "conversation attachment is unavailable".into(),
-        ))
-    }
+        handle: &RuntimeHandle,
+        launch: FencedRequest<AgentLaunch>,
+        resume_conversation: Option<String>,
+        settings: HostedAgentOpenSettings,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)>;
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()>;
-
-    /// Evict idle cached local transport sessions for `handle` without touching
-    /// bindings, active attachments, or remote runtime state.
-    async fn release_idle_transport(&self, _handle: &RuntimeHandle) {}
 }
-
-#[path = "hosted_control_transport/attachment_ready.rs"]
-mod attachment_ready;
-pub(super) use attachment_ready::validate_attachment_ready;
-#[cfg(test)]
-pub(super) use attachment_ready::validated_retained_boundary;

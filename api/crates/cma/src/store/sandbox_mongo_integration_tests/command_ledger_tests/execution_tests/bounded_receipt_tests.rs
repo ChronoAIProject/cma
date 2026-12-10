@@ -48,7 +48,9 @@ async fn single_append_unknown_commit_uses_one_snapshot_and_never_inserts_twice(
             .append_agent_log(
                 &agent.id,
                 NOW.into(),
-                AgentLogKind::AvailableCommandsSet { commands: vec![] },
+                AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::None,
+                },
             )
             .await;
         let scans = snapshot(ScanCaller::UnknownCommitProof, true)[0] - scans_before;
@@ -112,7 +114,9 @@ async fn single_append_unknown_commit_uses_one_snapshot_and_never_inserts_twice(
                 .append_agent_log(
                     &agent.id,
                     NOW.into(),
-                    AgentLogKind::AvailableCommandsSet { commands: vec![] }
+                    AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::None,
+                    }
                 )
                 .await
                 .unwrap()

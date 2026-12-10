@@ -2,9 +2,6 @@ use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, insert_agent, ready_agent,
 };
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
-use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
 use layer2_core::sandbox::store::{
     SandboxCheckpointMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard,
@@ -18,7 +15,7 @@ use std::time::Duration;
 
 fn parent() -> Sandbox {
     let mut sandbox = active_sandbox("sbx_background_checkpoint");
-    sandbox.work = SandboxWorkState::settled(NOW.into());
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     let mut home = SandboxHome::reserve(
         &sandbox.id,
         HomeVolumePolicy {
@@ -49,7 +46,9 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
         appended_at: NOW.into(),
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: vec![],
+        events: vec![SandboxEventKind::WorkStepCompleted {
+            step: SandboxWorkStep::RunLifecycleOperation,
+        }],
     }
 }
 
@@ -265,7 +264,7 @@ async fn background_checkpoint_mongo_publishes_without_reading_or_fencing_live_a
 async fn background_checkpoint_mongo_exclusive_claim_and_stale_pause_publication() {
     let (client, name) = database("background_claim").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let parent = retained_sandbox("sbx_background_checkpoint");
+    let parent = parent();
     store.create_sandbox(parent.clone()).await.unwrap();
     let agent = ready_agent(&parent, "agt_background");
     insert_agent(&store, &agent, NOW).await;
@@ -296,16 +295,12 @@ async fn background_checkpoint_mongo_exclusive_claim_and_stale_pause_publication
     published
         .publish_background_checkpoint(checkpoint.clone(), &lease.holder, lease.fence, NOW.into())
         .unwrap();
-    let mut session = client.start_session().await.unwrap();
-    let at = layer2_core::now_rfc3339();
-    let (session, pausing, pause) =
-        stage_pause(&store, &mut session, &current, "pause-after-export", &at)
-            .await
-            .unwrap();
-    assert!(matches!(
-        commit_transaction(session).await,
-        CommitOutcome::Committed
-    ));
+    let mut pausing = current.clone();
+    pausing.begin_pause(NOW.into(), None).unwrap();
+    store
+        .save_sandbox(current.revision, pausing.clone())
+        .await
+        .unwrap();
     let publication = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&current),
         agents: vec![],
@@ -318,10 +313,7 @@ async fn background_checkpoint_mongo_exclusive_claim_and_stale_pause_publication
         store.publish_sandbox_checkpoint(publication).await,
         Err(SandboxStoreError::Conflict)
     );
-    let persisted = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert_eq!(persisted, pausing);
-    assert_eq!(persisted.status, SandboxStatus::Pausing);
-    assert_eq!(persisted.operation_lease(), Some(&pause));
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(pausing));
     assert_eq!(
         store
             .checkpoints

@@ -1,8 +1,6 @@
 //! Durable proof visible on the ordinary Agent reads through flag changes.
 use super::*;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, UNIX_EPOCH};
 
 pub(in crate::store) const FIELD: &str = "pending_worker_log_adoption_v1";
 
@@ -41,14 +39,14 @@ impl Witness {
         lineage: Binary,
         operation: PublicationIdentity,
     ) -> Result<Self, ApplyError> {
-        let lease = current.operation_lease().ok_or_else(unresolved)?;
+        let lease = current.work.lease.as_ref().ok_or_else(unresolved)?;
         Ok(Self {
             version: 1,
             state: State::Admitted,
             expected_revision: mutation.expected_agent_revision,
             expected_seq: current.conversation.last_seq,
             fence: mutation.fence,
-            expires_at: lease_expiry(lease).ok_or_else(unresolved)?,
+            expires_at: lease.expires_at.clone(),
             incarnation: incarnation(current),
             lineage,
             source_digest: publication::result_digest(current).map_err(ApplyError::Domain)?,
@@ -106,18 +104,14 @@ impl Witness {
             && incarnation(current) == self.incarnation
             && effect_digest(current).is_ok_and(|digest| digest == self.effect_digest)
             && current
-                .operation_lease()
-                .is_some_and(|lease| lease.op_fence > self.fence)
+                .work
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.fence > self.fence)
     }
 
     pub(super) fn lease_server_expression(&self) -> Document {
-        let fence = i64::try_from(self.fence).ok();
-        doc! {"$and": [
-            {"$eq": ["$op_lease.op_fence", fence]},
-            {"$eq": ["$op_lease.phase", "executing"]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-        ]}
+        doc! {"$gt": [{"$dateFromString": {"dateString": "$work_lease_expires_at", "onError": Bson::Null}}, "$$NOW"]}
     }
 
     pub(super) fn document(&self) -> Result<Document, ApplyError> {
@@ -147,10 +141,10 @@ impl Witness {
             || current.revision != self.expected_revision
             || current.conversation.last_seq != self.expected_seq
             || incarnation(current) != self.incarnation
-            || current.operation_lease().is_none_or(|lease| {
-                lease.op_fence != self.fence
-                    || lease.owner_member != mutation.holder
-                    || lease_expiry(lease).as_deref() != Some(self.expires_at.as_str())
+            || current.work.lease.as_ref().is_none_or(|lease| {
+                lease.fence != self.fence
+                    || lease.holder != mutation.holder
+                    || lease.expires_at != self.expires_at
             })
             || self.expires_at <= layer2_core::now_rfc3339()
         {
@@ -181,24 +175,17 @@ impl Witness {
     }
 }
 
-pub(super) fn startup_publication(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Starting
-        && agent.work.original_open.is_some()
-        && agent.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
-        })
-}
-
 pub(in crate::store) fn pending_step(agent: &Agent) -> bool {
     agent.requested_stop_reason.is_none()
         && agent.deleted_at.is_none()
-        && (startup_publication(agent)
-            || (agent.status == AgentStatus::Restarting
-                && agent.conversation.conversation_id.is_some()
-                && agent.operation_lease().is_some_and(|lease| {
-                    lease.op_kind == MajorOpKind::RestartAgent
-                        && lease.phase == OpExecPhase::Executing
-                })))
+        && matches!(
+            (agent.status, agent.work.step),
+            (AgentStatus::Starting, AgentWorkStep::PublishReady)
+                | (
+                    AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval,
+                    AgentWorkStep::PublishConnection
+                )
+        )
 }
 
 pub(super) fn unresolved() -> ApplyError {
@@ -233,17 +220,9 @@ pub(super) fn matches_source(witness: &Witness, agent: &Agent) -> Result<bool, A
         && witness.expected_seq == agent.conversation.last_seq
         && witness.source_digest
             == publication::result_digest(agent).map_err(ApplyError::Domain)?
-        && agent.operation_lease().is_some_and(|lease| {
-            lease.op_fence == witness.fence
-                && lease_expiry(lease).as_deref() == Some(witness.expires_at.as_str())
+        && agent.work.lease.as_ref().is_some_and(|lease| {
+            lease.fence == witness.fence && lease.expires_at == witness.expires_at
         }))
-}
-
-fn lease_expiry(lease: &ActiveOpLease) -> Option<String> {
-    let millis = u64::try_from(lease.lease_until_ms.min(lease.deadline_at_ms)).ok()?;
-    UNIX_EPOCH
-        .checked_add(Duration::from_millis(millis))
-        .map(layer2_core::rfc3339_at)
 }
 
 pub(super) fn expired(witness: &Witness, now: &str) -> bool {

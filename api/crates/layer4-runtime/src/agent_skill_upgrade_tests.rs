@@ -2,23 +2,10 @@ use super::*;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,
-    io::Write as _,
     sync::{LazyLock, Mutex},
 };
 pub(super) static FAULTS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
-
-pub(super) fn point(config: &RuntimeConfig, name: &str) -> Result<()> {
-    let mut points = FAULTS.lock().unwrap();
-    if points
-        .get(&config.state_root)
-        .is_some_and(|point| *point == name)
-    {
-        points.remove(&config.state_root);
-        return Err(RuntimeError::unavailable("injected_crash", name));
-    }
-    Ok(())
-}
 
 fn skill(config: &RuntimeConfig, version: &str) -> layer3_adapter::AgentSkill {
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -431,19 +418,3 @@ mod compatibility;
 
 #[path = "agent_skill_upgrade_recovery_tests.rs"]
 mod recovery;
-#[tokio::test]
-async fn upgrade_preserves_a_foreign_stage_through_publication_and_replay() {
-    let (config, request) = fixture(false).await;
-    let parent = root(&config, &request).unwrap();
-    let foreign = staging(&parent, &request);
-    retention::prepare(&foreign).unwrap();
-    std::fs::create_dir_all(foreign.join("previous")).unwrap();
-    let marker = foreign.join("previous/owner");
-    std::fs::write(&marker, b"retain").unwrap();
-    let client = reqwest::Client::new();
-    let receipt = install(&config, &client, &request).await.unwrap();
-    assert_eq!(install(&config, &client, &request).await.unwrap(), receipt);
-    assert_eq!(std::fs::read(marker).unwrap(), b"retain");
-    assert!(!Stage::evidence(&config, &request).exists());
-    cleanup(&config);
-}

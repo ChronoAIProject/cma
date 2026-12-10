@@ -9,7 +9,6 @@ import {
   delayedRetirementFixture,
   parkedRuntimeUpdateFixture,
   sandboxFixture,
-  updatingRuntimeFixture,
 } from './test/hierarchy';
 import type { CmaWebClient } from './api/client';
 
@@ -81,19 +80,20 @@ it.each(['updating', 'checkpoint', 'unavailable', 'foreign-id'] as const)(
     expect(screen.getByRole('button', { name: 'Request deletion' })).toBeEnabled();
     if (condition === 'unavailable')
       readSandbox.mockRejectedValue(new ApiError(503, 'Unavailable'));
-    else if (condition === 'foreign-id')
-      readSandbox.mockResolvedValue({ ...parked, id: 'sbx_other' });
-    else if (condition === 'updating')
-      readSandbox.mockResolvedValue({
-        ...updatingRuntimeFixture(),
-        runtimeUpdate: { ...parked.runtimeUpdate!, state: 'updating' },
-      });
     else
       readSandbox.mockResolvedValue({
         ...parked,
+        id: condition === 'foreign-id' ? 'sbx_other' : parked.id,
         lifecycle: {
           ...parked.lifecycle!,
-          pause: { allowed: false, reason: 'checkpoint_in_progress' },
+          checkpoint:
+            condition === 'checkpoint'
+              ? { phase: 'capture', epoch: 1, startedAt: '2026-11-19T00:00:00Z' }
+              : undefined,
+        },
+        runtimeUpdate: {
+          ...parked.runtimeUpdate!,
+          state: condition === 'updating' ? 'updating' : 'failed',
         },
       });
     await act(() => vi.advanceTimersByTimeAsync(1500));

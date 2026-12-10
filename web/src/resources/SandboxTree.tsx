@@ -8,7 +8,7 @@ import { Button } from '../ui/Button';
 import { useSandboxList } from '../data/resourceLists';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { scopeValue } from './scope';
-import { accessibleSandboxObservation, SandboxBranch, type TreeExpansion } from './HierarchyTree';
+import { SandboxBranch, type TreeExpansion } from './HierarchyTree';
 import { Tree } from '../ui/Tree';
 import '../shell/Tree.css';
 import { sandboxFilterEmpty, sandboxNavigation } from '../shell/navigationStatuses';
@@ -57,7 +57,7 @@ function SandboxTreePage({
   const current = useSandboxList(client, organization, shared, cursor);
   const focus = useTreeFocus();
   const items = current.state.status === 'ready' ? current.state.value.items : [];
-  const { groups, deleting } = sandboxNavigation(items, accessibleSandboxObservation, statusFilter);
+  const { groups, deleting } = sandboxNavigation(items, (sandbox) => sandbox, statusFilter);
   const accessSummaries = useAccessSummaries(
     client,
     'sandbox',

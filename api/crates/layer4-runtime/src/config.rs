@@ -7,11 +7,6 @@ const DEFAULT_HOME: &str = "/home/cma";
 const DEFAULT_STATE_ROOT: &str = "/var/lib/cma-runtime";
 const DEFAULT_PATH: &str = "/home/cma/.local/bin:/usr/local/bin:/usr/bin:/bin";
 const DESKTOP_STARTUP_FLAG: &str = "CHRONO_RUNTIME_DESKTOP_EXTENDED_STARTUP_ENABLED";
-const RETIRED_STARTUP_SETTINGS: [&str; 3] = [
-    "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED",
-    "CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED",
-    "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
-];
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProxyConfig {
@@ -42,6 +37,9 @@ pub(crate) struct RuntimeConfig {
     /// Set only on a Sandbox whose immutable profile requested a desktop.
     pub machine_included: bool,
     pub extended_desktop_startup: bool,
+    pub capacity_recovery_enabled: bool,
+    pub agent_process_restart_enabled: bool,
+    pub legacy_journal_recovery_enabled: bool,
     pub preserve_file_mode: bool,
 }
 
@@ -61,12 +59,6 @@ impl RuntimeConfig {
     }
 
     pub(crate) fn from_values(mut process_env: BTreeMap<String, String>) -> Result<Self, String> {
-        if let Some(name) = RETIRED_STARTUP_SETTINGS
-            .iter()
-            .find(|name| process_env.contains_key(**name))
-        {
-            return Err(format!("{name} is unsupported by runtime contract 4"));
-        }
         let home = process_env
             .get("CHRONO_RUNTIME_HOME")
             .or_else(|| process_env.get("HOME"))
@@ -96,7 +88,10 @@ impl RuntimeConfig {
             })
             .transpose()?
             .unwrap_or(1);
-        let home_identity = process_env.get("CHRONO_RUNTIME_HOME_IDENTITY").cloned();
+        let home_identity = process_env
+            .get("CHRONO_RUNTIME_HOME_IDENTITY")
+            .filter(|value| !value.is_empty())
+            .cloned();
         if home_identity
             .as_ref()
             .is_some_and(|value| !layer3_adapter::valid_home_identity(value))
@@ -113,6 +108,15 @@ impl RuntimeConfig {
                 .get("OMARCHY_PATH")
                 .is_some_and(|path| path == "/usr/share/omarchy"),
         };
+        let capacity_recovery_enabled =
+            env_flag(&process_env, "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED")?;
+        let agent_process_restart_enabled =
+            env_flag(&process_env, "CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED")?;
+        let legacy_journal_recovery_enabled = env_flag(
+            &process_env,
+            "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
+        )?;
+
         let preserve_file_mode = crate::agent_filesystem::preserve_mode_enabled(&process_env)?;
 
         let bind = env_socket(&process_env, "CHRONO_RUNTIME_BIND", DEFAULT_BIND)?;
@@ -195,6 +199,9 @@ impl RuntimeConfig {
             allow_local_git: false,
             machine_included,
             extended_desktop_startup,
+            capacity_recovery_enabled,
+            agent_process_restart_enabled,
+            legacy_journal_recovery_enabled,
             preserve_file_mode,
         })
     }
@@ -237,6 +244,9 @@ impl RuntimeConfig {
             allow_local_git: true,
             machine_included: false,
             extended_desktop_startup: false,
+            capacity_recovery_enabled: false,
+            agent_process_restart_enabled: false,
+            legacy_journal_recovery_enabled: false,
             preserve_file_mode: false,
         }
     }
@@ -248,7 +258,8 @@ fn checkpoint_root(
     persistent_home: bool,
 ) -> Result<PathBuf, String> {
     let Some(temporary) = environment.get("TMPDIR") else {
-        // Keep the historical install journal discoverable without an assigned transfer mount.
+        // Legacy runtimes without an assigned TMPDIR retain their original
+        // platform-specific temporary directory and installation recovery path.
         return Ok(std::env::temp_dir().join("cma-checkpoints"));
     };
     let temporary_path = Path::new(temporary);
@@ -262,8 +273,9 @@ fn checkpoint_root(
             "TMPDIR must be a normalized absolute directory outside the sandbox home".into(),
         );
     }
-    // The native pool assignment carries TMPDIR separately from the ambient
-    // environment. Keep the historical journal layout on that exact mount.
+    // A waiting pool process has not installed assignment variables into its
+    // ambient environment. Use the assigned transfer mount for checkpoints and
+    // installation journals, preserving their existing on-disk layout.
     Ok(temporary_path.join("cma-checkpoints"))
 }
 

@@ -139,8 +139,7 @@ impl MongoAgentAccessToolSource {
         Ok(Arc::new(Self {
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
             store,
-            records: Arc::new(records),
-            operation_deadline: execution::OPERATION_DEADLINE,
+            records,
         }))
     }
 }

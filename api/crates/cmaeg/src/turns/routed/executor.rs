@@ -113,16 +113,11 @@ impl RoutedTargetExecutor {
             return Ok(match outcome {
                 DispatchOutcome::Retry(delay) => Disposition::Retry(delay),
                 DispatchOutcome::Terminal(phase) => {
-                    if let super::Phase::Refused { ref code } = phase {
-                        if code == super::expiry::EXPIRED_BEFORE_START {
-                            self.delivery
-                                .report_expired_before_start(&work.identity, &work.target_id)
-                                .await?;
-                        } else if recovery.is_none() {
-                            self.delivery
-                                .report_refused(&work.identity, &work.target_id, code)
-                                .await?;
-                        }
+                    if matches!(phase, super::Phase::Refused { ref code } if code == super::expiry::EXPIRED_BEFORE_START)
+                    {
+                        self.delivery
+                            .report_expired_before_start(&work.identity, &work.target_id)
+                            .await?;
                     }
                     if let Some(recovery) = recovery {
                         recovery.defer(&work.target_id);

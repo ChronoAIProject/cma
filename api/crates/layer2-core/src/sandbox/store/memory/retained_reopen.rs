@@ -1,7 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
     apply_retained_reopen, RetainedRecoverySnapshot, RetainedReopenAccepted, RetainedReopenRequest,
     RetainedReopenSnapshot,
@@ -144,8 +141,7 @@ pub(super) fn admit(
         }
     }
     let current = snapshot(state, id)?;
-    let lease = revive_lease(&current.retained.sandbox)?;
-    let (next, receipt, event) = apply_retained_reopen(&current, &request, lease)?;
+    let (next, receipt, event) = apply_retained_reopen(&current, &request)?;
     let mut candidate = state.clone();
     candidate.sandboxes.insert(id.clone(), next);
     candidate
@@ -156,20 +152,4 @@ pub(super) fn admit(
     append_sandbox_event(&mut candidate, id, request.requested_at, event)?;
     *state = candidate;
     Ok(receipt.accepted)
-}
-
-pub(super) fn revive_lease(sandbox: &Sandbox) -> Result<ActiveOpLease, SandboxStoreError> {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .ok_or_else(|| SandboxStoreError::Unavailable("invalid in-memory store clock".into()))?;
-    ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        format!("{}:revision:{}", sandbox.id, sandbox.revision),
-        MajorOpKind::ReviveSandbox,
-        "in-memory".into(),
-        now_ms,
-    )
-    .ok_or(SandboxStoreError::Conflict)
 }

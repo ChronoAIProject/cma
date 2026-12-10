@@ -227,12 +227,9 @@ impl AgentContextService {
                     }
                     AgentStatus::Starting => {}
                     AgentStatus::Working | AgentStatus::WaitingApproval => return Ok(agent),
-                    AgentStatus::Stopping
-                    | AgentStatus::Stopped
-                    | AgentStatus::Restarting
-                    | AgentStatus::Deleting
-                    | AgentStatus::Deleted
-                    | AgentStatus::Failed => return Err(AgentContextError::NotReady),
+                    AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed => {
+                        return Err(AgentContextError::NotReady)
+                    }
                 }
                 tokio::time::sleep(CONTEXT_POLL_INTERVAL).await;
             }

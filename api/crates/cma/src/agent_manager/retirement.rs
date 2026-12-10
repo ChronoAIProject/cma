@@ -1,34 +1,11 @@
 use super::*;
-use layer2_core::{
-    agent_ownership::{Authority, OwnershipError, RetirementIntent},
-    sandbox::{Agent, AgentStatus},
-};
-
-pub(super) fn has_retirement_work(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Starting
-        || agent.conversation.active_turn.is_some()
-        || agent.requested_stop_reason.is_some()
-        || agent.operation_lease().is_some()
-        || !agent.work.cleanup_debt.is_empty()
-}
-
-pub(super) fn has_cooperative_handoff_blocker(authority: &Authority, agent: &Agent) -> bool {
-    authority.has_active_work() || agent.conversation.active_turn.is_some()
-}
-
-pub(super) fn inactive_receiver(agent: &Agent) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted
-    ) && !has_retirement_work(agent)
-}
+use layer2_core::{agent_ownership::OwnershipError, sandbox::AgentWorkStep};
 
 impl AgentManager {
     // Control-only ownership of retired Agents must not consume capacity forever.
     // Round-robin bounded inspection also covers owners acquired by maintenance.
     pub(super) async fn retire_inactive(&self) -> Result<(), OwnershipError> {
         let owned = self.coordinator.owned().await;
-        self.containment_times.lock().unwrap().retain(&owned);
         if owned.is_empty() {
             return Ok(());
         }
@@ -46,14 +23,24 @@ impl AgentManager {
             )
             .await;
             let retired = match observed {
-                Ok(Ok(agent)) => agent.as_ref().is_none_or(inactive_receiver),
+                Ok(Ok(agent)) => agent.is_none_or(|agent| {
+                    !agent.status.is_live() && agent.work.step == AgentWorkStep::None
+                }),
                 _ => continue,
             };
-            let eligible = self.containment_times.lock().unwrap().eligible(
-                authority,
-                RetirementIntent::Inactive,
-                retired,
-            );
+            let eligible = {
+                let mut since = self.retired_since.lock().unwrap();
+                if retired {
+                    since
+                        .entry(authority.token.agent_id.clone())
+                        .or_insert_with(Instant::now)
+                        .elapsed()
+                        >= Duration::from_secs(60)
+                } else {
+                    since.remove(&authority.token.agent_id);
+                    false
+                }
+            };
             if eligible {
                 self.registry.detach_owner(&authority.token);
                 match self.handoff_receiver(authority).await {
@@ -65,10 +52,10 @@ impl AgentManager {
                         continue;
                     }
                 }
-                self.containment_times
+                self.retired_since
                     .lock()
                     .unwrap()
-                    .remove(&authority.token);
+                    .remove(&authority.token.agent_id);
             }
         }
         Ok(())

@@ -5,7 +5,6 @@ use l3::hosted::HostedControlTransport;
 use l3::wire::RequestFrame;
 use l3::SandboxAdapter;
 use layer2_core::{
-    agent_ownership::MaintenancePolicy,
     resource_access::ResourceAccessService,
     sandbox::{
         agent_filesystem::AgentFileService,
@@ -48,15 +47,11 @@ impl SandboxResourceReader for NoResources {
     }
 }
 
-pub(super) fn native_home(id: &layer2_core::SandboxId) -> layer2_core::sandbox::SandboxHome {
-    home::native_home(id)
-}
-
 async fn resources(admin: &Client, name: &str) -> (Agent, l3::HomeVolumeAttachment) {
     let store = MongoSandboxStore::open(admin, name).await.unwrap();
     let (mut sandbox, agent) =
         crate::store::sandbox_maintenance::mongo_integration_tests::fixture(&store, SANDBOX).await;
-    let home = native_home(&sandbox.id);
+    let home = home::native_home(&sandbox.id);
     let attachment = home.attachment().unwrap();
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.runtime = Some(RuntimeBinding {
@@ -112,7 +107,7 @@ impl Steady {
         let client = Client::with_uri_str(uri).await.unwrap();
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
-        let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        let coordinator = OwnershipCoordinator::prepare_with_options(
             ownership,
             Member {
                 instance_id: "steady-owner".into(),
@@ -124,7 +119,6 @@ impl Steady {
                 max_owned_agents: 16,
             },
             false,
-            MaintenancePolicy::Legacy,
             true,
         );
         coordinator.activate().await.unwrap();

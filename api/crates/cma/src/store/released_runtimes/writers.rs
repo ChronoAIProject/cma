@@ -1,5 +1,5 @@
 //! Early boot writers, live members and elected resolver decisions share a fence.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{DateTime, Document};
@@ -7,18 +7,9 @@ use mongodb::options::ReturnDocument;
 
 use super::*;
 
-/// How long a writer must have been ready before it can hold a resolver lease,
-/// so rollout and bounded pre-selection work can settle.
-pub(super) const RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
-
 const WRITER_LEASE_MS: i64 = 45_000;
 const RESOLVER_LEASE_MS: i64 = 60_000;
-pub(super) const MAX_WRITERS: i64 = 64;
-
-pub(crate) enum FenceOutcome<T> {
-    Fenced(T),
-    NeedMembers(Vec<String>),
-}
+const MAX_WRITERS: i64 = 64;
 
 #[derive(Clone)]
 pub(crate) struct BootWriter {
@@ -31,24 +22,24 @@ pub(crate) struct BootWriter {
 pub(crate) struct ResolverLease {
     pub(crate) lane: ReleasedLane,
     holder: String,
-    generation: i64,
+    epoch: String,
 }
 
 #[derive(Deserialize)]
-pub(super) struct Writer {
-    pub(super) pod_uid: String,
-    pub(super) build_digest: String,
-    pub(super) ready_since: Option<DateTime>,
-    pub(super) expires_at: DateTime,
-    pub(super) boot_effect_until: Option<DateTime>,
+struct Writer {
+    pod_uid: String,
+    build_digest: String,
+    ready_since: Option<DateTime>,
+    expires_at: DateTime,
+    boot_effect_until: Option<DateTime>,
 }
 
 impl MongoReleasedRuntimes {
-    pub(super) fn coordination(&self) -> Collection<Document> {
+    fn coordination(&self) -> Collection<Document> {
         majority_collection(&self.database, COLLECTION)
     }
 
-    pub(super) fn coordination_id(&self) -> String {
+    fn coordination_id(&self) -> String {
         format!("{}:writers", self.deployment)
     }
 
@@ -107,7 +98,6 @@ impl MongoReleasedRuntimes {
         matched(write.matched_count)
     }
 
-    #[cfg(test)]
     pub(crate) async fn protect_boot_effect(
         &self,
         writer: &BootWriter,
@@ -178,17 +168,12 @@ impl MongoReleasedRuntimes {
         lane: ReleasedLane,
     ) -> Result<Option<ResolverLease>, SandboxStoreError> {
         let holder = writer.incarnation.to_string();
+        let epoch = uuid::Uuid::new_v4().to_string();
         let leader = format!("leaders.{}", lane_key(lane));
-        let generation_path = format!("${leader}.generation");
         let mut fields = doc! {};
-        fields.insert(
-            &leader,
-            doc! {
-                "holder": &holder,
-                "generation": {"$add": [{"$ifNull": [&generation_path, 0_i64]}, 1_i64]},
-                "expires_at": {"$add": ["$$NOW", RESOLVER_LEASE_MS]},
-            },
-        );
+        fields.insert(&leader, doc! {
+            "holder": &holder, "epoch": &epoch, "expires_at": {"$add": ["$$NOW", RESOLVER_LEASE_MS]},
+        });
         let now = self.server_now().await?;
         let mut missing = doc! {};
         missing.insert(&leader, doc! {"$exists": false});
@@ -203,71 +188,41 @@ impl MongoReleasedRuntimes {
             "_id": self.coordination_id(),
             "document_schema_version": SCHEMA_VERSION,
             "$or": [missing, expired, own],
-            // A historical UUID epoch has no generation. Only that shape
-            // starts the numeric counter. Existing generations must advance.
-            "$expr": {"$or": [
-                {"$eq": [{"$type": &generation_path}, "missing"]},
-                {"$and": [
-                    {"$eq": [{"$type": &generation_path}, "long"]},
-                    {"$gt": [&generation_path, 0_i64]},
-                    {"$lt": [&generation_path, i64::MAX]},
-                ]},
-            ]},
         };
         let updated = self
             .coordination()
-            .find_one_and_update(
-                filter,
-                vec![
-                    doc! {"$set": fields},
-                    doc! {"$unset": format!("{leader}.epoch")},
-                ],
-            )
+            .find_one_and_update(filter, vec![doc! {"$set": fields}])
             .return_document(ReturnDocument::After)
             .await
             .map_err(unavailable)?;
-        updated
-            .map(|row| {
-                let generation = row
-                    .get_document("leaders")
-                    .and_then(|leaders| leaders.get_document(lane_key(lane)))
-                    .and_then(|leader| leader.get_i64("generation"))
-                    .map_err(corrupt)?;
-                Ok(ResolverLease {
-                    lane,
-                    holder,
-                    generation,
-                })
-            })
-            .transpose()
+        Ok(updated.map(|_| ResolverLease {
+            lane,
+            holder,
+            epoch,
+        }))
     }
 
     pub(crate) async fn fence_writers(
         &self,
         lease: &ResolverLease,
-        admitted: Option<&BTreeSet<String>>,
         session: &mut ClientSession,
-    ) -> Result<FenceOutcome<i64>, SandboxStoreError> {
+    ) -> Result<i64, SandboxStoreError> {
         let now = self.server_now().await?;
         let leader = format!("leaders.{}", lane_key(lease.lane));
         let mut filter =
             doc! {"_id": self.coordination_id(), "document_schema_version": SCHEMA_VERSION};
         filter.insert(format!("{leader}.holder"), &lease.holder);
-        filter.insert(format!("{leader}.generation"), lease.generation);
+        filter.insert(format!("{leader}.epoch"), &lease.epoch);
         filter.insert(
             "$expr",
-            doc! {"$and": [
-                {"$eq": [{"$type": format!("${leader}.generation")}, "long"]},
-                {"$eq": [format!("${leader}.generation"), lease.generation]},
-                {"$gt": [format!("${leader}.expires_at"), "$$NOW"]},
-            ]},
+            doc! {"$gt": [format!("${leader}.expires_at"), "$$NOW"]},
         );
         let coordination = self
             .coordination()
             .find_one_and_update(filter, doc! {"$inc": {"decision_fence": 1_i64}})
             .session(&mut *session)
             .await
-            .map_err(fence_write_error)?
+            .map_err(unavailable)?
             .ok_or(SandboxStoreError::Conflict)?;
         let writers: BTreeMap<String, Writer> = mongodb::bson::deserialize_from_document(
             coordination
@@ -280,33 +235,15 @@ impl MongoReleasedRuntimes {
             .get(&lease.holder)
             .ok_or(SandboxStoreError::Conflict)?
             .build_digest;
-        let ids = self
-            .validated_cohort_ids(now, &writers, build, Some(&lease.holder), session)
-            .await?;
-        match self
-            .fence_member_rows(&ids, admitted, "runtime_release", session)
-            .await?
-        {
-            FenceOutcome::Fenced(()) => Ok(FenceOutcome::Fenced(now)),
-            FenceOutcome::NeedMembers(members) => Ok(FenceOutcome::NeedMembers(members)),
-        }
-    }
-
-    async fn validated_cohort_ids(
-        &self,
-        now: i64,
-        writers: &BTreeMap<String, Writer>,
-        expected_build: &str,
-        required_holder: Option<&str>,
-        session: &mut ClientSession,
-    ) -> Result<Vec<String>, SandboxStoreError> {
-        let mut cursor = members_collection(&self.database)
+        let members: Collection<Document> =
+            majority_collection(&self.database, super::super::agent_ownership::MEMBERS);
+        let mut cursor = members
             .find(doc! {"expires_at": {"$gt": DateTime::from_millis(now)}})
             .limit(MAX_WRITERS + 1)
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        let members: Vec<Document> = cursor
+        let members: Vec<_> = cursor
             .stream(&mut *session)
             .try_collect()
             .await
@@ -314,16 +251,6 @@ impl MongoReleasedRuntimes {
         if members.is_empty() || members.len() as i64 > MAX_WRITERS {
             return Err(SandboxStoreError::Conflict);
         }
-        let build = if expected_build.is_empty() {
-            let first = members[0].get_str("_id").map_err(corrupt)?;
-            writers
-                .get(first)
-                .ok_or(SandboxStoreError::Conflict)?
-                .build_digest
-                .as_str()
-        } else {
-            expected_build
-        };
         let mut live = writers
             .iter()
             .filter(|(_, writer)| {
@@ -333,72 +260,49 @@ impl MongoReleasedRuntimes {
                         .is_some_and(|until| until.timestamp_millis() > now)
             })
             .collect::<BTreeMap<_, _>>();
-        let mut pods = BTreeSet::new();
-        let mut holder_ready = required_holder.is_none();
-        let mut sorted_ids = BTreeSet::new();
+        let mut pods = std::collections::BTreeSet::new();
+        let mut holder_ready = false;
         for member in members {
             let id = member.get_str("_id").map_err(corrupt)?.to_owned();
             let writer = live.remove(&id).ok_or(SandboxStoreError::Conflict)?;
-            if required_holder == Some(id.as_str()) {
-                holder_ready = true;
-            }
+            holder_ready |= id == lease.holder;
             if member.get_bool("draining").map_err(corrupt)?
                 || member.get_i64("protocol").map_err(corrupt)?
                     != i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION)
-                || writer.build_digest != build
+                || &writer.build_digest != build
                 || !pods.insert(&writer.pod_uid)
                 || writer.ready_since.is_none_or(|since| {
-                    required_holder.is_some()
-                        && now.saturating_sub(since.timestamp_millis())
-                            < RELEASE_SETTLE.as_millis() as i64
+                    now.saturating_sub(since.timestamp_millis())
+                        < crate::warm_pools::RELEASE_SETTLE.as_millis() as i64
                 })
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            sorted_ids.insert(id);
-        }
-        if !holder_ready || !live.is_empty() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(sorted_ids.into_iter().collect())
-    }
-
-    async fn fence_member_rows(
-        &self,
-        ids: &[String],
-        admitted: Option<&BTreeSet<String>>,
-        operation: &'static str,
-        session: &mut ClientSession,
-    ) -> Result<FenceOutcome<()>, SandboxStoreError> {
-        if admitted.is_some_and(|admitted| ids.iter().any(|id| !admitted.contains(id))) {
-            return Ok(FenceOutcome::NeedMembers(ids.to_vec()));
-        }
-        for id in ids {
             let trace = crate::store::member_write_diagnostics::MemberWrite::start(
-                operation,
-                id,
+                "runtime_release",
+                &id,
                 None,
                 None,
                 Some(session.id()),
             );
-            let fenced = trace
-                .observe(
-                    members_collection(&self.database)
-                        .update_one(
-                            doc! {
-                                "_id": id, "draining": false,
-                                "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
-                                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                            },
-                            doc! {"$inc": {"runtime_release_fence": 1_i64}},
-                        )
-                        .session(&mut *session),
+            let fenced = trace.observe(members_collection(&self.database)
+                .update_one(
+                    doc! {
+                        "_id": id, "draining": false,
+                        "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
+                        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                    },
+                    doc! {"$inc": {"runtime_release_fence": 1_i64}},
                 )
+                .session(&mut *session))
                 .await
-                .map_err(fence_write_error)?;
+                .map_err(unavailable)?;
             matched(fenced.matched_count)?;
         }
-        Ok(FenceOutcome::Fenced(()))
+        if !holder_ready || !live.is_empty() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(now)
     }
 
     pub(super) async fn server_now(&self) -> Result<i64, SandboxStoreError> {
@@ -412,18 +316,8 @@ impl MongoReleasedRuntimes {
     }
 }
 
-pub(super) fn members_collection(database: &Database) -> Collection<Document> {
+fn members_collection(database: &Database) -> Collection<Document> {
     majority_collection(database, super::super::agent_ownership::MEMBERS)
-}
-
-pub(super) fn fence_write_error(error: mongodb::error::Error) -> SandboxStoreError {
-    if crate::store::driver_code(&error) == Some(112) {
-        SandboxStoreError::Unavailable(
-            crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT.into(),
-        )
-    } else {
-        unavailable(error)
-    }
 }
 
 fn matched(count: u64) -> Result<(), SandboxStoreError> {
@@ -434,53 +328,6 @@ fn matched(count: u64) -> Result<(), SandboxStoreError> {
     }
 }
 
-pub(super) fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
+fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
-}
-
-#[cfg(feature = "qualification-hooks")]
-impl MongoReleasedRuntimes {
-    /// Fence an operator's release decision on the writer cohort `fence_writers` checks for a
-    /// resolver. An operator is no member and holds no resolver lease, so it decides only while
-    /// no resolver holds the lane. Keep these checks in step with `fence_writers`.
-    pub(crate) async fn fence_operator(
-        &self,
-        lane: ReleasedLane,
-        admitted: Option<&BTreeSet<String>>,
-        session: &mut ClientSession,
-    ) -> Result<FenceOutcome<()>, SandboxStoreError> {
-        let now = self.server_now().await?;
-        let leader = format!("leaders.{}", lane_key(lane));
-        let mut missing = doc! {};
-        missing.insert(&leader, doc! {"$exists": false});
-        let mut expired = doc! {};
-        expired.insert(
-            format!("{leader}.expires_at"),
-            doc! {"$lte": DateTime::from_millis(now)},
-        );
-        let filter = doc! {
-            "_id": self.coordination_id(),
-            "document_schema_version": SCHEMA_VERSION,
-            "$or": [missing, expired],
-        };
-        let coordination = self
-            .coordination()
-            .find_one_and_update(filter, doc! {"$inc": {"decision_fence": 1_i64}})
-            .session(&mut *session)
-            .await
-            .map_err(fence_write_error)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let writers: BTreeMap<String, Writer> = mongodb::bson::deserialize_from_document(
-            coordination
-                .get_document("writers")
-                .map_err(corrupt)?
-                .clone(),
-        )
-        .map_err(corrupt)?;
-        let ids = self
-            .validated_cohort_ids(now, &writers, "", None, session)
-            .await?;
-        self.fence_member_rows(&ids, admitted, "runtime_release_operator", session)
-            .await
-    }
 }

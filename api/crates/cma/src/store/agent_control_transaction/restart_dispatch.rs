@@ -1,33 +1,52 @@
 use super::*;
 use crate::store::{
-    agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
+    agent_control_lineage::fence_restart_lineage,
+    agent_control_receipt::matches_restart_predecessor,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     },
-    agent_ownership::admission::{store_deadline, AdmittedOpenError},
     agents::read_agent,
     sandbox_mongo::record_bson,
-    transaction_terminal::with_member_permit,
+    work_publication::FenceError,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
-    AgentCleanupDebt, AgentStatus, AgentWorkReceipt, SandboxStatus, WorkspaceStatus,
+    AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
 };
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::{
-    bson::{Document, Timestamp},
+    bson::{Bson, Document, Timestamp},
     options::ReadConcern,
 };
 
-use super::restart::{qualified_restart_source, ACTIVE_RESTART_FIELD};
-use super::restart_receipt::decode_recorded_open;
-pub(in crate::store) use super::restart_receipt::load_restart_connection;
+use super::restart::ACTIVE_RESTART_FIELD;
 
 pub(in crate::store) const DISPATCH_FIELD: &str = "control_restart_dispatch_v1";
+
+pub(in crate::store) async fn load_restart_connection(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+) -> Result<Option<AgentOpenRequest>, SandboxStoreError> {
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .map_err(driver_domain)?
+        .ok_or(SandboxStoreError::NotFound)?;
+    if read_agent(&row)? != *agent {
+        return Err(SandboxStoreError::Conflict);
+    }
+    row.get(crate::store::agent_worker_transaction::restart_ready::CONNECTION_FIELD)
+        .map(|value| {
+            mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| {
+                SandboxStoreError::Corrupt("stored Agent restart Open is invalid".into())
+            })
+        })
+        .transpose()
+}
 
 pub(in crate::store) async fn load_restart_work(
     store: &MongoSandboxStore,
@@ -39,7 +58,7 @@ pub(in crate::store) async fn load_restart_work(
         .await
         .map_err(driver_domain)?
         .ok_or(SandboxStoreError::NotFound)?;
-    if read_agent(&row)? != *claimed {
+    if read_agent(&row)? != *claimed || claimed.work.lease.is_none() {
         return Err(SandboxStoreError::Conflict);
     }
     read_work(&row, claimed)
@@ -49,72 +68,33 @@ pub(in crate::store) async fn prepare_restart_dispatch(
     store: &MongoSandboxStore,
     request: &AgentRestartDispatch,
 ) -> Result<Agent, SandboxStoreError> {
-    enum Step {
-        Committed(Agent),
-        Retry,
-        Unknown(
-            Agent,
-            Option<Recorded>,
-            Option<Timestamp>,
-            mongodb::error::Error,
-        ),
-    }
-
-    let member = store.admitted_owner_member(&request.claimed.id);
     for attempt in 0..CONTROL_ATTEMPTS {
         crate::store::workspace_admission::retry::retry_delay(attempt).await;
-        let (mut session, admission) = match store
-            .open_admitted_session(
-                member.as_deref(),
-                store_deadline(),
-                "restart_dispatch_prepare",
-            )
-            .await
-        {
-            Ok(opened) => opened,
-            Err(AdmittedOpenError::Timeout) => {
-                return Err(SandboxStoreError::Unavailable(
-                    "member write admission deadline exceeded".into(),
-                ));
-            }
-            Err(AdmittedOpenError::Driver(error)) => return Err(driver_domain(error)),
+        let mut session = store.client.start_session().await.map_err(driver_domain)?;
+        let scope = match TransactionScope::start(&mut session).await {
+            Ok(scope) => scope,
+            Err(error) if is_transient(&error) => continue,
+            Err(error) => return Err(driver_domain(error)),
         };
-        let step = with_member_permit(admission, async {
-            let scope = match TransactionScope::start(&mut session).await {
-                Ok(scope) => scope,
-                Err(error) if is_transient(&error) => return Ok(Step::Retry),
-                Err(error) => return Err(driver_domain(error)),
-            };
-            let (next, publication, fresh) = match apply(store, request, scope).await {
-                Ok(output) => output,
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    return match error {
-                        DispatchError::Driver(error) if is_transient(&error) => Ok(Step::Retry),
-                        DispatchError::Driver(error) => Err(driver_domain(error)),
-                        DispatchError::Domain(error) => Err(error),
-                    };
+        let (next, publication, fresh) = match apply(store, request, scope).await {
+            Ok(output) => output,
+            Err(error) => {
+                let _ = session.abort_guarded().await;
+                match error {
+                    DispatchError::Driver(error) if is_transient(&error) => continue,
+                    DispatchError::Driver(error) => return Err(driver_domain(error)),
+                    DispatchError::Domain(error) => return Err(error),
                 }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Step::Committed(next)),
-                CommitOutcome::Retry(_) => Ok(Step::Retry),
-                CommitOutcome::Unknown(_) if !fresh => Ok(Step::Retry),
-                CommitOutcome::Unknown(error) => Ok(Step::Unknown(
-                    next,
-                    publication,
-                    session.operation_time(),
-                    error,
-                )),
-                CommitOutcome::Failed(error) => Err(driver_domain(error)),
             }
-        })
-        .await?;
-        match step {
-            Step::Committed(next) => return Ok(next),
-            Step::Retry => continue,
-            Step::Unknown(next, publication, op_time, error) => {
-                let at = op_time.ok_or_else(|| driver_domain(error))?;
+        };
+        match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => return Ok(next),
+            CommitOutcome::Retry(_) => continue,
+            CommitOutcome::Unknown(_) if !fresh => continue,
+            CommitOutcome::Unknown(error) => {
+                let at = session
+                    .operation_time()
+                    .ok_or_else(|| driver_domain(error))?;
                 let store = store.clone();
                 let request = request.clone();
                 return wait_for_reconciliation("agent restart dispatch", async move {
@@ -123,6 +103,7 @@ pub(in crate::store) async fn prepare_restart_dispatch(
                 .await
                 .map_err(SandboxStoreError::Unavailable)?;
             }
+            CommitOutcome::Failed(error) => return Err(driver_domain(error)),
         }
     }
     Err(SandboxStoreError::Conflict)
@@ -145,31 +126,39 @@ async fn apply(
     if work != request.work {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let source = work
-        .acceptance
-        .source
+    let lease = current
+        .agent
+        .work
+        .lease
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    let lease = &work.lease;
     let stamp = layer2_core::seconds_from_rfc3339(&request.dispatched_at)
         .ok_or(SandboxStoreError::Conflict)?;
-    let stamp_ms = stamp
-        .checked_mul(1_000)
-        .and_then(|milliseconds| i64::try_from(milliseconds).ok())
-        .ok_or(SandboxStoreError::Conflict)?;
-    if lease.phase != OpExecPhase::Executing
-        || lease.lease_until_ms.min(lease.deadline_at_ms) <= stamp_ms
+    if layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| expires <= stamp)
         || layer2_core::seconds_from_rfc3339(&current.agent.updated_at)
             .is_none_or(|updated| stamp < updated)
         || !valid_open(&current.agent, &work.acceptance, &request.open)
         || request.open.options
             != crate::sandbox::runtime_options(&current.agent, &current.sandbox, &current.worktree)
         || current.sandbox.status != SandboxStatus::Active
-        || current.sandbox.operation_lease().is_some()
+        || current.sandbox.lifecycle.operation.is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
-        || !matches_retained_runtime(&current.sandbox, source.runtime())
-        || current.worktree.revision != source.worktree_revision
+        || current.sandbox.runtime.as_ref().is_none_or(|binding| {
+            binding.boot_id.as_ref() != Some(&work.acceptance.source.runtime.boot_id)
+                || binding.provision_generation
+                    != Some(work.acceptance.source.runtime.runtime.generation)
+        })
+        || current
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .and_then(|home| home.identity().ok())
+            .as_ref()
+            != Some(&work.acceptance.source.runtime.runtime.home_identity)
+        || current.worktree.revision != work.acceptance.source.worktree_revision
         || current.workspace.status != WorkspaceStatus::Ready
         || current
             .agent
@@ -178,10 +167,19 @@ async fn apply(
     {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let marker = work
-        .lease
-        .effect_keys(current.agent.id.as_str())
-        .supervisor_operation_key("restart_dispatch");
+    scope
+        .fence_ordinary_work(store)
+        .await
+        .map_err(|error| match error {
+            FenceError::Domain(error) => DispatchError::Domain(error),
+            FenceError::Driver(error) => DispatchError::Driver(error),
+        })?;
+
+    let marker = format!(
+        "{}:dispatch:{}",
+        work.acceptance.operation_id,
+        uuid::Uuid::new_v4().simple()
+    );
     if let Some(dispatched) = work.dispatched_open {
         if dispatched != request.open
             || scope
@@ -189,9 +187,7 @@ async fn apply(
                     &store.agents,
                     doc! {
                         "_id": current.agent.id.as_str(),
-                        "status": AgentStatus::Restarting.as_str(),
-                        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-                        "$expr": live_restart_expression(),
+                        "$expr": live_lease_expression(),
                     },
                 )
                 .await
@@ -202,7 +198,7 @@ async fn apply(
         }
         let session = scope.release();
         fence_dispatch_owner(store, &current.agent, session).await?;
-        fence_restart_lineage(store, &current, marker.as_str(), session)
+        fence_restart_lineage(store, &current, &marker, session)
             .await
             .map_err(lineage_error)?;
         return Ok((current.agent, None, false));
@@ -214,13 +210,17 @@ async fn apply(
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
     next.updated_at.clone_from(&request.dispatched_at);
-    next.work
-        .receipts
-        .retain(|receipt| !receipt.is_process_effect());
-    next.work.cleanup_debt.push(AgentCleanupDebt::open(
-        request.open.operation_id.clone(),
-        request.open.request_sha256.clone(),
-    ));
+    next.work.receipts.retain(|receipt| {
+        !matches!(
+            receipt.step,
+            AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess,
+        )
+    });
+    next.work.cleanup_debt.push(AgentCleanupDebt {
+        step: AgentWorkStep::OpenConversation,
+        operation_id: request.open.operation_id.clone(),
+        request_sha256: request.open.request_sha256.clone(),
+    });
     let mut fields = agent_replacement_fields(&next)?;
     fields.insert(
         DISPATCH_FIELD,
@@ -234,6 +234,8 @@ async fn apply(
     )?;
     let revision =
         signed(current.agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?;
+    let fence =
+        signed(lease.fence, "restart dispatch fence").map_err(SandboxStoreError::Corrupt)?;
     let sequence = signed(next.conversation.last_seq, "Agent log sequence")
         .map_err(SandboxStoreError::Corrupt)?;
     let mut filter = doc! {
@@ -241,12 +243,13 @@ async fn apply(
         "revision": revision,
         "last_seq": sequence,
         "record.conversation.last_seq": sequence,
-        "status": AgentStatus::Restarting.as_str(),
-        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+        "work_lease_holder": &lease.holder,
+        "work_lease_fence": fence,
+        "work_lease_expires_at": &lease.expires_at,
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
         DISPATCH_FIELD: {"$exists": false},
-        "$expr": live_restart_expression(),
+        "$expr": live_lease_expression(),
     };
     let publication = if crate::store::agent_log_segments::read_format(&current.row)?.is_some() {
         let identity = PublicationIdentity {
@@ -285,7 +288,7 @@ async fn apply(
     };
     let session = scope.release();
     fence_dispatch_owner(store, &current.agent, session).await?;
-    fence_restart_lineage(store, &current, marker.as_str(), session)
+    fence_restart_lineage(store, &current, &marker, session)
         .await
         .map_err(lineage_error)?;
     Ok((next, publication, true))
@@ -310,13 +313,13 @@ async fn fence_dispatch_owner(
 }
 
 pub(in crate::store) fn live_lease_expression() -> Document {
-    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
-}
-
-pub(in crate::store) fn live_restart_expression() -> Document {
-    doc! {"$and": [
-        live_lease_expression(),
-        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+    doc! {"$gt": [
+        {"$dateFromString": {
+            "dateString": "$work_lease_expires_at",
+            "onError": Bson::Null,
+            "onNull": Bson::Null,
+        }},
+        "$$NOW",
     ]}
 }
 
@@ -324,7 +327,10 @@ pub(in crate::store) fn read_work(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
-    if agent.status != AgentStatus::Restarting || agent.requested_stop_reason.is_some() {
+    if agent.status != AgentStatus::Starting
+        || agent.work.step != AgentWorkStep::RestartConversation
+        || agent.requested_stop_reason.is_some()
+    {
         return Err(SandboxStoreError::Conflict);
     }
     read_restart_record(row, agent)
@@ -340,31 +346,44 @@ pub(super) fn read_restart_record(
         row.get(ACTIVE_RESTART_FIELD).ok_or_else(invalid)?.clone(),
     )
     .map_err(|_| invalid())?;
-    let lease: ActiveOpLease =
-        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or_else(invalid)?.clone())
-            .map_err(|_| invalid())?;
-    let source = qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
+    if acceptance.agent_id != agent.id
+        || acceptance.worktree_id != agent.worktree_id
+        || acceptance.revision > agent.revision
+        || acceptance.source.runtime.runtime.sandbox_id != agent.sandbox_id.as_str()
+        || agent.conversation.conversation_id.as_ref() != Some(&acceptance.source.conversation_id)
+        || !matches_restart_predecessor(row, &acceptance)
+    {
+        return Err(invalid());
+    }
     let dispatched_open: Option<AgentOpenRequest> = row
         .get(DISPATCH_FIELD)
-        .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid()))
         .transpose()?;
     match &dispatched_open {
         Some(open)
             if valid_open(agent, &acceptance, open)
                 && matches!(agent.work.cleanup_debt.as_slice(), [debt]
-                if debt.is_open()
+                if debt.step == AgentWorkStep::OpenConversation
                 && debt.operation_id == open.operation_id && debt.request_sha256 == open.request_sha256)
-                && !agent
-                    .work
-                    .receipts
-                    .iter()
-                    .any(AgentWorkReceipt::is_process_effect) => {}
-        None if agent.work.cleanup_debt.is_empty() => {}
+                && !agent.work.receipts.iter().any(|receipt| {
+                    matches!(
+                        receipt.step,
+                        AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+                    )
+                }) => {}
+        None if agent.work.cleanup_debt.is_empty()
+            && agent
+                .work
+                .receipts
+                .contains(&acceptance.source.predecessor_open)
+            && agent
+                .work
+                .receipts
+                .contains(&acceptance.source.predecessor_close) => {}
         _ => return Err(invalid()),
     }
     Ok(AgentRestartWork {
         acceptance,
-        lease,
         dispatched_open,
     })
 }
@@ -375,9 +394,8 @@ fn valid_open(agent: &Agent, acceptance: &AgentRestartAcceptance, open: &AgentOp
             == Some(acceptance.next_incarnation)
         && open.options.slot.as_str() == agent.id.as_str()
         && open.has_valid_sha256()
-        && acceptance.source.as_ref().is_some_and(|source| {
-            open.resume_conversation.as_ref() == Some(&source.conversation_id)
-        })
+        && open.resume_conversation.as_ref() == Some(&acceptance.source.conversation_id)
+        && open.restart_runtime.as_ref() == Some(&acceptance.source.runtime)
 }
 
 async fn reconcile(

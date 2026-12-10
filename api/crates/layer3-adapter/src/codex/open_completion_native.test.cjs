@@ -7,7 +7,9 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
-const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { processRpc } = require("./native_tools_fixture.cjs");
+const { withoutOpenCompletion, sourceSha256 } = require("./open_completion.cjs");
 const canonical = value => value === null || typeof value !== "object" ? JSON.stringify(value)
   : Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]"
   : "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
@@ -71,6 +73,7 @@ async function fixture(family = "cma_access") {
   const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
   assert.match(execFileSync(binary, ["--version"], { encoding: "utf8" }).trim(), /^codex-cli 0\.(147|165)\.0$/);
   const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+  assert.equal(createHash("sha256").update(withoutOpenCompletion(readFileSync(program, "utf8"))).digest("hex"), sourceSha256);
   const directory = mkdtempSync(join(tmpdir(), "cma-open-completion-test-"));
   const home = join(directory, "agent-home"); mkdirSync(home);
   const server = await localFixture();

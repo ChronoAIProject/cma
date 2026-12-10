@@ -1,500 +1,68 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
-use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
-use super::agent_process::SlotSpawnMode;
-use super::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
-use super::Supervisor;
-use crate::failure::{Result, RuntimeError};
-use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
-use crate::workspace_removal_paths::{self, Presence};
-use layer3_adapter::wire::v4::{
-    AgentResourcePlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt, PreparedAgentResources,
+use layer3_adapter::wire::{
+    AgentResourcesPlan, AgentResourcesReceipt, FencedReceipt, FencedRequest, ResponseFrame,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::supervisor) struct CheckoutRefusal {
-    pub authority_fence: u64,
-    pub detail: String,
-}
-
-#[path = "supervisor_agent_open_fast.rs"]
-mod open_fast;
-#[path = "supervisor_agent_slot_purge.rs"]
-mod slot_purge;
-
-use open_fast::PreparedSlot;
+use super::{agent_validation, Supervisor};
+use crate::failure::{Result, RuntimeError};
+use crate::mutation_journal::Operation;
 
 impl Supervisor {
-    pub(crate) async fn open_agent_complete_effect(
+    pub(super) async fn authorize_agent_resources(
         &self,
-        permit: &MutationPermit,
-        _started: bool,
-        request: OpenAgentCompletePayload,
-    ) -> Fenced<OpenAgentCompleteReceipt> {
-        let started = std::time::Instant::now();
-        self.require_preparation().await?;
-        self.validate_slot_launch_plan(&request.launch)?;
-        let prepared = match self
-            .prepare_slot_artifacts_inner(
-                permit,
-                &request.rt_op_id,
-                request.resources,
-                true,
-                Some(&request.launch),
-            )
-            .await?
-        {
-            Ok(prepared) => prepared,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let prepare_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let (resources, confirmed) = match prepared {
-            PreparedSlot::Ready {
-                binding,
-                pending_initial_home,
-            } => {
-                let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
-                let spawn_mode = pending_initial_home
-                    .map_or(SlotSpawnMode::ClaimWriter, SlotSpawnMode::FreshHome);
-                let confirmed = self
-                    .confirm_slot_process(
-                        permit,
-                        &request.rt_op_id,
-                        &resources,
-                        request.launch,
-                        None,
-                        spawn_mode,
-                    )
-                    .await;
-                (resources, confirmed)
-            }
-            PreparedSlot::EarlyInitialized(early) => {
-                let resources = early
-                    .binding
-                    .resources
-                    .clone()
-                    .ok_or_else(invalid_slot_record)?;
-                let confirmed = self
-                    .finish_early_slot_process(
-                        permit,
-                        &resources,
-                        early.process,
-                        &early.initialized,
-                        early.spawn_ms,
-                        early.verify_started,
-                        early.deadline,
-                    )
-                    .await;
-                (resources, confirmed)
-            }
-        };
-        let (conversation, spawn_ms, verify_startup_ms) = match confirmed {
-            Ok(Ok(confirmed)) => confirmed,
-            Ok(Err(refusal)) => return Ok(Err(refusal)),
-            Err(error) if !error.retryable => {
-                return self
-                    .trash_failed_open_slot(permit, &request.rt_op_id, &resources, error)
-                    .await;
-            }
-            Err(error) => return Err(error),
-        };
-        let total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        tracing::info!(
-            event = "agent_slot_operation",
-            action = "open_complete",
-            boot = self.boot_id,
-            slot = resources.agent_id.as_str(),
-            rt_op_id = request.rt_op_id,
-            outcome = "conversation_confirmed",
-            prepare_ms,
-            spawn_ms,
-            verify_startup_ms,
-            total_ms,
-        );
-        let receipt = OpenAgentCompleteReceipt {
-            rt_op_id: request.rt_op_id,
-            resources,
-            conversation_id: conversation,
-        };
-        self.validate_open_agent_receipt(permit, &receipt).await?;
-        Ok(Ok(receipt))
-    }
-
-    #[cfg(test)]
-    pub(in crate::supervisor) async fn prepare_slot_artifacts(
-        &self,
-        permit: &MutationPermit,
-        operation: &str,
-        request: AgentResourcePlan,
-    ) -> Fenced<SlotBinding> {
-        match self
-            .prepare_slot_artifacts_inner(permit, operation, request, false, None)
-            .await?
-        {
-            Ok(PreparedSlot::Ready { binding, .. }) => Ok(Ok(binding)),
-            Ok(PreparedSlot::EarlyInitialized(early)) => Ok(Ok(early.binding)),
-            Err(refusal) => Ok(Err(refusal)),
-        }
-    }
-
-    async fn prepare_slot_artifacts_inner(
-        &self,
-        permit: &MutationPermit,
-        operation: &str,
-        request: AgentResourcePlan,
-        defer_home_publish: bool,
-        early_launch: Option<&layer3_adapter::wire::v4::AgentProcessPlan>,
-    ) -> Fenced<PreparedSlot> {
-        let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
-            return Err(invalid_slot_record());
-        };
-        if request.agent_id.as_str() != slot {
-            return Err(invalid_slot_record());
-        }
-        let home = self.config.agent_home(slot);
-        crate::paths::safe_component(&request.worktree.name, "worktree name")?;
-        crate::paths::safe_component(&request.worktree.workspace, "workspace name")?;
-        if workspace_removal_paths::inspect_live(
-            &self.config.home,
-            workspace,
-            &request.worktree.workspace,
-        )? != Presence::Original
-        {
-            return Err(invalid_slot_record());
-        }
-        let worktree = crate::worktree::expected_path(
-            &self.config.home,
-            &request.worktree.workspace,
-            &request.worktree.name,
-        );
-        let (agent_id, worktree_target, base) = (
-            request.agent_id.clone(),
-            request.worktree.clone(),
-            request.base.clone(),
-        );
-        let plan = slot_home_plan(operation, request);
-        // Serialize target claim, worktree staging, and final publication under
-        // worktree_gate, overlapping fresh home staging concurrently behind git.
-        let (mut binding, fresh_home_stage, home_populated) = {
-            let worktree_guard = self.worktree_gate.lock().await;
-            let mut prior = SlotBinding::read(&self.config, &agent_id)?;
-            if let Some(previous) = prior
-                .as_ref()
-                .filter(|binding| {
-                    binding.worktree_conflict_cleanup
-                        && binding.workspace == *workspace
-                        && !(binding.operation == operation && binding.worktree == worktree_target)
-                })
-                .cloned()
-            {
-                if let Err(refusal) = self
-                    .resume_conflicting_worktree_cleanup(permit, &previous, &worktree_guard)
-                    .await?
-                {
-                    return Ok(Err(refusal));
-                }
-                prior = SlotBinding::read(&self.config, &agent_id)?;
-            }
-            let (mut binding, fresh_home_stage) = match prior {
-                Some(binding)
-                    if binding.operation == operation
-                        && binding.workspace == *workspace
-                        && binding.worktree == worktree_target =>
-                {
-                    (binding, None)
-                }
-                prior => {
-                    if let Some(previous) = &prior {
-                        if previous.workspace != *workspace
-                            || previous.worktree.workspace != worktree_target.workspace
-                            || previous.worktree == worktree_target
-                            || previous.checkout_refusal.as_ref().is_none_or(|failure| {
-                                permit.accepted_fence() <= failure.authority_fence
-                            })
-                        {
-                            return Err(invalid_slot_record());
-                        }
-                    } else if WorktreeConflictCleanupEvidence::read(&self.config, &agent_id)?
-                        .is_some_and(|evidence| {
-                            evidence.operation == operation && evidence.workspace_id == *workspace
-                        })
-                    {
-                        return Err(invalid_slot_record());
-                    }
-                    let base_commit = match self
-                        .resolve_slot_base_commit_before_binding(
-                            permit,
-                            operation,
-                            (&agent_id, &worktree_target, &base),
-                            prior.is_none(),
-                            &worktree_guard,
-                        )
-                        .await?
-                    {
-                        Ok(commit) => commit,
-                        Err(refusal) => return Ok(Err(refusal)),
-                    };
-                    let branch = crate::worktree::slot_branch(&worktree_target.name, operation);
-                    let mut created = SlotBinding {
-                        slot: agent_id.clone(),
-                        workspace: workspace.clone(),
-                        worktree: worktree_target.clone(),
-                        operation: operation.to_owned(),
-                        resources: Some(PreparedAgentResources {
-                            agent_id: agent_id.clone(),
-                            worktree_path: worktree.to_string_lossy().into_owned(),
-                            branch,
-                            base_commit,
-                            home: home.to_string_lossy().into_owned(),
-                        }),
-                        home_identity: None,
-                        home_plan_digest: None,
-                        home_adoption: None,
-                        worktree_identity: None,
-                        worktree_stage_attempt: 0,
-                        worktree_conflict_cleanup: false,
-                        checkout_refusal: None,
-                        registration: None,
-                        conversation: None,
-                        writer: None,
-                    };
-                    let config = self.config.clone();
-                    let home_plan = plan.clone();
-                    match self
-                        .mutations
-                        .mutation_ledger()?
-                        .publish_mutation(permit, move || {
-                            let mut dirty = std::collections::BTreeSet::new();
-                            let (home_stage, stage_attempt) =
-                                crate::agent_home::create_home_stage_deferred(
-                                    &config, &home_plan, false, &mut dirty,
-                                )?;
-                            super::agent::reserve_worktree_stage_dir(
-                                &config,
-                                &mut created,
-                                &mut dirty,
-                            )?;
-                            created.home_adoption = Some(super::agent::receipts::HomeAdoption {
-                                operation: home_plan.operation_id,
-                                replacement: DirectoryIdentity::inspect(&home_stage.staging)?
-                                    .ok_or_else(invalid_slot_record)?,
-                                plan_digest: home_plan.request_sha256,
-                                populated: false,
-                                stage_attempt,
-                            });
-                            created.write_with_dirty_dirs(&config, dirty)?;
-                            WorktreeConflictCleanupEvidence::remove_if_present(
-                                &config,
-                                &created.slot,
-                            )?;
-                            Ok((created, Some(home_stage)))
-                        })
-                        .await?
-                    {
-                        Ok(created) => created,
-                        Err(refusal) => return Ok(Err(refusal)),
-                    }
-                }
-            };
-            if let Some(refusal) = &binding.checkout_refusal {
-                return Err(RuntimeError::rejected(
-                    "agent_worktree_checkout_retained",
-                    refusal.detail.clone(),
-                ));
-            }
-            if binding.worktree_conflict_cleanup {
-                if let Err(refusal) = self
-                    .resume_conflicting_worktree_cleanup(permit, &binding, &worktree_guard)
-                    .await?
-                {
-                    return Ok(Err(refusal));
-                }
-                return Err(invalid_slot_record());
-            }
-            if binding.registration.is_none()
-                && binding.home_identity.is_none()
-                && binding.writer.is_none()
-                && fresh_home_stage.is_some()
-            {
-                if let Some(launch) = early_launch {
-                    let home_stage = fresh_home_stage.expect("checked some");
-                    return match self
-                        .prepare_fresh_overlapped(
-                            permit,
-                            operation,
-                            binding,
-                            &plan,
-                            home_stage,
-                            launch,
-                            worktree_guard,
-                        )
-                        .await?
-                    {
-                        Ok(early) => Ok(Ok(PreparedSlot::EarlyInitialized(early))),
-                        Err(refusal) => Ok(Err(refusal)),
-                    };
-                }
-            }
-            let mut home_populated = false;
-            if binding.registration.is_none() {
-                let concurrent_home = fresh_home_stage.as_ref().map(|stage| (&plan, stage));
-                match self
-                    .prepare_worktree_stage(
-                        permit,
-                        binding.clone(),
-                        &worktree_guard,
-                        concurrent_home,
-                    )
-                    .await
-                {
-                    Ok(Ok((updated, populated))) => {
-                        binding = updated;
-                        home_populated = populated;
-                    }
-                    Ok(Err(refusal)) => return Ok(Err(refusal)),
-                    Err(error)
-                        if error.code == "worktree_add_indeterminate" && !error.retryable =>
-                    {
-                        return self
-                            .record_checkout_refusal(permit, binding, error.detail)
-                            .await;
-                    }
-                    Err(error) => return Err(error),
-                };
-            }
-            if let Err(refusal) = self
-                .publish_slot_worktree_locked(permit, &binding, &worktree_guard)
-                .await?
-            {
-                return Ok(Err(refusal));
-            }
-            (binding, fresh_home_stage, home_populated)
-        };
-        if binding.home_identity.is_none() {
-            let home_ready = if home_populated {
-                let stage = fresh_home_stage.ok_or_else(invalid_slot_record)?;
-                let adoption = binding
-                    .home_adoption
-                    .as_mut()
-                    .ok_or_else(invalid_slot_record)?;
-                adoption.replacement.require(&stage.staging)?;
-                adoption.populated = true;
-                true
-            } else {
-                match binding.home_adoption.as_mut() {
-                    Some(adoption) if adoption.populated => true,
-                    Some(adoption)
-                        if DirectoryIdentity::inspect(&home)? == Some(adoption.replacement) =>
-                    {
-                        adoption.populated = true;
-                        true
-                    }
-                    _ => false,
-                }
-            };
-            if !home_ready {
-                let (mut claimed, stage) = match self
-                    .reserve_slot_home_stage(permit, binding, &plan, false)
-                    .await?
-                {
-                    Ok(claimed) => claimed,
-                    Err(refusal) => return Ok(Err(refusal)),
-                };
-                crate::agent_home::populate_home_stage(&self.config, &self.http, &plan, &stage)
-                    .await?;
-                let adoption = claimed
-                    .home_adoption
-                    .as_mut()
-                    .ok_or_else(invalid_slot_record)?;
-                adoption.replacement.require(&stage.staging)?;
-                adoption.populated = true;
-                binding = claimed;
-            }
-            if defer_home_publish {
-                return Ok(Ok(PreparedSlot::Ready {
-                    binding,
-                    pending_initial_home: Some(plan),
-                }));
-            }
-            let config = self.config.clone();
-            let checkpoint = binding;
-            binding = match self
-                .mutations
-                .mutation_ledger()?
-                .publish_mutation(permit, move || {
-                    checkpoint.publish_initial_home(&config, &plan, None)
-                })
-                .await?
-            {
-                Ok(binding) => binding,
-                Err(refusal) => return Ok(Err(refusal)),
-            };
-        } else if let Some(expected) = binding.home_identity {
-            if DirectoryIdentity::inspect(&home)?.is_none() {
-                let staged = crate::agent_home::StagedHome {
-                    staging: crate::agent_home::staging_path(
-                        &self.config,
-                        binding.slot.as_str(),
-                        operation,
-                    ),
-                    target: home,
-                };
-                if let Err(refusal) = self
-                    .mutations
-                    .mutation_ledger()?
-                    .publish_mutation(permit, move || {
-                        expected.require(&staged.staging)?;
-                        staged.publish().map(|_| ())
-                    })
-                    .await?
-                {
-                    return Ok(Err(refusal));
-                }
-            } else {
-                expected.require(&home)?;
-            }
-        }
-        Ok(Ok(PreparedSlot::Ready {
-            binding,
-            pending_initial_home: None,
-        }))
-    }
-
-    pub(in crate::supervisor) async fn write_slot_binding(
-        &self,
-        permit: &MutationPermit,
-        binding: SlotBinding,
-    ) -> Fenced<()> {
-        let config = self.config.clone();
+        request: &FencedRequest<AgentResourcesPlan>,
+    ) -> Result<()> {
+        // This path is for an owned runtime. Unowned preparation retains its
+        // existing individual requests and installation/credential gates.
+        self.require_credentialed().await?;
+        crate::worktree::validate_add_request(&request.request.worktree)?;
+        agent_validation::materialize_home(&request.request.home)?;
+        // Both original journals and per-resource fences remain authoritative.
+        // A partial admission or effect is recoverable only with the same two
+        // persisted intents; it does not authorize a fallback or blind replay.
         self.mutations
-            .mutation_ledger()?
-            .publish_mutation(permit, move || binding.write(&config))
+            .admit(
+                request.authority_fence,
+                &[
+                    Operation::add_worktree(&request.request.worktree),
+                    Operation::create_agent_home(&request.request.home),
+                ],
+            )
             .await
     }
-}
 
-pub(super) fn slot_workspace<'a>(
-    permit: &'a MutationPermit,
-    agent: &layer3_adapter::AgentSlot,
-) -> Result<&'a str> {
-    match permit.scope() {
-        MutationScope::AgentSlot { workspace, slot } if slot == agent.as_str() => Ok(workspace),
-        _ => Err(invalid_slot_record()),
+    pub(super) async fn prepare_agent_resources(
+        &self,
+        fence: u64,
+        plan: AgentResourcesPlan,
+    ) -> Result<ResponseFrame> {
+        // dispatch holds the operation gate across both effects, with the
+        // original persistent-home, checkpoint and writer authority checks.
+        let ResponseFrame::AddWorktree(worktree) = self.add_worktree(fence, plan.worktree).await?
+        else {
+            return Err(invalid_receipt());
+        };
+        let ResponseFrame::MaterializeAgentHome(home) =
+            self.materialize_agent_home(fence, plan.home).await?
+        else {
+            return Err(invalid_receipt());
+        };
+        if worktree.authority_fence != fence || home.authority_fence != fence {
+            return Err(invalid_receipt());
+        }
+        Ok(ResponseFrame::PrepareAgentResources(FencedReceipt::new(
+            fence,
+            AgentResourcesReceipt {
+                worktree: worktree.receipt,
+                home: home.receipt,
+            },
+        )))
     }
 }
 
-pub(super) fn slot_home_plan(
-    operation: &str,
-    request: AgentResourcePlan,
-) -> layer3_adapter::AgentHomePlan {
-    let mut plan = layer3_adapter::AgentHomePlan {
-        operation_id: operation.to_owned(),
-        request_sha256: String::new(),
-        agent_id: request.agent_id,
-        files: request.files,
-        symlinks: request.symlinks,
-        skills: request.skills,
-    };
-    plan.request_sha256 = plan.payload_sha256();
-    plan
+fn invalid_receipt() -> RuntimeError {
+    RuntimeError::rejected(
+        "agent_resources_receipt",
+        "Agent resource receipt does not match its operation",
+    )
 }

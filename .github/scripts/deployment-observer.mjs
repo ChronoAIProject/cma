@@ -332,7 +332,7 @@ export function registryImage(config, command, imageReference, platform, expecte
   const image = decode(inspect(platformDigest, true), manifest.config.digest, manifest.config.size);
   check(image.os === platform.os && image.architecture === platform.architecture && (!image.variant || (image.architecture === 'arm64' && image.variant === 'v8')), 'config_platform_mismatch');
   check(image.config?.Labels?.['org.opencontainers.image.source'] === expectedSource && image.config?.Labels?.['org.opencontainers.image.revision'] === expectedCommit, 'registry_source_or_revision_mismatch');
-  if (runtime) check(image.config.Labels['dev.chrono.cma.runtime-contract'] === '4', 'runtime_contract_mismatch');
+  if (runtime) check(image.config.Labels['dev.chrono.cma.runtime-contract'] === '3', 'runtime_contract_mismatch');
   return { reference: ref.canonical, rootDigest: ref.digest, platformDigest, configDigest: manifest.config.digest, source: image.config.Labels['org.opencontainers.image.source'], revision: image.config.Labels['org.opencontainers.image.revision'] };
 }
 

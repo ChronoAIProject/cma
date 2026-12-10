@@ -59,23 +59,17 @@ impl ProviderFundingAdapter {
                 self.state.save(state).await?;
             }
             let first = &state.windows[0];
-            let payload = first.evidence.as_ref().expect("frozen evidence");
+            let payload = first.evidence.clone().expect("frozen evidence");
+            self.provider.settle(payload.clone()).await?;
             // Retain an observation straddling the next window for exact replay there.
-            let cursor = payload
+            state.evidence_cursor = payload
                 .intervals
                 .iter()
                 .rev()
                 .find(|i| i.ended_at <= first.window.covered_until)
                 .map_or(state.evidence_cursor, |i| i.revision);
-            self.provider.settle(payload.clone()).await?;
-
-            // A failed acknowledgement must leave the frozen window available for replay,
-            // including when reconciliation saves error metadata on the original state.
-            let mut acknowledged = state.clone();
-            acknowledged.evidence_cursor = cursor;
-            acknowledged.windows.remove(0);
-            self.state.save(&mut acknowledged).await?;
-            *state = acknowledged;
+            state.windows.remove(0);
+            self.state.save(state).await?;
         }
         Ok(())
     }

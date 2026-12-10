@@ -1,80 +1,49 @@
 //! Ownership collection startup and qualification client construction.
 
+use layer2_core::agent_ownership::OwnershipError;
 #[cfg(feature = "qualification-hooks")]
 use layer2_core::agent_ownership::OwnershipStore;
-use layer2_core::agent_ownership::{OwnershipError, WorkScope};
-use mongodb::{
-    bson::{doc, Document},
-    Client, Database,
-};
+use mongodb::{bson::doc, Client, Database};
 
 use super::{failure, unavailable, MongoAgentOwnership, MEMBERS, OWNERS};
 use crate::store::durability::majority_collection;
 
-pub(crate) fn active_member(scope: &WorkScope<'_>) -> Document {
-    doc! {
-        "_id": scope.member_instance_id,
-        "protocol": i64::from(scope.protocol),
-        "draining": false,
-        "$expr": { "$and": [
-            { "$eq": [{ "$type": "$expires_at" }, "date"] },
-            { "$gt": ["$expires_at", "$$NOW"] },
-        ] },
-    }
-}
-
 impl MongoAgentOwnership {
-    #[cfg(test)]
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, OwnershipError> {
-        Self::prepare_schema(&client.database(name)).await?;
-        Self::open_existing(client, name)
-    }
-
-    pub(in crate::store) fn open_existing(
-        client: &Client,
-        name: &str,
-    ) -> Result<Self, OwnershipError> {
         let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
         ))?;
-        Ok(Self::from_database(
-            client,
-            client.database(name),
-            receiver_diagnostics_enabled,
-        ))
-    }
-
-    pub(in crate::store) async fn prepare_schema(
-        database: &Database,
-    ) -> Result<(), OwnershipError> {
-        crate::store::schema::ensure_collections(database, &[MEMBERS, OWNERS])
+        let database = client.database(name);
+        crate::store::schema::initialize_collections(&database, &[MEMBERS, OWNERS])
             .await
             .map_err(unavailable)?;
-        let store = Self::from_database(database.client(), database.clone(), false);
-        crate::store::schema::startup_indexes(
-            &store.members,
-            [mongodb::IndexModel::builder()
-                .keys(doc! {"expires_at": 1})
-                .options(
-                    mongodb::options::IndexOptions::builder()
-                        .name("agent_manager_members_expiry".to_owned())
-                        .expire_after(std::time::Duration::ZERO)
-                        .build(),
-                )
-                .build()],
-        )
-        .await
-        .map_err(unavailable)?;
+        let store = Self::from_database(client, database, receiver_diagnostics_enabled);
+        store
+            .members
+            .create_index(
+                mongodb::IndexModel::builder()
+                    .keys(doc! {"expires_at": 1})
+                    .options(
+                        mongodb::options::IndexOptions::builder()
+                            .name("agent_manager_members_expiry".to_owned())
+                            .expire_after(std::time::Duration::ZERO)
+                            .build(),
+                    )
+                    .build(),
+            )
+            .await
+            .map_err(unavailable)?;
         // Never expire owner rows: their epoch is the permanent high watermark.
-        crate::store::schema::startup_indexes(
-            &store.owners,
-            [mongodb::IndexModel::builder()
-                .keys(doc! {"instance_id": 1, "expires_at": 1})
-                .build()],
-        )
-        .await
-        .map_err(unavailable)?;
-        Ok(())
+        store
+            .owners
+            .create_index(
+                mongodb::IndexModel::builder()
+                    .keys(doc! {"instance_id": 1, "expires_at": 1})
+                    .build(),
+            )
+            .await
+            .map_err(unavailable)?;
+        Ok(store)
     }
 
     #[cfg(test)]
@@ -92,19 +61,6 @@ impl MongoAgentOwnership {
             receiver_diagnostics_enabled,
             startup_document_containment: false,
             admission: None,
-            members: majority_collection(&database, MEMBERS),
-            owners: majority_collection(&database, OWNERS),
-            database,
-        }
-    }
-
-    pub(in crate::store) fn with_client(&self, client: &Client) -> Self {
-        let database = client.database(self.database.name());
-        Self {
-            client: client.clone(),
-            receiver_diagnostics_enabled: self.receiver_diagnostics_enabled,
-            startup_document_containment: self.startup_document_containment,
-            admission: self.admission.clone(),
             members: majority_collection(&database, MEMBERS),
             owners: majority_collection(&database, OWNERS),
             database,

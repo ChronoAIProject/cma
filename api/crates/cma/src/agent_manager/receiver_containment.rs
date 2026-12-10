@@ -7,7 +7,7 @@
 //! is retried on later housekeeping ticks while healthy owners keep serving.
 //! The receiver-only rollout policy also contains unavailable lease releases.
 use layer2_core::agent_ownership::{
-    Authority, BackgroundHandoffError, OwnershipCoordinator, OwnershipError, OwnershipToken,
+    Authority, BackgroundHandoffError, OwnershipCoordinator, OwnershipError,
 };
 use layer2_core::AgentId;
 use std::{
@@ -91,13 +91,13 @@ impl ContainedHandoffs {
     /// Before each retry, an entry whose token no longer holds a live durable
     /// lease is forgotten, so this process can acquire the Agent again just as
     /// a restart would allow. A deferred handoff or a retryable failure retains
-    /// the entry. Other handoff failures propagate. Returned tokens identify
-    /// the exact housekeeping timers that can be cleared.
+    /// the entry. Other handoff failures propagate. Returned ids have no newer local authority, so their
+    /// per-Agent housekeeping timers can be cleared.
     pub(super) async fn retry<F, Fut>(
         &self,
         coordinator: &OwnershipCoordinator,
         mut handoff: F,
-    ) -> Result<Vec<OwnershipToken>, OwnershipError>
+    ) -> Result<Vec<AgentId>, OwnershipError>
     where
         F: FnMut(Arc<Authority>) -> Fut,
         Fut: Future<Output = Result<bool, BackgroundHandoffError>>,
@@ -148,7 +148,12 @@ impl ContainedHandoffs {
                 {
                     pending.remove(&id);
                 }
-                completed.push(authority.token.clone());
+                let newer = owned.iter().any(|current| {
+                    current.token.agent_id == id && !Arc::ptr_eq(current, &authority)
+                });
+                if !newer {
+                    completed.push(id);
+                }
             }
         }
         Ok(completed)

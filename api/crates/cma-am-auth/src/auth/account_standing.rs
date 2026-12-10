@@ -5,14 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{
-    http::{header, Method},
-    response::Response,
-};
+use axum::{http::header, response::Response};
 use layer2_core::{
     account_deletion::{
-        subject_hash, AccountDeletionError, AccountStanding, OpeningAccountStanding,
-        OwnerSessionAuthority,
+        subject_hash, AccountDeletionError, AccountStanding, OwnerSessionAuthority,
     },
     resource_access::{CredentialSource, ResourceActor, ResourceOwner},
     sandbox::agent_io::CommandAuthorizationError,
@@ -174,9 +170,6 @@ impl AccountStanding for ErasingSnapshot {
     async fn authoritative(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         self.point_read(subject).await
     }
-    fn cached_denial(&self, subject: &SubjectId) -> bool {
-        ErasingSnapshot::cached_denial(self, &subject_hash(subject))
-    }
     fn insert_local(&self, hash: &str) {
         let mut state = self.state.write().expect("standing snapshot lock");
         state.generation = state
@@ -207,18 +200,6 @@ impl AuthState {
         Arc::get_mut(&mut self)
             .expect("standing configured before sharing auth")
             .standing = standing;
-        self
-    }
-    /// Skip the redundant opening linearizable standing read for read-only
-    /// personal `GET /api/v1/sandboxes` when the router enforces the stricter
-    /// final release-fence standing check before returning any response.
-    pub fn with_deferred_personal_sandbox_list_standing(
-        mut self: Arc<Self>,
-        enabled: bool,
-    ) -> Arc<Self> {
-        Arc::get_mut(&mut self)
-            .expect("standing deferral configured before sharing auth")
-            .defer_personal_sandbox_list_standing = enabled;
         self
     }
     pub fn with_account_deletion_enabled(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -261,76 +242,6 @@ impl AuthState {
     ) -> Vec<&'static str> {
         super::entitlements::reported(caller, authority, self.account_deletion_enabled)
     }
-    pub(super) fn standing_cached_denial(&self, subject: &SubjectId) -> bool {
-        self.standing.cached_denial(subject)
-    }
-
-    pub(super) fn spawn_opening_standing(
-        &self,
-        subject: &SubjectId,
-    ) -> super::identity_lifetime::DeferredStandingTask {
-        let source = self.standing.clone();
-        let subject = subject.clone();
-        let check_source = source.clone();
-        let check_subject = subject.clone();
-        let task = tokio::spawn(async move {
-            OpeningAccountStanding::check(&check_source, &check_subject).await
-        });
-        super::identity_lifetime::DeferredStandingTask::new(source, subject, task)
-    }
-
-    pub(super) async fn check_account_standing(
-        &self,
-        method: &Method,
-        path: &str,
-        matched_path: Option<&str>,
-        subject: &SubjectId,
-        owner_session: bool,
-        personal_sandbox_list: bool,
-    ) -> Result<Option<OpeningAccountStanding>, Response> {
-        if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
-            if self.standing.cached_denial(subject) {
-                return Err(deletion_problem());
-            }
-            return Ok(None);
-        }
-        let reuse_opening = matches!(
-            (method, matched_path),
-            (
-                &Method::GET,
-                Some(
-                    "/api/v1/sandboxes"
-                        | "/api/v1/sandboxes/{id}"
-                        | "/api/v1/workspaces/{id}"
-                        | "/api/v1/agents"
-                        | "/api/v1/agui/events",
-                ),
-            ) | (
-                &Method::POST,
-                Some(
-                    "/api/v1/agents/{id}/input"
-                        | "/api/v1/agents/{id}/steer"
-                        | "/api/v1/agents/{id}/interrupt"
-                        | "/api/v1/agents/{id}/approvals/{request_id}",
-                ),
-            )
-        );
-        if reuse_opening {
-            return match OpeningAccountStanding::check(&self.standing, subject).await {
-                Ok(Some(opening)) => Ok(Some(opening)),
-                Ok(None) => Err(deletion_problem()),
-                Err(_) => Err(unavailable()),
-            };
-        }
-        match self
-            .account_gate(method.as_str(), path, subject, owner_session)
-            .await
-        {
-            Some(response) => Err(response),
-            None => Ok(None),
-        }
-    }
-
     pub(super) async fn account_gate(
         &self,
         method: &str,
@@ -379,26 +290,6 @@ impl AuthState {
         }
         if let ResourceOwner::Person { subject } = owner {
             if actor.ordinary_subject() != Some(subject) {
-                self.require_command_account(subject).await?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) async fn require_admission_actor_owner_accounts(
-        &self,
-        actor: &ResourceActor,
-        owner: &ResourceOwner,
-    ) -> Result<(), CommandAuthorizationError> {
-        if let Some(subject) = actor.ordinary_subject() {
-            if !super::identity_lifetime::request_opening_standing_covers(self, subject) {
-                self.require_command_account(subject).await?;
-            }
-        }
-        if let ResourceOwner::Person { subject } = owner {
-            if actor.ordinary_subject() != Some(subject)
-                && !super::identity_lifetime::request_opening_standing_covers(self, subject)
-            {
                 self.require_command_account(subject).await?;
             }
         }

@@ -282,7 +282,8 @@ fn mismatched_replay_and_corrupt_terminal_are_refused_before_sync() {
 async fn legacy_store_propagates_barrier_failure_and_replays_original_outcome() {
     use crate::mutation_store::{Begin as StoreBegin, Cursor, Store};
     for status in [Status::Completed, Status::Failed, Status::Indeterminate] {
-        let fixture = Fixture::new(&format!("store-barrier-{status:?}"), status, false);
+        let mut fixture = Fixture::new(&format!("store-barrier-{status:?}"), status, false);
+        fixture.config.legacy_journal_recovery_enabled = true;
         let store = Store::new(fixture.config.clone(), None);
         for failure in [
             Step::File(fixture.path.clone()),

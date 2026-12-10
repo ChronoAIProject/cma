@@ -1,14 +1,8 @@
 //! Real recorder progress must not strand a worker's failed reconnect lease.
-use super::active_recovery_tests::recorder::Store as RecorderStore;
+use super::super::agent_worker::WorkerFailure;
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{
-    plan_agent_log_capacity_failure, AgentStartupPublication, AgentWorkMutation, SandboxStoreError,
-    MAX_AGENT_LOG_BATCH_SIZE,
-};
-use layer2_core::sandbox::{
-    AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder as _,
-};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder as _};
 
 mod capacity_cleanup_tests;
 #[path = "lease_handoff_tests.rs"]
@@ -16,41 +10,26 @@ mod lease_handoff_tests;
 
 #[tokio::test]
 async fn capacity_failure_refreshes_metadata_and_settles_the_same_claim() {
-    let (harness, ready) = ready_with_retained_first_message().await;
-    let (claimed, updated) = claimed_after_metadata(&harness, ready).await;
-    let plan = capacity_failure_plan(&harness, &claimed, &updated, &updated.updated_at)
+    let (harness, claimed, updated) = claimed_after_metadata().await;
+    harness
+        .worker
+        .finish_capacity_attempt(
+            &claimed,
+            Err(SandboxStoreError::AgentLogCapacityExceeded),
+            harness.now,
+        )
         .await
         .unwrap();
-    let claim = claimed.operation_lease().unwrap();
-    assert_eq!(plan.expected_agent_revision, updated.revision);
-    assert_eq!(plan.holder, claim.owner_member);
-    assert_eq!(plan.fence, claim.op_fence);
-
-    let mut oversized = plan.clone();
-    oversized
-        .agent_logs
-        .resize(MAX_AGENT_LOG_BATCH_SIZE + 1, plan.agent_logs[0].clone());
-    assert_eq!(
-        harness.store.commit_agent_work(oversized).await,
-        Err(SandboxStoreError::AgentLogCapacityExceeded)
-    );
-    assert_eq!(harness.stored(&claimed.id).await, updated);
-    harness.store.commit_agent_work(plan).await.unwrap();
     let failed = harness.stored(&claimed.id).await;
     assert_eq!(failed.status, AgentStatus::Failed);
-    assert!(failed.operation_lease().is_none());
+    assert_eq!(failed.work.step, AgentWorkStep::None);
+    assert!(failed.work.lease.is_none());
     assert_eq!(
         failed.failure.as_ref().unwrap().class,
         "agent_log_capacity_exceeded"
     );
     let mut conversation = updated.conversation.clone();
     conversation.last_seq += 1;
-    conversation
-        .first_message
-        .as_mut()
-        .unwrap()
-        .fail_startup(failed.updated_at.clone())
-        .unwrap();
     assert_eq!(failed.conversation, conversation);
     assert_eq!(failed.work.receipts, updated.work.receipts);
     assert_eq!(failed.work.cleanup_debt, updated.work.cleanup_debt);
@@ -59,124 +38,69 @@ async fn capacity_failure_refreshes_metadata_and_settles_the_same_claim() {
 #[tokio::test]
 async fn capacity_recovery_never_interprets_unknown_commits_or_stale_claims_as_abort() {
     for replace in [false, true] {
-        let (harness, ready, _, _) =
-            super::first_message_cases::memory_ready_first_message("Retain this input").await;
-        let (claimed, updated) = claimed_after_metadata(&harness, ready).await;
-        let ambiguous = SandboxStoreError::Unavailable("ambiguous commit".into());
-        for (error, detail) in [
-            (ambiguous.clone(), ambiguous.to_string()),
-            (
-                SandboxStoreError::Conflict,
-                "conversation changed during every commit attempt".into(),
-            ),
+        let (harness, claimed, updated) = claimed_after_metadata().await;
+        for error in [
+            SandboxStoreError::Unavailable("ambiguous commit".into()),
+            SandboxStoreError::Conflict,
         ] {
-            let store = RecorderStore::refusing_messages(harness.store.clone(), error);
-            let recorder = DurableAgentUpdateRecorder::new(store);
-            let update =
-                ConversationUpdate::Said(layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
-                    layer3_adapter::AvailableCommandsUpdate::new(vec![
-                        layer3_adapter::AvailableCommand::new("retry", "Keep this update pending"),
-                    ]),
-                ));
             assert_eq!(
-                recorder
-                    .record_update(
-                        &claimed.id,
-                        updated.conversation.runtime_generation.unwrap(),
-                        &mut AgentMessageAssembly::default(),
-                        &update,
-                        updated.updated_at.clone(),
-                    )
-                    .await
-                    .unwrap_err(),
-                AgentConversationError::Unavailable(detail)
+                harness
+                    .worker
+                    .finish_capacity_attempt(&claimed, Err(error.clone()), harness.now)
+                    .await,
+                Err(error)
             );
             assert_eq!(harness.stored(&claimed.id).await, updated);
         }
         let later = harness.now + Duration::from_secs(31);
-        let frozen = capacity_failure_plan(&harness, &claimed, &updated, &updated.updated_at)
-            .await
-            .unwrap();
         let expected = if replace {
-            let successor = put_turn_lease(&harness, updated, "replacement-worker", later).await;
-            assert_eq!(
-                harness.store.commit_agent_work(frozen).await,
-                Err(SandboxStoreError::Conflict)
-            );
-            successor
+            harness
+                .store
+                .claim_agent_work(
+                    &claimed.id,
+                    "replacement-worker",
+                    rfc3339_at(later),
+                    rfc3339_at(later + Duration::from_secs(30)),
+                )
+                .await
+                .unwrap()
+                .unwrap()
         } else {
             updated
         };
-        assert!(matches!(
-            capacity_failure_plan(&harness, &claimed, &expected, &rfc3339_at(later)).await,
+        assert_eq!(
+            harness
+                .worker
+                .finish_capacity_attempt(
+                    &claimed,
+                    Err(SandboxStoreError::AgentLogCapacityExceeded),
+                    later
+                )
+                .await,
             Err(SandboxStoreError::Conflict)
-        ));
+        );
         assert_eq!(harness.stored(&claimed.id).await, expected);
     }
 }
 
-async fn capacity_failure_plan(
-    harness: &Harness,
-    claimed: &Agent,
-    current: &Agent,
-    at: &str,
-) -> Result<AgentWorkMutation, SandboxStoreError> {
-    let lease = claimed.operation_lease().unwrap();
-    let worktree = harness
+async fn claimed_after_metadata() -> (Harness, Agent, Agent) {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = harness.admit("reconnect-metadata-failure", vec![]).await;
+    for _ in 0..4 {
+        harness.run(&agent.id, harness.now).await;
+    }
+    let claimed = harness
         .store
-        .get_worktree(&current.worktree_id)
-        .await?
-        .ok_or(SandboxStoreError::NotFound)?;
-    plan_agent_log_capacity_failure(
-        current,
-        &worktree,
-        &lease.owner_member,
-        lease.op_fence,
-        None,
-        at,
-    )
-}
-
-async fn ready_with_retained_first_message() -> (Harness, Agent) {
-    use super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
-
-    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    harness.now = SystemTime::now();
-    let admitted = harness.admit("retained-first-input", vec![]).await;
-    let claim = claim_memory_startup(&harness, &admitted).await;
-    assert!(claim.first_command.is_none());
-    let proof = memory_startup_receipt(&harness, &claim).await;
-    assert_eq!(
-        harness
-            .store
-            .publish_startup_ready(&claim, &proof, &rfc3339_at(harness.now))
-            .await
-            .unwrap(),
-        AgentStartupPublication::Committed
-    );
-    let mut ready = harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    let previous = ready.revision;
-    // The pre-cutover Agent row carries its undispatched input in the conversation.
-    ready.conversation.first_message = Some(
-        FirstMessageRecord::new(
-            "retained-first-input",
-            "Retain this input",
+        .claim_agent_work(
+            &agent.id,
+            "agent-worker",
             rfc3339_at(harness.now),
+            rfc3339_at(harness.now + Duration::from_secs(30)),
         )
-        .unwrap(),
-    );
-    ready.revision += 1;
-    harness
-        .store
-        .save_agent(previous, ready.clone())
         .await
+        .unwrap()
         .unwrap();
-    (harness, ready)
-}
-
-async fn claimed_after_metadata(harness: &Harness, ready: Agent) -> (Agent, Agent) {
-    let claimed = put_turn_lease(harness, ready, "agent-worker", harness.now).await;
+    assert_eq!(claimed.work.step, AgentWorkStep::PublishConnection);
     harness
         .updates
         .record_update(
@@ -188,208 +112,127 @@ async fn claimed_after_metadata(harness: &Harness, ready: Agent) -> (Agent, Agen
                     layer3_adapter::AvailableCommand::new("review", "Review worktree"),
                 ]),
             )),
-            rfc3339_at(harness.now + Duration::from_secs(1)),
+            rfc3339_at(harness.now + Duration::from_secs(5)),
         )
         .await
         .unwrap();
     let updated = harness.stored(&claimed.id).await;
     assert!(updated.revision > claimed.revision);
     assert!(updated.conversation.last_seq > claimed.conversation.last_seq);
-    (claimed, updated)
+    (harness, claimed, updated)
 }
 
-async fn put_turn_lease(
-    harness: &Harness,
-    mut agent: Agent,
-    holder: &str,
-    at: SystemTime,
-) -> Agent {
-    let previous = agent.revision;
-    let lease = ActiveOpLease::successor(
-        agent.operation_lease(),
-        format!("fixture-turn-{holder}"),
-        MajorOpKind::Turn,
-        holder.into(),
-        i64::try_from(
-            at.duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    agent.hydrate_operation_lease(Some(lease));
-    agent.revision += 1;
+fn failure() -> WorkerFailure {
+    WorkerFailure::retryable("agent_runtime_unavailable", "reconnect did not complete")
+}
+
+#[tokio::test]
+async fn runtime_capacity_retry_preserves_reopen_receipts_and_resumes_the_same_conversation() {
+    use layer3_adapter::agent_sandbox::*;
+    for kind in [RuntimePermitKind::Stream, RuntimePermitKind::Request] {
+        let (harness, claimed, updated) = claimed_after_metadata().await;
+        let capacity = RuntimeCapacityFailure {
+            kind,
+            class: RuntimeWorkloadClass::Continuity,
+            reason: RuntimeCapacityReason::Exhausted,
+        };
+        harness
+            .worker
+            .handle_failure(
+                claimed.clone(),
+                WorkerFailure::retryable("agent_runtime_unavailable", capacity.to_string()),
+                harness.now,
+            )
+            .await
+            .unwrap();
+        let retry = harness.stored(&claimed.id).await;
+        assert_eq!(retry.work.receipts, updated.work.receipts);
+        assert_eq!(
+            retry.conversation.conversation_id,
+            updated.conversation.conversation_id
+        );
+        assert_eq!(
+            retry.conversation.active_turn,
+            updated.conversation.active_turn
+        );
+        assert_eq!(
+            retry.conversation.first_message,
+            updated.conversation.first_message
+        );
+        assert_eq!(retry.work.step, AgentWorkStep::PublishConnection);
+        assert!(retry.work.lease.is_none());
+        let retry_at = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(layer2_core::seconds_from_rfc3339(&retry.work.ready_at).unwrap());
+        assert!(harness.worker.run_one(&claimed.id, retry_at).await.unwrap());
+        let resumed = harness.stored(&claimed.id).await;
+        assert_eq!(
+            resumed.conversation.conversation_id,
+            updated.conversation.conversation_id
+        );
+        assert_eq!(resumed.work.step, AgentWorkStep::None);
+    }
+}
+
+#[tokio::test]
+async fn reconnect_failure_after_recorded_metadata_retries_without_losing_progress() {
+    let (harness, claimed, updated) = claimed_after_metadata().await;
     harness
-        .store
-        .save_agent(previous, agent.clone())
+        .worker
+        .handle_failure(claimed.clone(), failure(), harness.now)
         .await
         .unwrap();
-    agent
-}
-
-async fn retained_after_metadata() -> (
-    super::connection_recovery_cases::RetainedConnectionFixture,
-    Arc<super::ledger_hold_tests::ReceiverBackend>,
-    Agent,
-) {
-    let (scope, receiver) = super::ledger_hold_tests::scoped_receiver().await;
-    let fixture = super::connection_recovery_cases::RetainedConnectionFixture::from_scope(scope);
-    let harness = &fixture.scope.harness;
-    let ready = fixture.ready("retained-metadata").await;
-    let owner = fixture
-        .scope
-        .coordinator
-        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
-            agent_id: ready.id.clone(),
-            sandbox_id: ready.sandbox_id.clone(),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    owner
-        .run(harness.updates.record_update(
-            &ready.id,
-            ready.conversation.runtime_generation.unwrap(),
-            &mut AgentMessageAssembly::default(),
-            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AvailableCommandsUpdate(
-                layer3_adapter::AvailableCommandsUpdate::new(vec![
-                    layer3_adapter::AvailableCommand::new("review", "Review worktree"),
-                ]),
-            )),
-            layer2_core::now_rfc3339(),
-        ))
-        .await
-        .unwrap()
-        .unwrap();
-    let updated = harness.stored(&ready.id).await;
-    assert!(updated.revision > ready.revision);
-    assert!(updated.conversation.last_seq > ready.conversation.last_seq);
+    let retry = harness.stored(&claimed.id).await;
+    assert_eq!(retry.work.step, AgentWorkStep::PublishConnection);
+    assert!(retry.work.lease.is_none());
+    assert_eq!(retry.work.attempts, claimed.work.attempts + 1);
+    assert!(retry.updated_at >= updated.updated_at);
+    assert!(retry.work.ready_at > retry.updated_at);
+    assert_eq!(retry.work.receipts, updated.work.receipts);
+    let mut expected = updated.conversation.clone();
+    expected.last_seq += 1;
+    assert_eq!(retry.conversation, expected);
     let logs = harness
         .store
-        .agent_log(&ready.id, ready.conversation.last_seq, 10)
+        .agent_log(&claimed.id, claimed.conversation.last_seq, 10)
         .await
         .unwrap();
     assert!(matches!(
         logs[0].kind,
         AgentLogKind::AvailableCommandsSet { .. }
     ));
-    (fixture, receiver, updated)
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn runtime_capacity_retry_preserves_reopen_receipts_and_resumes_the_same_conversation() {
-    use super::ledger_hold_tests::ReceiverEffect;
-    use layer3_adapter::agent_sandbox::*;
-    for kind in [RuntimePermitKind::Stream, RuntimePermitKind::Request] {
-        let (fixture, receiver, updated) = retained_after_metadata().await;
-        let harness = &fixture.scope.harness;
-        let original = fixture.settled_fence(&updated.id).await;
-        let target = Harness::target(&updated);
-        receiver.refuse(
-            ReceiverEffect::Attach,
-            AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
-                kind,
-                class: RuntimeWorkloadClass::Continuity,
-                reason: RuntimeCapacityReason::Exhausted,
-            }),
-        );
-        let _ = fixture.reconcile().await;
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-        assert!(harness.registry.resolve(&target).is_none());
-        assert_eq!(harness.stored(&updated.id).await, updated);
-        assert_eq!(fixture.settled_fence(&updated.id).await, original);
-        assert_eq!(fixture.reconcile().await.unwrap(), 1);
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-        assert_eq!(harness.stored(&updated.id).await, updated);
-        assert!(harness.registry.resolve(&target).is_some());
-        assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-        fixture.scope.database.drop().await.unwrap();
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn reconnect_failure_after_recorded_metadata_retries_without_losing_progress() {
-    use super::ledger_hold_tests::ReceiverEffect;
-    let (fixture, receiver, updated) = retained_after_metadata().await;
-    let harness = &fixture.scope.harness;
-    let original = fixture.settled_fence(&updated.id).await;
-    let target = Harness::target(&updated);
-    receiver.refuse(
-        ReceiverEffect::Attach,
-        AdapterError::Unavailable("reconnect did not complete".into()),
+    assert!(
+        matches!(&logs[1].kind, AgentLogKind::WorkStepFailed { failure, .. }
+        if failure.class == "agent_runtime_unavailable")
     );
-    let _ = fixture.reconcile().await;
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert_eq!(harness.stored(&updated.id).await, updated);
-    assert!(harness.registry.resolve(&target).is_none());
-    assert_eq!(fixture.settled_fence(&updated.id).await, original);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-    assert_eq!(harness.stored(&updated.id).await, updated);
-    assert!(harness.registry.resolve(&target).is_some());
-    fixture.scope.database.drop().await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn reconnect_failure_cannot_release_expired_or_replaced_authority() {
-    use layer2_core::agent_ownership::AgentPlacementTarget;
-    use layer2_core::sandbox::store::AgentStopRequest;
     for replace in [false, true] {
-        let (fixture, receiver, updated) = retained_after_metadata().await;
-        let harness = &fixture.scope.harness;
-        let placement = AgentPlacementTarget {
-            agent_id: updated.id.clone(),
-            sandbox_id: updated.sandbox_id.clone(),
-        };
-        let authority = fixture
-            .scope
-            .coordinator
-            .acquire_target(&placement)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(harness
-            .store
-            .read_runtime_attachment(&authority.token, None)
-            .await
-            .unwrap()
-            .is_some());
-        let settled_fence = fixture.settled_fence(&updated.id).await;
-        if replace {
+        let (harness, claimed, updated) = claimed_after_metadata().await;
+        let later = harness.now + Duration::from_secs(31);
+        let expected = if replace {
             harness
                 .store
-                .schedule_agent_stop(AgentStopRequest {
-                    target: AgentControlTarget::from(&updated),
-                    reason: AgentStopReason::Owner,
-                    requested_at: layer2_core::now_rfc3339(),
-                })
+                .claim_agent_work(
+                    &claimed.id,
+                    "replacement-worker",
+                    rfc3339_at(later),
+                    rfc3339_at(later + Duration::from_secs(30)),
+                )
                 .await
-                .unwrap();
-            assert!(fixture.scope.lease(&updated.id).await.op_fence > settled_fence);
+                .unwrap()
+                .unwrap()
         } else {
-            assert!(fixture
-                .scope
-                .coordinator
-                .handoff(&authority, authority.revoke_transports())
-                .await
-                .is_ok());
-        }
-        let expected = fixture.scope.row(&updated.id).await;
-        assert!(harness
-            .store
-            .read_runtime_attachment(&authority.token, None)
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(fixture.scope.row(&updated.id).await, expected);
-        assert_eq!(
-            receiver.count(super::ledger_hold_tests::ReceiverEffect::Attach),
-            0
-        );
-        fixture.scope.database.drop().await.unwrap();
+            updated
+        };
+        assert!(matches!(
+            harness
+                .worker
+                .handle_failure(claimed.clone(), failure(), later)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert_eq!(harness.stored(&claimed.id).await, expected);
     }
 }

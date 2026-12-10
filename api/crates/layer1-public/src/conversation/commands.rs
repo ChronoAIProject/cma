@@ -81,7 +81,6 @@ pub(crate) async fn lookup_admitted(
         .commands
         .as_ref()
         .ok_or_else(|| Box::new(InstanceProblem::Unavailable.into_response()))?;
-    let is_message = matches!(submission.command, AgentCommand::Message { .. });
     service
         .lookup_admitted(
             &resource.context,
@@ -90,7 +89,7 @@ pub(crate) async fn lookup_admitted(
             submission,
         )
         .await
-        .map_err(|error| Box::new(errors::admission_failure_for_command(error, is_message)))
+        .map_err(|error| Box::new(admission_failure(error)))
 }
 
 pub(crate) async fn admit_and_wait(
@@ -111,7 +110,6 @@ pub(crate) async fn admit_and_wait(
         .ok_or_else(|| Box::new(InstanceProblem::Unavailable.into_response()))?;
     let source = submission_source(&resource.context.actor)?;
     let command = submission.command.clone();
-    let is_message = matches!(command, AgentCommand::Message { .. });
     let task_service = service.clone();
     let task_context = resource.context.clone();
     let task_credential = credential.clone();
@@ -129,7 +127,7 @@ pub(crate) async fn admit_and_wait(
         tracing::error!(%error, "legacy protocol command admission task failed");
         Box::new(InstanceProblem::Unavailable.into_response())
     })?
-    .map_err(|error| Box::new(errors::admission_failure_for_command(error, is_message)))?;
+    .map_err(|error| Box::new(admission_failure(error)))?;
     let receipt = admitted.receipt;
     let observe = async {
         loop {

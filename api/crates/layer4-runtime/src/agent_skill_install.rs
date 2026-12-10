@@ -1,23 +1,18 @@
 //! Add one skill without rewriting the home or replacing any existing entry.
 use crate::{
-    agent_skill_upgrade::tree,
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
     paths::{path_is_directory, safe_component},
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
-    fs::File,
     io::Write as _,
-    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
 #[cfg(test)]
 #[path = "agent_skill_install_tests.rs"]
-pub(crate) mod tests;
-
-pub(crate) use crate::agent_skill_upgrade::preparation::Stage;
+mod tests;
 
 pub(crate) const MARKER: &str = ".cma-install-receipt.json";
 
@@ -31,7 +26,7 @@ pub(crate) fn validate(request: &AgentSkillInstallRequest) -> Result<()> {
             .skill
             .version
             .as_ref()
-            .is_some_and(|version| version.is_empty() || version.len() > 256)
+            .is_none_or(|version| version.is_empty() || version.len() > 256)
         || request.skill.archive_sha256.len() != 64
         || !request
             .skill
@@ -49,7 +44,7 @@ pub(crate) fn validate(request: &AgentSkillInstallRequest) -> Result<()> {
                 .previous
                 .version
                 .as_ref()
-                .is_some_and(|v| v.is_empty() || v.len() > 256)
+                .is_none_or(|v| v.is_empty() || v.len() > 256)
             || upgrade.previous.archive_sha256.len() != 64
             || !upgrade
                 .previous
@@ -90,8 +85,7 @@ pub(crate) fn root(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -
     Ok(root)
 }
 
-#[cfg(test)]
-fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<()> {
+pub(crate) fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<()> {
     validate(request)?;
     let path = root(config, request)?.join(&request.skill.id);
     if request.upgrade.is_some() {
@@ -104,183 +98,83 @@ fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Resu
     }
 }
 
-#[cfg(test)]
-fn recover(
+pub(crate) fn recover(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
 ) -> Result<Option<AgentSkillInstallReceipt>> {
     validate(request)?;
-    let path = root(config, request)?;
-    let parent = tree::directory(&path)?;
-    let Some((receipt, target)) = recover_open(&parent, request)? else {
-        return Ok(None);
-    };
-    verify_replay(&Stage::evidence(config, request), &parent, &target)?;
-    require_live_target(&path, &parent, &request.skill.id, &target)?;
-    Ok(Some(receipt))
-}
-
-fn verify_replay(evidence: &Path, parent: &File, target: &File) -> Result<()> {
-    let (published, _) = Stage::verify_publication(evidence, parent, target)?;
-    if !published && Stage::has_preparation(evidence)? {
-        return Err(rejected(
-            "prepared skill lacks verified publication evidence",
-        ));
-    }
-    Ok(())
-}
-
-fn recover_open(
-    parent: &File,
-    request: &AgentSkillInstallRequest,
-) -> Result<Option<(AgentSkillInstallReceipt, File)>> {
-    let target = match crate::agent_attachment::open_at(
-        parent,
-        &request.skill.id,
-        libc::O_RDONLY | libc::O_DIRECTORY,
-        0,
-    ) {
+    let path = root(config, request)?.join(&request.skill.id);
+    match std::fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(rejected("skill destination is not a real directory")),
-        Ok(directory) => directory,
-    };
-    let receipt = tree::read_receipt(&target)
-        .map_err(|_| rejected("invalid skill install receipt"))?
-        .ok_or_else(|| rejected("existing skill has no matching install receipt"))?;
+        Err(error) => return Err(io_error(error)),
+        Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {}
+        Ok(_) => return Err(rejected("skill destination is not a real directory")),
+    }
+    let marker = path.join(MARKER);
+    let metadata = std::fs::symlink_metadata(&marker)
+        .map_err(|_| rejected("existing skill has no matching install receipt"))?;
+    if !metadata.is_file() || metadata.is_symlink() || metadata.len() > 4096 {
+        return Err(rejected("invalid skill install receipt"));
+    }
+    let receipt: AgentSkillInstallReceipt =
+        serde_json::from_slice(&std::fs::read(marker).map_err(io_error)?)
+            .map_err(|_| rejected("invalid skill install receipt"))?;
     if !receipt.matches(request) {
         return Err(rejected("existing skill belongs to another installation"));
     }
-    Ok(Some((receipt, target)))
+    Ok(Some(receipt))
 }
 
-pub(super) fn require_live_target(
-    path: &Path,
-    parent: &File,
-    name: &str,
-    target: &File,
-) -> Result<()> {
-    tree::require_directory(&tree::directory(path)?, parent)?;
-    tree::require_child(parent, name, target)
-}
-
-#[cfg(test)]
 pub(crate) async fn install(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
 ) -> Result<AgentSkillInstallReceipt> {
-    install_guarded(config, client, request, &|| Ok(())).await
-}
-
-pub(crate) async fn install_guarded(
-    config: &RuntimeConfig,
-    client: &reqwest::Client,
-    request: &AgentSkillInstallRequest,
-    check: &(impl Fn() -> Result<()> + Sync),
-) -> Result<AgentSkillInstallReceipt> {
-    check()?;
-    validate(request)?;
     if request.upgrade.is_some() {
-        return crate::agent_skill_upgrade::install_guarded(config, client, request, check).await;
+        return crate::agent_skill_upgrade::install(config, client, request).await;
     }
-    let parent = root(config, request)?;
-    let installed = tree::directory(&parent)?;
-    let prefix = format!(".cma-skill-{}", request.request_sha256);
-    let evidence = Stage::evidence(config, request);
-    if let Some((receipt, target)) = recover_open(&installed, request)? {
-        verify_replay(&evidence, &installed, &target)?;
-        if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
-            if let Err(error) = stage.clean(&evidence) {
-                tracing::warn!(code = %error.code, "published skill staging cleanup pending");
-            }
-        }
-        check()?;
-        require_live_target(&parent, &installed, &request.skill.id, &target)?;
-        Stage::finish_search(&evidence)?;
+    if let Some(receipt) = recover(config, request)? {
         return Ok(receipt);
     }
-    if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
-        stage.clean(&evidence)?;
-    }
+    let parent = root(config, request)?;
     let target = parent.join(&request.skill.id);
-    let reservation = Stage::reserve(config, &evidence, &parent, &prefix)?;
-    reservation.require_parent(&installed)?;
-    let result = prepare_and_publish(config, client, request, check, &reservation, &target).await;
-    if let Err(error) = reservation.clean(&evidence) {
-        tracing::warn!(code = %error.code, "skill stage cleanup refused");
+    let staging = parent.join(format!(".cma-skill-{}", request.request_sha256));
+    match std::fs::symlink_metadata(&staging) {
+        Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
+            crate::fs_durability::remove_dir_all(&staging).map_err(io_error)?
+        }
+        Ok(_) => return Err(rejected("skill staging path is not a real directory")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_error(error)),
     }
-    let (receipt, candidate) = result?;
-    Stage::finish_search(&evidence)?;
-    if tree::read_receipt(&candidate)?.as_ref() != Some(&receipt) {
-        return Err(rejected("skill publication receipt changed"));
-    }
-    require_live_target(&parent, &installed, &request.skill.id, &candidate)?;
-    Ok(receipt)
-}
-
-async fn prepare_and_publish(
-    config: &RuntimeConfig,
-    client: &reqwest::Client,
-    request: &AgentSkillInstallRequest,
-    check: &(impl Fn() -> Result<()> + Sync),
-    reservation: &Stage,
-    target: &Path,
-) -> Result<(AgentSkillInstallReceipt, File)> {
-    let candidate = crate::agent_skill_upgrade::install_staged_archive(
-        config,
-        client,
-        &request.skill,
-        reservation,
-        "candidate",
-        check,
-    )
-    .await?;
+    crate::skills::install_prepared(config, client, &request.skill, &staging).await?;
     // The archive cannot supply or overwrite our publication proof.
     let receipt = AgentSkillInstallReceipt::from_request(request);
-    write_receipt(&candidate, &receipt)?;
-    root(config, request)?;
-    check()?;
-    reservation.require_current()?;
-    reservation.publish("candidate", &candidate, target)?;
-    Ok((receipt, candidate))
-}
-
-pub(crate) fn write_receipt(
-    directory: &std::fs::File,
-    receipt: &AgentSkillInstallReceipt,
-) -> Result<()> {
-    let mut marker = crate::agent_attachment::open_at(
-        directory,
-        MARKER,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        0o600,
-    )
-    .map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            rejected("archive contains a reserved installation receipt")
-        } else {
-            io_error(error)
-        }
-    })?;
+    let mut marker = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(staging.join(MARKER))
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                rejected("archive contains a reserved installation receipt")
+            } else {
+                io_error(error)
+            }
+        })?;
     marker
-        .write_all(&serde_json::to_vec(receipt).expect("serializable receipt"))
+        .write_all(&serde_json::to_vec(&receipt).expect("serializable receipt"))
         .map_err(io_error)?;
     marker.sync_all().map_err(io_error)?;
-    directory.sync_all().map_err(io_error)
+    crate::fs_durability::sync_tree(&staging).map_err(io_error)?;
+    root(config, request)?;
+    rename_new(&staging, &target).map_err(io_error)?;
+    crate::fs_durability::sync_parent(&target).map_err(io_error)?;
+    Ok(receipt)
 }
 
 // Publish atomically and refuse even an empty existing directory. A check followed
 // by ordinary rename would silently overwrite a concurrent owner-created entry.
 pub(crate) fn rename_new(source: &Path, destination: &Path) -> std::io::Result<()> {
-    rename_new_at(libc::AT_FDCWD, source, libc::AT_FDCWD, destination)
-}
-
-pub(crate) fn rename_new_at(
-    source_fd: i32,
-    source: &Path,
-    destination_fd: i32,
-    destination: &Path,
-) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;
     let destination = CString::new(destination.as_os_str().as_bytes())?;
@@ -290,23 +184,16 @@ pub(crate) fn rename_new_at(
         // same atomic no-replace syscall using libc's architecture-specific ID.
         libc::syscall(
             libc::SYS_renameat2,
-            source_fd,
+            libc::AT_FDCWD,
             source.as_ptr(),
-            destination_fd,
+            libc::AT_FDCWD,
             destination.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
     };
     #[cfg(target_os = "macos")]
-    let result = unsafe {
-        libc::renameatx_np(
-            source_fd,
-            source.as_ptr(),
-            destination_fd,
-            destination.as_ptr(),
-            libc::RENAME_EXCL,
-        )
-    };
+    let result =
+        unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
     if result == 0 {
@@ -315,51 +202,9 @@ pub(crate) fn rename_new_at(
         Err(std::io::Error::last_os_error())
     }
 }
-pub(super) fn rejected(detail: &str) -> RuntimeError {
+fn rejected(detail: &str) -> RuntimeError {
     RuntimeError::rejected("agent_skill_install_conflict", detail)
 }
-
-/// Publish a complete record in the private runtime state directory. A crash
-/// can leave a pending file, which the same operation rewrites on retry.
-pub(crate) fn publish_record(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_record(path, bytes, rename_new)
-}
-
-pub(super) fn replace_record(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_record(path, bytes, |pending, path| std::fs::rename(pending, path))
-}
-
-fn write_record(
-    path: &Path,
-    bytes: &[u8],
-    commit: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-) -> Result<()> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| rejected("invalid skill evidence name"))?;
-    let pending = path.with_file_name(format!(".{name}.pending"));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&pending)
-        .map_err(io_error)?;
-    let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
-        return Err(rejected(
-            "skill evidence pending entry is not a private regular file",
-        ));
-    }
-    file.set_len(0).map_err(io_error)?;
-    file.write_all(bytes).map_err(io_error)?;
-    file.sync_all().map_err(io_error)?;
-    commit(&pending, path).map_err(io_error)?;
-    crate::fs_durability::sync_parent(path).map_err(io_error)
-}
-
 pub(crate) fn io_error(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable(
         "agent_skill_install_unavailable",

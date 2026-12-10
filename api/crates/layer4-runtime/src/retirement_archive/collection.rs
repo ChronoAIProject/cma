@@ -85,7 +85,6 @@ impl Archive {
         accepted: LedgerBindingV1,
     ) -> Result<Option<CollectionReference>> {
         self.verify_collection_binding(&accepted)?;
-        let config = self.config.clone();
         let result = self
             .storage
             .call(move |db| {
@@ -101,11 +100,7 @@ impl Archive {
                     )
                     .map_err(|_| invalid())?;
                 let reference = reference::load(&tx, &operation)?;
-                if super::collection_completion::read(&tx, &config, &accepted, &reference)?
-                    .is_some()
-                {
-                    return Err(invalid());
-                }
+                read(&tx, &accepted, &reference)?;
                 tx.commit().map_err(|_| invalid())?;
                 Ok(Some(reference))
             })

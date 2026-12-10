@@ -35,7 +35,7 @@ def smoke(archive, identity, digest, scanned, directory, runner, *, source):
     if identity["component"] not in RUNTIME_TARGETS:
         return None
     return {"schema": "cma-runtime-smoke-v1", "source": identity["source"], "digest": digest, "archive": scanned,
-            "evidence": "f" * 64, "scope": "local-contract-4-no-provider-or-model", "passed": True}
+            "evidence": "f" * 64, "scope": "local-contract-3-no-provider-or-model", "passed": True}
 
 
 def final_tag(value):

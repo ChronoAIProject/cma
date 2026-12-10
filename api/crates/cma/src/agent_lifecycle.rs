@@ -6,9 +6,6 @@
 
 #[path = "agent_lifecycle_submission.rs"]
 mod submission;
-pub(crate) use submission::payload_digest;
-#[cfg(test)]
-pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
 use layer1_public::rest::{
@@ -45,7 +42,6 @@ use crate::store::{
 pub(crate) mod guidance;
 #[path = "agent_lifecycle_profiles.rs"]
 mod profiles;
-pub(crate) use profiles::inline_profile_key;
 
 #[path = "agent_lifecycle_bootstrap.rs"]
 mod bootstrap;
@@ -53,23 +49,16 @@ mod bootstrap;
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
-pub(crate) use progress::TerminalReceipt;
-#[path = "agent_lifecycle_custody.rs"]
-mod custody;
 #[path = "agent_lifecycle_tasks.rs"]
 mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
 mod worker;
 pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain};
-#[cfg(test)]
-pub(crate) use worker::settle_connected_fixture;
 #[path = "agent_lifecycle_workspace.rs"]
 mod workspace;
 
 #[cfg(test)]
-pub(crate) use workspace::tests::fixture::{
-    creation_test_router, reserve_phase_c_workspace_for_test,
-};
+pub(crate) use workspace::tests::fixture::creation_test_router;
 
 #[path = "agent_lifecycle_admission.rs"]
 mod admission;
@@ -89,10 +78,9 @@ use validation::{
     workspace_error,
 };
 
-pub(crate) use profiles::canary_sandbox_content;
 #[cfg(test)]
 pub(crate) use profiles::prepared_default_agent_profile;
-pub(crate) use profiles::prepared_default_agent_profile_for;
+pub(crate) use profiles::{canary_sandbox_content, prepared_default_agent_profile_for};
 
 pub(crate) struct InlineAgentLifecycle {
     sandbox: Arc<SandboxService>,
@@ -123,32 +111,7 @@ pub(crate) struct InlineAgentLifecycle {
     #[cfg(test)]
     public_repository_probe: OnceLock<Arc<dyn repository_preflight::PublicRepositoryReadiness>>,
     worker_slots: Arc<tokio::sync::Semaphore>,
-    creation_wake: Arc<tokio::sync::Notify>,
-    takeover_wake: Arc<tokio::sync::Notify>,
-    custody: OnceLock<custody::LifecycleRouting>,
     tasks: LifecycleDrain,
-}
-
-impl LifecycleInput {
-    pub(crate) fn captured_limits(&self) -> layer2_core::sandbox::SandboxLimits {
-        // Capacity was introduced with expandable inline Sandboxes. Historical
-        // admissions must recreate their original immutable one-slot profile.
-        let maximum = if self.capacity.is_some() { 16 } else { 1 };
-        layer2_core::sandbox::SandboxLimits {
-            max_workspaces: maximum,
-            max_agents_per_workspace: maximum,
-        }
-    }
-
-    pub(crate) fn captured_capacity(
-        &self,
-        bounds: layer2_core::profiles::ProfileCapacityBounds,
-    ) -> layer3_adapter::SandboxCapacity {
-        self.capacity.unwrap_or(layer3_adapter::SandboxCapacity {
-            cpu_millis: bounds.min_cpu_millis,
-            memory_mib: bounds.min_memory_mib,
-        })
-    }
 }
 
 struct ProvisionInput {
@@ -215,9 +178,6 @@ impl InlineAgentLifecycle {
             #[cfg(test)]
             public_repository_probe: OnceLock::new(),
             worker_slots: Arc::new(tokio::sync::Semaphore::new(crate::store::DISCOVERY_BATCH)),
-            creation_wake: Arc::new(tokio::sync::Notify::new()),
-            takeover_wake: Arc::new(tokio::sync::Notify::new()),
-            custody: OnceLock::new(),
             tasks: LifecycleDrain::new(crate::store::DISCOVERY_BATCH + 1),
         });
         let _ = instance.self_ref.set(Arc::downgrade(&instance));
@@ -268,9 +228,8 @@ impl InlineAgentLifecycle {
             repository_access_pin,
         } = input;
         let profile_started = tokio::time::Instant::now();
-        let profiles = self.lifecycle_profiles(&caller.subject, &lease);
         let profile_result = profiles::create_profiles(
-            profiles.as_ref(),
+            self.profiles.as_ref(),
             caller,
             &request,
             runtime_image,
@@ -337,18 +296,17 @@ impl InlineAgentLifecycle {
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
             sandbox.id
         };
-        let early_admission = if behavior.uses_repository_profile() {
-            match &self.native_prepared {
-                Some(store) => store
-                    .consumed_native_prepared_for_sandbox(&sandbox_id)
-                    .await
-                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
-                    .is_none(),
-                None => true,
-            }
-        } else {
-            false
+        let has_prepared_hierarchy = match &self.native_prepared {
+            Some(store) => store
+                .consumed_native_prepared_for_sandbox(&sandbox_id)
+                .await
+                .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+                .is_some(),
+            None => false,
         };
+        // Prepared sessions are adopted only after owner credentials and parent readiness.
+        // WaitForWorkspace remains effect-free for ordinary cold admission.
+        let early_admission = behavior.uses_repository_profile() && !has_prepared_hierarchy;
         let workspace_id = if early_admission {
             self.reserve_bootstrap_workspace(
                 caller,
@@ -356,26 +314,24 @@ impl InlineAgentLifecycle {
                 &sandbox_profile,
                 &workspace_profile,
                 &lease.id,
-                self.child_admission_token(&lease),
             )
             .await?
         } else {
             self.wait_for_agent_workspace(caller, &sandbox_id, &lease, None)
                 .await?
         };
-        let (agent_id, agent_already_ready) = if let Some(id) = existing_agent_id {
+        let agent_id = if let Some(id) = existing_agent_id {
             let agent = self
                 .agents
                 .read(caller, &AgentId(id))
                 .await
                 .map_err(agent_error)?;
             bootstrap::validate_recorded_agent(&agent, &sandbox_id, &workspace_id, &lease.id)?;
-            let ready = desktop::agent_status_ready(agent.status);
-            (agent.id, ready)
+            agent.id
         } else {
             let agent = self
                 .agents
-                .create_lifecycle_agent(
+                .create_for_lifecycle_with_preparation(
                     caller,
                     actor.as_ref(),
                     &workspace_id,
@@ -394,7 +350,6 @@ impl InlineAgentLifecycle {
                         purpose: validation::first_message_purpose(&request),
                         desktop: request.desktop,
                     },
-                    self.child_admission_token(&lease),
                 )
                 .await
                 .map_err(|error| match error {
@@ -410,11 +365,9 @@ impl InlineAgentLifecycle {
                 .mark_agent(&lease, agent.id.as_str())
                 .await
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
-            let ready = desktop::agent_status_ready(agent.status);
-            (agent.id, ready)
+            agent.id
         };
         // The exact Starting Agent is durable before waiting for runtime I/O.
-        // Its worker confirms the current receiver epoch before startup effects.
         // Readiness and startup effects still use the original workspace and
         // the real resolved base commit; early input is only durably queued.
         if early_admission {
@@ -433,17 +386,65 @@ impl InlineAgentLifecycle {
             ("agent_startup", "running", "Starting your Agent"),
         )
         .await?;
-        self.wait_for_prepared_agent_status(
-            caller,
-            &agent_id,
-            &lease,
-            request.desktop,
-            !early_admission && agent_already_ready,
-        )
-        .await?;
+        self.wait_for_prepared_agent(caller, &agent_id, &lease, request.desktop)
+            .await?;
         self.progress(&lease, "agent_startup", "ready", "Your Agent is ready")
             .await?;
         Ok(agent_id.to_string())
+    }
+}
+
+#[async_trait]
+impl AgentLifecycleProvisioner for InlineAgentLifecycle {
+    async fn desktop_capability(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        scope: layer1_public::rest::DesktopCreationScope,
+    ) -> Result<
+        layer2_core::sandbox::desktop_creation::DesktopCapability,
+        AgentLifecycleProvisioningError,
+    > {
+        self.read_desktop_capability(caller, context, scope).await
+    }
+
+    async fn create(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        idempotency_key: &str,
+    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
+        self.submit(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            idempotency_key,
+            None,
+        )
+        .await
+    }
+
+    async fn create_with_submission(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        idempotency_key: &str,
+        submission: layer1_public::rest::creation_outcomes::Submission,
+    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
+        self.submit(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            idempotency_key,
+            Some(submission),
+        )
+        .await
     }
 }
 

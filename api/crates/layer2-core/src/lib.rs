@@ -36,7 +36,6 @@ pub mod legal_consent;
 pub mod limits;
 pub mod log;
 pub mod operation;
-pub mod operation_keys;
 pub mod paging;
 pub mod platform;
 pub mod platform_service;
@@ -57,7 +56,6 @@ pub mod sandbox_usage_evidence;
 pub mod sandbox_usage_service;
 pub mod sequence;
 pub mod trigger_domain;
-pub mod warm_pool;
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
@@ -89,10 +87,6 @@ pub use inventory::{ProviderInventory, RuntimeEntry, RuntimeInventory, RuntimeSt
 pub use limits::CountLimit;
 pub use log::{EventLog, EventStore};
 pub use operation::{OperationClaim, OperationReservation, OperationStore, StoreError};
-pub use operation_keys::{
-    ingress_payload_digest, pool_shard_id, sandbox_shard_id, CompensationDebtKind, DerivedOpKey,
-    DeterministicKeyTree, OutboxStatus, SHARD_BUCKET_COUNT,
-};
 pub use paging::{Page, PageRequest, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE};
 pub use platform::{
     CheckpointSettings, InactivitySettings, MarketplaceSettings, PlatformDefaults, PlatformLimits,

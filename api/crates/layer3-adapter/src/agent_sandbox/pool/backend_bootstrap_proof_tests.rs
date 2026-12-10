@@ -1,98 +1,17 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
 use crate::agent_sandbox::pool::{
     fixture::prefix,
     read_fixture::{failure, Gate, Reads},
 };
 use std::{collections::BTreeMap, time::Duration};
 
-fn set_pool_pod_image(fixture: &Fixture, image: &str) {
-    let mut state = fixture.state.lock().unwrap();
-    let pod = state.rows.get_mut(POD).unwrap();
-    pod["spec"] = json!({"containers":[{"name":"runtime","image":image}]});
-    pod["status"]["containerStatuses"][0]["imageID"] = json!(format!("docker-pullable://{image}"));
-}
-
-#[tokio::test]
-async fn pool_image_provisions_from_admission_and_owned_pod_before_transport_binds() {
-    for fail_delivery in [false, true] {
-        let fresh = unadmitted(HomeVolumeMode::NativeVctEmptyV1).await;
-        set_pool_pod_image(&fresh.fixture, &fresh.claim.request.pool.spec.image.uri);
-        fresh.fixture.state.lock().unwrap().fail_exec = fail_delivery;
-        start_unadmitted(&fresh.fixture);
-        let backend =
-            AgentSandboxBackend::new(client(&fresh.fixture, false), fresh.transport.clone());
-        let result = backend
-            .provision_with_home(fresh.request, &fresh.home)
-            .await;
-        assert_eq!(result.is_ok(), !fail_delivery, "{result:?}");
-        let state = fresh.fixture.state.lock().unwrap();
-        let calls: Vec<_> = state.calls.iter().map(|(call, _)| call.as_str()).collect();
-        let patch = calls
-            .iter()
-            .position(|call| *call == format!("PATCH {MEMBER}"))
-            .unwrap();
-        let claim = format!("GET {}/sandboxclaims/{}", prefix(), fresh.claim.name);
-        for admission in [claim, format!("GET {MEMBER}"), format!("GET {VOLUME}")] {
-            assert!(calls[..patch].contains(&admission.as_str()), "{calls:?}");
-        }
-        let after = &calls[patch + 1..];
-        assert_eq!(after.len(), 2, "{after:?}");
-        for ready in [MEMBER, POD] {
-            assert!(
-                after.contains(&format!("GET {ready}").as_str()),
-                "{after:?}"
-            );
-        }
-        assert_eq!(state.assignments.len(), 1);
-        assert_eq!(state.assignments[0].pod_uid, "original-pod");
-        assert_eq!(
-            fresh.transport.binds.lock().unwrap().len(),
-            usize::from(!fail_delivery)
-        );
-    }
-}
-
-#[tokio::test]
-async fn matching_pool_image_still_requires_the_admitted_member_and_live_policy() {
-    for changed_member in [true, false] {
-        let bound = bound(true).await;
-        set_pool_pod_image(&bound.fixture, &bound.claim.request.pool.spec.image.uri);
-        if changed_member {
-            let mut state = bound.fixture.state.lock().unwrap();
-            state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"]
-                ["cma/runtime-generation"] = json!("42");
-        } else {
-            bound.fixture.edit(
-                "sandboxtemplates",
-                &bound.claim.request.pool.template_name,
-                |template| {
-                    template["spec"]["networkPolicy"]["egress"] = json!([{}]);
-                },
-            );
-        }
-        let client = client(&bound.fixture, false);
-        let ready = ready_for_assignment(&client, &bound.runtime).await;
-        bound.fixture.state.lock().unwrap().calls.clear();
-        assert!(client
-            .assign_pool_runtime(&bound.runtime, &ready, &bound.request)
-            .await
-            .is_err());
-        let state = bound.fixture.state.lock().unwrap();
-        assert_eq!(state.assignments.len(), 1);
-        assert_eq!(state.calls.len(), 2);
-        assert!(state
-            .calls
-            .iter()
-            .all(|(call, _)| call.contains("/sandboxtemplates/")
-                || call.contains("/sandboxwarmpools/")));
-    }
-}
-
 #[tokio::test]
 async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_failure() {
     let bound = bound(true).await;
-    let ready = ready_for_assignment(&client(&bound.fixture, false), &bound.runtime).await;
+    let pod = client(&bound.fixture, false)
+        .pod_binding(&bound.runtime)
+        .await
+        .unwrap();
     let template = format!(
         "{}/sandboxtemplates/{}",
         prefix(),
@@ -104,7 +23,7 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         bound.claim.request.pool.name
     );
     let claim = format!("{}/sandboxclaims/{}", prefix(), bound.claim.name);
-    let pods = POD;
+    let pods = "/api/v1/namespaces/cma-test/pods";
     let paths = [
         template.clone(),
         pool,
@@ -112,6 +31,8 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         VOLUME.into(),
         pods.into(),
     ];
+    let pod_list = json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},
+        "items":[bound.fixture.state.lock().unwrap().rows[POD].clone()]});
     // Both completion orders and either failed branch must retain policy-first
     // errors. A valid graph cannot dispatch while policy remains pending.
     for (policy_first, policy_fails, graph_fails) in [
@@ -121,7 +42,7 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         (true, true, true),
     ] {
         let gates: BTreeMap<_, _> = paths.iter().map(|p| (p.clone(), Gate::new())).collect();
-        let mut overrides = BTreeMap::new();
+        let mut overrides = BTreeMap::from([(pods.into(), (200, pod_list.clone()))]);
         if policy_fails {
             overrides.insert(template.clone(), failure(429));
         }
@@ -136,12 +57,13 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         )
         .unwrap();
         let runtime = bound.runtime.clone();
-        let ready = ready.clone();
+        let expected = pod.clone();
         let request = bound.request.clone();
-        let mut task =
-            tokio::spawn(
-                async move { client.assign_pool_runtime(&runtime, &ready, &request).await },
-            );
+        let mut task = tokio::spawn(async move {
+            client
+                .assign_pool_runtime(&runtime, &expected, &request)
+                .await
+        });
         for gate in gates.values() {
             gate.wait().await;
         }
@@ -171,15 +93,15 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         );
         assert_eq!(
             reads.calls.lock().unwrap().len(),
-            6,
-            "two policy and four graph reads, no assignment-entry read or bootstrap"
+            7,
+            "initial member plus two policy and four graph reads, no bootstrap"
         );
         assert_eq!(bound.fixture.state.lock().unwrap().assignments.len(), 1);
     }
 }
 
 #[tokio::test]
-async fn native_bootstrap_without_an_observed_pool_image_proves_before_and_after_dispatch() {
+async fn native_bootstrap_uses_one_authority_proof_before_and_after_dispatch() {
     for mode in [
         HomeVolumeMode::NativeVctEmptyV1,
         HomeVolumeMode::NativeVctFullHomeV2,
@@ -187,11 +109,11 @@ async fn native_bootstrap_without_an_observed_pool_image_proves_before_and_after
         for explicit in [false, true] {
             let bound = bound_with_mode(explicit, mode).await;
             let client = client(&bound.fixture, false);
-            let ready = ready_for_assignment(&client, &bound.runtime).await;
+            let pod = client.pod_binding(&bound.runtime).await.unwrap();
             for _ in 0..2 {
                 bound.fixture.state.lock().unwrap().calls.clear();
                 client
-                    .assign_pool_runtime(&bound.runtime, &ready, &bound.request)
+                    .assign_pool_runtime(&bound.runtime, &pod, &bound.request)
                     .await
                     .unwrap()
                     .unwrap();
@@ -201,7 +123,7 @@ async fn native_bootstrap_without_an_observed_pool_image_proves_before_and_after
                     .iter()
                     .all(|(method, _)| method.starts_with("GET ")));
                 // Explicit policy separately verifies both Pool and Template.
-                assert_eq!(state.calls.len(), 8 + 2 * usize::from(explicit));
+                assert_eq!(state.calls.len(), 9 + 2 * usize::from(explicit));
                 for resource in ["/sandboxclaims/", "/persistentvolumeclaims/", "/pods"] {
                     assert_eq!(
                         state
@@ -219,7 +141,7 @@ async fn native_bootstrap_without_an_observed_pool_image_proves_before_and_after
                         .iter()
                         .filter(|(call, _)| call.contains("/sandboxes/"))
                         .count(),
-                    2
+                    3
                 );
             }
             assert_eq!(bound.fixture.state.lock().unwrap().assignments.len(), 3);
@@ -290,7 +212,7 @@ async fn native_bootstrap_refuses_changed_live_authority_before_sending_credenti
     for change in CHANGES {
         let bound = bound(false).await;
         let client = client(&bound.fixture, false);
-        let ready = ready_for_assignment(&client, &bound.runtime).await;
+        let pod = client.pod_binding(&bound.runtime).await.unwrap();
         let (path, pointer, value) = mutation(&bound, change);
         *bound
             .fixture
@@ -304,7 +226,7 @@ async fn native_bootstrap_refuses_changed_live_authority_before_sending_credenti
             .unwrap() = value;
         assert!(
             client
-                .assign_pool_runtime(&bound.runtime, &ready, &bound.request)
+                .assign_pool_runtime(&bound.runtime, &pod, &bound.request)
                 .await
                 .is_err(),
             "{change}"

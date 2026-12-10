@@ -3,39 +3,10 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 
 mod authority_tests;
 mod credential_purge_tests;
-mod orphan_custody_tests;
 mod orphan_sweep_tests;
 mod paused_removal_tests;
 mod ready_publication_tests;
 mod turn_timeout_purge_tests;
-
-async fn place_sandbox(store: &MongoSandboxStore, parent: &Sandbox) {
-    let placed = store
-        .sandboxes
-        .update_one(
-            doc! {"_id": parent.id.as_str()},
-            doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(placed.matched_count, 1);
-}
-
-async fn seed_ordinary_provisioning_sandbox(store: &MongoSandboxStore, id: &str) -> Sandbox {
-    let sandbox = provisioning_sandbox(id);
-    store.create_sandbox(sandbox.clone()).await.unwrap();
-    // Model a retained ordinary queue entry that has yet to be claimed.
-    let queued = store
-        .sandboxes
-        .update_one(
-            doc! {"_id": sandbox.id.as_str(), "work_pending": false},
-            doc! {"$set": {"work_pending": true}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(queued.modified_count, 1);
-    sandbox
-}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -80,7 +51,7 @@ async fn workspace_admission_and_terminal_event_failures_roll_back_the_aggregate
         detail: "command failed".into(),
     };
     let mut failed = original.clone();
-    failed.work.reset_schedule(NOW.into());
+    failed.work.schedule(WorkspaceWorkStep::None, NOW.into());
     failed
         .transition(WorkspaceStatus::Failed, NOW.into(), Some(failure.clone()))
         .unwrap();
@@ -113,7 +84,6 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = sandbox("sbx_workspace_claims");
     store.create_sandbox(parent.clone()).await.unwrap();
-    place_sandbox(&store, &parent).await;
     let candidate = workspace(&parent, "wks_claims", "claims-project");
     store.create_workspace(candidate.clone()).await.unwrap();
     drop(store);
@@ -135,16 +105,12 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let stale_fence = stale.work.lease.as_ref().unwrap().fence;
     assert_eq!(stale_fence, 1);
 
-    // Expire the ordinary mirrors and the numbered lease before takeover.
+    // Expire both mirrors; a fabricated caller clock is no longer authority.
     store
         .workspaces
         .update_one(
             doc! {"_id":candidate.id.as_str()},
-            doc! {"$set":{
-                "work_lease_expires_at":NOW,
-                "record.work.lease.expires_at":NOW,
-                "op_lease.lease_until_ms":0_i64,
-            }},
+            doc! {"$set":{"work_lease_expires_at":NOW,"record.work.lease.expires_at":NOW}},
         )
         .await
         .unwrap();
@@ -160,9 +126,15 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
         .unwrap();
     assert_eq!(takeover.work.lease.as_ref().unwrap().fence, 2);
     let expected = stale.revision;
-    assert!(stale.work.owns(&stale_holder, stale_fence));
-    stale.work.reset_schedule(NOW.into());
-    stale.record_resolved_commit("a".repeat(40)).unwrap();
+    stale
+        .work
+        .advance(
+            &stale_holder,
+            stale_fence,
+            WorkspaceWorkStep::Setup,
+            NOW.into(),
+        )
+        .unwrap();
     stale.revision += 1;
     assert_eq!(
         store.save_workspace(expected, stale).await,
@@ -192,11 +164,8 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
     store.create_sandbox(parent.clone()).await.unwrap();
     let candidate = workspace(&parent, "wks_atomic", "removal-project");
     store.create_workspace(candidate.clone()).await.unwrap();
-    let (mut worktree, mut agent) = worktree_and_agent(&parent.id);
-    worktree.workspace_id = candidate.id.clone();
-    worktree.path = format!("{}/.worktrees/{}", candidate.path, worktree.name);
+    let (_, mut agent) = worktree_and_agent(&parent.id);
     agent.workspace_id = candidate.id.clone();
-    store.create_worktree(worktree).await.unwrap();
     store.create_agent(agent.clone()).await.unwrap();
 
     let removing = store
@@ -204,10 +173,7 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
         .await
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(
-        removing.operation_kind(),
-        Some(layer2_core::sandbox::lifecycle::MajorOpKind::RemoveWorkspace)
-    );
+    assert_eq!(removing.work.step, WorkspaceWorkStep::Remove);
     assert_eq!(removing.revision, 2);
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     let raw = store
@@ -232,7 +198,8 @@ async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup()
 async fn claims_are_exclusive_and_an_expired_lease_gets_a_higher_fence() {
     let (client, name) = database("claims").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let sandbox = seed_ordinary_provisioning_sandbox(&store, "sbx_claims").await;
+    let sandbox = provisioning_sandbox("sbx_claims");
+    store.create_sandbox(sandbox.clone()).await.unwrap();
 
     let first =
         store.claim_sandbox_work(&sandbox.id, "worker-a", NOW.into(), work_lease_deadline());

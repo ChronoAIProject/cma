@@ -36,9 +36,6 @@ impl FeatureFlags {
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         let tail = rollout_tail::read(lookup)?;
-        // Accept deployed configuration values while both policies use the same
-        // mandatory bulk implementation.
-        flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?;
         let flags = Self {
             binding_diagnostics: flag(lookup, "CHRONO_BINDING_DIAGNOSTICS_ENABLED")?,
             session_guidance_v4: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED")?,
@@ -48,6 +45,11 @@ impl FeatureFlags {
             computer_recovery_enabled: flag(lookup, "CHRONO_COMPUTER_RECOVERY_ENABLED")?,
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
+            am_empty_warm_pool_startup: flag(lookup, "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED")?,
+            fixed_pin_cold_pool_discovery: flag(
+                lookup,
+                "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
+            )?,
             pending_home_reconciliation: flag(
                 lookup,
                 "CHRONO_PENDING_HOME_RECONCILIATION_ENABLED",
@@ -105,6 +107,7 @@ impl FeatureFlags {
             command_reconcile_pacing: flag(lookup, "CHRONO_COMMAND_RECONCILE_PACING_ENABLED")?,
             command_cancel_wake: flag(lookup, "CHRONO_COMMAND_CANCEL_WAKE_ENABLED")?,
             ownership_cleanup_pacing: flag(lookup, "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED")?,
+            batch_ownership_renewal: flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?,
             am_member_write_admission: flag(lookup, "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED")?,
             am_failure_containment_enabled: flag(
                 lookup,
@@ -196,6 +199,10 @@ impl FeatureFlags {
             native_install_fallback_enabled: flag(
                 lookup,
                 "CHRONO_SANDBOX_NATIVE_INSTALL_FALLBACK_ENABLED",
+            )?,
+            native_publisher_reopen_fallback_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_PUBLISHER_REOPEN_FALLBACK_ENABLED",
             )?,
             reopen_output_refusal_enabled: flag(
                 lookup,

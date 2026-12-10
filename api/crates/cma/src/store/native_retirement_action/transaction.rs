@@ -1,485 +1,309 @@
 use super::*;
-use crate::store::outbox_debts::{
-    verify_stored_identity, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
+use layer2_core::sandbox::store::AgentLogStore;
+use layer2_core::sandbox::work_retry::WorkRetryFailure;
+use layer2_core::sandbox::{
+    AgentLogEntry, AgentLogKind, AgentWorkStep, SandboxStatus, SandboxWorkStep,
 };
-use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
-use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::WorkspaceStatus;
-use layer2_core::WorkspaceId;
-use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
-use mongodb::Collection;
 
-mod attempts;
-mod historical;
-mod reconciliation;
-pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
-pub(super) use historical::HistoricalObligations;
-
-pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
-    let value = match row.get(field) {
-        Some(Bson::Int32(value)) => i64::from(*value),
-        Some(Bson::Int64(value)) => *value,
-        _ => return Err(child_error(format!("invalid integer field {field}"))),
-    };
-    u64::try_from(value)
-        .ok()
-        .filter(|value| *value != 0)
-        .ok_or_else(|| child_error(format!("invalid positive integer field {field}")))
-}
-
-pub(super) async fn inherited_reference(
+pub(super) async fn resume_close_retry(
     store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    row: &Document,
-    retire: &Origin,
-    kind: layer2_core::CompensationDebtKind,
-) -> Result<crate::store::outbox_debts::DebtRef, ApplyError> {
-    use crate::store::outbox_debts::DebtRef;
-    use layer2_core::DeterministicKeyTree;
-
-    let invalid = || child_error("retirement predecessor debt has inconsistent identity");
-    let key = row.get_str("_id").map_err(child_error)?;
-    let fence = positive_integer(row, "op_fence")?;
-    if row.get_str("owner_id").ok() != Some(retire.owner_id.as_str())
-        || row.get_str("sandbox_id").ok() != Some(retire.sandbox_id.as_str())
-        || row.get_str("debt_key").ok() != Some(key)
+    parent: &Sandbox,
+    admitted: Option<&RetirementAction>,
+    child: Option<&Agent>,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    WorkAuthority::current()?;
+    if parent.status != SandboxStatus::Retiring
+        || parent.work.step != SandboxWorkStep::StopAgents
+        || admitted.is_some_and(|action| {
+            action.phase != RetirementPhase::Admitted || !action.matches(parent)
+        })
     {
-        return Err(invalid());
+        return Err(SandboxStoreError::Conflict);
     }
-    let expected = match (
-        row.get("resource_kind"),
-        row.get("resource_id"),
-        row.get("op_id"),
-    ) {
-        // Historical rows have no operation ID. Debt keys use the resource,
-        // kind, and fence for both historical and native rows.
-        (None, None, None) => DeterministicKeyTree::new(retire.sandbox_id.as_str(), "", fence)
-            .compensation_debt_key(kind),
-        (Some(Bson::String(resource)), Some(Bson::String(id)), Some(Bson::String(op_id))) => {
-            if [id, op_id]
-                .into_iter()
-                .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
-            {
-                return Err(invalid());
-            }
-            match resource.as_str() {
-                "sandbox" if id == retire.sandbox_id.as_str() && fence < retire.op_fence => {}
-                "workspace" | "agent" => {
-                    if kind != layer2_core::CompensationDebtKind::ChannelUnbind {
-                        return Err(invalid());
-                    }
-                    let collection = if resource == "workspace" {
-                        &store.workspaces
-                    } else {
-                        &store.agents
-                    };
-                    let child = collection
-                        .find_one(doc! { "_id": id })
-                        .session(&mut *tx)
-                        .await
-                        .map_err(ApplyError::Driver)?
-                        .ok_or_else(invalid)?;
-                    if child.get_str("owner").ok() != Some(retire.owner_id.as_str())
-                        || child.get_str("sandbox_id").ok() != Some(retire.sandbox_id.as_str())
-                    {
-                        return Err(invalid());
-                    }
-                }
-                _ => return Err(invalid()),
-            }
-            DeterministicKeyTree::new(id.as_str(), op_id.as_str(), fence)
-                .compensation_debt_key(kind)
-        }
-        _ => return Err(invalid()),
-    };
-    if key != expected {
-        return Err(invalid());
-    }
-    Ok(DebtRef {
-        key: key.into(),
-        kind,
-        origin_fence: fence,
-    })
-}
-
-pub(super) fn child_error(error: impl std::fmt::Display) -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-}
-
-pub(super) enum PriorPoolClaim {
-    GuardPending(String),
-    Pending,
-    Settled,
-    Adopted(Box<AdoptedPoolClaim>),
-}
-
-pub(super) struct AdoptedPoolClaim {
-    pub(super) op_id: String,
-    pub(super) fence: u64,
-    pub(super) payload: PoolClaimCleanupPayload,
-}
-
-pub(super) async fn prior_pool_claim(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    row: &Document,
-    retire: &Origin,
-    fence: u64,
-) -> Result<PriorPoolClaim, ApplyError> {
-    let invalid = || child_error("retirement predecessor pool claim cleanup is inconsistent");
-    verify_stored_identity(row).map_err(child_error)?;
-    let op_id = row.get_str("op_id").map_err(child_error)?;
-    let payload: PoolClaimCleanupPayload = mongodb::bson::deserialize_from_document(
-        row.get_document("payload").map_err(child_error)?.clone(),
-    )
-    .map_err(child_error)?;
-    let claim_key =
-        DeterministicKeyTree::new(retire.sandbox_id.as_str(), op_id, fence).pool_claim_lease_key();
-    if row.get_str("resource_kind").ok() != Some("sandbox")
-        || payload.sandbox_id != retire.sandbox_id.as_str()
-        || payload.claim_key != claim_key.as_str()
-        || (payload.is_prepared_refill
-            && retire.owner_id.as_str() != layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID)
-        || [
-            Some(payload.pool_id.as_str()),
-            Some(payload.claim_name.as_str()),
-            payload.last_known_sandbox_name.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
-    {
-        return Err(invalid());
-    }
-    let status = row.get_str("status").map_err(child_error)?;
-    if status == OutboxStatus::Settled.as_str() {
-        if store
-            .outbox_debts()
-            .reference_settled(tx, row, None)
+    let mut retry = None;
+    if let Some(child) = child.filter(|child| {
+        close_retry_is_due_later(parent, child, at)
+            && admitted.is_none_or(|action| {
+                child.id.as_str() == action.observation.receiver.owner.agent_id
+            })
+    }) {
+        match store
+            .agent_log_entry(&child.id, child.conversation.last_seq)
             .await
-            .map_err(super::debt_writer_error)?
         {
-            let adopted = row
-                .get_document("settlement")
-                .ok()
-                .and_then(|s| s.get_str("evidence_id").ok())
-                == Some(POOL_CLAIM_ADOPTED_EVIDENCE);
-            return Ok(if adopted {
-                PriorPoolClaim::Adopted(Box::new(AdoptedPoolClaim {
-                    op_id: op_id.to_owned(),
-                    fence,
-                    payload,
-                }))
-            } else {
-                PriorPoolClaim::Settled
-            });
-        }
-    } else if !row.contains_key("settlement") {
-        if status == OutboxStatus::GuardPending.as_str() && !row.contains_key("claim") {
-            return Ok(PriorPoolClaim::GuardPending(
-                row.get_str("_id").map_err(child_error)?.to_owned(),
-            ));
-        }
-        if status == OutboxStatus::Pending.as_str() || status == OutboxStatus::DeadLetter.as_str() {
-            return Ok(PriorPoolClaim::Pending);
-        }
-    }
-    Err(invalid())
-}
-
-pub(in crate::store) fn slot_release_origin(
-    parent: &Document,
-    fresh: &crate::sandbox::native_retire::RetirementReceipt,
-) -> Result<Document, ApplyError> {
-    let invalid = || child_error("owner slot release authority is inconsistent");
-    let stored = parent.get("owner_slot_release_origin");
-    let acknowledged = parent.get("quota_release_acknowledgement");
-    let released = match parent.get("owner_slot_released") {
-        Some(Bson::Boolean(value)) => *value,
-        None => false,
-        _ => return Err(invalid()),
-    };
-    let (op_id, fence) = match (released, stored) {
-        (false, None) if acknowledged.is_none() => (Bson::from(&fresh.op_id), fresh.op_fence),
-        (true, Some(Bson::Document(origin))) => {
-            let op_id = origin
-                .get("op_id")
-                .filter(|value| valid_release_op(value))
-                .ok_or_else(invalid)?;
-            (op_id.clone(), positive_integer(origin, "op_fence")?)
-        }
-        (true, None) if parent.get_str("status").ok() == Some("failed") => {
-            if let Some(Bson::Document(_)) = parent.get("op_lease") {
-                let lease: ActiveOpLease =
-                    mongodb::bson::deserialize_from_bson(parent["op_lease"].clone())
-                        .map_err(child_error)?;
-                if !matches!(
-                    lease.op_kind,
-                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-                ) {
-                    return Err(invalid());
-                }
-                let fence = super::retirement_origin_fence(parent, &lease)?;
-                (Bson::String(lease.op_id), fence)
-            } else {
-                let work = parent
-                    .get_document("record")
-                    .and_then(|row| row.get_document("work"))
-                    .map_err(child_error)?;
-                let fence = positive_integer(work, "next_fence")?
-                    .checked_sub(1)
-                    .filter(|fence| *fence > 0)
-                    .ok_or_else(invalid)?;
-                (Bson::Null, fence)
+            Ok(Some(last)) if is_receiver_close_failure(child, &last) => retry = Some((child, at)),
+            Ok(_) => (),
+            Err(error) => {
+                tracing::debug!(agent_id = %child.id, %error, "Close retry evidence is unavailable");
             }
         }
-        _ => return Err(invalid()),
-    };
-    if !valid_release_op(&op_id) || fence == 0 {
-        return Err(invalid());
     }
-    if let Some(ack) = acknowledged {
-        let ack = ack.as_document().ok_or_else(invalid)?;
-        if ack.get("op_id") != Some(&op_id) || positive_integer(ack, "origin_fence")? != fence {
-            return Err(invalid());
-        }
+    if admitted.is_none() && retry.is_none() {
+        return Ok(());
     }
-    Ok(doc! { "op_id": op_id, "op_fence": i64::try_from(fence).map_err(child_error)? })
+    transact(store, parent, admitted, None, None, retry).await
 }
 
-fn valid_release_op(value: &Bson) -> bool {
-    matches!(value, Bson::Null)
-        || value
-            .as_str()
-            .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
+pub(crate) fn close_retry_is_due_later(parent: &Sandbox, child: &Agent, at: &str) -> bool {
+    child.sandbox_id == parent.id
+        && child.owner == parent.owner
+        && child.status.is_live()
+        && child.requested_stop_reason.is_some()
+        && child.work.step == AgentWorkStep::CloseProcess
+        && child.work.lease.is_none()
+        && child.work.cleanup_not_before.is_none()
+        && child.work.attempts > 0
+        && child.work.attempts < WorkRetryFailure::Transient.retry_budget()
+        && child.work.ready_at.as_str() > at
+        && parent
+            .runtime
+            .as_ref()
+            .and_then(|binding| binding.provision_generation)
+            .is_some_and(|generation| {
+                generation > 0 && child.conversation.runtime_generation == Some(generation)
+            })
 }
 
-pub(super) struct ClosedHierarchy {
-    pub deferred_agents: Option<super::batch_close::DeferredAgentsBatch>,
-    pub pre_closed_agent_ids: Vec<AgentId>,
-    pub workspace_writes: super::bulk_batch::RetirementWriteBatch,
-    pub removed_workspace_ids: Vec<WorkspaceId>,
+pub(crate) fn is_receiver_close_failure(child: &Agent, last: &AgentLogEntry) -> bool {
+    last.agent_id == child.id
+        && last.seq == child.conversation.last_seq
+        && matches!(&last.kind, AgentLogKind::WorkStepFailed {
+            step: AgentWorkStep::CloseProcess,
+            failure,
+        } if failure.class == crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE)
 }
 
-pub(super) async fn close_hierarchy(
+async fn advance_close_due_time(
     store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    origin: &Origin,
+    child: &Agent,
     at: &str,
-    now_ms: i64,
-    member: &str,
-    mut prefetch: Option<&mut RetirePrefetch>,
-) -> Result<ClosedHierarchy, ApplyError> {
-    let lease = ActiveOpLease::successor(
-        None,
-        origin.op_id.clone(),
-        MajorOpKind::RetireSandbox,
-        member.into(),
-        now_ms,
-    )
-    .ok_or_else(|| child_error("invalid retirement child lease"))?;
-    let lease = mongodb::bson::serialize_to_document(&lease).map_err(child_error)?;
-    let (prefetched_agents, segmented_prefetch) = match prefetch.as_mut() {
-        Some(prefetch) => (
-            Some(std::mem::take(&mut prefetch.agents)),
-            prefetch.segmented.take(),
-        ),
-        None => (None, None),
+    session: &mut ClientSession,
+) -> Result<bool, LifecycleLoadError> {
+    use LifecycleLoadError::{Domain, Driver};
+    let number = |value| {
+        signed(value, "Close retry revision or sequence")
+            .map_err(|_| Domain(SandboxStoreError::Conflict))
     };
-    let closed_agents = Box::pin(super::capture::close_agents(
-        store,
-        scope,
-        origin,
-        at,
-        &lease,
-        prefetched_agents,
-        segmented_prefetch,
-    ))
-    .await?;
-    let (prefetched_children, pool_claim_guards) = match prefetch.as_mut() {
-        Some(prefetch) => (
-            Some((
-                std::mem::take(&mut prefetch.worktrees),
-                std::mem::take(&mut prefetch.workspaces),
-            )),
-            std::mem::take(&mut prefetch.pool_claim_guards_to_activate),
-        ),
-        None => (None, Vec::new()),
-    };
-    let mut workspace_writes = super::bulk_batch::RetirementWriteBatch::default();
-    let removed_workspace_ids = scope
-        .plan_retirement_workspaces(
-            store,
-            origin,
-            at,
-            &lease,
-            prefetched_children,
-            &mut workspace_writes,
-        )
-        .await?;
-    workspace_writes.push_pool_claim_activations(
-        &store.sandboxes.namespace().db,
-        pool_claim_guards,
-        now_ms,
-    );
-    let (deferred_agents, pre_closed_agent_ids) = match closed_agents {
-        super::capture::ClosedAgents::None => (None, Vec::new()),
-        super::capture::ClosedAgents::Deferred(batch) => (Some(batch), Vec::new()),
-        super::capture::ClosedAgents::Paged { deleted_agent_ids } => (None, deleted_agent_ids),
-    };
-    Ok(ClosedHierarchy {
-        deferred_agents,
-        pre_closed_agent_ids,
-        workspace_writes,
-        removed_workspace_ids,
-    })
-}
-
-pub(in crate::store) async fn plan_workspaces_and_worktrees(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    origin: &Origin,
-    at: &str,
-    lease: &Document,
-    prefetched: Option<(Vec<Document>, Vec<Document>)>,
-    batch: &mut super::bulk_batch::RetirementWriteBatch,
-) -> Result<Vec<WorkspaceId>, ApplyError> {
-    use super::bulk_batch::{WriteCheck, WriteErrorClass};
-
-    let (prefetched_worktrees, prefetched_workspaces) = match prefetched {
-        Some((worktrees, workspaces)) => (Some(worktrees), Some(workspaces)),
-        None => (None, None),
-    };
-    let mut removed_workspace_ids = Vec::new();
-    for (collection, is_workspace, cached) in [
-        (&store.worktrees, false, prefetched_worktrees),
-        (&store.workspaces, true, prefetched_workspaces),
-    ] {
-        let rows = match cached {
-            Some(rows) => rows,
-            None => {
-                let mut cursor = collection
-                    .find(doc! { "sandbox_id": origin.sandbox_id.as_str(), "status": { "$ne": "removed" } })
-                    .session(&mut *tx)
-                    .await
-                    .map_err(ApplyError::Driver)?;
-                let mut rows = Vec::new();
-                while let Some(row) = cursor
-                    .next(&mut *tx)
-                    .await
-                    .transpose()
-                    .map_err(ApplyError::Driver)?
-                {
-                    rows.push(row);
-                }
-                rows
-            }
-        };
-        let mut fallback = Vec::new();
-        for row in rows {
-            let id = row.get_str("_id").map_err(child_error)?;
-            let update = child_status_fields(&row, origin, "removed")?;
-            let fields = if is_workspace {
-                let mut workspace =
-                    crate::store::workspaces::read_workspace(&row).map_err(ApplyError::Domain)?;
-                workspace.revision =
-                    u64::try_from(update.get_i64("revision").map_err(child_error)?)
-                        .map_err(child_error)?;
-                workspace.status = WorkspaceStatus::Removed;
-                workspace.removed_at = Some(at.into());
-                workspace.failed = None;
-                workspace.work.reset_schedule(at.into());
-                crate::store::workspaces::workspace_replacement_fields(&workspace)
-                    .map_err(ApplyError::Domain)?
-            } else {
-                update
-            };
-            if let Some(fence) = known_fence(&row) {
-                let (_, filter, update_doc) =
-                    super::batch_close::build_preempt_filter_and_set(id, fence, lease, fields)?;
-                batch.push_update_one(
-                    collection.namespace(),
-                    filter,
-                    update_doc,
-                    false,
-                    WriteCheck::MatchedOne,
-                    WriteErrorClass::Default,
-                );
-            } else {
-                fallback.push((id.to_owned(), fields));
-            }
-            if is_workspace {
-                removed_workspace_ids.push(WorkspaceId(id.into()));
-            }
-        }
-        for (id, fields) in fallback {
-            preempt_resource(collection, tx, &id, lease, doc! { "$set": fields }).await?;
-        }
-    }
-    Ok(removed_workspace_ids)
-}
-
-pub(super) fn known_fence(row: &Document) -> Option<Option<u64>> {
-    match row.get("op_lease") {
-        None | Some(Bson::Null) => Some(None),
-        Some(Bson::Document(lease)) => match lease.get("op_fence") {
-            Some(Bson::Int32(value)) => u64::try_from(*value).ok().map(Some),
-            Some(Bson::Int64(value)) => u64::try_from(*value).ok().map(Some),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-pub(super) fn child_status_fields(
-    row: &Document,
-    origin: &Origin,
-    status: &str,
-) -> Result<Document, ApplyError> {
-    let record = row.get_document("record").map_err(child_error)?;
-    if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str())
-        || row.get("_id") != record.get("id")
-        || row.get("status") != record.get("status")
-        || row.get("revision") != record.get("revision")
-    {
-        return Err(child_error("retirement child lineage disagrees"));
-    }
-    let revision = row
-        .get_i64("revision")
-        .map_err(child_error)?
+    let revision = number(child.revision)?;
+    let next = child
+        .revision
         .checked_add(1)
-        .ok_or_else(|| child_error("retirement child revision overflow"))?;
-    Ok(doc! {
-        "status": status,
-        "record.status": status,
+        .ok_or(Domain(SandboxStoreError::Conflict))?;
+    let last_seq = number(child.conversation.last_seq)?;
+    let mut filter = crate::store::work_claim_authority::without_ledger_maintenance(doc! {
+            "_id": child.id.as_str(),
+            "revision": revision,
+            "record.revision": revision,
+            "sandbox_id": child.sandbox_id.as_str(),
+            "record.sandbox_id": child.sandbox_id.as_str(),
+            "owner": child.owner.as_str(),
+            "record.owner": child.owner.as_str(),
+            "last_seq": last_seq,
+            "work_pending": true,
+            "work_ready_at": &child.work.ready_at,
+            "record.work.ready_at": &child.work.ready_at,
+            "record.work.step": "close_process",
+            "record.work.attempts": i64::from(child.work.attempts),
+            "record.work.cleanup_not_before": Bson::Null,
+            "record.work.lease": Bson::Null,
+            "work_lease_holder": Bson::Null,
+            "work_lease_fence": Bson::Null,
+            "work_lease_expires_at": Bson::Null,
+            "channel_reuse_cleanup_execution": { "$exists": false },
+            "channel_history_seal": { "$exists": false },
+            "$expr": { "$gt": [
+                {"$convert": {
+                    "input": "$work_ready_at",
+                    "to": "date",
+                    "onError": Bson::Null,
+                    "onNull": Bson::Null,
+                }},
+                "$$NOW",
+            ] },
+    });
+    let Some(row) = store
+        .agents
+        .find_one(filter.clone())
+        .session(&mut *session)
+        .await
+        .map_err(Driver)?
+    else {
+        return Ok(false);
+    };
+    let current = crate::store::agents::read_agent(&row).map_err(Domain)?;
+    if current != *child {
+        return Ok(false);
+    }
+    crate::store::agent_log_segments::read_format(&row).map_err(Domain)?;
+    filter.extend(
+        crate::store::agent_capacity_recovery::source::envelope_filter(&current, &row)
+            .map_err(Domain)?,
+    );
+    let mut next_child = current.clone();
+    next_child.revision = next;
+    next_child.work.ready_at = at.to_owned();
+    let revision = number(next_child.revision)?;
+    let mut fields = doc! {
         "revision": revision,
         "record.revision": revision,
-    })
-}
-
-pub(super) async fn preempt_resource(
-    collection: &Collection<Document>,
-    tx: &mut ClientSession,
-    id: &str,
-    lease: &Document,
-    mutation: Document,
-) -> Result<u64, ApplyError> {
-    match preempt_with_fence(collection, tx, id, lease.clone(), mutation)
+        "work_ready_at": at,
+        "record.work.ready_at": at,
+    };
+    crate::store::agent_log_integrity::carry_integrity_for_revision(
+        &row,
+        &current,
+        &next_child,
+        &mut fields,
+    )
+    .map_err(Domain)?;
+    let result = store
+        .agents
+        .update_one(filter, doc! { "$set": fields })
+        .session(session)
         .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-            GuardedWriteError::Invalid(error) => child_error(error),
-        })? {
-        PreemptionOutcome::Applied { fence } => Ok(fence),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
+        .map_err(Driver)?;
+    Ok(result.matched_count == 1)
 }
 
-pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
+pub(super) async fn transact(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    previous: Option<&RetirementAction>,
+    next: Option<&RetirementAction>,
+    captured: Option<&capture::CapturedRetirementObservation>,
+    retry: Option<(&Agent, &str)>,
+) -> Result<(), SandboxStoreError> {
+    WorkAuthority::current()?;
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        let result =
+            transaction(store, parent, previous, next, captured, retry, &mut session).await;
+        match result {
+            Ok(()) => {}
+            Err(LifecycleLoadError::Driver(error)) if retryable_body_error(&error) => {
+                let _ = session.abort_guarded().await;
+                continue;
+            }
+            Err(error) => {
+                let _ = session.abort_guarded().await;
+                return Err(match error {
+                    LifecycleLoadError::Driver(error) => unavailable(error),
+                    LifecycleLoadError::Domain(error) => error,
+                });
+            }
+        }
+        match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => return Ok(()),
+            CommitOutcome::Retry(_) => continue,
+            CommitOutcome::Unknown(error) if retry.is_some() => return Err(unavailable(error)),
+            CommitOutcome::Unknown(error) => {
+                return reconciliation::prove_commit(
+                    store,
+                    &parent.id,
+                    next,
+                    session.operation_time(),
+                    error,
+                )
+                .await;
+            }
+            CommitOutcome::Failed(error) => return Err(unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Conflict)
+}
+
+async fn transaction(
+    store: &MongoSandboxStore,
+    parent: &Sandbox,
+    previous: Option<&RetirementAction>,
+    next: Option<&RetirementAction>,
+    captured: Option<&capture::CapturedRetirementObservation>,
+    retry: Option<(&Agent, &str)>,
+    session: &mut ClientSession,
+) -> Result<(), LifecycleLoadError> {
+    use LifecycleLoadError::{Domain, Driver};
+    start_transaction(session).await.map_err(Driver)?;
+    let mut filter = crate::store::work_schema::query(doc! {
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "revision": signed(parent.revision, "retirement parent revision")
+            .map_err(|_| Domain(SandboxStoreError::Conflict))?,
+        "$and": [crate::store::work_claim_authority::sandbox_claim(parent).map_err(Domain)?],
+    });
+    if retry.is_some() {
+        filter = crate::store::sandbox_quarantine::exclude(filter);
+    }
+    let row = store
+        .sandboxes
+        .find_one(filter.clone())
+        .session(&mut *session)
+        .await
+        .map_err(Driver)?
+        .ok_or(Domain(SandboxStoreError::Conflict))?;
+    let current = read_sandbox(&row).map_err(Domain)?;
+    if current.id != parent.id
+        || current.runtime != parent.runtime
+        || current.owner != parent.owner
+        || current.status != parent.status
+        || current.lifecycle != parent.lifecycle
+        || action_from(&row).map_err(Domain)?.as_ref() != previous
+    {
+        return Err(Domain(SandboxStoreError::Conflict));
+    }
+    if let Some(action) = next {
+        let first = previous.is_none();
+        let agents = load_sandbox_agents(store, &parent.id, session).await?;
+        if !action.matches(parent)
+            || (first
+                && captured.is_none()
+                && observation_from(&row).map_err(Domain)?.as_ref() != Some(&action.observation))
+            || (first && writer_fences(&row).map_err(Domain)? != action.writer_fences)
+            || (first && participants(parent, &agents).map_err(Domain)? != action.children)
+            || (!first && !action.covers(parent, &agents).map_err(Domain)?)
+        {
+            return Err(Domain(SandboxStoreError::Conflict));
+        }
+        if let Some(captured) = captured {
+            captured
+                .fence_admission(store, &row, &current, &agents, action, session)
+                .await?;
+        }
+    }
+    filter.insert(
+        FIELD,
+        previous
+            .map_or_else(
+                || Ok(mongodb::bson::Bson::Document(doc! {"$exists":false})),
+                encoded,
+            )
+            .map_err(Domain)?,
+    );
+    let woke = if let Some((child, at)) = retry {
+        advance_close_due_time(store, child, at, session).await?
+    } else {
+        false
+    };
+    if retry.is_some() && !woke && previous.is_none() {
+        return Ok(());
+    }
+    let mut change = match next {
+        Some(action) => doc! {"$set": {FIELD: encoded(action).map_err(Domain)?}},
+        None => doc! {"$unset": {FIELD: ""}},
+    };
+    if woke {
+        // Serialize the child wake against any concurrent parent or custody write.
+        change.insert("$inc", doc! {CHILD_WRITE_FENCE: 1_i64});
+    }
+    let updated = store
+        .sandboxes
+        .update_one(filter, change)
+        .session(&mut *session)
+        .await
+        .map_err(Driver)?;
+    if updated.matched_count == 1 {
+        Ok(())
+    } else {
+        Err(Domain(SandboxStoreError::Conflict))
+    }
 }

@@ -66,8 +66,10 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     'paused',
     'failed',
     'provisioning',
+    'installing',
     'pausing',
     'reviving',
+    'credential_rotating',
     'rotating',
     'retiring',
     'retired',
@@ -92,7 +94,10 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
   const view = render(<Tree {...treeProps} />);
   for (const [label, names] of [
     ['Live', ['active']],
-    ['Changing', ['provisioning', 'pausing', 'reviving', 'rotating']],
+    [
+      'Changing',
+      ['provisioning', 'installing', 'pausing', 'reviving', 'credential_rotating', 'rotating'],
+    ],
     ['Paused', ['paused']],
     ['Needs attention', ['failed']],
   ] as const) {
@@ -101,7 +106,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     expect(within(region).getAllByRole('treeitem')).toHaveLength(names.length);
     for (const name of names) expect(within(region).getByText(`${name} fixture`)).toBeVisible();
   }
-  expect(screen.getAllByRole('treeitem')).toHaveLength(7);
+  expect(screen.getAllByRole('treeitem')).toHaveLength(9);
   await actor.click(screen.getByText('Cleaning up 2 sandboxes'));
   expect(screen.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
   expect(
@@ -122,7 +127,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
   expect(screen.getByText('No Sandboxes match Needs attention.')).toBeVisible();
   expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
   view.rerender(<Tree {...treeProps} />);
-  expect(screen.getAllByRole('treeitem')).toHaveLength(7);
+  expect(screen.getAllByRole('treeitem')).toHaveLength(9);
   expect(props.onAction).not.toHaveBeenCalled();
 });
 
@@ -167,9 +172,9 @@ it('uses the current rotation for the label and filter while keeping Live and de
   const rotation = {
     ...active.lifecycle!,
     operation: {
-      opId: 'update-operation',
-      opKind: 'update_sandbox_image' as const,
-      phase: 'executing' as const,
+      purpose: 'image_rotation' as const,
+      phase: 'publish_active',
+      startedAt: active.updatedAt,
     },
   };
   const historical = {
@@ -184,7 +189,7 @@ it('uses the current rotation for the label and filter while keeping Live and de
     row('Running', 'active', historical),
     row('Updating before publish', 'active', rotation),
     row('Updating after publish starts', 'rotating'),
-    row('Settled pause', 'paused'),
+    row('Refreshing access', 'credential_rotating'),
     row('Failed', 'failed', rotation),
     row('Deleting', 'retiring', rotation),
     row('Locally deleting', 'active', rotation),
@@ -208,9 +213,9 @@ it('uses the current rotation for the label and filter while keeping Live and de
     expect(item).toHaveTextContent('Updating runtime');
   }
   expect(screen.getByText('Cleaning up 2 sandboxes')).toBeVisible();
-  view.rerender(<Tree {...input} statusFilter="paused" />);
-  expect(screen.getByRole('treeitem')).toHaveTextContent('Settled pause');
-  expect(screen.getByRole('treeitem')).toHaveTextContent('Paused');
+  view.rerender(<Tree {...input} statusFilter="credential_rotating" />);
+  expect(screen.getByRole('treeitem')).toHaveTextContent('Refreshing access');
+  expect(screen.getByRole('treeitem')).toHaveTextContent('Updating access');
 });
 
 it('remembers each new group collapse independently across filters and remounts', async () => {

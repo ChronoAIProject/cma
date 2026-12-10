@@ -1,5 +1,4 @@
 use super::{authorized::access_error, *};
-use crate::account_deletion::OpeningAccountStanding;
 use crate::resource_access::{AccessPurpose, AuthorizedResource, CallerContext};
 
 impl AgentReadService {
@@ -10,19 +9,7 @@ impl AgentReadService {
         id: &AgentId,
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, AgentReadError> {
-        self.authorized_initial(context, credential, id, capability, None, None)
-            .await
-    }
-
-    pub(super) async fn authorized_with_opening_standing(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &AgentId,
-        capability: ResourceCapability,
-        opening: Option<&OpeningAccountStanding>,
-    ) -> Result<AuthorizedResource, AgentReadError> {
-        self.authorized_initial(context, credential, id, capability, None, opening)
+        self.authorized_initial(context, credential, id, capability, None)
             .await
     }
 
@@ -34,7 +21,7 @@ impl AgentReadService {
         capability: ResourceCapability,
         runtime: crate::RuntimeCapability,
     ) -> Result<AuthorizedResource, AgentReadError> {
-        self.authorized_initial(context, credential, id, capability, Some(runtime), None)
+        self.authorized_initial(context, credential, id, capability, Some(runtime))
             .await
     }
 
@@ -45,7 +32,6 @@ impl AgentReadService {
         id: &AgentId,
         capability: ResourceCapability,
         runtime: Option<crate::RuntimeCapability>,
-        opening: Option<&OpeningAccountStanding>,
     ) -> Result<AuthorizedResource, AgentReadError> {
         if ![
             Capability::UseOwnSandboxes,
@@ -64,20 +50,13 @@ impl AgentReadService {
         let target = ResourceTarget::Agent {
             agent_id: id.clone(),
         };
-        match (runtime, opening) {
-            (Some(runtime), _) => {
+        match runtime {
+            Some(runtime) => {
                 access
                     .authorize_agent_projection(context, credential, &target, capability, runtime)
                     .await
             }
-            (None, Some(opening)) => {
-                access
-                    .authorize_with_opening_standing(
-                        context, credential, &target, capability, opening,
-                    )
-                    .await
-            }
-            (None, None) => {
+            None => {
                 access
                     .authorize(
                         context,

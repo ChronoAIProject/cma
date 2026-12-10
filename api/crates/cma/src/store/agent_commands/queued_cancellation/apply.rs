@@ -1,7 +1,6 @@
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentResponseStatus, CommandAuthorizationAudit,
-    CommandAuthorizationEffect, CommandLedgerError, QueuedCancellationBinding,
-    QueuedCancellationOutcome, QueuedCancellationReservation,
+    AgentResponseStatus, CommandAuthorizationAudit, CommandAuthorizationEffect, CommandLedgerError,
+    QueuedCancellationBinding, QueuedCancellationOutcome, QueuedCancellationReservation,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -10,7 +9,7 @@ use mongodb::{
 
 use super::super::{audit, lane_records, records, worker_apply, ApplyError};
 use super::fences;
-use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -132,36 +131,4 @@ fn binding(document: &Document) -> Result<Option<QueuedCancellationBinding>, Com
                 .map_err(|_| CommandLedgerError::Corrupt)
         })
         .transpose()
-}
-
-pub(in crate::store::agent_commands) async fn validate_revive_cancellation(
-    store: &MongoSandboxStore,
-    response: &AdmittedAgentCommand,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let envelope = &response.receipt.envelope;
-    let order = signed(response.receipt.agent_order, "cancelled command order")
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    let prior = response
-        .revision
-        .checked_sub(1)
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let revision =
-        signed(prior, "cancelled command revision").map_err(|_| CommandLedgerError::Corrupt)?;
-    let receipt = store
-        .agent_commands
-        .find_one(doc! {
-            "agent_id": envelope.agent_id.as_str(),
-            "status": "completed",
-            "agent_order": {"$gt": order},
-            "queued_cancellation.target.source_command_id": envelope.command_id.as_str(),
-            "queued_cancellation.target.expected_command_revision": revision,
-        })
-        .session(session)
-        .await?
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let cancellation = records::read(&receipt)?;
-    let effect = binding(&receipt)?.ok_or(CommandLedgerError::Corrupt)?;
-    effect.validate_response(&cancellation, response)?;
-    Ok(())
 }

@@ -97,38 +97,7 @@ impl ReportingStore {
         if changed != 1 {
             return Err(MetricsError::Unavailable);
         }
-        let mut checked_owners = std::collections::HashMap::<String, bool>::new();
         for (bucket, mut document) in buckets.iter().zip(documents) {
-            if let Ok(owner) = document.get_str("owner") {
-                let deleting = match checked_owners.get(owner).copied() {
-                    Some(deleting) => deleting,
-                    None => {
-                        let hash = layer2_core::account_deletion::subject_hash(
-                            &layer2_core::SubjectId::new(owner),
-                        );
-                        let active = self
-                            .collection(crate::store::account_deletions::RECORDS)
-                            .find_one(doc! {
-                                "subject_hash": hash,
-                                "$or": [
-                                    {"active_subject_hash": {"$exists": true}},
-                                    {"status": {"$ne": "completed"}},
-                                    {"status": {"$type": "array"}},
-                                ],
-                            })
-                            .projection(doc! {"_id": 1_i32})
-                            .session(&mut session)
-                            .await
-                            .map_err(unavailable)?
-                            .is_some();
-                        checked_owners.insert(owner.to_owned(), active);
-                        active
-                    }
-                };
-                if deleting {
-                    continue;
-                }
-            }
             if let Some(existing) = self
                 .collection(COLLECTION)
                 .find_one(doc! {"_id":bucket.key()})

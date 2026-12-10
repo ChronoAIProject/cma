@@ -176,6 +176,7 @@ async fn whole_service_worker_failures_recover_over_http() {
         "workspaces",
         "sandbox_reconciliation",
         "agent_capacity_recovery",
+        "native_warm_pools",
     ] {
         results.push(exercise(&probe, worker, Fault::Panic).await);
     }
@@ -269,6 +270,7 @@ async fn exercise(probe: &Probe, worker: &'static str, fault: Fault) -> serde_js
         "workspaces",
         "sandbox_reconciliation",
         "agent_capacity_recovery",
+        "native_warm_pools",
     ]
     .into_iter()
     .filter(|name| *name != worker)

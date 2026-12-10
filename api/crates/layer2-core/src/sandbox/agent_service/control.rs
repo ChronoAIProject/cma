@@ -2,28 +2,11 @@ use super::{control_error, require, AgentService, AgentServiceError};
 use crate::{
     now_rfc3339,
     sandbox::{
-        store::{
-            AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
-            AgentStopRequest,
-        },
+        store::{AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest},
         Agent, AgentStopReason,
     },
     AgentId, Caller,
 };
-
-const CONTROL_REVISION_RETRIES: usize = 4;
-
-fn same_control_target(previous: &Agent, refreshed: &Agent) -> bool {
-    refreshed.revision > previous.revision
-        && refreshed.id == previous.id
-        && refreshed.sandbox_id == previous.sandbox_id
-        && refreshed.workspace_id == previous.workspace_id
-        && refreshed.worktree_id == previous.worktree_id
-        && refreshed.owner == previous.owner
-        && refreshed.status == previous.status
-        && refreshed.conversation.runtime_generation == previous.conversation.runtime_generation
-        && refreshed.work.operation_fence == previous.work.operation_fence
-}
 
 impl AgentService {
     pub async fn stop(
@@ -43,29 +26,15 @@ impl AgentService {
         reason: AgentStopReason,
     ) -> Result<AgentControlResult, AgentServiceError> {
         require(caller)?;
-        let mut agent = self.owned_agent(caller, id).await?;
-        for attempt in 0..CONTROL_REVISION_RETRIES {
-            match self
-                .store
-                .schedule_agent_stop(AgentStopRequest {
-                    target: AgentControlTarget::from(&agent),
-                    reason: reason.clone(),
-                    requested_at: now_rfc3339(),
-                })
-                .await
-            {
-                Ok(result) => return Ok(result),
-                Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
-                    let refreshed = self.owned_agent(caller, id).await?;
-                    if !same_control_target(&agent, &refreshed) {
-                        return Err(AgentServiceError::ControlConflict);
-                    }
-                    agent = refreshed;
-                }
-                Err(error) => return Err(control_error(error)),
-            }
-        }
-        Err(AgentServiceError::ControlConflict)
+        let agent = self.owned_agent(caller, id).await?;
+        self.store
+            .schedule_agent_stop(AgentStopRequest {
+                target: AgentControlTarget::from(&agent),
+                reason,
+                requested_at: now_rfc3339(),
+            })
+            .await
+            .map_err(control_error)
     }
 
     async fn fence_stop(&self, scheduled: Agent) -> Result<Agent, AgentServiceError> {
@@ -88,28 +57,14 @@ impl AgentService {
         id: &AgentId,
     ) -> Result<AgentControlResult, AgentServiceError> {
         require(caller)?;
-        let mut agent = self.owned_agent(caller, id).await?;
-        for attempt in 0..CONTROL_REVISION_RETRIES {
-            match self
-                .store
-                .schedule_agent_delete(AgentDeleteRequest {
-                    target: AgentControlTarget::from(&agent),
-                    requested_at: now_rfc3339(),
-                })
-                .await
-            {
-                Ok(result) => return Ok(result),
-                Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
-                    let refreshed = self.owned_agent(caller, id).await?;
-                    if !same_control_target(&agent, &refreshed) {
-                        return Err(AgentServiceError::ControlConflict);
-                    }
-                    agent = refreshed;
-                }
-                Err(error) => return Err(control_error(error)),
-            }
-        }
-        Err(AgentServiceError::ControlConflict)
+        let agent = self.owned_agent(caller, id).await?;
+        self.store
+            .schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&agent),
+                requested_at: now_rfc3339(),
+            })
+            .await
+            .map_err(control_error)
     }
 }
 

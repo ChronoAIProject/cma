@@ -2,22 +2,16 @@ use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
-use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate,
-    ScopedCursor, WorkScope,
-};
+use layer2_core::agent_ownership::ForeignReconciliationOwners;
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, SandboxStoreError, MAX_PAGE_SIZE,
+    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, PageRequest,
+    SandboxStoreError, MAX_PAGE_SIZE,
 };
 
-use super::connection_retry::RetainedRun;
 use super::{AgentWorker, ReconnectAction};
 use crate::sandbox::live_agents::LiveAgentTarget;
-use crate::store::MongoSandboxStore;
-use layer2_core::AgentId;
-
-type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 mod maintenance;
 pub(super) use maintenance::MaintenanceChecks;
@@ -34,7 +28,6 @@ const MAX_STALLED_ADMISSIONS: u8 = 2;
 #[derive(Default)]
 pub(crate) struct ConnectionSweep {
     cursor: Option<String>,
-    placement: Option<(String, u32, u64)>,
     started: Option<Instant>,
     pages: u64,
     candidates: u64,
@@ -47,20 +40,6 @@ impl ConnectionSweep {
     #[cfg(test)]
     pub(crate) fn visited(&self) -> (u64, u64) {
         (self.pages, self.candidates)
-    }
-
-    fn enter_scope(&mut self, scope: &WorkScope<'_>) {
-        let key = (
-            scope.member_instance_id.to_owned(),
-            scope.protocol,
-            scope.placement_revision,
-        );
-        if self.placement.as_ref() != Some(&key) {
-            *self = Self {
-                placement: Some(key),
-                ..Self::default()
-            };
-        }
     }
 
     fn start_slice(&mut self) {
@@ -76,7 +55,7 @@ impl ConnectionSweep {
         }
     }
 
-    fn finish(&mut self) -> (usize, Option<Instant>) {
+    fn finish(&mut self) -> usize {
         let sweep = std::mem::take(self);
         let counts = sweep.counts;
         tracing::info!(
@@ -98,52 +77,35 @@ impl ConnectionSweep {
             elapsed_ms = sweep.started.expect("admitted sweep").elapsed().as_millis() as u64,
             "Agent connection reconciliation completed"
         );
-        (counts.scheduled, counts.earliest_foreign_deadline)
+        counts.scheduled
     }
 }
 
 impl AgentWorker {
-    pub(super) async fn reconcile_scoped_connections(
+    /// Reconcile every durable live conversation into the process-local registry.
+    pub(crate) async fn reconcile_connections(
         &self,
-        store: &MongoSandboxStore,
-        scope: &WorkScope<'_>,
-        _now: SystemTime,
+        now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
-        if scope.buckets.is_empty() {
-            self.set_foreign_reconcile_wake(None);
-            return Ok(0);
-        }
         let mut sweep = ConnectionSweep::default();
-        sweep.enter_scope(scope);
         while !self
-            .reconcile_page(&mut sweep, MAX_PAGE_SIZE, None, (store, scope))
+            .reconcile_page(now, &mut sweep, MAX_PAGE_SIZE, None)
             .await?
         {}
-        let (scheduled, earliest) = sweep.finish();
-        self.set_foreign_reconcile_wake(earliest);
-        Ok(scheduled)
+        Ok(sweep.finish())
     }
 
-    pub(super) async fn reconcile_scoped_connection_slice(
+    pub(crate) async fn reconcile_connection_slice(
         &self,
-        store: &MongoSandboxStore,
-        scope: &WorkScope<'_>,
-        _now: SystemTime,
+        now: SystemTime,
         sweep: &mut ConnectionSweep,
     ) -> Result<bool, SandboxStoreError> {
-        if scope.buckets.is_empty() {
-            *sweep = ConnectionSweep::default();
-            self.set_foreign_reconcile_wake(None);
-            return Ok(true);
-        }
-        sweep.enter_scope(scope);
         sweep.start_slice();
         if self
-            .reconcile_page(sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET), (store, scope))
+            .reconcile_page(now, sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET))
             .await?
         {
-            let (_, earliest) = sweep.finish();
-            self.set_foreign_reconcile_wake(earliest);
+            sweep.finish();
             return Ok(true);
         }
         Ok(false)
@@ -151,45 +113,27 @@ impl AgentWorker {
 
     async fn reconcile_page(
         &self,
+        now: SystemTime,
         sweep: &mut ConnectionSweep,
         limit: u16,
         budget: Option<Duration>,
-        connection_scope: ConnectionScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
         let started = Instant::now();
         sweep.started.get_or_insert(started);
-        let (_, scope) = connection_scope;
-        let after = sweep.cursor.as_ref().map(|id| ScopedCursor {
-            placement_revision: scope.placement_revision,
-            after: AgentId(id.clone()),
-        });
         let page = self
             .dependencies
             .store
-            .live_agent_connections_in(scope, after.as_ref(), limit)
+            .live_agent_connections(
+                &PageRequest::new(limit, sweep.cursor.clone())
+                    .expect("valid reconciliation page size"),
+            )
             .await?;
-        if page.candidates.len() > usize::from(limit)
-            || page.candidates.iter().any(|candidate| {
-                !scope.accepts(candidate) || candidate.sandbox_id != candidate.id.sandbox_id
-            })
-            || page.next.as_ref().is_some_and(|next| {
-                !scope.accepts_cursor(next)
-                    || after
-                        .as_ref()
-                        .is_some_and(|after| next.after <= after.after)
-            })
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Invalid scoped Agent connection page",
-            ));
-        }
         sweep.pages += 1;
         let mut owners = match &self.config.ownership {
             Some(coordinator) if self.config.defer_foreign_reconciliation => {
                 let eligible: Vec<_> = page
-                    .candidates
+                    .items
                     .iter()
-                    .map(|candidate| &candidate.id)
                     .filter_map(|candidate| {
                         let target = Self::reconciliation_target(candidate);
                         (!self.skip_reconciliation_ownership(candidate, &target))
@@ -202,30 +146,12 @@ impl AgentWorker {
             }
             _ => ForeignReconciliationOwners::default(),
         };
-        let mut candidates = page
-            .candidates
-            .into_iter()
-            .map(|candidate| candidate.id)
-            .peekable();
+        let mut candidates = page.items.into_iter().peekable();
         while let Some(candidate) = candidates.next() {
             sweep.candidates += 1;
             let cursor = budget.map(|_| candidate.agent_id.to_string());
-            let agent_id = candidate.agent_id.clone();
-            // Box each candidate: its debug state machine stays off the sweep's stack.
-            match Box::pin(self.reconcile_candidate_with_ownership(
-                candidate,
-                &mut sweep.counts,
-                &mut owners,
-                connection_scope,
-            ))
-            .await
-            {
-                Ok(()) => {}
-                Err(SandboxStoreError::Corrupt(_)) => {
-                    tracing::warn!(%agent_id, "Stored Agent attachment evidence is corrupt");
-                }
-                Err(error) => return Err(error),
-            }
+            self.reconcile_candidate_with_ownership(candidate, now, &mut sweep.counts, &mut owners)
+                .await?;
             // Resume from the last settled item, including after timeout or cancellation.
             if let Some(cursor) = cursor {
                 sweep.cursor = Some(cursor);
@@ -237,7 +163,7 @@ impl AgentWorker {
                 return Ok(false);
             }
         }
-        sweep.cursor = page.next.map(|cursor| cursor.after.to_string());
+        sweep.cursor = page.next;
         Ok(sweep.cursor.is_none())
     }
 
@@ -256,91 +182,64 @@ impl AgentWorker {
     ) -> bool {
         // Discovery proves recovery ineligibility for this observation. Only a
         // matching attachment can still need maintenance.
-        !self.dependencies.registry.target_is_attached(target)
-            && ((self.config.skip_ineligible_reconciliation && !candidate.recovery_eligible)
-                || self.defer_idle_ready(candidate))
+        self.config.skip_ineligible_reconciliation
+            && !candidate.recovery_eligible
+            && !self.dependencies.registry.target_is_attached(target)
     }
 
     async fn reconcile_candidate_with_ownership(
         &self,
         candidate: AgentConnectionRecoveryCandidate,
+        now: SystemTime,
         counts: &mut ReconcileCounts,
         owners: &mut ForeignReconciliationOwners,
-        connection_scope: ConnectionScope<'_>,
     ) -> Result<(), SandboxStoreError> {
         let target = Self::reconciliation_target(&candidate);
-        let (_, scope) = connection_scope;
-        let coordinator = self
-            .config
-            .ownership
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
+        let Some(coordinator) = &self.config.ownership else {
+            return self
+                .reconcile_candidate(candidate, &target, now, counts)
+                .await;
+        };
         if self.skip_reconciliation_ownership(&candidate, &target) {
             counts.ownership_skipped += 1;
             counts.recovery_deferred += 1;
             return Ok(());
         }
-        if let Some(deadline) =
-            coordinator.foreign_reconciliation_defer_until(owners, &candidate.agent_id)
-        {
+        if coordinator.defer_reconciliation_for_foreign_owner(owners, &candidate.agent_id) {
             counts.foreign_ownership_deferred += 1;
-            counts.earliest_foreign_deadline = Some(
-                counts
-                    .earliest_foreign_deadline
-                    .map_or(deadline, |earliest| earliest.min(deadline)),
-            );
             return Ok(());
         }
         if self
-            .parked_for_reconciliation(connection_scope.0, &target)
+            .dependencies
+            .store
+            .agent_inspection_parked(&candidate.agent_id)
             .await?
         {
             counts.ownership_skipped += 1;
             return Ok(());
         }
         counts.ownership_attempted += 1;
-        let placement = AgentPlacementTarget {
-            agent_id: candidate.agent_id.clone(),
-            sandbox_id: candidate.sandbox_id.clone(),
-        };
-        let authority = coordinator
-            .acquire_target(&placement)
+        let Some(authority) = coordinator
+            .acquire(&candidate.agent_id)
             .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let Some(authority) = authority else {
+            .map_err(|_| SandboxStoreError::Conflict)?
+        else {
             return Ok(());
         };
-        if authority.placement_target() != Some(&placement)
-            || authority.token.instance_id != scope.member_instance_id
-            || authority.token.protocol != scope.protocol
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));
-        let outcome = self
-            .run_parking_retained(connection_scope.0, &authority, Default::default(), work)
-            .await?;
-        match outcome {
-            RetainedRun::Completed(()) | RetainedRun::Parked => Ok(()),
-        }
+        authority
+            .run(self.reconcile_candidate(candidate, &target, now, counts))
+            .await
+            .map_err(|_| SandboxStoreError::Conflict)?
     }
 
     async fn reconcile_candidate(
         &self,
         candidate: layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
         target: &LiveAgentTarget,
+        now: SystemTime,
         counts: &mut ReconcileCounts,
-        connection_scope: ConnectionScope<'_>,
     ) -> Result<(), SandboxStoreError> {
-        let attached = execution_authority().is_some_and(|authority| {
-            self.dependencies
-                .registry
-                .owned_target_is_recording(target, &authority.token)
-        });
-        if attached {
-            self.clear_on_demand_attachment(&candidate.agent_id);
-            self.complete_attached_retirement(connection_scope.0, target)
-                .await?;
+        if self.dependencies.registry.target_is_attached(target) {
             // The scan already validated this monotonic applied revision.
             // Skip completed maintenance without rereading the entire Agent.
             // Pending refreshes still reread and fence all mutable authority.
@@ -403,22 +302,21 @@ impl AgentWorker {
                 if migration.is_some() {
                     counts.transport_attempts += 1;
                 }
-                let result = Box::pin(
-                    self.dependencies
-                        .operations
-                        .refresh_managed_context_at_origin(
-                            &candidate.agent_id,
-                            desired_revision,
-                            crate::agent_lifecycle::guidance::managed_v3(),
-                            &[
-                                crate::agent_lifecycle::guidance::managed_v3().into(),
-                                crate::agent_lifecycle::guidance::managed_v2().into(),
-                                crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
-                            ],
-                            migration.map(|migration| migration.origin.as_str()),
-                        ),
-                )
-                .await;
+                let result = self
+                    .dependencies
+                    .operations
+                    .refresh_managed_context_at_origin(
+                        &candidate.agent_id,
+                        desired_revision,
+                        crate::agent_lifecycle::guidance::managed_v3(),
+                        &[
+                            crate::agent_lifecycle::guidance::managed_v3().into(),
+                            crate::agent_lifecycle::guidance::managed_v2().into(),
+                            crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
+                        ],
+                        migration.map(|migration| migration.origin.as_str()),
+                    )
+                    .await;
                 if migration.is_some() && matches!(&result, Ok(false)) {
                     counts.transport_attempts -= 1;
                 }
@@ -431,7 +329,7 @@ impl AgentWorker {
         // The same sweep already validated the entire Agent. A paused,
         // stopping or already scheduled candidate cannot be recovered
         // by this observation. Changes remain visible on the next sweep.
-        if !candidate.recovery_eligible || self.defer_idle_ready(&candidate) {
+        if !candidate.recovery_eligible {
             counts.recovery_deferred += 1;
             return Ok(());
         }
@@ -439,39 +337,52 @@ impl AgentWorker {
             match recovery.route(&candidate.agent_id).await {
                 Ok(ReconnectAction::Ordinary { expected_revision })
                     if expected_revision == candidate.revision => {}
+                Ok(ReconnectAction::Ordinary { .. }) => {
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
                 Ok(ReconnectAction::Recovered) => {
                     counts.scheduled += 1;
                     return Ok(());
                 }
-                Ok(ReconnectAction::Ordinary { .. } | ReconnectAction::Deferred) => {
+                Ok(ReconnectAction::Deferred) => {
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
+                Err(RecoveryError::InvalidEvidence) => {
+                    tracing::error!(
+                        agent_id = %candidate.agent_id,
+                        "Agent connection reconciliation refused invalid capacity recovery evidence"
+                    );
+                    counts.recovery_deferred += 1;
+                    return Ok(());
+                }
+                Err(RecoveryError::Unavailable) => {
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        "Agent connection reconciliation capacity check unavailable"
+                    );
                     counts.recovery_deferred += 1;
                     return Ok(());
                 }
                 Err(error) => {
-                    match error {
-                        RecoveryError::InvalidEvidence => {
-                            tracing::error!(agent_id = %candidate.agent_id, "Agent connection reconciliation refused invalid capacity recovery evidence")
-                        }
-                        RecoveryError::Unavailable => {
-                            tracing::warn!(agent_id = %candidate.agent_id, "Agent connection reconciliation capacity check unavailable")
-                        }
-                        error => {
-                            tracing::warn!(agent_id = %candidate.agent_id, %error, "Agent connection reconciliation deferred by capacity recovery")
-                        }
-                    }
+                    tracing::warn!(
+                        agent_id = %candidate.agent_id,
+                        %error,
+                        "Agent connection reconciliation deferred by capacity recovery"
+                    );
                     counts.recovery_deferred += 1;
                     return Ok(());
                 }
             }
         }
-        let (store, scope) = connection_scope;
-        let candidate = ScopedCandidate {
-            shard_id: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
-            sandbox_id: candidate.sandbox_id.clone(),
-            placement_revision: scope.placement_revision,
-            id: candidate,
-        };
-        if Box::pin(self.reconcile_retained_connection(store, scope, &candidate)).await? {
+        if self
+            .dependencies
+            .store
+            .schedule_agent_connection_recovery(candidate.restart_request(rfc3339_at(now)))
+            .await?
+            == AgentConnectionRecoveryOutcome::Scheduled
+        {
             counts.scheduled += 1;
         }
         Ok(())
@@ -483,7 +394,6 @@ struct ReconcileCounts {
     ownership_attempted: u64,
     ownership_skipped: u64,
     foreign_ownership_deferred: u64,
-    earliest_foreign_deadline: Option<Instant>,
     scheduled: usize,
     context_runtime_deferred: u64,
     recovery_deferred: u64,

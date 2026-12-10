@@ -60,7 +60,7 @@ pub(super) fn decode_pair(rows: Vec<Document>) -> Result<AuthorityObservation, S
         .map_err(|_| malformed())?;
     let mode = match state.get_str("mode").map_err(|_| malformed())? {
         "legacy" => BillingMode::Legacy,
-        "nyxid" => BillingMode::External,
+        "nyxid" => BillingMode::NyxId,
         _ => return Err(malformed()),
     };
     Ok(AuthorityObservation::Retained { epoch, mode })

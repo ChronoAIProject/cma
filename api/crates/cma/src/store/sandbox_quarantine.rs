@@ -16,7 +16,6 @@ use super::sandbox_mongo::{
     MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 use super::transaction_terminal::GuardedTerminal as _;
-use crate::startup::Dependency;
 
 pub(super) const FIELD: &str = "retained_sandbox_quarantine";
 
@@ -51,22 +50,16 @@ pub(super) async fn retained(
         doc! {"reason": "invalid_retained_sandbox", "detected_at": layer2_core::now_rfc3339()};
     let update = doc! {"$set": { (FIELD): marker }};
     for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = rows.client().start_session().await.map_err(|error| {
-            quarantine_io(
-                &error,
-                false,
-                "cannot start retained Sandbox quarantine session",
-            )
-        })?;
+        let mut session = rows
+            .client()
+            .start_session()
+            .await
+            .map_err(|_| "cannot start retained Sandbox quarantine session")?;
         if let Err(error) = start_transaction(&mut session).await {
             if is_transient(&error) {
                 continue;
             }
-            return Err(quarantine_io(
-                &error,
-                false,
-                "cannot start retained Sandbox quarantine transaction",
-            ));
+            return Err("cannot start retained Sandbox quarantine transaction".into());
         }
         let current = match rows
             .find_one(exclude(identity.clone()))
@@ -78,13 +71,9 @@ pub(super) async fn retained(
                 let _ = session.abort_guarded().await;
                 continue;
             }
-            Err(error) => {
+            Err(_) => {
                 let _ = session.abort_guarded().await;
-                return Err(quarantine_io(
-                    &error,
-                    false,
-                    "cannot recheck retained Sandbox before quarantine",
-                ));
+                return Err("cannot recheck retained Sandbox before quarantine".into());
             }
         };
         let Some(current) = current else {
@@ -128,11 +117,7 @@ pub(super) async fn retained(
                 if is_transient(&error) {
                     continue;
                 }
-                return Err(quarantine_io(
-                    &error,
-                    true,
-                    "cannot quarantine retained Sandbox",
-                ));
+                return Err("cannot quarantine retained Sandbox".into());
             }
         }
         match commit_transaction(&mut session).await {
@@ -147,22 +132,12 @@ pub(super) async fn retained(
                 return Ok(None);
             }
             CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => continue,
-            CommitOutcome::Failed(error) => {
-                return Err(quarantine_io(
-                    &error,
-                    true,
-                    "cannot commit retained Sandbox quarantine",
-                ));
+            CommitOutcome::Failed(_) => {
+                return Err("cannot commit retained Sandbox quarantine".into())
             }
         }
     }
-    Dependency::record_startup_io(true);
     Err("retained Sandbox changed during quarantine".into())
-}
-
-fn quarantine_io(error: &mongodb::error::Error, ambiguous_write: bool, message: &str) -> String {
-    Dependency::observe_bounded_startup_io(error, ambiguous_write);
-    message.into()
 }
 
 /// The failed recovery has already been aborted. A fresh snapshot must prove
@@ -171,7 +146,11 @@ pub(super) async fn event_gap(
     store: &MongoSandboxStore,
     request: &SandboxRuntimeLossRequest,
 ) -> Result<bool, SandboxStoreError> {
-    let mut uncertain = None;
+    let marker = doc! {
+        "reason": "sandbox_event_sequence_gap",
+        "detected_at": layer2_core::now_rfc3339(),
+        "quarantine_id": uuid::Uuid::new_v4().to_string(),
+    };
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store.client.start_session().await.map_err(unavailable)?;
         match start_transaction(&mut session).await {
@@ -179,10 +158,10 @@ pub(super) async fn event_gap(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         }
-        let marker = match mark_event_gap(store, request, &mut session).await {
-            Ok(EventGap::Held(saved)) => {
+        match mark_event_gap(store, request, &marker, &mut session).await {
+            Ok(EventGap::Held { ours }) => {
                 let _ = session.abort_guarded().await;
-                if uncertain.is_some() && uncertain == saved {
+                if ours {
                     report_event_gap(request);
                 }
                 return Ok(true);
@@ -191,7 +170,7 @@ pub(super) async fn event_gap(
                 let _ = session.abort_guarded().await;
                 return Ok(false);
             }
-            Ok(EventGap::Marked(marker)) => marker,
+            Ok(EventGap::Marked) => {}
             Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
                 continue;
@@ -203,14 +182,13 @@ pub(super) async fn event_gap(
                     TransactionEventError::Driver(error) => unavailable(error),
                 });
             }
-        };
+        }
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
                 report_event_gap(request);
                 return Ok(true);
             }
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(_) => uncertain = Some(marker),
+            CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => continue,
             CommitOutcome::Failed(error) => return Err(unavailable(error)),
         }
     }
@@ -224,7 +202,7 @@ pub(super) async fn event_gap(
         .await
         .map_err(unavailable)?;
     if let Some(saved) = row.as_ref().and_then(|row| row.get(FIELD)) {
-        if uncertain.is_some() && saved.as_document() == uncertain.as_ref() {
+        if saved.as_document() == Some(&marker) {
             report_event_gap(request);
         }
         return Ok(true);
@@ -233,14 +211,15 @@ pub(super) async fn event_gap(
 }
 
 enum EventGap {
-    Held(Option<Document>),
+    Held { ours: bool },
     Superseded,
-    Marked(Document),
+    Marked,
 }
 
 async fn mark_event_gap(
     store: &MongoSandboxStore,
     request: &SandboxRuntimeLossRequest,
+    marker: &Document,
     session: &mut ClientSession,
 ) -> Result<EventGap, TransactionEventError> {
     let identity = doc! {"_id": request.sandbox_id.as_str()};
@@ -254,7 +233,9 @@ async fn mark_event_gap(
         return Ok(EventGap::Superseded);
     };
     if let Some(saved) = row.get(FIELD) {
-        return Ok(EventGap::Held(saved.as_document().cloned()));
+        return Ok(EventGap::Held {
+            ours: saved.as_document() == Some(marker),
+        });
     }
     if row.contains_key(sandbox_claims::FIELD)
         || row.contains_key(super::native_retirement_action::FIELD)
@@ -277,17 +258,6 @@ async fn mark_event_gap(
         Err(TransactionEventError::Domain(SandboxStoreError::SequenceConflict)) => {}
         Err(error) => return Err(error),
     }
-    let incident = layer2_core::DeterministicKeyTree::new(
-        request.sandbox_id.as_str(),
-        format!("event-gap-at-{head}"),
-        request.expected_revision,
-    )
-    .supervisor_operation_key("sandbox-event-quarantine");
-    let marker = doc! {
-        "reason": "sandbox_event_sequence_gap",
-        "detected_at": &request.observed_at,
-        "quarantine_id": incident.as_str(),
-    };
     // Event appends advance the parent head in their transaction. Writing the
     // snapshot's parent also fences a concurrent publication or account claim.
     let mut filter = sandbox_claims::without_claim(exclude(identity));
@@ -303,7 +273,7 @@ async fn mark_event_gap(
         .await
         .map_err(TransactionEventError::Driver)?;
     Ok(if changed.matched_count == 1 {
-        EventGap::Marked(marker)
+        EventGap::Marked
     } else {
         EventGap::Superseded
     })

@@ -48,7 +48,8 @@ impl Peer {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let credential = CredentialHolder::new();
         credential
-            .install(&CredentialPlan {
+            .install(&CredentialFrame {
+                operation_id: "contract-install".into(),
                 value: RuntimeCredential::new("contract-scoped-fixture"),
                 custody_generation: Some(1),
                 github_route: None,

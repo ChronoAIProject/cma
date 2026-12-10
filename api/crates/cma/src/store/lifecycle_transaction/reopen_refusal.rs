@@ -1,57 +1,9 @@
-use std::collections::BTreeSet;
-
-use layer2_core::sandbox::store::{
-    ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
-};
+use layer2_core::sandbox::store::{ReopenRefusalFence, SandboxStoreError};
 use layer2_core::sandbox::Sandbox;
 use mongodb::{bson::doc, ClientSession};
 
 use super::{ApplyError, MongoSandboxStore};
-use crate::store::{
-    agent_conversation_store::checkpoint,
-    agent_ownership::{CapturedFenceError, FenceError},
-    agents,
-    transaction_terminal::session_is_admitted_for,
-};
-
-impl From<CapturedFenceError> for ApplyError {
-    fn from(error: CapturedFenceError) -> Self {
-        match error {
-            CapturedFenceError::NeedMembers(members) => Self::NeedMembers(members),
-            CapturedFenceError::Fence(FenceError::Domain(error)) => Self::Domain(error),
-            CapturedFenceError::Fence(FenceError::Driver(error)) => Self::Driver(error),
-        }
-    }
-}
-
-pub(super) fn admitted_members(
-    store: &MongoSandboxStore,
-    mutation: &SandboxLifecycleMutation,
-    refusal: Option<&ReopenRefusalFence>,
-) -> BTreeSet<String> {
-    let mut members: BTreeSet<String> =
-        store.reopened_fence_members(mutation).into_iter().collect();
-    if let Some(member) =
-        store
-            .agent_ownership
-            .as_deref()
-            .zip(refusal)
-            .and_then(|(ownership, refusal)| {
-                refusal
-                    .owner
-                    .as_ref()
-                    .filter(|owner| {
-                        owner.agent_id == refusal.agent_id
-                            && owner.epoch != 0
-                            && ownership.uses_member_admission(&owner.instance_id)
-                    })
-                    .map(|owner| owner.instance_id.clone())
-            })
-    {
-        members.insert(member);
-    }
-    members
-}
+use crate::store::{agent_conversation_store::checkpoint, agent_ownership::FenceError, agents};
 
 pub(super) async fn fence(
     store: &MongoSandboxStore,
@@ -60,20 +12,6 @@ pub(super) async fn fence(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let stale = || ApplyError::Domain(SandboxStoreError::Conflict);
-    if let Some(member) = store.agent_ownership.as_deref().and_then(|ownership| {
-        refusal
-            .owner
-            .as_ref()
-            .filter(|owner| {
-                owner.agent_id == refusal.agent_id
-                    && owner.epoch != 0
-                    && ownership.uses_member_admission(&owner.instance_id)
-                    && !session_is_admitted_for(session.id(), &owner.instance_id)
-            })
-            .map(|owner| owner.instance_id.clone())
-    }) {
-        return Err(ApplyError::NeedMembers(vec![member]));
-    }
     if let Some(lanes) = &store.released_lanes {
         let released = refusal.released.as_ref().ok_or_else(stale)?;
         let lane = sandbox.managed_runtime_lane().ok_or_else(stale)?;

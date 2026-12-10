@@ -8,7 +8,7 @@ impl ProviderHostedControlTransport {
         &self,
         handle: &RuntimeHandle,
     ) -> tokio::io::DuplexStream {
-        self.seed_native_connection(handle, native_pool::NativeHttpLane::Status)
+        self.seed_native_connection(handle, native_pool::NativeHttpLane::Control)
             .await
             .0
     }
@@ -27,16 +27,7 @@ impl ProviderHostedControlTransport {
         lane: native_pool::NativeHttpLane,
     ) -> (tokio::io::DuplexStream, tokio::sync::watch::Receiver<bool>) {
         let endpoint = self.endpoint(handle).await.unwrap();
-        let _existing_lanes: Vec<_> = self
-            .state
-            .lock()
-            .await
-            .native_http
-            .values()
-            .cloned()
-            .collect();
         let slot = self.native_slot_for(&endpoint, lane).await.unwrap();
-        drop(_existing_lanes);
         let cancelled = slot.cancellation();
         let mut lease = self.native_checkout(&endpoint, slot).await.unwrap();
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -45,7 +36,6 @@ impl ProviderHostedControlTransport {
             .unwrap();
         lease.connection = Some(native_pool::NativeConnection {
             sender,
-            _closing: None,
             _driver: native_pool::AbortOnDrop(tokio::spawn(async move {
                 let _ = connection.await;
             })),

@@ -50,7 +50,6 @@ use utoipa::OpenApi;
         http::connections::capabilities,
         http::connections::create,
         http::connections::list,
-        http::connections::census,
         http::relay_resource_connections::list,
         http::connections::read,
         http::connections::cancel,

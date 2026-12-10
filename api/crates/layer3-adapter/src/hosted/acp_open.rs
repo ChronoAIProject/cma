@@ -1,6 +1,5 @@
 //! Open one attachment under its explicit transport flow-control policy.
 use super::*;
-use crate::hosted::hosted_control_transport::validate_attachment_ready;
 use crate::ingress_budget::diagnostic::make;
 use crate::ingress_budget::{
     sizing, AdmittedError, AllocationPlan, IngressClass, IngressWorkScope, OwnedWork, SharedOwned,
@@ -296,19 +295,15 @@ impl Bridge {
             }
             _ => None,
         };
-        let declaration = match declaration {
-            ingress::IncomingFrame::Legacy(declaration) => declaration,
-            ingress::IncomingFrame::Admitted(declaration) => (*declaration).clone(),
-        };
-        let (output_stream, acknowledged_prefix) =
-            validate_attachment_ready(declaration, |declaration| {
-                validate_ready(
-                    declaration,
-                    expected_agent,
-                    output_json_budget,
-                    json_pools.as_ref(),
-                )
-            })?;
+        let output_stream = validate_ready(
+            match declaration {
+                ingress::IncomingFrame::Legacy(declaration) => declaration,
+                ingress::IncomingFrame::Admitted(declaration) => (*declaration).clone(),
+            },
+            expected_agent,
+            output_json_budget,
+            json_pools.as_ref(),
+        )?;
         drop(ready_copy);
         if json_pools.is_some() && output_stream.is_none() {
             return Err(make(
@@ -390,7 +385,7 @@ impl Bridge {
                     ingress.as_ref(),
                     "shared pending calls",
                 )?,
-                request_namespace: super::super::startup_timing::attachment_id(),
+                request_namespace: uuid::Uuid::new_v4().to_string(),
                 next_id: AtomicI64::new(1),
                 recovery: Mutex::new(
                     recovery::PromptRecovery::new(recovered_prompt, ingress.as_ref())?,
@@ -399,16 +394,15 @@ impl Bridge {
                 conversation: Mutex::new(ConversationState::default(), ingress.as_ref())?,
                 output: output_stream
                     .map(|stream| {
-                        let mut output = output::ReliableOutput::new(
+                        output::ReliableOutput::new(
                             stream,
                             acknowledgements,
                             settings.bounded_raw_output,
                             json_pools,
                             aggregate,
                             ingress.as_ref(),
-                        )?;
-                        output.set_acknowledged_prefix(acknowledged_prefix);
-                        Mutex::new(output, ingress.as_ref()).map_err(AdapterError::from)
+                        )
+                        .and_then(|value| Mutex::new(value, ingress.as_ref()).map_err(Into::into))
                     })
                     .transpose()?,
                 blocked: Mutex::new(HashMap::new(), ingress.as_ref())?,
@@ -441,7 +435,7 @@ impl Bridge {
         };
         if let Some(session) = &startup_session {
             bridge.activate_session(session.clone(), &updates).await?;
-            bridge.arm_output_activation(session).await?;
+            bridge.activate_output(session, &updates).await?;
         }
         let input = M::input(&bridge, &updates).await?;
 
@@ -485,7 +479,7 @@ impl Bridge {
             .transpose()?;
         let conversation_id = bridge.session().await?;
         bridge.release_recovered_prompt(&updates).await;
-        bridge.arm_output_activation(&conversation_id).await?;
+        bridge.activate_output(&conversation_id, &updates).await?;
         let channel = M::finish(input, conversation_id, public_identity)?;
         opening_tasks.armed = false;
         Ok(OpenedBridge {

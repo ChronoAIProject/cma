@@ -12,7 +12,7 @@ use layer2_core::{
     AgentId, SubjectId, WorktreeId,
 };
 
-pub(in crate::store) async fn attach(
+async fn attach(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
     id: &str,

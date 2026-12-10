@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox_usage_evidence::{freeze_measured, FrozenMeasuredMinute, MeasuredError};
 use layer3_adapter::sandbox_metrics::PhysicalSeries;
 use serde::{Deserialize, Serialize};
@@ -80,19 +79,10 @@ impl MeasuredInput {
         let result_digest = frozen.as_ref().map(|f| {
             hash(&serde_json::to_vec(&(f.fact(), &self.resource)).expect("finite integer fact"))
         });
-        let fact_key =
-            DeterministicKeyTree::new(&self.stream.id, &self.stream.source_epoch, self.minute);
-        let fact_id = self.predecessor.as_ref().map_or_else(
-            || super::super::payload::billing_id(&fact_key, "measured-fact", ""),
-            |head| head.fact_id.clone(),
-        );
-        let revision = self
+        let fact_id = self
             .predecessor
             .as_ref()
-            .map_or(Some(1), |head| head.revision.checked_add(1))
-            .filter(|revision| *revision <= i64::MAX as u64)
-            .ok_or_else(corrupt)?;
-        let event_key = DeterministicKeyTree::new(&self.stream.id, &fact_id, revision);
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), |h| h.fact_id.clone());
         let manifest = Manifest {
             version: 1,
             retained_from: None,
@@ -111,8 +101,8 @@ impl MeasuredInput {
             manifest,
             bytes,
             result_digest,
-            event_id: super::super::payload::billing_id(&event_key, "measured-event", ""),
-            opening_id: super::super::payload::billing_id(&event_key, "measured-opening", ""),
+            event_id: uuid::Uuid::new_v4().to_string(),
+            opening_id: uuid::Uuid::new_v4().to_string(),
             fact_id,
         })
     }

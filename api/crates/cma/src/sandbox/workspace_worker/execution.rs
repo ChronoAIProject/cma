@@ -1,7 +1,6 @@
 use super::*;
 
 impl WorkspaceWorker {
-    #[cfg(test)]
     pub(in crate::sandbox) async fn run_until_ready_observing_bootstrap(
         &self,
         id: &WorkspaceId,
@@ -36,6 +35,7 @@ impl WorkspaceWorker {
                     workspace_id = %id,
                     sandbox_id = %sandbox.id,
                     child_status = ?child.status,
+                    child_step = ?child.work.step,
                     parent_wait_ms = started.elapsed().as_millis() as u64,
                     "Sandbox finished observing its Workspace bootstrap"
                 );
@@ -48,7 +48,6 @@ impl WorkspaceWorker {
         }
     }
 
-    #[cfg(test)]
     pub async fn run_until_ready(
         &self,
         id: &WorkspaceId,
@@ -120,7 +119,7 @@ impl WorkspaceWorker {
             tracing::debug!(
                 workspace_id = %workspace.id,
                 sandbox_id = %workspace.sandbox_id,
-                workspace_status = ?workspace.status,
+                step = ?workspace.work.step,
                 claim_fence = workspace.work.lease.as_ref().map(|lease| lease.fence),
                 store_result = super::authority::workspace_store_result(result.as_ref().err()),
                 "Workspace execution policy publication ended"

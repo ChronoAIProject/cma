@@ -187,33 +187,23 @@ pub(super) fn models(
 
 /// Compose explicit file publication and owner uploads to the retained home.
 pub(super) fn agent_files(
-    runtime_store: Arc<crate::store::MongoSandboxStore>,
+    store: Arc<dyn layer2_core::sandbox::agent_artifacts::AgentArtifactStore>,
     access: Arc<layer2_core::resource_access::ResourceAccessService>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     config: &crate::config::Config,
 ) -> Router {
     let filesystem_adapter = adapter.clone();
     layer1_public::rest::agent_attachments_router(
-        layer2_core::sandbox::agent_attachments::AgentAttachmentService::with_runtime_hydrator(
+        layer2_core::sandbox::agent_attachments::AgentAttachmentService::new(
             access.clone(),
-            adapter.clone(),
-            Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
-                adapter,
-                &config.deployment_id,
-                runtime_store.clone(),
-            )),
+            adapter,
         ),
     )
     .merge(layer1_public::rest::agent_filesystem_router(
         layer2_core::sandbox::agent_filesystem::AgentFileService::new(
             access.clone(),
-            filesystem_adapter.clone(),
-        )
-        .with_runtime_hydrator(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
             filesystem_adapter,
-            &config.deployment_id,
-            runtime_store.clone(),
-        ))
+        )
         .with_task_experience(config.task_experience.clone())
         .with_computer_recovery(
             config.features.computer_recovery_enabled,
@@ -224,7 +214,7 @@ pub(super) fn agent_files(
         .with_runtime_policy(config.runtime_policy()),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
-        layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(runtime_store, access),
+        layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(store, access),
     ))
 }
 

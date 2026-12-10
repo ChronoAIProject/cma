@@ -31,7 +31,6 @@ pub(super) async fn respond(
         return false;
     }
     match fault % 1000 {
-        0 => {}
         1 => {
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
@@ -280,7 +279,8 @@ async fn native_ownership_body_reset_preserves_the_received_status() {
 #[tokio::test]
 async fn native_revoke_keeps_transient_body_loss_distinct_from_terminal_validation() {
     use crate::owner_protocol::{
-        ReceiverCleanup, ReceiverSettlementFailure as Failure, ReceiverSettlementWatch,
+        ReceiverCleanup, ReceiverConfirmationCustody, ReceiverSettlementFailure as Failure,
+        ReceiverSettlementWatch,
     };
 
     let fixture = fixture().await;
@@ -295,23 +295,27 @@ async fn native_revoke_keeps_transient_body_loss_distinct_from_terminal_validati
     .unwrap();
     drop(lease);
     let receiver = authority.receivers.lock().unwrap()[0].clone();
+    let custody = ReceiverConfirmationCustody::PossiblyDelivered;
     let watch = ReceiverSettlementWatch::default();
 
     fixture.state.fault.store(3002, Ordering::SeqCst);
     assert_eq!(
-        receiver.settle_typed(&watch).await,
+        receiver.settle_typed(custody, &watch).await,
         Err(Failure::Unavailable)
     );
     assert_eq!(watch.terminal(), None);
 
     // The next exact attempt can settle the same custody after transport recovers.
     assert_eq!(
-        receiver.settle_typed(&watch).await,
+        receiver.settle_typed(custody, &watch).await,
         Ok(ReceiverCleanup::Acknowledged)
     );
 
     fixture.state.fault.store(3403, Ordering::SeqCst);
-    assert_eq!(receiver.settle_typed(&watch).await, Err(Failure::Invalid));
+    assert_eq!(
+        receiver.settle_typed(custody, &watch).await,
+        Err(Failure::Invalid)
+    );
     assert_eq!(watch.terminal(), Some(Failure::Invalid));
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;

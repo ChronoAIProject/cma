@@ -17,9 +17,9 @@ const parent: SandboxDetail = {
   lifecycle: {
     ...base.lifecycle!,
     operation: {
-      opId: 'revive-operation',
-      opKind: 'revive_sandbox',
-      phase: 'executing',
+      purpose: 'revive',
+      phase: 'runtime_provisioning',
+      startedAt: AGENT_DETAIL.createdAt,
     },
   },
 };
@@ -50,19 +50,7 @@ it.each([
       ...parent,
       lifecycle: {
         ...parent.lifecycle!,
-        operation: { ...parent.lifecycle!.operation!, opKind: 'update_sandbox_image' },
-      },
-    },
-    'alice',
-  ],
-  [
-    'rollback',
-    agent,
-    {
-      ...parent,
-      lifecycle: {
-        ...parent.lifecycle!,
-        operation: { ...parent.lifecycle!.operation!, phase: 'fencing_rollback' },
+        operation: { ...parent.lifecycle!.operation!, purpose: 'image_rotation' },
       },
     },
     'alice',
@@ -74,7 +62,7 @@ it.each([
       ...parent,
       lifecycle: {
         ...parent.lifecycle!,
-        pause: { allowed: false, reason: 'checkpoint_in_progress' },
+        checkpoint: { phase: 'capture', epoch: 1, startedAt: AGENT_DETAIL.createdAt },
       },
     },
     'alice',

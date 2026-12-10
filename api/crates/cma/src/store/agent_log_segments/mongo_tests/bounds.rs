@@ -136,7 +136,7 @@ async fn sealed_pages_and_audit_units_have_bounded_work_as_history_grows() {
             let page_elapsed = started.elapsed();
             let reading = trace.lock().unwrap().clone();
             assert!(reading.read_commands <= 15);
-            assert!(reading.catalog_commands <= 2);
+            assert_eq!(reading.catalog_commands, 2);
             assert_eq!(reading.probes.len(), 4);
             assert_eq!(&consumed[..3], &[1, 0, u64::from(limit)]);
             assert_eq!(reading.source_rows, usize::from(limit));
@@ -171,7 +171,7 @@ async fn sealed_pages_and_audit_units_have_bounded_work_as_history_grows() {
         let elapsed = started.elapsed();
         let reading = trace.lock().unwrap().clone();
         assert_eq!(reading.source_rows, 2);
-        assert!(reading.catalog_commands <= 1);
+        assert_eq!(reading.catalog_commands, 1);
         assert_eq!(reading.probes.len(), 2);
         assert!(reading.read_commands <= 12);
         let explain_started = std::time::Instant::now();

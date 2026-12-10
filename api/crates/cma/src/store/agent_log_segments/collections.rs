@@ -1,8 +1,3 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
-
 use crate::store::{durability::majority_collection, sandbox_mongo::MongoSandboxStore};
 use mongodb::{bson::Document, Collection, Database};
 
@@ -29,7 +24,6 @@ pub(in crate::store) struct SegmentCollections {
     pub(in crate::store) projections: Collection<Document>,
     pub(in crate::store) evidence: Collection<Document>,
     pub(in crate::store) audits: Collection<Document>,
-    observed: Arc<AtomicBool>,
 }
 
 impl SegmentCollections {
@@ -41,15 +35,6 @@ impl SegmentCollections {
             projections: majority_collection(database, super::PROJECTIONS),
             evidence: majority_collection(database, super::EVIDENCE),
             audits: majority_collection(database, super::AUDITS),
-            observed: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    pub(in crate::store) fn observed(&self) -> bool {
-        self.observed.load(Ordering::Relaxed)
-    }
-
-    pub(in crate::store) fn note_observed(&self) {
-        self.observed.store(true, Ordering::Relaxed);
     }
 }

@@ -354,8 +354,8 @@ impl InlineAgentLifecycle {
             None,
         )?;
         let github = layer2_core::ServiceId::new(GITHUB_SERVICE);
-        if !content.service_scopes.contains(&github) {
-            content.service_scopes.push(github);
+        if !content.nyxid_services.contains(&github) {
+            content.nyxid_services.push(github);
         }
         let profile = self
             .repository_connection_profile(caller, input, content)
@@ -406,8 +406,8 @@ impl InlineAgentLifecycle {
         input: &ProvisionInput,
         content: SandboxProfileContent,
     ) -> Result<SandboxProfileRef, AgentLifecycleProvisioningError> {
-        let profiles = self.lifecycle_profiles(&caller.subject, &input.lease);
-        let target = profiles
+        let target = self
+            .profiles
             .create_sandbox_configured_for_owner(
                 &caller.subject,
                 &format!("agent-manager:{}:repository-connection", input.lease.id),

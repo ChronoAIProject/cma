@@ -45,11 +45,6 @@ impl PrivateProfileCreationService {
         })
     }
 
-    /// Keep the caller's validation settings when selecting a store for one operation.
-    pub fn with_store(&self, store: Arc<dyn BotProfileStore>) -> Arc<Self> {
-        Self::new(store, self.bounds, Arc::clone(&self.scanner))
-    }
-
     pub async fn create_agent(
         &self,
         authority: &BotOwnerAuthority,

@@ -2,8 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
+use super::{Sandbox, SandboxLifecycleState, SandboxModelError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +19,7 @@ pub struct SandboxRecoveryPause {
     pub notice: Option<String>,
 }
 
-impl SandboxLifecycleMetadata {
+impl SandboxLifecycleState {
     pub(super) fn select_home_recovery(
         &self,
     ) -> Result<Option<Box<SandboxHomeRecovery>>, SandboxModelError> {
@@ -98,21 +97,27 @@ impl Sandbox {
         self.lifecycle.home_recovery.as_deref()
     }
 
-    /// Qualify the exact retained Home before the numbered Revive dispatch.
-    pub fn verify_revive_home(
-        &self,
+    pub fn complete_lifecycle_home_verification(
+        &mut self,
         verified: &SandboxHomeRecovery,
-        lease: &ActiveOpLease,
+        holder: &str,
+        fence: u64,
+        at: String,
     ) -> Result<(), SandboxModelError> {
-        if lease.op_kind != MajorOpKind::ReviveSandbox
-            || lease.phase != OpExecPhase::Executing
-            || self.in_flight_operation() != Some(lease)
-            || self.retained_home_recovery() != Some(verified)
-        {
+        self.require_unpublished_runtime_quiescence()?;
+        if self.retained_home_recovery() != Some(verified) {
             return Err(invalid());
         }
-        self.require_unpublished_runtime_quiescence()?;
-        verified.validate_for(self)
+        verified.validate_for(self)?;
+        self.advance_recovery_phase(
+            super::SandboxRevivePhase::CheckpointVerification,
+            super::SandboxRevivePhase::RuntimeProvisioning,
+            super::SandboxImageRotationPhase::CheckpointVerification,
+            super::SandboxImageRotationPhase::RuntimeProvisioning,
+            holder,
+            fence,
+            at,
+        )
     }
 }
 

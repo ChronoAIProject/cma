@@ -33,18 +33,6 @@ impl TriggerExecutionProof {
             None if binding.is_onboarding() => {}
             None => return Err(CommandLedgerError::Corrupt),
         }
-        Self::checked_local(binding, command, agent, parent, owner, policy)
-    }
-
-    /// Validate the original binding and command held in one in-memory store snapshot.
-    pub(in crate::sandbox) fn checked_local(
-        binding: TriggerFirstMessageBinding,
-        command: &AdmittedAgentCommand,
-        agent: Agent,
-        parent: Sandbox,
-        owner: ResourceOwner,
-        policy: ResourcePolicyFence,
-    ) -> Result<Self, CommandLedgerError> {
         binding.require_command(command)?;
         binding.require_agent(&agent)?;
         binding.require_parent(&parent, &owner)?;
@@ -56,7 +44,10 @@ impl TriggerExecutionProof {
             != Some(&binding)
             || !agent.status.is_live()
             || agent.requested_stop_reason.is_some()
-            || parent.status != SandboxStatus::Active
+            || !matches!(
+                parent.status,
+                SandboxStatus::Active | SandboxStatus::CredentialRotating
+            )
             || parent.lifecycle.checkpoint_capture.is_some()
             || policy.sandbox_id != parent.id
             || policy.sandbox_created_at != parent.created_at

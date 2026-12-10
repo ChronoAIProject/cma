@@ -1,7 +1,6 @@
 //! Authenticate a separate relay capability against fresh provider and custody state.
 use super::*;
 use crate::auth::persistence::SecretValue;
-use crate::store::agent_tool_open::OpenPublication;
 use layer2_core::sandbox::AgentStatus;
 
 pub(crate) struct AuthenticatedProviderTool {
@@ -62,12 +61,9 @@ impl MongoProviderToolSource {
             // Native discovery can follow confirm_open before the worker
             // publishes Ready. A confirmed receipt proves the native identity;
             // actual tool effects additionally require published agent state.
-            let restart_open = record.scope.numbered_open.is_some();
+            let restart_open = record.request.restart_runtime.is_some();
             let generation_matches = if restart_open {
-                let (_, publication) = self
-                    .read_numbered_open(&record.scope, &record.request, record.fence, session)
-                    .await?;
-                publication == OpenPublication::Published || setup
+                crate::store::agent_tool_open::matches(lineage, &record.request)
             } else {
                 agent.conversation.runtime_generation == record.scope.runtime.provision_generation
             };

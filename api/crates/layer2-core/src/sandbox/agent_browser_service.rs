@@ -73,7 +73,7 @@ impl AgentFileService {
             self.finish(&authorized, agent_id, capability).await?;
             return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
         }
-        if !sandbox.status.accepts_work() {
+        if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
             return Ok(BrowserObservationView {
                 agent_id: agent_id.to_string(),
                 runtime_incarnation: incarnation,
@@ -209,7 +209,6 @@ impl AgentFileService {
             observer,
             context_id,
         };
-        self.hydrate_runtime(sandbox).await?;
         let receipt = adapter
             .browser(&RuntimeHandle(runtime(sandbox)?), &request)
             .await

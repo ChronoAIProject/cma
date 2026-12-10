@@ -94,8 +94,15 @@ impl AgentLiveSource for LiveSource {
                 _ = relay.follow(id, &publisher, Some(ready)) => (),
             }
         };
-        if !self.0.generation_tasks.spawn(follow) {
-            return Err(AgentLiveError::Capacity);
+        match &self.0.generation_tasks {
+            Some(tasks) => {
+                if !tasks.spawn(follow) {
+                    return Err(AgentLiveError::Capacity);
+                }
+            }
+            None => {
+                tokio::spawn(follow);
+            }
         }
         Ok(Some(subscription.with_admission_deadline(
             admission,

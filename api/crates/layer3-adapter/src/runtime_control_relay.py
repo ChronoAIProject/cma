@@ -10,7 +10,7 @@ CONNECT_RETRY_SECONDS = 2.5
 
 def connect():
     deadline = time.monotonic() + CONNECT_RETRY_SECONDS
-    delay = 0.005
+    delay = 0.05
     while True:
         try:
             return socket.create_connection(("127.0.0.1", 9090), timeout=5)
@@ -24,7 +24,7 @@ def connect():
             events = dict(poller.poll(max(1, int(min(delay, remaining) * 1000))))
             if any(events.get(fd, 0) & (select.POLLHUP | select.POLLERR) for fd in (0, 1)):
                 raise OSError("relay caller closed")
-            delay = min(0.025, delay * 1.5)
+            delay = min(0.1, delay * 2)
 
 
 def relay():

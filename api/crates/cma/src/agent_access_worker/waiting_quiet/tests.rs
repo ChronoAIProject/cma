@@ -1,8 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{AgentStore, SandboxEventStore, SandboxStore};
-use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
+use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
+use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
 
 use super::*;
 use crate::store::agent_access_requests::tests::approved_fixture;
@@ -45,45 +44,22 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
         .await
         .unwrap()
         .unwrap();
-    let at = layer2_core::now_rfc3339();
-    let pause = ActiveOpLease::successor(
-        active.operation_lease(),
-        format!("pause:{}", active.id),
-        MajorOpKind::PauseSandbox,
-        "fixture-worker".into(),
-        DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
     let mut pausing = active.clone();
     pausing
-        .begin_pause(at.clone(), None, pause.clone())
+        .begin_pause(layer2_core::now_rfc3339(), None)
         .unwrap();
     store
         .save_sandbox(active.revision, pausing.clone())
         .await
         .unwrap();
-    let rows = client
-        .database(&database)
-        .collection::<Document>("sandboxes");
-    let admitted = rows
-        .update_one(
-            doc! {
-                "_id": pausing.id.as_str(),
-                "status": "pausing",
-                "revision": i64::try_from(pausing.revision).unwrap(),
-            },
-            doc! {"$set": {"op_lease": serialize_to_document(&pause).unwrap()}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(admitted.matched_count, 1);
     observe_waiting(&store, &approved, &pausing).await;
 
     let mut paused = pausing.clone();
-    paused
-        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at)
-        .unwrap();
-    assert!(paused.in_flight_operation().is_none());
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    paused.lifecycle.operation = None;
+    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    paused.revision += 1;
     store
         .save_sandbox(pausing.revision, paused.clone())
         .await
@@ -100,59 +76,13 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
 
     // Model the lifecycle worker's completed owner-initiated resume. The access
     // worker sees Active again and atomically schedules hot credential delivery.
-    let at = layer2_core::now_rfc3339();
-    let revive = ActiveOpLease::successor(
-        paused.operation_lease(),
-        format!("revive:{}", paused.id),
-        MajorOpKind::ReviveSandbox,
-        pause.owner_member,
-        DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
-    let mut reviving = paused.clone();
-    reviving.begin_revive(at.clone(), revive.clone()).unwrap();
+    let mut resumed = active.clone();
+    resumed.revision = paused.revision + 1;
+    resumed.lifecycle.next_authority = paused.lifecycle.next_authority + 1;
     restarted
-        .save_sandbox(paused.revision, reviving.clone())
+        .save_sandbox(paused.revision, resumed.clone())
         .await
         .unwrap();
-    let admitted = rows
-        .update_one(
-            doc! {
-                "_id": reviving.id.as_str(),
-                "status": "reviving",
-                "revision": i64::try_from(reviving.revision).unwrap(),
-                "op_lease.op_fence": i64::try_from(pause.op_fence).unwrap(),
-            },
-            doc! {"$set": {"op_lease": serialize_to_document(&revive).unwrap()}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(admitted.matched_count, 1);
-    observe_waiting(&restarted, &approved, &reviving).await;
-
-    let mut resumed = reviving.clone();
-    let mut binding = reviving.retained_runtime_binding().unwrap().clone();
-    let generation = binding.provision_generation.unwrap() + 1;
-    binding.provision_generation = Some(generation);
-    binding.boot_id = Some("c".repeat(32));
-    binding.bound_at.clone_from(&at);
-    resumed.lifecycle.runtime_generation_high_water = generation;
-    resumed
-        .publish_same_image_revival(&revive, binding, at)
-        .unwrap();
-    restarted
-        .save_sandbox(reviving.revision, resumed.clone())
-        .await
-        .unwrap();
-    let mut requester = restarted
-        .get_agent(&approved.requester.agent_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = requester.revision;
-    requester.conversation.runtime_generation = Some(generation);
-    requester.revision += 1;
-    restarted.save_agent(revision, requester).await.unwrap();
     schedule(&restarted, &approved, &resumed, async { Ok(true) })
         .await
         .unwrap();
@@ -169,12 +99,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     assert_eq!(parent.status, SandboxStatus::Active);
     assert_eq!(parent.runtime, resumed.runtime);
     assert_eq!(parent.lifecycle, resumed.lifecycle);
-    assert!(parent.in_flight_operation().is_none());
-    assert_eq!(parent.operation_lease(), Some(&revive));
-    assert_eq!(
-        scheduled.progress.sandbox_operation_fence,
-        Some(revive.op_fence)
-    );
+    assert!(parent.lifecycle.operation.is_none());
     assert!(scheduled.progress.pause_operation_id.is_none());
     let hot = scheduled.progress.hot_update.as_ref().unwrap();
     assert_eq!(Some(&hot.runtime), resumed.runtime.as_ref());

@@ -13,6 +13,7 @@ use super::store::{
 };
 use super::{
     Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    WorkspaceWorkStep,
 };
 use crate::profiles::store::{ProfileStoreError, ProfileUseRecorder, WorkspaceProfileStore};
 use crate::profiles::{
@@ -24,7 +25,7 @@ use crate::{
     now_rfc3339, Caller, Capability, SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use support::{profile_error, require, require_launch, store_error, trust_error, workspace};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +105,6 @@ pub struct WorkspaceService {
     store: Arc<dyn WorkspaceServiceStore>,
     profiles: Arc<dyn WorkspaceProfileStore>,
     profile_uses: Arc<dyn ProfileUseRecorder>,
-    prepare_recovery_wake: Arc<OnceLock<Arc<tokio::sync::Notify>>>,
 }
 
 impl WorkspaceService {
@@ -131,7 +131,6 @@ impl WorkspaceService {
             store,
             profiles,
             profile_uses,
-            prepare_recovery_wake: Arc::default(),
         })
     }
 
@@ -144,13 +143,7 @@ impl WorkspaceService {
             store: self.store.clone(),
             profiles: self.profiles.clone(),
             profile_uses: self.profile_uses.clone(),
-            prepare_recovery_wake: self.prepare_recovery_wake.clone(),
         })
-    }
-
-    /// Mount the Workspace scheduler's admission wake before serving traffic.
-    pub fn attach_prepare_recovery_wake(&self, wake: Arc<tokio::sync::Notify>) {
-        self.prepare_recovery_wake.get_or_init(|| wake);
     }
 
     pub async fn create(
@@ -161,6 +154,7 @@ impl WorkspaceService {
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
         let sandbox = self.owned_sandbox(caller, sandbox_id).await?;
+        self.connections.check_sandbox(&sandbox).await?;
         if !sandbox.accepts_creation_admission() {
             return Err(WorkspaceServiceError::SandboxNotReady);
         }
@@ -196,6 +190,7 @@ impl WorkspaceService {
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
         let sandbox = self.owned_sandbox(caller, sandbox_id).await?;
+        self.connections.check_sandbox(&sandbox).await?;
         if !sandbox.accepts_creation_admission() {
             return Err(WorkspaceServiceError::SandboxNotReady);
         }
@@ -284,7 +279,33 @@ impl WorkspaceService {
         .await
     }
 
-    /// Parent-authorized creation for a declared Workspace while its Sandbox is Provisioning.
+    /// Parent-authorized provisioning path used while the sandbox is Installing.
+    pub async fn create_profile_workspace(
+        &self,
+        sandbox: &Sandbox,
+        profile: &WorkspaceProfileRef,
+        index: u16,
+    ) -> Result<Workspace, WorkspaceServiceError> {
+        if sandbox
+            .profile
+            .content
+            .workspace_profiles
+            .get(usize::from(index))
+            != Some(profile)
+        {
+            return Err(WorkspaceServiceError::OriginConflict);
+        }
+        let revision = self.exact_revision(profile).await?;
+        self.admit(
+            sandbox,
+            &revision,
+            WorkspaceOrigin::SandboxProfile { index },
+            WorkspaceAdmissionKind::SandboxProfile,
+            true,
+        )
+        .await
+    }
+
     pub async fn list(
         &self,
         caller: &Caller,
@@ -315,6 +336,7 @@ impl WorkspaceService {
         id: &WorkspaceId,
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
+        self.owned_workspace(caller, id).await?;
         self.store
             .begin_workspace_removal(id, &caller.subject, now_rfc3339())
             .await

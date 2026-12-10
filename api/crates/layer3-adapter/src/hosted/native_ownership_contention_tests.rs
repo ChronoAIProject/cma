@@ -62,11 +62,6 @@ async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
         }
     });
     wait_for_request(&fixture, "POST /runtime/control ").await;
-    assert_eq!(
-        fixture.state.opened.load(Ordering::SeqCst),
-        2,
-        "control must open its own stream instead of stealing the warm ownership lane"
-    );
     let confirmations_before = fixture.state.ownership_confirmations.load(Ordering::SeqCst);
     let pod_reads_before = fixture.state.pod_reads.load(Ordering::SeqCst);
     // Exceed both the three-second periodic interval and negotiation timeout.
@@ -76,11 +71,6 @@ async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
     let confirmations_after = fixture.state.ownership_confirmations.load(Ordering::SeqCst);
     let pod_reads_after = fixture.state.pod_reads.load(Ordering::SeqCst);
     let pool_entries = fixture.transport.state.lock().await.native_http.len();
-    assert_eq!(
-        fixture.state.opened.load(Ordering::SeqCst),
-        2,
-        "renewals must keep reusing the warm ownership stream while control is held"
-    );
     assert!(
         !control.is_finished(),
         "ordinary control must still hold its response"
@@ -584,45 +574,4 @@ async fn fresh_ownership_endpoint_fences_control_installed_during_discovery() {
         1,
         "old Control must never be replayed onto the replacement"
     );
-}
-
-#[tokio::test]
-async fn ownership_borrows_idle_status_stream_without_losing_it_to_control() {
-    let fixture = fixture().await;
-    let status = RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
-        sandbox_id: "sandbox-one".into(),
-        generation: 1,
-        home_identity: "a".repeat(43),
-    });
-    fixture.transport.exchange(&handle(), status).await.unwrap();
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
-
-    let endpoint = fixture.endpoint().await;
-    let authority = TestAuthority::new(7);
-    let lease = scope(authority, fixture.transport.receiver_lease(&endpoint))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        fixture.state.opened.load(Ordering::SeqCst),
-        1,
-        "ownership should adopt the idle status stream"
-    );
-    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 1);
-
-    fixture
-        .transport
-        .exchange(&handle(), RequestFrame::Resources)
-        .await
-        .unwrap();
-    assert_eq!(
-        fixture.state.opened.load(Ordering::SeqCst),
-        2,
-        "control must not steal the warm ownership stream"
-    );
-    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 2);
-
-    drop(lease);
-    fixture.transport.retire(&handle()).await.unwrap();
-    fixture.drained().await;
 }

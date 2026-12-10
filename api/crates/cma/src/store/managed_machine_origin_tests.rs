@@ -40,11 +40,10 @@ fn machine_home(id: &SandboxId, image: &str) -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: image.into(),
                     labels: BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -180,7 +179,10 @@ fn fixture(
             max_agents_per_workspace: 16,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::settled("2026-09-05T12:00:00Z".into()),
+        work: SandboxWorkState::new(
+            SandboxWorkStep::WaitForCredentialRotation,
+            "2026-09-05T12:00:00Z".into(),
+        ),
         revision: 3,
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -247,7 +249,7 @@ fn verify_creation_accepts_repository_choice_public_and_private_machine_sandboxe
     assert!(!public_sandbox
         .profile
         .content
-        .service_scopes
+        .nyxid_services
         .iter()
         .any(|service| service.as_str() == "api-github"));
     verify_creation(&public_sandbox, &public_row).unwrap();
@@ -263,7 +265,7 @@ fn verify_creation_accepts_repository_choice_public_and_private_machine_sandboxe
     assert!(private_sandbox
         .profile
         .content
-        .service_scopes
+        .nyxid_services
         .iter()
         .any(|service| service.as_str() == "api-github"));
     verify_creation(&private_sandbox, &private_row).unwrap();

@@ -1,12 +1,11 @@
 use super::*;
-use layer3_adapter::hosted::{
-    HostedAgentOpenSettings, HostedBackend, HostedControlTransport, HostedMutation,
-    HostedMutationReceipt,
-};
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, HostedControlTransport};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{
-    AgentSlot, BrowserObservation, BrowserOperation, BrowserReceipt, BrowserState,
+    AgentLaunch, BrowserObservation, BrowserOperation, BrowserReceipt, BrowserState,
     ConversationChannel, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeStore, RuntimeObservation,
 };
@@ -190,53 +189,24 @@ impl HostedBackend for RuntimeBoundary {
         }
         Ok(response)
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        match &self.native {
-            Some(native) => native.transport.exchange_mutation(handle, request).await,
-            None => self.backend.exchange_mutation(handle, request).await,
-        }
-    }
-
-    async fn attach_agent(
-        &self,
-        handle: &RuntimeHandle,
-        slot: &AgentSlot,
-        authority_fence: u64,
-        conversation: &str,
-        cwd: &str,
+        launch: FencedRequest<AgentLaunch>,
+        resume: Option<String>,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         if let Some(native) = &self.native {
             return native
                 .transport
-                .attach_agent(
-                    handle,
-                    slot,
-                    authority_fence,
-                    conversation,
-                    cwd,
-                    settings,
-                    updates,
-                )
+                .open_agent(handle, launch, resume, settings, updates)
                 .await;
         }
-        let agent = slot.0.clone();
-        let channel = self
+        let agent = launch.request.agent_id.0.clone();
+        let (channel, receipt) = self
             .backend
-            .attach_agent(
-                handle,
-                slot,
-                authority_fence,
-                conversation,
-                cwd,
-                settings,
-                updates,
-            )
+            .open_agent(handle, launch, resume, settings, updates)
             .await?;
         let contexts = self.contexts.clone();
         let input = ConversationInputSender::spawn(1, move |input| {
@@ -256,10 +226,13 @@ impl HostedBackend for RuntimeBoundary {
                 sender.send(input).await
             }
         });
-        Ok(ConversationChannel {
-            input,
-            conversation_id: channel.conversation_id,
-        })
+        Ok((
+            ConversationChannel {
+                input,
+                conversation_id: channel.conversation_id,
+            },
+            receipt,
+        ))
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await

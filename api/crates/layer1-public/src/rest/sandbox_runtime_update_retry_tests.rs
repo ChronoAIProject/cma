@@ -1,9 +1,9 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    SandboxCredentialAuthority, SandboxUnpublishedRecoveryProof,
-    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier,
+    SandboxCredentialAuthority, SandboxImageRotationPhase, SandboxLifecycleOperation,
+    SandboxRotationIdentity, SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoverySnapshot,
+    SandboxUnpublishedRecoveryVerifier,
 };
 
 struct NeverVerify;
@@ -18,7 +18,7 @@ impl SandboxUnpublishedRecoveryVerifier for NeverVerify {
     }
 }
 
-fn failed_manual_update(successor_bound: bool) -> Sandbox {
+fn parked_rotation(phase: SandboxImageRotationPhase) -> Sandbox {
     let mut sandbox = stored_sandbox("sbx_update", "owner", SandboxStatus::Active, 4);
     sandbox.runtime = Some(RuntimeBinding {
         runtime_id: "agent-sandbox:member:sandbox-uid".into(),
@@ -42,44 +42,34 @@ fn failed_manual_update(successor_bound: bool) -> Sandbox {
     assert!(sandbox
         .request_runtime_update("runtime-v2".into(), false, NOW.into())
         .unwrap());
-    let at_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-    let lease = ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        "manual-image-update".into(),
-        MajorOpKind::UpdateSandboxImage,
-        "fixture-worker".into(),
-        at_ms,
-    )
-    .unwrap();
+    let identity = SandboxRotationIdentity::capture(&sandbox, &[]).unwrap();
     sandbox
-        .begin_image_rotation("runtime-v2".into(), NOW.into(), lease.clone())
+        .begin_image_rotation("runtime-v2".into(), identity, NOW.into())
         .unwrap();
-    if successor_bound {
-        let successor = sandbox.runtime.as_mut().unwrap();
-        successor.runtime_version = "runtime-v2".into();
-        successor.provision_generation = Some(2);
-        successor.boot_id = Some("c".repeat(32));
-        sandbox.lifecycle.runtime_generation_high_water = 2;
+    if let Some(SandboxLifecycleOperation::ImageRotation { phase: step, .. }) =
+        sandbox.lifecycle.operation.as_mut()
+    {
+        *step = phase;
     }
+    if phase == SandboxImageRotationPhase::ConversationReopen {
+        sandbox.runtime.as_mut().unwrap().runtime_version = "runtime-v2".into();
+    }
+    let holder = "fixture-worker";
+    let fence = sandbox
+        .work
+        .claim(holder.into(), NOW, "2026-09-05T01:00:00Z".into())
+        .unwrap();
     sandbox
         .park_failed_runtime_update(
             TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "Synthetic provider refusal".into(),
             },
-            &lease,
+            holder,
+            fence,
             NOW.into(),
         )
         .unwrap();
-    let rollback = sandbox.in_flight_operation().unwrap();
-    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
-    assert_eq!(rollback.op_id, lease.op_id);
-    assert_eq!(rollback.op_fence, lease.op_fence);
-    assert_eq!(rollback.deadline_at_ms, lease.deadline_at_ms);
-    if successor_bound {
-        // This retained failure was observed after the admitted replacement boot.
-        sandbox.work.attempts = 1;
-    }
     sandbox.revision = 1;
     sandbox.validate().unwrap();
     sandbox
@@ -87,14 +77,18 @@ fn failed_manual_update(successor_bound: bool) -> Sandbox {
 
 #[tokio::test]
 async fn parked_update_exposes_the_exact_retry_target_and_keeps_the_pinned_request() {
-    for (successor_bound, recovery, expected) in [
-        (true, true, Some("runtime-v3")),
-        (false, true, Some("runtime-v2")),
-        (true, false, None),
+    use SandboxImageRotationPhase::{CaptureAndPublishCheckpoint, ConversationReopen};
+    for (phase, recovery, expected) in [
+        (ConversationReopen, true, Some("runtime-v3")),
+        (CaptureAndPublishCheckpoint, true, Some("runtime-v2")),
+        (ConversationReopen, false, None),
     ] {
         let mut f = fixture(3);
-        let sandbox = failed_manual_update(successor_bound);
-        assert_eq!(sandbox.unpublished_recovery_candidate(), successor_bound);
+        let sandbox = parked_rotation(phase);
+        assert_eq!(
+            sandbox.unpublished_recovery_candidate(),
+            phase == ConversationReopen
+        );
         f.store.create_sandbox(sandbox.clone()).await.unwrap();
         let mut service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
         if recovery {
@@ -140,113 +134,4 @@ async fn parked_update_exposes_the_exact_retry_target_and_keeps_the_pinned_reque
             Some(sandbox)
         );
     }
-}
-
-#[tokio::test]
-async fn settled_rollback_projects_available_and_accepts_fresh_update_post() {
-    for (paused, durable) in [(false, true), (true, true), (false, false), (true, false)] {
-        let mut f = fixture(3);
-        let mut sandbox = failed_manual_update(false);
-        let original = sandbox.runtime.as_ref().unwrap().runtime_version.clone();
-        if paused {
-            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-            sandbox.status = SandboxStatus::Paused;
-        } else {
-            sandbox.lifecycle.home_recovery = None;
-            sandbox.status = SandboxStatus::Active;
-        }
-        sandbox.lifecycle.rollback_image = None;
-        let state = sandbox.lifecycle.runtime_update.as_mut().unwrap();
-        state.observed_version = original;
-        if durable {
-            state.request.as_mut().unwrap().failed_at = Some(NOW.into());
-        } else {
-            sandbox.lifecycle.settled_rollback_update = true;
-        }
-        sandbox.validate().unwrap();
-        f.store.create_sandbox(sandbox.clone()).await.unwrap();
-        let service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
-        f.state = f.state.with_runtime_updates(Arc::new(service));
-        let router = hierarchy_router(f.state);
-
-        let (status, body) = json_response(
-            &router,
-            authenticated(Method::GET, "/api/v1/sandboxes/sbx_update", None, None),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let update = &body["runtime_update"];
-        assert_eq!(update["state"], "available");
-        assert_eq!(update["can_update"], true);
-        assert!(update["blocked_reason"].is_null());
-        assert!(update["failure"].is_null());
-        assert!(update["retry_target_version"].is_null());
-
-        // Stale target from the rolled-back update returns TargetChanged.
-        let (status, problem) = json_response(
-            &router,
-            authenticated(
-                Method::POST,
-                PATH,
-                Some(json!({"target_version": "runtime-v2"})),
-                Some("stale-after-rollback"),
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{problem}");
-        assert_eq!(problem["code"], "runtime_update_target_changed");
-
-        // Current latest target returns 202 and queues a clean fresh update.
-        let (status, accepted) = json_response(
-            &router,
-            authenticated(
-                Method::POST,
-                PATH,
-                Some(json!({"target_version": "runtime-v3"})),
-                Some("fresh-after-rollback"),
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
-        assert_eq!(accepted["runtime_update"]["state"], "queued");
-        assert_eq!(accepted["runtime_update"]["target_version"], "runtime-v3");
-        let stored = f.store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-        let req = stored.open_runtime_update_request().unwrap();
-        assert_eq!(req.target_version, "runtime-v3");
-        assert!(req.started_at.is_none());
-        assert!(req.failed_at.is_none());
-        assert!(req.failure.is_none());
-        assert!(!stored.lifecycle.settled_rollback_update);
-    }
-
-    // Unverified legacy row (no failed_at and settled_rollback_update=false) stays blocked.
-    let mut f = fixture(3);
-    let mut unverified = failed_manual_update(false);
-    unverified.lifecycle.home_recovery = None;
-    unverified.lifecycle.rollback_image = None;
-    unverified.status = SandboxStatus::Active;
-    unverified.validate().unwrap();
-    f.store.create_sandbox(unverified).await.unwrap();
-    let service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
-    f.state = f.state.with_runtime_updates(Arc::new(service));
-    let router = hierarchy_router(f.state);
-    let (status, body) = json_response(
-        &router,
-        authenticated(Method::GET, "/api/v1/sandboxes/sbx_update", None, None),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["runtime_update"]["state"], "failed");
-    assert_eq!(body["runtime_update"]["can_update"], false);
-    let (status, _) = json_response(
-        &router,
-        authenticated(
-            Method::POST,
-            PATH,
-            Some(json!({"target_version": "runtime-v3"})),
-            Some("unverified-legacy"),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
 }

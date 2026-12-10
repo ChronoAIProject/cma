@@ -114,34 +114,19 @@ pub(crate) struct AgentAccessProgress {
     pub notification_intent: Option<AgentAccessNotificationIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot_update: Option<AgentAccessHotUpdate>,
-    /// Fence observed at hot grant admission or proved at Revive completion.
-    /// Zero records a Sandbox with no retained operation. Older grants omit the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_operation_fence: Option<u64>,
     pub pause_operation_id: Option<String>,
     pub grant_generation_floor: Option<u64>,
     pub revive_operation_id: Option<String>,
     pub delivered_credential: Option<SandboxCredentialAuthority>,
     pub delivered_runtime: Option<RuntimeBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_conversation_generation: Option<u64>,
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
-    pub(crate) fn delivered_conversation_generation(&self) -> Option<u64> {
-        self.delivered_conversation_generation.or_else(|| {
-            self.delivered_runtime
-                .as_ref()
-                .and_then(|runtime| runtime.provision_generation)
-        })
-    }
-
     pub(super) fn extends(&self, previous: &Self) -> bool {
         self.renewed_from == previous.renewed_from
             && (previous.notification_intent.is_none()
                 || self.notification_intent == previous.notification_intent)
             && (previous.hot_update.is_none() || self.hot_update == previous.hot_update)
-            && self.sandbox_operation_fence == previous.sandbox_operation_fence
             && (previous.pause_operation_id.is_none()
                 || self.pause_operation_id == previous.pause_operation_id)
             && (previous.grant_generation_floor.is_none()
@@ -152,7 +137,6 @@ impl AgentAccessProgress {
                 || self.delivered_credential == previous.delivered_credential)
             && (previous.delivered_runtime.is_none()
                 || self.delivered_runtime == previous.delivered_runtime)
-            && self.delivered_conversation_generation == previous.delivered_conversation_generation
             && (previous.notification_command_id.is_none()
                 || self.notification_command_id == previous.notification_command_id)
     }
@@ -291,12 +275,6 @@ impl AgentAccessRecord {
                 self.phase,
                 AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
             ) && self.progress.delivered_runtime.is_none()
-            || self
-                .progress
-                .delivered_conversation_generation
-                .is_some_and(|generation| {
-                    generation == 0 || self.progress.delivered_runtime.is_none()
-                })
             || self.phase == AgentAccessPhase::Succeeded
                 && self.progress.notification_command_id.is_none()
             || self
@@ -330,10 +308,6 @@ impl AgentAccessRecord {
                             != intent.previous_commands.len()
                 })
             || self.phase == AgentAccessPhase::Updating && self.progress.hot_update.is_none()
-            || self.progress.sandbox_operation_fence.is_some_and(|fence| {
-                self.progress.hot_update.is_none()
-                    && (fence == 0 || self.progress.revive_operation_id.is_none())
-            })
             || self.progress.hot_update.as_ref().is_some_and(|hot| {
                 !matches!(
                     self.phase,

@@ -1,12 +1,10 @@
 use super::*;
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
-use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
 };
-use crate::sandbox::SandboxHome;
+use crate::sandbox::{SandboxEventKind, SandboxHome};
 use layer3_adapter::{
     CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportJobReceipt,
     HomeSnapshotReceipt, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt, WriterState,
@@ -35,8 +33,8 @@ fn active() -> Sandbox {
         native_authority: None,
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
-        storage_reference: "retained-home".into(),
-        storage_generation: "original-storage-generation".into(),
+        storage_reference: "home-pvc".into(),
+        storage_generation: "original-pvc-uid".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));
@@ -73,7 +71,9 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
         sandbox: next,
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: Vec::new(),
+        events: vec![SandboxEventKind::WorkStepCompleted {
+            step: SandboxWorkStep::RunLifecycleOperation,
+        }],
     }
 }
 
@@ -225,13 +225,11 @@ fn background_checkpoint_publishes_frozen_evidence_after_live_agent_advances() {
         sandbox: value.clone(),
         appended_at: NOW.into(),
     };
-    validate_checkpoint_mutation(&current, &[], &mutation).unwrap();
-    assert!(validate_checkpoint_mutation(&current, &[(live.clone(), 1000)], &mutation).is_err());
+    validate_checkpoint_mutation(&current, &[(live, 1000)], &mutation).unwrap();
     assert!(value.accepts_agent_and_workspace_admission());
     assert!(value.lifecycle.checkpoints.previous.is_none());
     let mut forged = mutation.clone();
     forged.nonblocking = false;
-    assert!(validate_checkpoint_mutation(&current, &[(live, 1000)], &forged).is_err());
     assert!(validate_checkpoint_mutation(&current, &[], &forged).is_err());
     forged = mutation;
     forged.checkpoint.conversations[0].archive_sha256 = "d".repeat(64);
@@ -256,13 +254,8 @@ fn background_checkpoint_bare_nonblocking_flag_cannot_bypass_live_proof() {
     let current = active();
     let checkpoint = checkpoint(1, NOW);
     let mut next = current.clone();
-    next.lifecycle
-        .checkpoints
-        .publish(checkpoint.clone())
+    next.publish_opportunistic_checkpoint(checkpoint.clone(), NOW.into())
         .unwrap();
-    next.revision += 1;
-    next.updated_at = NOW.into();
-    next.validate().unwrap();
     let mutation = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&current),
         agents: vec![],
@@ -279,16 +272,23 @@ fn background_checkpoint_abandoned_epoch_is_never_reused_and_pause_supersedes_ex
     let mut value = uploaded();
     let fence = claim(&mut value);
     let old_checkpoint = sealed(&value);
-    let pause = lease(
-        value.operation_lease(),
-        "pause",
-        MajorOpKind::PauseSandbox,
-        NOW,
-    );
-    value.begin_pause(NOW.into(), None, pause).unwrap();
+    value.begin_pause(NOW.into(), None).unwrap();
     assert!(value
         .publish_background_checkpoint(old_checkpoint, HOLDER, fence, NOW.into())
         .is_err());
+    let foreground_fence = value
+        .work
+        .claim("pause-worker".into(), NOW, EXPIRES.into())
+        .unwrap();
+    assert_eq!(value.next_lifecycle_checkpoint_epoch().unwrap(), 2);
+    value
+        .publish_lifecycle_checkpoint(
+            checkpoint(2, NOW),
+            "pause-worker",
+            foreground_fence,
+            NOW.into(),
+        )
+        .unwrap();
     assert!(!capture(&value).source_is_current(&value));
     let mut progress = capture(&value).progress.clone();
     progress.cancelled = true;
@@ -299,9 +299,11 @@ fn background_checkpoint_abandoned_epoch_is_never_reused_and_pause_supersedes_ex
     value
         .complete_background_checkpoint_cleanup(HOLDER, fence, NOW.into())
         .unwrap();
-    assert!(value.lifecycle.background_checkpoint.is_none());
-    assert!(value.lifecycle.checkpoints.latest.is_none());
-    assert_eq!(value.next_checkpoint_epoch().unwrap(), 2);
+    assert_eq!(value.next_checkpoint_epoch().unwrap(), 3);
+    assert_eq!(
+        value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
+        2
+    );
 }
 
 #[test]
@@ -323,15 +325,8 @@ fn background_checkpoint_restart_preserves_snapshot_uid_and_rejects_expired_work
         )
         .is_err());
     assert_eq!(value, before);
-    let mut stored = serde_json::to_value(&value).unwrap();
-    let stored_work = &mut stored["lifecycle"]["background_checkpoint"]["work"];
-    assert!(stored_work.get("step").is_none());
-    stored_work["step"] = serde_json::json!({"kind": "provision_runtime"});
-    assert!(serde_json::from_value::<Sandbox>(stored.clone()).is_err());
-    stored["lifecycle"]["background_checkpoint"]["work"]["step"] =
-        serde_json::json!({"kind": "run_lifecycle_operation"});
-    let mut reopened: Sandbox = serde_json::from_value(stored).unwrap();
-    assert_eq!(reopened, before);
+    let mut reopened: Sandbox =
+        serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
     reopened
         .claim_background_checkpoint(
             "replacement-worker".into(),
@@ -368,20 +363,6 @@ fn background_checkpoint_restart_preserves_snapshot_uid_and_rejects_expired_work
         capture(&reopened).progress.snapshot,
         capture(&before).progress.snapshot
     );
-}
-
-#[test]
-fn background_checkpoint_rejects_unrelated_public_events() {
-    let current = active();
-    let mut next = current.clone();
-    next.begin_background_checkpoint(plan(&current), NOW.into())
-        .unwrap();
-    let mut request = mutation(&current, next);
-    validate_lifecycle_mutation(&current, &[], &request).unwrap();
-    request
-        .events
-        .push(crate::sandbox::SandboxEventKind::Created);
-    assert!(validate_lifecycle_mutation(&current, &[], &request).is_err());
 }
 
 #[test]

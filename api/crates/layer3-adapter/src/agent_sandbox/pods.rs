@@ -11,8 +11,6 @@ pub(super) fn name_hash(name: &str) -> String {
     format!("{hash:08x}")
 }
 
-#[cfg(test)]
-#[allow(dead_code)]
 pub(super) fn selector(name: &str) -> String {
     format!("{TRACKING_LABEL}={}", name_hash(name))
 }

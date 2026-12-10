@@ -7,14 +7,18 @@ mod refusals;
 const THIRD: &str = "2026-09-05T00:03:00Z";
 const FOURTH: &str = "2026-09-05T00:04:00Z";
 
-async fn seeded(
-    (operation, effect, historical_label): (MajorOpKind, AgentEffect, &str),
-) -> Fixture {
+async fn seeded(step: AgentWorkStep) -> Fixture {
     let mut f = Fixture::new(100).await;
-    position(&mut f, operation, effect).await;
+    position(&mut f, step).await;
     // Keep the observed 10,001-row shape without duplicating 40 MiB of test
     // messages. Historical failures are legitimate retained, immutable rows.
-    let kind = fixture::retained_failure(historical_label, "runtime_unavailable");
+    let kind = retry(&f.agent).agent_logs.remove(0);
+    let kind = match kind {
+        AgentLogKind::WorkStepFailed { failure, .. } => {
+            AgentLogKind::WorkStepFailed { step, failure }
+        }
+        _ => unreachable!(),
+    };
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
@@ -35,10 +39,10 @@ async fn seeded(
     fields.insert("last_seq", 10_000_i64);
     f.change(doc! {"$set": fields, "$unset": {INTEGRITY_FIELD: ""}})
         .await;
+    let mut rejected = retry(&f.agent);
+    rejected.agent_logs = vec![kind];
     assert_eq!(
-        f.store
-            .append_agent_log(&f.agent.id, MINUTE.into(), kind)
-            .await,
+        f.store.commit_agent_work(rejected).await,
         Err(SandboxStoreError::AgentLogCapacityExceeded)
     );
     let marker = proposal(&f, MINUTE, TWO_MINUTES).await;
@@ -66,22 +70,19 @@ async fn proposal(f: &Fixture, at: &str, due: &str) -> AgentWorkMutation {
         &f.agent,
         tail.as_ref(),
         "worker",
-        f.agent.operation_lease().unwrap().op_fence,
+        f.agent.work.lease.as_ref().unwrap().fence,
         at,
         due,
     )
     .unwrap()
 }
 
-fn decision(metrics: &str, operation: MajorOpKind, name: &str, count: u64) {
+fn decision(metrics: &str, step: AgentWorkStep, name: &str, count: u64) {
     let line = metrics
         .lines()
         .find(|line| {
             line.starts_with("cma_agent_capacity_settlement_reads_total{")
-                && line.contains(&format!(
-                    "worker_step=\"{}\"",
-                    ScanCaller::CapacitySettlement(operation).worker_step()
-                ))
+                && line.contains(&format!("worker_step=\"{}\"", step.operation_name()))
                 && line.contains(&format!("decision=\"{name}\""))
         })
         .unwrap_or_else(|| panic!("missing {name}: {metrics}"));
@@ -99,9 +100,14 @@ async fn warm(f: &mut Fixture) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads() {
-    for (operation, effect, historical_label) in CLEANUP_CASES {
+    for step in [
+        AgentWorkStep::CloseProcess,
+        AgentWorkStep::EnsureProcessClosed,
+        AgentWorkStep::RemoveHome,
+        AgentWorkStep::RemoveWorktree,
+    ] {
         for conflict in [false, true] {
-            let mut f = seeded((operation, effect, historical_label)).await;
+            let mut f = seeded(step).await;
             let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
             let metrics = recorder.handle();
             let admin =
@@ -138,7 +144,7 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                 let (scan, bounded) = scans::isolated_test(reads::isolated_test(async {
                     f.store.commit_agent_work(mutation).await.unwrap();
                     (
-                        scans::snapshot(ScanCaller::CapacitySettlement(operation), true),
+                        scans::snapshot(ScanCaller::CapacitySettlement(step), true),
                         reads::snapshot(AGENT_LOG),
                     )
                 }))
@@ -160,12 +166,12 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                 assert_eq!(
                     f.row().await,
                     expected,
-                    "same Agent and integrity at {operation:?}/{effect:?}/{attempt}"
+                    "same Agent and integrity at {step:?}/{attempt}"
                 );
                 for (total, value) in total_scans.iter_mut().zip(scan) {
                     *total += value;
                 }
-                eprintln!("capacity_settlement operation={operation:?} effect={effect:?} conflict={conflict} retry={attempt} full_documents={} bounded_documents={} full_bytes={} bounded_bytes={} scans={}",
+                eprintln!("capacity_settlement step={step:?} conflict={conflict} retry={attempt} full_documents={} bounded_documents={} full_bytes={} bounded_bytes={} scans={}",
                     baseline[2], bounded[2], baseline[3], bounded[3], scan[0]);
             }
             assert_eq!(total_scans[0], 1);
@@ -178,10 +184,10 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                     .unwrap(),
                 10_001
             );
-            decision(&metrics.render(), operation, "audit_due", 1);
-            decision(&metrics.render(), operation, "proof", 2);
+            decision(&metrics.render(), step, "audit_due", 1);
+            decision(&metrics.render(), step, "proof", 2);
             if conflict {
-                decision(&metrics.render(), operation, "conflict_reuse", 3);
+                decision(&metrics.render(), step, "conflict_reuse", 3);
             }
             f.cleanup().await;
         }
@@ -201,7 +207,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         "unsupported",
         "untrusted",
     ] {
-        let mut f = seeded(STOP_CLOSE).await;
+        let mut f = seeded(AgentWorkStep::CloseProcess).await;
         warm(&mut f).await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
@@ -238,7 +244,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation.clone()).await.unwrap();
             assert_eq!(
-                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(f.agent.work.step), true)[0],
                 1,
                 "{mode}"
             );
@@ -255,7 +261,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
             "restart" | "expiry" => "audit_due",
             _ => "proof_fallback",
         };
-        decision(&metrics.render(), MajorOpKind::StopAgent, reason, 1);
+        decision(&metrics.render(), f.agent.work.step, reason, 1);
         f.cleanup().await;
     }
 }

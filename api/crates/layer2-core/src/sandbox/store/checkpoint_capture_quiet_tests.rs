@@ -1,12 +1,10 @@
 use super::*;
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, log, sandbox, NOW};
-use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxLifecycleExecutionStore,
     SandboxMutationGuard, SandboxStore,
 };
-use crate::sandbox::{AgentLogKind, InMemorySandboxStore};
+use crate::sandbox::{AgentLogKind, AgentWorkStep, InMemorySandboxStore};
 
 const BEFORE: &str = "2026-09-05T00:32:00Z";
 const BOUNDARY: &str = "2026-09-05T00:32:01Z";
@@ -67,22 +65,14 @@ fn periodic_quiet_debounce_fails_closed_for_incomplete_recent_or_busy_evidence()
 
 #[test]
 fn periodic_quiet_debounce_considers_every_live_agent_and_does_not_gate_manual_pause() {
-    let mut current = crate::sandbox::runtime_update_test_support::native();
+    let mut current = sandbox();
     let mut recent = activity();
     recent.agent_id.0 = "agt_recent".into();
     recent.newest_log.as_mut().unwrap().agent_id = recent.agent_id.clone();
     recent.newest_log.as_mut().unwrap().appended_at = BEFORE.into();
     assert!(validate_checkpoint_capture_quiet(&current, &[activity(), recent], BOUNDARY).is_err());
-    let pause = lease(
-        current.operation_lease(),
-        "manual-pause",
-        MajorOpKind::PauseSandbox,
-        NOW,
-    );
-    current
-        .begin_pause(NOW.into(), None, pause.clone())
-        .unwrap();
-    assert_eq!(current.in_flight_operation(), Some(&pause));
+    current.begin_pause(NOW.into(), None).unwrap();
+    assert!(current.lifecycle.operation.is_some());
     assert!(current.lifecycle.checkpoint_capture.is_none());
 }
 
@@ -101,9 +91,8 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
         .append_agent_log(
             &writer.id,
             NOW.into(),
-            AgentLogKind::Created {
-                workspace_id: writer.workspace_id.clone(),
-                worktree_id: writer.worktree_id.clone(),
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::None,
             },
         )
         .await
@@ -117,7 +106,9 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: at.into(),
-            events: Vec::new(),
+            events: vec![SandboxEventKind::WorkStepCompleted {
+                step: SandboxWorkStep::RunLifecycleOperation,
+            }],
         };
         if at == BOUNDARY {
             store.commit_sandbox_lifecycle(request).await.unwrap();

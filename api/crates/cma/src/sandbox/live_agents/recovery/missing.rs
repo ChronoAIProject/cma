@@ -1,13 +1,15 @@
 use super::*;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+use layer2_core::sandbox::AgentWorkStep;
 
 impl LiveAgentRegistry {
     pub(in crate::sandbox::live_agents) async fn recover_unresolved(
         &self,
         target: &AgentRuntimeTarget,
     ) {
-        // Only the current execution owner may route recovery for this command.
+        // Only a live execution owner may request a new connection publication.
+        // The store also fences this exact owner in its revision CAS.
         if !matches!(self.attachment_owner(&target.agent_id), Ok(Some(_))) {
             tracing::info!(agent_id = %target.agent_id, reason = "owner_mismatch",
                 "Claimed command attachment recovery deferred");
@@ -47,7 +49,10 @@ impl LiveAgentRegistry {
                 "stale_owner"
             }
             Some(entry) if !entry.published => "unpublished",
-            Some(entry) if entry.input.sender().is_none() => "closed_sender",
+            Some(entry) if entry.input.sender().is_none() => match entry.input {
+                super::super::AttachmentInput::Opening => "missing_sender",
+                super::super::AttachmentInput::Connected { .. } => "closed_sender",
+            },
             Some(_) => return None,
             None if state.staged.contains_key(&target.agent_id) => "unpublished",
             None => "missing_receiver",
@@ -58,7 +63,7 @@ impl LiveAgentRegistry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MissingRecovery {
     Attached,
-    ReconciliationPending,
+    Scheduled,
     AlreadyScheduled,
     Superseded,
     NotEligible,
@@ -89,7 +94,9 @@ impl DurableAgentConnectionLossHandler {
         {
             return Superseded;
         }
-        // Recovery may already have published the receiver during the store read.
+        // Take the durable predecessor before rechecking the receiver. A
+        // concurrent connection publication either satisfies this check or
+        // changes the revision and loses the scheduling CAS below.
         let Some(reason) = registry.unresolved_reason(target) else {
             return Attached;
         };
@@ -99,6 +106,9 @@ impl DurableAgentConnectionLossHandler {
             Ok(true) => return InspectionParked,
             Ok(false) => {}
             Err(_) => return StoreUnavailable,
+        }
+        if candidate.work_step == AgentWorkStep::PublishConnection {
+            return AlreadyScheduled;
         }
         if !candidate.recovery_eligible {
             return NotEligible;
@@ -134,20 +144,18 @@ impl DurableAgentConnectionLossHandler {
                 }
             }
         }
-        // The scoped Agent worker reconciles the retained receiver. Reread
-        // the durable candidate in case routing raced a lifecycle change.
-        let current = match self.store.get_agent(&target.agent_id).await {
-            Ok(Some(agent)) => agent,
-            Ok(None) => return Superseded,
-            Err(_) => return StoreUnavailable,
-        };
-        if AgentConnectionRecoveryCandidate::from_agent(&current).as_ref() != Some(&candidate) {
-            return Superseded;
+        match self
+            .store
+            .schedule_agent_connection_recovery(candidate.restart_request(now_rfc3339()))
+            .await
+        {
+            Ok(AgentConnectionRecoveryOutcome::Scheduled) => Scheduled,
+            Ok(AgentConnectionRecoveryOutcome::AlreadyScheduled) => AlreadyScheduled,
+            Ok(AgentConnectionRecoveryOutcome::Superseded) => Superseded,
+            Ok(AgentConnectionRecoveryOutcome::NotEligible) => NotEligible,
+            Err(SandboxStoreError::Conflict) => Superseded,
+            Err(_) => StoreUnavailable,
         }
-        if registry.unresolved_reason(target).is_none() {
-            return Attached;
-        }
-        ReconciliationPending
     }
 }
 

@@ -39,7 +39,7 @@ async fn fixture() -> (
     a.status = AgentStatus::Ready;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.settle(a.updated_at.clone());
+    a.work.step = AgentWorkStep::None;
     store.create_agent(a).await.unwrap();
     let service = AgentAttachmentService::new(
         Arc::new(ResourceAccessService::new(
@@ -311,14 +311,10 @@ pub(super) fn persistent_home() -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (
-                            RUNTIME_CONTRACT_LABEL.into(),
-                            RUNTIME_CONTRACT_VERSION.into(),
-                        ),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -357,15 +353,15 @@ pub(super) fn persistent_home() -> SandboxHome {
         cleaned: false,
     }));
     home.bind(HomeVolumeReceipt {
-        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+        native_authority: Some(Box::new(NativePoolHomeOrigin {
             claim,
-            "sandbox-uid".into(),
-            "storage-uid".into(),
-        ))),
+            sandbox_uid: "sandbox-uid".into(),
+            pvc_uid: "pvc-uid".into(),
+        })),
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "home-member".into(),
-        storage_generation: "storage-uid".into(),
+        storage_generation: "pvc-uid".into(),
     })
     .unwrap();
     home
@@ -382,6 +378,8 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
             agent_skill_upgrade: false,
             agent_model_catalog: false,
             agent_browser: false,
+            agent_resource_preparation: false,
+            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: "sbx_test".into(),
@@ -392,7 +390,6 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 1,
-            owner_watermark: None,
         };
         let mut root = sandbox();
         root.runtime = Some(RuntimeBinding {
@@ -410,7 +407,7 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
         a.status = AgentStatus::Ready;
         a.conversation.conversation_id = Some("conversation".into());
         a.conversation.runtime_generation = Some(1);
-        a.work.settle(a.updated_at.clone());
+        a.work.step = AgentWorkStep::None;
         store.create_agent(a).await.unwrap();
         let service = AgentAttachmentService::new(
             Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations))),

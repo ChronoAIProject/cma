@@ -8,7 +8,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState,
+    SandboxStatus, SandboxWorkState, SandboxWorkStep,
 };
 use mongodb::bson::doc;
 use mongodb::Client;
@@ -29,6 +29,9 @@ mod visitor_limit;
 #[path = "sandbox_admission_always_on_service_mongo_tests.rs"]
 mod always_on_service;
 
+#[path = "warm_sandboxes/mongo_integration_tests.rs"]
+mod warmup;
+
 #[path = "sandbox_admission_wake_mongo_tests.rs"]
 mod admission_wake;
 
@@ -45,7 +48,7 @@ pub(crate) fn sandbox(id: &str, launch_id: &str) -> Sandbox {
         runtime_image: None,
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        service_scopes: vec![ServiceId::new("profile-service")],
+        nyxid_services: vec![ServiceId::new("profile-service")],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::OwnCredentials,
         max_workspaces: 4,
@@ -83,7 +86,7 @@ pub(crate) fn sandbox(id: &str, launch_id: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::Required,
         },
-        work: SandboxWorkState::settled(NOW.into()),
+        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

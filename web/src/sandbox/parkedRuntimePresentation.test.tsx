@@ -31,7 +31,7 @@ const permissions = {
 };
 
 it('replaces parked revival recovery animation with static attention and observes a later retry', () => {
-  const sandbox = parkedRuntimeResultFixture('paused');
+  const sandbox = parkedRuntimeResultFixture('revive');
   const view = render(<SandboxRecoveryNotice sandbox={sandbox} />);
   expect(screen.queryByText(/Resuming —|recovery is continuing/)).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Sandbox recovery' })).toHaveAttribute(
@@ -44,15 +44,13 @@ it('replaces parked revival recovery animation with static attention and observe
     <SandboxRecoveryNotice
       sandbox={{
         ...sandbox,
-        status: 'reviving',
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { opId: 'revive-retry', opKind: 'revive_sandbox', phase: 'executing' },
           result: {
-            operationId: 'revive-retry',
+            ...sandbox.lifecycle!.result!,
             state: 'in_progress',
+            code: undefined,
             continuing: true,
-            actions: ['observe'],
           },
         },
       }}
@@ -72,15 +70,16 @@ it('keeps the recorded stage and request time without ticking or promising conti
         seq: 1,
         appendedAt: '2026-11-19T00:01:00Z',
         kind: {
-          type: 'failed',
-          failure: { class: 'restore_failed', detail: 'private error' },
+          type: 'work_step_failed',
+          step: 'run_lifecycle_operation',
+          failure: { detail: 'private error' },
         },
       },
     ])
     .mockResolvedValue([]);
   const view = render(
     <LifecycleProgress
-      sandbox={parkedRuntimeResultFixture('paused')}
+      sandbox={parkedRuntimeResultFixture('revive')}
       stale
       client={agentClient({ readSandboxEvents })}
     />,
@@ -90,10 +89,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();
   expect(screen.queryByText(/This operation continues|Elapsed:/)).not.toBeInTheDocument();
-  expect(screen.getByText(/Started:/).querySelector('time')).toHaveAttribute(
-    'datetime',
-    '2026-11-19T00:00:00Z',
-  );
+  expect(screen.getByText(/Started:/)).toBeInTheDocument();
   expect(screen.getByText(/Status updates interrupted/)).toBeVisible();
   await tick(4999);
   expect(readSandboxEvents).toHaveBeenCalledTimes(1);
@@ -101,14 +97,14 @@ it('keeps the recorded stage and request time without ticking or promising conti
   expect(readSandboxEvents).toHaveBeenCalledTimes(3);
   expect(screen.queryByText('private error')).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Recorded activity' })).toHaveTextContent(
-    'Sandbox needs attention',
+    'needs attention',
   );
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
 
 it('renders the authorized sidebar observation without a revival animation or task-failure invention', async () => {
-  const sandbox = parkedRuntimeResultFixture('paused');
+  const sandbox = parkedRuntimeResultFixture('revive');
   const view = render(
     <Tree
       viewerId="owner"

@@ -89,7 +89,7 @@ pub(super) fn agent_access_tools(
     .map(|source| source.with_account_standing(standing))
 }
 
-fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
+pub(super) fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
     let AuthMode::Provider { base_url, .. } = &config.auth_mode else {
         return None;
     };
@@ -104,64 +104,32 @@ fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
     )))
 }
 
-pub(super) struct ManagedCredentialAuthority {
-    pub(super) issuer: Arc<KeyIssuer>,
-    pub(super) tokens: Arc<crate::sandbox::ServiceAccessOwnerTokens>,
-}
-
-pub(super) fn managed_credential_authority(
+pub(super) fn sandbox_credentials(
     config: &Config,
     auth: Arc<crate::auth::AuthState>,
     stores: &crate::store::MongoStores,
-) -> Option<ManagedCredentialAuthority> {
-    let issuer = key_issuer(config)?;
-    let tokens = crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
-    Some(ManagedCredentialAuthority { issuer, tokens })
-}
-
-pub(super) struct SandboxCredentials {
-    pub controller: Arc<dyn crate::sandbox::SandboxCredentialController>,
-    pub managed: Option<Arc<crate::sandbox::ManagedSandboxCredentials>>,
-}
-
-/// Whether an owner's reauthorization may automatically recover credential
-/// retirement that is waiting for it.
-pub(super) fn retirement_reauthorization(config: &Config, auth: &crate::auth::AuthState) -> bool {
-    config.features.retirement_reauthorization && auth.service_authorization_recovery_available()
-}
-
-pub(super) fn sandbox_credentials(
-    config: &Config,
-    auth: &crate::auth::AuthState,
-    stores: &crate::store::MongoStores,
     broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
-    authority: Option<&ManagedCredentialAuthority>,
-) -> SandboxCredentials {
+) -> Arc<dyn crate::sandbox::SandboxCredentialController> {
     use crate::sandbox::{
         ManagedSandboxCredentials, SandboxCredentialController, UnavailableSandboxCredentials,
     };
-    let managed = authority.map(|authority| {
-        let retirement_reauthorization = retirement_reauthorization(config, auth);
-        ManagedSandboxCredentials::new(
-            authority.issuer.clone(),
-            authority.tokens.clone(),
-            stores.sandbox_credentials.clone(),
-        )
-        .with_exact_connections(broker)
-        .with_retirement_reauthorization(retirement_reauthorization)
-    });
-    let ordinary: Arc<dyn SandboxCredentialController> = match managed.as_ref() {
-        Some(managed) => managed.clone(),
+    let ordinary: Arc<dyn SandboxCredentialController> = match key_issuer(config) {
+        Some(issuer) => {
+            let retirement_reauthorization = config.features.retirement_reauthorization
+                && auth.service_authorization_recovery_available();
+            let tokens =
+                crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
+            ManagedSandboxCredentials::new(issuer, tokens, stores.sandbox_credentials.clone())
+                .with_exact_connections(broker)
+                .with_retirement_receipts(config.features.credential_retirement_receipts)
+                .with_retirement_reauthorization(retirement_reauthorization)
+        }
         None => Arc::new(UnavailableSandboxCredentials),
     };
-    let controller = crate::sandbox::legacy_credentials::LegacySandboxCredentials::new(
+    crate::sandbox::legacy_credentials::LegacySandboxCredentials::new(
         ordinary,
         stores.sandbox_model.clone(),
-    );
-    SandboxCredentials {
-        controller,
-        managed,
-    }
+    )
 }
 
 pub(super) fn authentication(
@@ -199,6 +167,13 @@ pub(super) fn authentication(
         config.activity_gateway_audit_subject.as_ref(),
         config.nyxid_oauth_api_resource.as_ref(),
     );
+    let auth = if config.features.retirement_reauthorization
+        && auth.service_authorization_recovery_available()
+    {
+        auth.with_retirement_wake(stores.sandbox_model.clone())
+    } else {
+        auth
+    };
     Ok(auth)
 }
 

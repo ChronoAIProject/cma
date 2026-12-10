@@ -1,5 +1,7 @@
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+use crate::sandbox::{
+    Agent, AgentStatus, AgentWorkLease, AgentWorkStep, Sandbox, SandboxImageRotationPhase,
+    SandboxLifecycleOperation, SandboxRevivePhase, SandboxStatus, SandboxWorkStep,
+};
 use crate::seconds_from_rfc3339;
 
 use super::{SandboxMutationGuard, SandboxStoreError};
@@ -32,7 +34,7 @@ pub struct OwnerRestartOutputFence {
     pub restart_operation: String,
     pub open_operation: String,
     pub open_request_sha256: String,
-    pub lease: ActiveOpLease,
+    pub lease: AgentWorkLease,
 }
 
 impl AgentReopenGuard {
@@ -40,34 +42,29 @@ impl AgentReopenGuard {
         let exact_work = match &self.owner_restart {
             Some(restart) => {
                 agent.id == restart.agent_id
-                    && agent.status == AgentStatus::Restarting
-                    && agent.operation_lease() == Some(&restart.lease)
-                    && restart.lease.op_kind == MajorOpKind::RestartAgent
-                    && restart.lease.phase == OpExecPhase::Executing
-                    && restart.restart_operation == restart.lease.op_id
-                    && restart.open_operation
-                        == restart
-                            .lease
-                            .effect_keys(agent.id.as_str())
-                            .supervisor_operation_key("restart_agent")
-                            .as_str()
-                    && restart.open_request_sha256.len() == 64
-                    && restart
-                        .open_request_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    && agent.status == AgentStatus::Starting
+                    && agent.work.step == AgentWorkStep::RestartConversation
+                    && agent.work.lease.as_ref() == Some(&restart.lease)
+                    && matches!(agent.work.cleanup_debt.as_slice(), [debt]
+                    if debt.step == AgentWorkStep::OpenConversation
+                        && debt.operation_id == restart.open_operation
+                        && debt.request_sha256 == restart.open_request_sha256)
                     && agent
                         .conversation
                         .runtime_generation
                         .and_then(|prior| prior.checked_add(1))
                         == Some(self.runtime_generation)
             }
-            None => agent.status == AgentStatus::Paused && agent.operation_lease().is_none(),
+            None => {
+                agent.status == AgentStatus::Paused
+                    && agent.work.lease.is_none()
+                    && !agent.work.step.is_pending()
+            }
         };
         if agent.sandbox_id != self.sandbox.sandbox_id
             || agent.owner != self.sandbox.owner
             || !exact_work
-            || agent.operation_fence() != self.agent_fence
+            || agent.work.next_fence != self.agent_fence
             || agent.requested_stop_reason.is_some()
             || agent.conversation.active_turn.is_some()
             || agent
@@ -95,51 +92,43 @@ impl AgentReopenGuard {
         at: &str,
     ) -> Result<(), SandboxStoreError> {
         self.project(agent)?;
-        let now_ms = seconds_from_rfc3339(at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1_000))
-            .ok_or(SandboxStoreError::Conflict)?;
         if let Some(restart) = &self.owner_restart {
+            let now = seconds_from_rfc3339(at);
+            let expires = seconds_from_rfc3339(&restart.lease.expires_at);
             return if self.sandbox.matches(parent)
                 && parent.status == SandboxStatus::Active
-                && now_ms < restart.lease.lease_until_ms
-                && now_ms < restart.lease.deadline_at_ms
+                && parent.lifecycle.operation.is_none()
+                && matches!((now, expires), (Some(now), Some(expires)) if now < expires)
             {
                 Ok(())
             } else {
                 Err(SandboxStoreError::Conflict)
             };
         }
-        let lease = parent
-            .operation_lease()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let target_generation = parent
-            .runtime
+        let expires = parent
+            .work
+            .lease
             .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .or_else(|| {
-                (parent.status == SandboxStatus::Reviving
-                    && lease.op_kind == MajorOpKind::ReviveSandbox)
-                    .then(|| {
-                        parent
-                            .lifecycle
-                            .runtime_provision
-                            .as_ref()
-                            .filter(|reservation| reservation.operation_id == lease.op_id)
-                            .map(|reservation| reservation.generation)
-                    })
-                    .flatten()
-            });
+            .and_then(|lease| seconds_from_rfc3339(&lease.expires_at));
+        let now = seconds_from_rfc3339(at);
         if !self.sandbox.matches(parent)
-            || lease.phase != OpExecPhase::Executing
-            || now_ms >= lease.lease_until_ms
-            || now_ms >= lease.deadline_at_ms
+            || parent.work.step != SandboxWorkStep::RunLifecycleOperation
+            || !matches!((now, expires), (Some(now), Some(expires)) if now < expires)
+            || parent
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation)
+                != Some(self.runtime_generation)
             || !matches!(
-                (parent.status, lease.op_kind),
-                (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
-                    | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
+                parent.lifecycle.operation,
+                Some(SandboxLifecycleOperation::Revive {
+                    phase: SandboxRevivePhase::ConversationReopen,
+                    ..
+                }) | Some(SandboxLifecycleOperation::ImageRotation {
+                    phase: SandboxImageRotationPhase::ConversationReopen,
+                    ..
+                })
             )
-            || target_generation != Some(self.runtime_generation)
         {
             return Err(SandboxStoreError::Conflict);
         }

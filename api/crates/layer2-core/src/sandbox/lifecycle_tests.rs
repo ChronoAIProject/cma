@@ -1,206 +1,242 @@
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::lifecycle_test_support::{sandbox, NOW};
-use super::runtime_update_test_support::native;
+use super::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use super::*;
 
-const LATER: &str = "2026-09-05T00:31:00Z";
-
-pub(super) fn lease(
-    previous: Option<&ActiveOpLease>,
-    id: &str,
-    kind: MajorOpKind,
-    at: &str,
-) -> ActiveOpLease {
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(at).unwrap())
-        .unwrap()
-        .checked_mul(1_000)
-        .unwrap();
-    ActiveOpLease::successor(previous, id.into(), kind, "test-member".into(), now_ms).unwrap()
-}
-
 #[test]
-fn pause_and_update_takeover_preserve_the_original_effect_authority() {
-    for kind in [MajorOpKind::PauseSandbox, MajorOpKind::UpdateSandboxImage] {
-        let admitted = lease(None, "initial-operation", kind, NOW);
-        let takeover = admitted
-            .take_over("replacement-member".into(), admitted.lease_until_ms)
-            .unwrap();
-        assert!(takeover.op_fence > admitted.op_fence);
-        assert_eq!(takeover.deadline_at_ms, admitted.deadline_at_ms);
-        assert_eq!(takeover.originating_fence(), admitted.op_fence);
-        assert_eq!(
-            takeover.effect_keys("sbx_lifecycle"),
-            admitted.effect_keys("sbx_lifecycle")
-        );
+fn pause_and_image_rotation_phase_orders_cover_each_restart_boundary() {
+    let mut pause = Vec::new();
+    let mut phase = Some(SandboxPausePhase::first());
+    while let Some(current) = phase {
+        pause.push(current);
+        phase = current.next();
     }
+    assert_eq!(
+        pause,
+        [
+            SandboxPausePhase::CaptureAndPublishCheckpoint,
+            SandboxPausePhase::PauseAgents,
+            SandboxPausePhase::TeardownRuntime,
+            SandboxPausePhase::PublishPaused,
+        ]
+    );
+
+    let mut rotation = Vec::new();
+    let mut phase = Some(SandboxImageRotationPhase::first());
+    while let Some(current) = phase {
+        rotation.push(current);
+        phase = current.next();
+    }
+    assert_eq!(
+        rotation,
+        [
+            SandboxImageRotationPhase::CaptureAndPublishCheckpoint,
+            SandboxImageRotationPhase::PauseAgents,
+            SandboxImageRotationPhase::TeardownRuntime,
+            SandboxImageRotationPhase::CheckpointVerification,
+            SandboxImageRotationPhase::RuntimeProvisioning,
+            SandboxImageRotationPhase::CredentialDelivery,
+            SandboxImageRotationPhase::HomeRestore,
+            SandboxImageRotationPhase::ConversationReopen,
+            SandboxImageRotationPhase::QueuedMessageDelivery,
+            SandboxImageRotationPhase::PublishActive,
+        ]
+    );
 }
 
 #[test]
-fn pause_reserves_one_numbered_operation_and_retains_home_identity() {
-    let mut value = native();
+fn pause_persists_one_stable_writer_resume_authority_before_work_is_claimed() {
+    let mut value = sandbox();
     let notice = inactivity_pause_notice(15);
     let expected_revision = value.revision;
-    let source = value.lifecycle.select_home_recovery().unwrap();
-    let admitted = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, NOW);
-    value
-        .begin_pause(NOW.into(), Some(notice.clone()), admitted.clone())
-        .unwrap();
+
+    value.begin_pause(NOW.into(), Some(notice.clone())).unwrap();
 
     assert_eq!(value.status, SandboxStatus::Pausing);
     assert_eq!(value.revision, expected_revision + 1);
-    assert_eq!(value.in_flight_operation(), Some(&admitted));
-    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(value.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert!(value.work.lease.is_none());
+    assert_eq!(value.lifecycle.next_authority, 2);
     assert_eq!(
         value.lifecycle.paused_notice.as_deref(),
         Some(notice.as_str())
     );
-    assert_eq!(value.lifecycle.home_recovery, source);
-    assert!(value.lifecycle.checkpoints.latest.is_none());
+    let Some(SandboxLifecycleOperation::Pause {
+        authority,
+        phase,
+        checkpoint_epoch,
+    }) = value.lifecycle.operation.as_ref()
+    else {
+        panic!("pause operation was not persisted");
+    };
+    assert_eq!(authority.generation, 1);
+    assert_eq!(authority.requested_at, NOW);
+    assert_eq!(
+        authority.operation_id,
+        "sandbox-lifecycle-v1:sbx_lifecycle:1"
+    );
+    assert_eq!(
+        authority.writer_resume_token.as_ref().map(String::len),
+        Some(64)
+    );
+    assert_eq!(*phase, SandboxPausePhase::CaptureAndPublishCheckpoint);
+    assert_eq!(*checkpoint_epoch, None);
     value.validate().unwrap();
 
-    let mut restored: Sandbox =
+    let round_trip: Sandbox =
         serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
-    restored.hydrate_operation_lease(Some(admitted));
-    assert_eq!(restored, value);
+    assert_eq!(round_trip, value);
 }
 
 #[test]
-fn revive_retains_the_exact_suspended_runtime_and_home() {
+fn revive_pins_the_latest_checkpoint_and_never_allocates_a_writer_token() {
     let mut value = paused_sandbox();
     value.lifecycle.paused_notice = Some(inactivity_pause_notice(15));
-    let home = value.lifecycle.select_home_recovery().unwrap();
-    let runtime = value.lifecycle.suspended_runtime.clone();
-    let admitted = lease(None, "revive-sandbox", MajorOpKind::ReviveSandbox, NOW);
-    value.begin_revive(NOW.into(), admitted.clone()).unwrap();
+
+    value
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Reviving);
-    assert_eq!(value.in_flight_operation(), Some(&admitted));
-    assert_eq!(value.lifecycle.home_recovery, home);
-    assert_eq!(value.lifecycle.suspended_runtime, runtime);
-    assert!(value.lifecycle.checkpoints.latest.is_none());
+    assert_eq!(value.work.step, SandboxWorkStep::RunLifecycleOperation);
+    let Some(SandboxLifecycleOperation::Revive {
+        authority,
+        phase,
+        cause,
+        checkpoint_epoch,
+    }) = value.lifecycle.operation.as_ref()
+    else {
+        panic!("revive operation was not persisted");
+    };
+    assert_eq!(authority.generation, 1);
+    assert!(authority.writer_resume_token.is_none());
+    assert_eq!(*phase, SandboxRevivePhase::CheckpointVerification);
+    assert_eq!(*cause, SandboxReviveCause::ExplicitRequest);
+    assert_eq!(*checkpoint_epoch, Some(7));
     value.validate().unwrap();
 }
 
 #[test]
-fn image_rotation_preserves_its_target_and_rollback_image_under_one_operation() {
-    let mut value = native();
-    let original = value.runtime.as_ref().unwrap().runtime_version.clone();
+fn image_rotation_has_distinct_status_and_preserves_target_identity() {
+    let mut value = sandbox();
+    let agents = [
+        agent("agt_a", "conversation-a", 4),
+        agent("agt_b", "conversation-b", 7),
+    ];
+    let identity = SandboxRotationIdentity::capture(&value, &agents).unwrap();
+
     value
-        .request_runtime_update("image-v2".into(), false, NOW.into())
-        .unwrap();
-    let admitted = lease(None, "update-image", MajorOpKind::UpdateSandboxImage, NOW);
-    value
-        .begin_image_rotation("image-v2".into(), NOW.into(), admitted.clone())
+        .begin_image_rotation("image-v2".into(), identity.clone(), NOW.into())
         .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Rotating);
-    assert_eq!(value.in_flight_operation(), Some(&admitted));
-    assert_eq!(value.admitted_runtime_update_target(), Some("image-v2"));
+    assert_ne!(value.status, SandboxStatus::CredentialRotating);
+    let Some(SandboxLifecycleOperation::ImageRotation {
+        authority,
+        phase,
+        target_runtime_version,
+        identity: stored_identity,
+        ..
+    }) = value.lifecycle.operation.as_ref()
+    else {
+        panic!("image rotation operation was not persisted");
+    };
+    assert_eq!(*phase, SandboxImageRotationPhase::first());
+    assert_eq!(target_runtime_version, "image-v2");
+    assert_eq!(stored_identity, &identity);
     assert_eq!(
-        value.lifecycle.rollback_image.as_deref(),
-        Some(original.as_str())
+        authority.writer_resume_token.as_ref().map(String::len),
+        Some(64)
     );
     value.validate().unwrap();
 }
 
 #[test]
-fn lifecycle_admission_refuses_missing_home_and_wrong_operation() {
-    let mut missing = sandbox();
-    missing.status = SandboxStatus::Paused;
-    missing.runtime = None;
-    assert!(missing.validate().is_err());
+fn lifecycle_validation_rejects_missing_checkpoints_and_tampered_authority() {
+    let mut paused = sandbox();
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    assert!(paused.validate().is_err());
 
-    let mut pausing = native();
-    let previous = pausing.clone();
-    let unrelated = lease(None, "revive-other", MajorOpKind::ReviveSandbox, NOW);
-    assert!(pausing.begin_pause(NOW.into(), None, unrelated).is_err());
-    assert_eq!(pausing, previous);
+    let mut pausing = sandbox();
+    pausing.begin_pause(NOW.into(), None).unwrap();
+    let Some(SandboxLifecycleOperation::Pause { authority, .. }) =
+        pausing.lifecycle.operation.as_mut()
+    else {
+        panic!("pause operation was not persisted");
+    };
+    authority.writer_resume_token = Some("0".repeat(64));
+    assert!(pausing.validate().is_err());
 }
 
 #[test]
 fn retirement_preempts_and_fences_an_in_progress_lifecycle_operation() {
-    let mut value = native();
-    let previous = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, NOW);
+    let mut value = sandbox();
+    value.begin_pause(NOW.into(), None).unwrap();
+    let prior_next_authority = value.lifecycle.next_authority;
+
     value
-        .begin_pause(NOW.into(), None, previous.clone())
-        .unwrap();
-    let retirement = lease(
-        Some(&previous),
-        "retire-sandbox",
-        MajorOpKind::RetireSandbox,
-        LATER,
-    );
-    value
-        .begin_retirement(LATER.into(), retirement.clone())
+        .begin_retirement("2026-09-05T00:31:00Z".into())
         .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Retiring);
-    assert_eq!(value.in_flight_operation(), Some(&retirement));
-    assert!(retirement.op_fence > previous.op_fence);
+    assert_eq!(value.work.step, SandboxWorkStep::StopAgents);
+    assert!(value.lifecycle.operation.is_none());
     assert!(value.lifecycle.paused_notice.is_none());
+    assert_eq!(value.lifecycle.next_authority, prior_next_authority);
     value.validate().unwrap();
 }
 
 #[test]
 fn lifecycle_begin_failures_are_atomic_at_revision_overflow() {
-    let mut pausing = native();
+    let mut pausing = sandbox();
     pausing.revision = u64::MAX;
     let original = pausing.clone();
-    let pause = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, NOW);
-    assert!(pausing
-        .begin_pause(NOW.into(), None, pause.clone())
-        .is_err());
+    assert!(pausing.begin_pause(NOW.into(), None).is_err());
     assert_eq!(pausing, original);
 
     let mut reviving = paused_sandbox();
     reviving.revision = u64::MAX;
     let original = reviving.clone();
-    let revive = lease(None, "revive-sandbox", MajorOpKind::ReviveSandbox, NOW);
-    assert!(reviving.begin_revive(NOW.into(), revive).is_err());
+    assert!(reviving
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .is_err());
     assert_eq!(reviving, original);
 
-    let mut rotating = native();
-    rotating
-        .request_runtime_update("image-v2".into(), false, NOW.into())
-        .unwrap();
+    let mut rotating = sandbox();
+    let identity =
+        SandboxRotationIdentity::capture(&rotating, &[agent("agt_a", "conversation-a", 4)])
+            .unwrap();
     rotating.revision = u64::MAX;
     let original = rotating.clone();
-    let update = lease(None, "update-image", MajorOpKind::UpdateSandboxImage, NOW);
     assert!(rotating
-        .begin_image_rotation("image-v2".into(), NOW.into(), update)
+        .begin_image_rotation("image-v2".into(), identity, NOW.into())
         .is_err());
     assert_eq!(rotating, original);
 
-    let mut retiring = native();
-    retiring
-        .begin_pause(NOW.into(), None, pause.clone())
-        .unwrap();
+    let mut retiring = sandbox();
+    retiring.begin_pause(NOW.into(), None).unwrap();
     retiring.revision = u64::MAX;
     let original = retiring.clone();
-    let retirement = lease(
-        Some(&pause),
-        "retire-sandbox",
-        MajorOpKind::RetireSandbox,
-        LATER,
-    );
-    assert!(retiring.begin_retirement(LATER.into(), retirement).is_err());
+    assert!(retiring
+        .begin_retirement("2026-09-05T00:31:00Z".into())
+        .is_err());
     assert_eq!(retiring, original);
 }
 
 #[test]
 fn malformed_pause_notice_is_rejected_before_authority_allocation() {
-    let mut value = native();
+    let mut value = sandbox();
     let original = value.clone();
-    let pause = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, NOW);
+
     assert!(value
-        .begin_pause(NOW.into(), Some("x".repeat(513)), pause)
+        .begin_pause(NOW.into(), Some("x".repeat(513)))
         .is_err());
     assert_eq!(value, original);
 }
 
 fn paused_sandbox() -> Sandbox {
-    let mut value = native();
+    let mut value = sandbox();
     value.status = SandboxStatus::Paused;
-    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
+    value.runtime = None;
+    value.lifecycle.checkpoints.latest = Some(checkpoint(7, "2026-09-05T00:29:00Z"));
     value
 }

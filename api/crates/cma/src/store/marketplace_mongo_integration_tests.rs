@@ -189,7 +189,7 @@ fn sandbox_profile(id: &str, workspaces: Vec<WorkspaceProfileRef>) -> SandboxPro
             runtime_image: None,
             cpu_millis: 2_000,
             memory_mib: 4_096,
-            service_scopes: vec![],
+            nyxid_services: vec![],
             agent_provider: AgentProvider::Codex,
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,

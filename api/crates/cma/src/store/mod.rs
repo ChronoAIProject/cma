@@ -19,15 +19,13 @@ mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
-pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
 mod agent_connection_observations;
-mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
 mod agent_control_store;
 mod agent_control_transaction;
 mod agent_conversation_store;
-pub(crate) mod agent_failure_pacing;
+mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
 mod cancel_output_revisions;
@@ -50,9 +48,6 @@ mod agent_provenance;
 mod agent_provenance_backfill;
 mod agent_provenance_inventory;
 mod agent_reads;
-pub(crate) mod agent_receiver_pause;
-pub(crate) mod agent_runtime_attachment;
-mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
@@ -64,8 +59,7 @@ mod agent_tool_open;
 mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
-pub(crate) mod agent_worker_transaction;
-pub(crate) use agent_worker_transaction::startup_open;
+mod agent_worker_transaction;
 pub(crate) mod stale_turns;
 pub(crate) mod transaction_barrier;
 pub(crate) mod turn_timeouts;
@@ -77,6 +71,8 @@ mod agent_worktree_recovery;
 mod agent_worktree_recovery_records;
 mod agent_write_coordination;
 pub(crate) use agent_ownership::admission::PUBLISH_CONNECTION_DEADLINE;
+mod member_write_diagnostics;
+pub(crate) use agent_write_coordination::CLEANUP_RETRY_DEADLINE;
 mod agents;
 pub mod auth;
 mod billing_authority;
@@ -87,8 +83,6 @@ pub(crate) mod bots;
 #[cfg(test)]
 mod bots_mongo_integration_tests;
 mod budget;
-mod member_write_diagnostics;
-mod read_transaction;
 pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]
 pub(crate) mod budget_test_fixture;
@@ -154,7 +148,6 @@ mod ledger_collection_progress;
 pub(crate) mod ledger_retirement;
 mod legacy_answer;
 mod legacy_history;
-mod legacy_schema;
 mod lifecycle_execution;
 pub(crate) mod lifecycle_transaction;
 mod marketplace;
@@ -168,7 +161,6 @@ pub(crate) mod measured_capture;
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;
-pub(crate) mod runtime_switches;
 
 fn mongo_request_unavailable(
     error: mongodb::error::Error,
@@ -191,7 +183,6 @@ pub(crate) mod native_retirement_action;
 pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
-pub(crate) mod outbox_debts;
 mod platform_write_coordination;
 mod profile_documents;
 mod profile_draft_admission;
@@ -209,6 +200,9 @@ pub(crate) mod request_limits;
 mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
+mod retirement_stop_wake;
+mod retirement_wake;
+pub(crate) mod runtime_switches;
 mod sandbox_admission;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
@@ -241,13 +235,6 @@ mod sandbox_quarantine;
 mod sandbox_reconciliation;
 mod sandbox_sessions;
 mod sandbox_transactions;
-pub(crate) use sandbox_transactions::atomic_update::{
-    ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
-};
-pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
-pub(crate) use sandbox_transactions::receiver_incarnation;
-pub(crate) use sandbox_transactions::OwnedLeaseRenewal;
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
@@ -255,11 +242,7 @@ mod sandbox_worker_store;
 mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
-pub(crate) mod schema;
-#[cfg(test)]
-pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
-    schema::floor_indexes::prepare_test_database(database).await;
-}
+mod schema;
 #[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
@@ -272,21 +255,20 @@ mod suggestions;
 pub(crate) mod task_audit;
 mod trigger_definitions;
 mod trigger_first_messages;
+mod warm_sandboxes;
+pub(crate) mod worker_observations;
+pub(crate) use native_prepared::{NativePreparedClaim, NativePreparedPlan};
 mod work_claim_authority;
 mod work_lease_parent;
 mod work_lease_renewal;
 mod work_lease_update;
 mod work_publication;
 mod work_schema;
-pub(crate) use work_schema::ActiveReceiverPurpose;
-pub(crate) mod worker_observations;
 mod workspace_admission;
 mod workspace_prepare_recovery;
 mod workspace_profiles;
 mod workspace_removal;
 mod workspace_worker_store;
-#[cfg(test)]
-pub(crate) use workspace_worker_store::{WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
 mod workspaces;
 mod worktrees;
 
@@ -298,10 +280,12 @@ pub(crate) use agent_access_tools::fixtures as agent_access_fixtures;
 pub(crate) use agent_access_tools::MongoAgentAccessToolSource;
 pub(crate) use agent_lifecycle_operations::canary_admission as runtime_canary;
 pub(crate) use agent_lifecycle_operations::canary_key;
+#[cfg(test)]
+pub(crate) use agent_lifecycle_operations::LifecycleRecord;
 pub(crate) use agent_lifecycle_operations::{
     CanaryProfiles, CreateResult, LifecycleBehavior, LifecycleCreateError, LifecycleInput,
-    LifecycleLease, LifecycleRecord, LifecycleTakeover, MongoAgentLifecycleStore,
-    PublicRepositoryPin, RepositoryAccessPin, DISCOVERY_BATCH, HEARTBEAT,
+    LifecycleLease, MongoAgentLifecycleStore, PublicRepositoryPin, RepositoryAccessPin,
+    DISCOVERY_BATCH, HEARTBEAT,
 };
 pub use auth::MongoAuthStore;
 pub(crate) use bindings::{MongoBindingCredentials, MongoProviderToolSource};
@@ -310,24 +294,20 @@ pub(crate) use checkpoint_storage::CheckpointBlobStore;
 #[cfg(test)]
 pub(crate) use checkpoint_storage::RetiredCheckpointStorage;
 pub(crate) use codex_subscriptions::MongoSubscriptionStore;
-pub(crate) use contention::backoff as contention_backoff;
 pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
-pub(crate) use member_write_diagnostics::driver_code;
 pub use mongo::MongoStores;
 pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
-pub(crate) use sandbox_credentials::{
-    custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
-};
+pub(crate) use sandbox_credentials::MongoSandboxCredentialStore;
 pub(crate) use sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
 };
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;
 pub use trigger_definitions::MongoTriggerDefinitionStore;
+pub(crate) use warm_sandboxes::WarmSandboxClaim;
 
 pub(crate) mod event_workers;
 pub(crate) mod isolation;
@@ -336,8 +316,11 @@ mod legacy_reuse_lifecycle;
 mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
+pub(crate) mod native_cold_pool_retirements;
+mod native_home_claims;
+pub(crate) mod native_pool_admission;
+pub(crate) mod native_warm_pools;
 pub(crate) mod released_runtimes;
-pub(crate) mod warm_pools_v2;
 
 // Measured reporting read models (#1332); independent of lifecycle writes.
 pub(crate) mod allocation_buckets;
@@ -359,19 +342,24 @@ pub(crate) async fn open_pointer_fixture_sandbox_store(
     Ok(store.with_released_runtime(released))
 }
 
-impl MongoSandboxStore {
-    pub(crate) fn scoped_agent_startup_writes(
-        self: &std::sync::Arc<Self>,
-    ) -> Option<crate::sandbox::AgentStartupWrites> {
-        let ownership = self.agent_ownership.clone()?;
-        let custody = std::sync::Arc::new(
-            agent_log_segments::startup_failure::MongoAgentStartupCustody::new(self.clone()),
-        );
-        Some(crate::sandbox::AgentStartupWrites::new(
-            self.client.clone(),
-            self.agents.clone(),
-            custody,
-            ownership,
-        ))
-    }
+#[cfg(test)]
+pub(crate) async fn open_pointer_fixture_pool_store(
+    database: &mongodb::Database,
+    deployment: &str,
+) -> Result<native_warm_pools::MongoNativeWarmPools, layer2_core::StoreError> {
+    let mut store = native_warm_pools::MongoNativeWarmPools::open(database, deployment).await?;
+    store.released_lanes = Some(released_runtimes::MongoReleasedRuntimes::open(
+        database, deployment,
+    ));
+    Ok(store)
+}
+
+#[cfg(test)]
+pub(crate) async fn open_pointer_fixture_lifecycle_store(
+    database: &mongodb::Database,
+    released: &released_runtimes::StoreReleasedRuntime,
+) -> Result<MongoAgentLifecycleStore, layer2_core::StoreError> {
+    let mut store = MongoAgentLifecycleStore::open(database).await?;
+    store.released_lanes = Some(released.lanes.clone());
+    Ok(store)
 }

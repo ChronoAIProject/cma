@@ -5,7 +5,8 @@ const { createServer } = require("node:http");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { processRpc } = require("./native_tools_fixture.cjs");
 
 async function fixture() {
   const state = { enabled:false, calls:[], model:[], error:null, round:0 };

@@ -1,17 +1,13 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::StoreError;
+use layer2_core::{sandbox::SandboxStoreError, StoreError};
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
-use mongodb::{Client, Collection};
+use mongodb::{Client, ClientSession, Collection};
 use std::future::Future;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
-use crate::agent_manager::shard_router::DispatchRouting;
-
 mod handles;
-mod isolated;
 mod open_reply_loss;
 mod records;
 pub(super) use records::{
@@ -24,15 +20,14 @@ use super::MongoCheckpointObjectStore;
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
+pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
-    abort_with_acknowledgment, commit_checkpoint, commit_transaction_with_refusal,
-    confirm_precommit_abort, is_transaction_write_conflict, start_read_first_transaction,
-    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal, TransactionStartError,
-    WorkFenceAbort,
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    is_transaction_write_conflict, is_transient, start_transaction_with_phase,
+    transient_retry_delay, PrecommitRefusal, WorkFenceAbort,
 };
 pub(crate) use transactions::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
 };
 
 pub use super::profile_mongo::MongoProfileStore;
@@ -40,7 +35,7 @@ pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
 mod topology;
 pub(super) use topology::require_transaction_topology;
 
-pub(crate) const TRANSACTION_ATTEMPTS: usize = 5;
+pub(super) const TRANSACTION_ATTEMPTS: usize = 5;
 const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_RECONCILIATIONS: usize = 16;
 static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
@@ -69,7 +64,7 @@ pub(super) const WORKSPACE_PROFILES: &str = "workspace_profiles";
 pub(super) const WORKSPACE_PROFILE_REVISIONS: &str = "workspace_profile_revisions";
 pub(super) const SANDBOX_PROFILES: &str = "sandbox_profiles";
 pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
-pub(super) use super::legacy_schema::WARM_SANDBOXES;
+pub(super) const WARM_SANDBOXES: &str = "warm_sandboxes";
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
 mod collections;
@@ -79,10 +74,10 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
-    sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
-    pub(super) sandbox_post_commit_wake:
-        Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
+    pub(crate) retirement_stop_wake_enabled: bool,
     pub(crate) missing_runtime_stop_enabled: bool,
+    pub(super) retirement_wake_subjects: Collection<Document>,
+    pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
     pub(super) startup_document_containment: bool,
@@ -95,7 +90,6 @@ pub struct MongoSandboxStore {
     pub(super) agent_connection_observations:
         Option<std::sync::Arc<super::agent_connection_observations::Observations>>,
     pub(super) segment_logs: super::agent_log_segments::SegmentCollections,
-    pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
     pub(super) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
     #[cfg(test)]
@@ -136,7 +130,6 @@ pub struct MongoSandboxStore {
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,
     pub(super) client: Client,
-    pub(super) transaction_quarantine: Arc<super::transaction_terminal::QuarantineCapacity>,
     pub(super) checkpoint_objects: MongoCheckpointObjectStore,
     pub(super) sandboxes: Collection<Document>,
     pub(super) lifecycle_operations: Collection<Document>,
@@ -179,11 +172,17 @@ pub struct MongoSandboxStore {
     pub(super) sandbox_admissions: Collection<Document>,
     pub(super) checkpoints: Collection<Document>,
     pub(super) sandbox_profiles: Collection<Document>,
+    #[cfg(test)]
+    pub(super) sandbox_profile_revisions: Collection<Document>,
+    #[cfg(test)]
+    pub(super) warm_workspace_revisions: Collection<Document>,
+    #[cfg(test)]
+    pub(super) warm_agent_revisions: Collection<Document>,
     pub(super) warm_sandboxes: Collection<Document>,
     pub(super) native_prepared: Collection<Document>,
-    #[cfg(test)]
     pub(super) warm_runtime_version: Option<String>,
     pub(super) managed_runtime_version: Option<String>,
+    pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
     pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
@@ -194,15 +193,11 @@ pub struct MongoSandboxStore {
     /// two fixed pins above, which remain only for store fixtures.
     pub(super) released: Option<std::sync::Arc<dyn layer3_adapter::ReleasedRuntimeSource>>,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
-    #[cfg(test)]
     pub(super) warm_home_policy: Option<layer3_adapter::HomeVolumePolicy>,
-    /// Committed prepared consumptions for the lane's PreparedBuffer worker.
-    pub(crate) prepared_consumptions: std::sync::Arc<super::native_prepared::PreparedConsumptions>,
-    pub(super) prepared_health:
-        Arc<OnceLock<crate::sandbox::native_prepared::PreparedReservationRunner>>,
+    pub(crate) warmup_changed: std::sync::Arc<tokio::sync::Notify>,
+    pub(crate) native_prepared_changed: std::sync::Arc<tokio::sync::Notify>,
     // Coalesced process-local hints; durable discovery owns recovery and authority.
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
-    pub(crate) sandbox_retry_wake: std::sync::Arc<crate::sandbox::RetryWake>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_command_admitted: Option<std::sync::Arc<tokio::sync::Notify>>,
@@ -212,63 +207,14 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
-    pub(crate) fn install_sandbox_admission_routing(
-        &self,
-        routing: DispatchRouting,
-    ) -> Result<(), &'static str> {
-        self.sandbox_admission_routing
-            .set(routing)
-            .map_err(|_| "Sandbox admission routing is already installed")
-    }
-
-    pub(crate) fn sandbox_admission_routing(&self) -> Option<&DispatchRouting> {
-        self.sandbox_admission_routing.get()
-    }
-
-    pub(crate) fn install_post_commit_wake(
-        &self,
-        wake: crate::agent_manager::relay::WakeAfterCommit,
-    ) -> Result<(), &'static str> {
-        self.sandbox_post_commit_wake
-            .set(wake)
-            .map_err(|_| "Sandbox post-commit wake is already installed")
-    }
-
-    pub(crate) fn notify_sandbox_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
-        if let Some(wake) = self.sandbox_post_commit_wake.get() {
-            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Sandbox);
-        } else {
-            self.sandbox_admitted.notify_one();
-        }
-    }
-
-    pub(crate) fn notify_workspace_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
-        if let Some(wake) = self.sandbox_post_commit_wake.get() {
-            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Workspace);
-        }
-    }
-
-    pub(crate) fn notify_agent_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
-        if let Some(wake) = self.sandbox_post_commit_wake.get() {
-            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Agent);
-        } else {
-            self.agent_admitted.notify_one();
-        }
-    }
-
-    pub(crate) fn notify_outbox_committed(&self, sandbox_id: &layer2_core::SandboxId) {
-        if let Some(wake) = self.sandbox_post_commit_wake.get() {
-            wake.outbox_committed(sandbox_id.as_str());
-        }
+    pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
+        self.managed_runtime_version = Some(version);
+        self
     }
 
     #[cfg(test)]
-    pub(crate) fn install_sandbox_admission_routing_fixture(&self) -> Result<(), &'static str> {
-        self.install_sandbox_admission_routing(DispatchRouting::fixture())
-    }
-
-    pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
-        self.managed_runtime_version = Some(version);
+    pub(crate) fn with_machine_runtime_version(mut self, version: Option<String>) -> Self {
+        self.managed_machine_runtime_version = version;
         self
     }
 
@@ -295,10 +241,33 @@ impl MongoSandboxStore {
 
     /// The current agent-lane release for new managed work.
     pub(crate) fn managed_agent_release(&self) -> Option<String> {
-        match &self.released {
+        let release = match &self.released {
             Some(released) => Some(released.snapshot().agent),
             None => self.managed_runtime_version.clone(),
+        };
+        release.filter(|image| !self.default_pool_holds.image(image))
+    }
+
+    pub(super) async fn managed_resume_destination(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        use layer2_core::sandbox::store::SandboxStore;
+        if sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
+            || sandbox
+                .runtime_update_request()
+                .is_some_and(|request| request.completed_at.is_none())
+        {
+            return Ok(None);
         }
+        let release = self.released_runtime();
+        let Some((lane, version)) = self.managed_runtime_for_release(sandbox, &release) else {
+            return Ok(None);
+        };
+        self.fence_released_admission(&release, lane, session)
+            .await?;
+        Ok(Some(version.into()))
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
@@ -338,7 +307,6 @@ impl MongoSandboxStore {
         .await
     }
 
-    #[cfg(test)]
     pub(super) async fn open_with_schema(
         client: &Client,
         name: &str,
@@ -356,60 +324,30 @@ impl MongoSandboxStore {
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
         let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
         store.startup_document_containment = startup_document_containment;
-        super::budget::initialize_settings(&database, initial_settings).await?;
-        store.seed_platform_enabled_hint().await;
-        store.prepare_indexes().await?;
-        super::sandbox_usage::interval_index::ensure(&database).await?;
-        tracing::info!(database = name, "sandbox-model Mongo store ready");
-        Ok(store)
-    }
-
-    pub(super) async fn open_existing(
-        client: &Client,
-        name: &str,
-        objects: Arc<dyn super::CheckpointBlobStore>,
-        observer: &mut super::schema::StartupObserver,
-        initial_settings: super::settings_defaults::InitialSettings,
-        startup_document_containment: bool,
-    ) -> Result<Self, StoreError> {
-        let database = client.database(name);
-        require_transaction_topology(&database).await?;
-        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
-        let checkpoint_objects = MongoCheckpointObjectStore::handles(client, name, objects);
-        let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
-        let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
-        store.startup_document_containment = startup_document_containment;
-        store.seed_platform_enabled_hint().await;
-        Ok(store)
-    }
-
-    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
-        super::schema::ensure_collections(database, SANDBOX_COLLECTIONS).await?;
-        MongoCheckpointObjectStore::prepare_schema(database).await?;
-        Self::audit_handles(database.client(), database.name())
-            .prepare_indexes()
-            .await
-    }
-
-    async fn prepare_indexes(&self) -> Result<(), StoreError> {
-        let store = self;
+        super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
+        store
+            .sandbox_admissions
+            .create_index(super::retirement_wake::due_index())
+            .await
+            .map_err(|error| unavailable("retirement wake index", error))?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
-        super::sandbox_usage::ensure_indexes(store).await?;
+        super::sandbox_usage::ensure_indexes(&store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;
         super::workspaces::ensure_indexes(&store.workspaces).await?;
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
-        super::agent_access_requests::ensure_indexes(store).await?;
-        crate::store::schema::startup_indexes(
-            &store.agent_access_tools,
-            [mongodb::IndexModel::builder()
-                .keys(doc! {"agent_id": 1, "record.conversation": 1})
-                .build()],
-        )
-        .await
-        .map_err(|error| unavailable("Agent access tool index", error))?;
-        super::trigger_first_messages::ensure_indexes(store).await?;
+        super::agent_access_requests::ensure_indexes(&store).await?;
+        store
+            .agent_access_tools
+            .create_index(
+                mongodb::IndexModel::builder()
+                    .keys(doc! {"agent_id": 1, "record.conversation": 1})
+                    .build(),
+            )
+            .await
+            .map_err(|error| unavailable("Agent access tool index", error))?;
+        super::trigger_first_messages::ensure_indexes(&store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;
         super::suggestions::ensure_indexes(&store.suggestions).await?;
@@ -417,13 +355,14 @@ impl MongoSandboxStore {
         super::agent_commands::ensure_indexes(&store.agent_commands).await?;
         super::sandbox_controls::ensure_indexes(&store.sandbox_controls).await?;
         super::agent_commands::audit::ensure_indexes(&store.command_authorization_audits).await?;
-        super::resource_access::ensure_indexes(store).await?;
+        super::resource_access::ensure_indexes(&store).await?;
         super::resource_access::ensure_artifact_indexes(&store.agent_artifacts).await?;
         super::sandbox_events::ensure_indexes(&store.sandbox_events).await?;
         super::checkpoints::ensure_indexes(&store.checkpoints).await?;
-        super::legacy_schema::declare_warm_sandboxes(&store.warm_sandboxes).await?;
+        super::warm_sandboxes::ensure_indexes(&store.warm_sandboxes).await?;
         super::native_prepared::ensure_indexes(&store.native_prepared).await?;
-        Ok(())
+        tracing::info!(database = name, "sandbox-model Mongo store ready");
+        Ok(store.with_title_effect_custody(false))
     }
 }
 

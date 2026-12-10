@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{RetirementAuthorityVersion, RetirementCredentialRecovery};
 
 struct ScopedTokens(
@@ -12,19 +11,6 @@ fn observe(version: RetirementAuthorityVersion) -> RetirementAuthorityObservatio
         version,
         consent_scope: version.scope,
     }
-}
-
-fn begin_retirement(sandbox: &mut Sandbox) {
-    let now = SystemTime::now();
-    let lease = ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        "fixture-retirement".into(),
-        MajorOpKind::RetireSandbox,
-        "fixture-member".into(),
-        mongodb::bson::DateTime::from_system_time(now).timestamp_millis(),
-    )
-    .unwrap();
-    sandbox.begin_retirement(rfc3339_at(now), lease).unwrap();
 }
 
 #[async_trait::async_trait]
@@ -83,16 +69,7 @@ async fn missing_owner_token_uses_exact_issuance_scope_on_revoke() {
         Some(original)
     );
     row.status = SandboxStatus::Retiring;
-    row.hydrate_operation_lease(Some(
-        ActiveOpLease::successor(
-            None,
-            "fixture-retirement".into(),
-            MajorOpKind::RetireSandbox,
-            "fixture-member".into(),
-            1,
-        )
-        .unwrap(),
-    ));
+    row.work.step = SandboxWorkStep::RevokeRetirementCredentials;
     row.credential.key_generation = 1;
     let id = &issued.authority.provider_key_id;
     *tokens.0.lock().unwrap() = None;
@@ -159,7 +136,7 @@ async fn paused_retirement_keeps_rotated_and_legacy_keys_with_no_issuance_author
     .with_retirement_reauthorization(true);
     let mut row = sandbox();
     row.status = SandboxStatus::Paused;
-    begin_retirement(&mut row);
+    row.begin_retirement(rfc3339_at(SystemTime::now())).unwrap();
     row.credential.key_generation = 2;
     let original = material(row.owner.clone(), "legacy-key");
     custody.seed_retained(original).unwrap();
@@ -231,7 +208,7 @@ async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
     )
     .with_retirement_reauthorization(true);
     let mut row = sandbox();
-    begin_retirement(&mut row);
+    row.begin_retirement(rfc3339_at(SystemTime::now())).unwrap();
     row.credential
         .queue_revoke("original-key".into(), row.updated_at.clone());
     row.work.retirement_credential_recovery = Some(RetirementCredentialRecovery {

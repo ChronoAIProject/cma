@@ -42,7 +42,7 @@ pub(super) fn admit(
     let agents = super::maintenance::sandbox_agents(&state, &current.id)?;
     let busy = state.workspaces.values().any(|workspace| {
         workspace.sandbox_id == current.id
-            && (!workspace.work_is_settled() || workspace.operation_lease().is_some())
+            && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
     }) || state.agent_commands.values().any(|command| {
         !command.status.is_terminal()
             && agents
@@ -56,9 +56,7 @@ pub(super) fn admit(
     if busy {
         return Err(SandboxStoreError::Conflict);
     }
-    let application = apply_custom_runtime_migration(&current, &agents, &admission, |kind| {
-        super::super::lifecycle_command::memory_lifecycle_lease_at(&current, kind, now_ms)
-    })?;
+    let application = apply_custom_runtime_migration(&current, &agents, &admission)?;
     super::maintenance::persist_application(&mut state, application, admission.basis.admitted_at)?;
     state
         .sandboxes

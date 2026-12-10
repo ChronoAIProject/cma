@@ -1,9 +1,11 @@
 #[path = "ownership_retry_desktop_tests.rs"]
 mod desktop;
 
-use super::ownership_retry_wake_tests::{fixture, read_hint, seed_predecessor_hint};
+use super::ownership_retry_wake_tests::fixture;
 use super::*;
-use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
+use crate::sandbox::ownership_retry_hint::{
+    AdvisoryDecision, HintWriteResult, OwnershipRetryHints,
+};
 use crate::store::agent_failure_pacing::{discovery, ownership::FIELD as HINT};
 use futures_util::TryStreamExt;
 
@@ -11,7 +13,7 @@ use futures_util::TryStreamExt;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_discovery_filters_dense_pages_and_matches_claim_predicate() {
     let (client, name, store, agent, _, observed) = fixture("retry_dense").await;
-    seed_predecessor_hint(&store, &agent, &observed).await;
+    assert_eq!(observed.write().await, HintWriteResult::Recorded);
     let now = layer2_core::rfc3339_at(SystemTime::now());
     let mut rows = Vec::new();
     for index in 0..105 {
@@ -21,7 +23,7 @@ async fn ownership_retry_hint_discovery_filters_dense_pages_and_matches_claim_pr
         held.worktree_id = WorktreeId(format!("held-tree-{index}"));
         held.work.lease = None;
         let mut row = crate::store::agents::agent_document(&held).unwrap();
-        let mut hint = observed.clone();
+        let mut hint = observed.document();
         hint.get_document_mut("key")
             .unwrap()
             .insert("worktree", held.worktree_id.as_str());
@@ -168,7 +170,7 @@ async fn ownership_retry_hint_discovery_filters_dense_pages_and_matches_claim_pr
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_discovery_matches_retained_parent_envelope_readers() {
     let (client, name, store, agent, _, observed) = fixture("retry_parent_formats").await;
-    seed_predecessor_hint(&store, &agent, &observed).await;
+    assert_eq!(observed.write().await, HintWriteResult::Recorded);
     let original = store
         .sandboxes
         .find_one(doc! {"_id": agent.sandbox_id.as_str()})
@@ -318,47 +320,36 @@ fn explain_indexes(value: &Bson, indexes: &mut std::collections::BTreeSet<String
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_final_claim_rechecks_committed_hint_after_stale_preflight() {
-    use crate::store::child_writer_claims::persist;
+    use crate::store::child_writer_claims::{persist, ChildWriterClaim};
     for hint_first in [true, false] {
         let (client, name, store, agent, authority, observed) = fixture("retry_claim").await;
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
-        let candidate =
-            layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&agent)
-                .unwrap();
-        let now = SystemTime::now();
-        let ConnectionRetryAdmission::Due(captured) = authority
-            .run(store.admit_connection_retry(&candidate, now))
-            .await
-            .unwrap()
-            .unwrap()
-        else {
-            panic!("unheld retained connection");
-        };
         let mut next = agent.clone();
+        next.work.lease = None;
+        let now = layer2_core::rfc3339_at(SystemTime::now());
         next.work
-            .claim_skill(
-                "manager".into(),
-                &layer2_core::rfc3339_at(now),
-                layer2_core::rfc3339_at(now + Duration::from_secs(600)),
+            .claim(
+                "next".into(),
+                &now,
+                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
             )
             .unwrap();
         next.revision += 1;
         if hint_first {
-            seed_predecessor_hint(&store, &agent, &observed).await;
+            assert_eq!(observed.write().await, HintWriteResult::Recorded);
         }
         let claimed = authority
-            .run(persist(&store, agent.revision, Box::new(next.clone())))
+            .run(persist(
+                &store,
+                agent.revision,
+                ChildWriterClaim::Agent(Box::new(next.clone())),
+            ))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(claimed, !hint_first);
         if !hint_first {
-            assert!(!store
-                .record_connection_retry(&captured, REFUSAL, now, Duration::from_secs(60))
-                .await
-                .unwrap());
-            assert!(read_hint(&store, &agent).await.is_none());
-            assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
+            assert_eq!(observed.write().await, HintWriteResult::Stale);
         }
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().unwrap(),
@@ -374,8 +365,8 @@ async fn ownership_retry_hint_query_and_transaction_validation_agree_on_malforme
     use crate::store::agent_failure_pacing::ownership;
     use mongodb::bson::DateTime;
     let (client, name, mut store, agent, _, observed) = fixture("retry_malformed").await;
-    seed_predecessor_hint(&store, &agent, &observed).await;
-    let document = observed;
+    assert_eq!(observed.write().await, HintWriteResult::Recorded);
+    let document = observed.document();
     let at = *document.get_datetime("observed_at").unwrap();
     store.ownership_retry_hint_now = Some(at);
     let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();

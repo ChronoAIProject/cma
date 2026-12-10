@@ -31,8 +31,8 @@ fn observation(binding: &Binding, timestamp: u64, value: f64) -> MeasuredObserva
     let selection = Selection {
         cluster: binding.cluster.clone(),
         namespace: binding.namespace.clone(),
-        metric: SourceMetric::VolumeUsed,
-        names: vec![binding.volume_name.clone()],
+        metric: SourceMetric::PvcUsed,
+        names: vec![binding.pvc_name.clone()],
         from: binding.valid_from,
         to: binding.observed_at,
     };
@@ -40,8 +40,8 @@ fn observation(binding: &Binding, timestamp: u64, value: f64) -> MeasuredObserva
         "metric": {
             "cluster": binding.cluster, "namespace": binding.namespace,
             "__name__": selection.metric.name(), "job": "kubelet",
-            "metrics_path": selection.metric.metrics_path(), "persistentvolumeclaim": binding.volume_name,
-            "pvc_uid": binding.volume_uid,
+            "metrics_path": selection.metric.metrics_path(), "persistentvolumeclaim": binding.pvc_name,
+            "pvc_uid": binding.pvc_uid,
         },
         "timestamps": [timestamp], "values": [value],
     });
@@ -179,14 +179,14 @@ async fn indexed_custody_matches_exhaustive_and_refuses_missing_projection_befor
     a.valid_from = 3500;
     a.observed_at = 3800;
     let mut middle = a.clone();
-    middle.volume_uid = "pvc-transfer".into();
+    middle.pvc_uid = "pvc-transfer".into();
     middle.id = "binding-transfer".into();
     let mut foreign = middle.clone();
     foreign.owner_subject = "owner-b".into();
     foreign.sandbox_id = "sbx_other".into();
     foreign.id = "binding-foreign".into();
     let mut singleton = a.clone();
-    singleton.volume_uid = "pvc-singleton".into();
+    singleton.pvc_uid = "pvc-singleton".into();
     singleton.id = "binding-singleton".into();
     let first = observation(&a, 3_590_000, 20.0);
     let last = observation(&a, 3_610_000, 30.0);

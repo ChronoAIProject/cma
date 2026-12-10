@@ -57,20 +57,16 @@ fn custom_runtime_never_enters_managed_daily_owner_or_unadmitted_rotation_paths(
     let mut value = custom();
     let original = value.clone();
     assert!(!value.supports_retained_runtime_update());
+    assert!(!value.check_daily_runtime_update(&image('b'), NOW).unwrap());
     assert!(value
         .request_runtime_update(image('b'), false, NOW.into())
         .is_err());
     assert!(value
         .request_runtime_update(image('b'), true, NOW.into())
         .is_err());
-    let operation = crate::sandbox::lifecycle_tests::lease(
-        value.operation_lease(),
-        "unadmitted-image-update",
-        crate::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage,
-        NOW,
-    );
+    let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
     assert!(value
-        .begin_image_rotation(image('b'), NOW.into(), operation)
+        .begin_image_rotation(image('b'), identity, NOW.into())
         .is_err());
     assert_eq!(value, original);
     queue(&mut value, 'b', "migration-1");
@@ -129,23 +125,18 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
         let command = request(&value, 'b', "migration-1");
         match case {
             0 => {
-                crate::sandbox::lifecycle_execution_tests::seed_pause(&mut value, None);
+                value.begin_pause(NOW.into(), None).unwrap();
             }
             1 => {
                 value
                     .work
-                    .claim(
-                        "fixture-maintenance".into(),
-                        NOW,
-                        "2026-09-05T00:31:00Z".into(),
-                    )
-                    .unwrap();
+                    .schedule(SandboxWorkStep::MintRotatedCredential, NOW.into());
+                value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
             }
             2 => {
-                let mut pending = value.credential.current.clone().unwrap();
-                pending.generation += 1;
-                value.credential.key_generation = pending.generation;
-                value.credential.pending = Some(pending);
+                value
+                    .work
+                    .schedule(SandboxWorkStep::ProvisionRuntime, NOW.into());
             }
             3 => {
                 value.status = SandboxStatus::Failed;
@@ -167,11 +158,11 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
                 native.cleanup = Some(layer3_adapter::agent_sandbox::NativePoolCleanup {
                     request: native.request.clone(),
                     claim: native.claim.clone(),
-                    members: vec![layer3_adapter::agent_sandbox::NativePoolMember::new(
-                        "member".into(),
-                        "sandbox-uid".into(),
-                        Some("storage-uid".into()),
-                    )],
+                    members: vec![layer3_adapter::agent_sandbox::NativePoolMember {
+                        name: "member".into(),
+                        uid: "sandbox-uid".into(),
+                        pvc_uid: Some("pvc-uid".into()),
+                    }],
                 });
                 native.cleaned = true;
             }

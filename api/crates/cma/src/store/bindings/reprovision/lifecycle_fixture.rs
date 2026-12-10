@@ -138,7 +138,13 @@ impl Fixture {
                     workspaces,
                     workspace_worker.clone(),
                 )),
+                agents: Arc::new(DurableLiveAgentStopper::new(
+                    store.clone(),
+                    registry.clone(),
+                )),
                 registry: registry.clone(),
+                updates: updates.clone(),
+                operations: operations.clone(),
             },
             sandbox_config,
         );

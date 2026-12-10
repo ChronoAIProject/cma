@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::sandbox_usage_export::records::Stream;
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState};
+use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
 
 pub(in crate::store::sandbox_usage_export) const OWNERS: [&str; 5] = [
     "00000000-0000-4000-8000-000000000001", // funded
@@ -97,7 +97,7 @@ pub(in crate::store::sandbox_usage_export) async fn seed(uri: &str) -> Database 
     retired.runtime = None;
     retired.credential.delivered = false;
     retired.credential.current = None;
-    retired.work = SandboxWorkState::settled(two_minutes.clone());
+    retired.work = SandboxWorkState::new(SandboxWorkStep::Purge, two_minutes.clone());
     fixture
         .store
         .save_sandbox(1, retired.clone())

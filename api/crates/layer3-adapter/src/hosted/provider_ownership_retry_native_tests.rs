@@ -1,6 +1,7 @@
 use super::*;
 use crate::owner_protocol::{
-    OwnershipEvidence, ReceiverCleanup, ReceiverRevocation, TransportOwner,
+    OwnershipEvidence, ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation,
+    TransportOwner,
 };
 
 struct ObservedAuthority {
@@ -222,7 +223,9 @@ async fn native_revocation_after_transport_drop_reaches_the_original_receiver() 
     let (authority, receiver) = confirmed_receiver_after_transport_drop(&mut fixture).await;
     let before = fixture.state.requests.lock().unwrap().len();
 
-    let settled = receiver.settle().await;
+    let settled = receiver
+        .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+        .await;
 
     let requests = fixture.state.requests.lock().unwrap();
     assert!(
@@ -266,7 +269,9 @@ async fn assert_post_drop_incarnation_refused(replace: impl FnOnce(&State)) {
     let reads_before = fixture.state.pod_reads.load(Ordering::SeqCst);
     let requests_before = fixture.state.requests.lock().unwrap().len();
 
-    let settled = receiver.settle().await;
+    let settled = receiver
+        .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+        .await;
 
     assert!(
         settled.is_err(),
@@ -334,7 +339,9 @@ async fn native_revocation_reaches_original_receiver_after_runtime_epoch_rebind(
     let (authority, receiver) = confirmed_receiver_after_runtime_epoch_rebind(&fixture).await;
     let before = fixture.state.requests.lock().unwrap().len();
 
-    let settled = receiver.settle().await;
+    let settled = receiver
+        .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+        .await;
 
     {
         let requests = fixture.state.requests.lock().unwrap();
@@ -382,7 +389,9 @@ async fn native_revocation_after_runtime_epoch_rebind_still_refuses_replacement_
         let reads_before = fixture.state.pod_reads.load(Ordering::SeqCst);
         let requests_before = fixture.state.requests.lock().unwrap().len();
 
-        let settled = receiver.settle().await;
+        let settled = receiver
+            .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+            .await;
 
         assert!(
             settled.is_err(),

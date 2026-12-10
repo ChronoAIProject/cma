@@ -1,9 +1,6 @@
 import type { AgentStatus, SandboxLifecycle, SandboxSummary, WorkspaceStatus } from '../api/types';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from './presentation';
-import {
-  sandboxCurrentOperationResult,
-  sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 
 export function transitionRefreshDelay(startedAt: number): number {
   return Date.now() - startedAt < 10_000 ? 250 : 1500;
@@ -17,9 +14,20 @@ export function sandboxChildrenAvailable(sandbox: SandboxSummary): boolean {
   );
 }
 
+export function sandboxRetirementDuringRevive(sandbox: SandboxSummary): boolean {
+  return (
+    sandbox.status === 'reviving' && sandbox.lifecycle?.result?.actions.includes('retire') === true
+  );
+}
+
+export function sandboxPauseResult(sandbox: SandboxSummary) {
+  const { operation, result } = sandbox.lifecycle ?? {};
+  if (operation?.purpose === 'pause' && result?.startedAt === operation.startedAt) return result;
+  return undefined;
+}
+
 export function sandboxPauseWaitExceeded(sandbox: SandboxSummary) {
-  if (sandbox.lifecycle?.operation?.opKind !== 'pause_sandbox') return undefined;
-  const result = sandboxCurrentOperationResult(sandbox.lifecycle);
+  const result = sandboxPauseResult(sandbox);
   return result?.state === 'recoverable_pending' && result.code === 'lifecycle_wait_exceeded'
     ? result
     : undefined;
@@ -56,28 +64,24 @@ export function sandboxRetirementFailed(sandbox: SandboxRetirementObservation): 
 }
 
 export function sandboxChildrenReadable(sandbox: SandboxSummary): boolean {
-  return ['active', 'paused', 'pausing', 'reviving', 'rotating', 'failed'].includes(sandbox.status);
+  return [
+    'active',
+    'credential_rotating',
+    'paused',
+    'pausing',
+    'reviving',
+    'rotating',
+    'failed',
+  ].includes(sandbox.status);
 }
 
 export function sandboxChildStatus(
   sandbox: SandboxStatusObservation,
   status: AgentStatus | WorkspaceStatus,
 ) {
-  if (
-    [
-      'stopping',
-      'stopped',
-      'restarting',
-      'failed',
-      'deleting',
-      'deleted',
-      'removed',
-      'removing',
-    ].includes(status)
-  )
-    return status;
+  if (['stopped', 'failed', 'deleted', 'removed', 'removing'].includes(status)) return status;
   const parent = sandboxStatusPresentation(sandbox).status;
-  return parent === 'active' ? status : parent;
+  return parent === 'active' || parent === 'credential_rotating' ? status : parent;
 }
 
 export function sandboxUnavailableNotice(sandbox: SandboxSummary): string | undefined {
@@ -92,6 +96,8 @@ export function sandboxUnavailableNotice(sandbox: SandboxSummary): string | unde
     return `${sandboxLifecycleLabel(sandbox)}. Agent conversations and history remain available.`;
   if (sandbox.status === 'paused')
     return 'This Sandbox is paused. Your work is preserved. Open an Agent to read its conversation, or resume the Sandbox to continue working.';
+  if (sandbox.status === 'credential_rotating')
+    return 'Service access is updating. Your Agents and conversations remain available.';
   if (sandbox.status === 'retired')
     return 'This Sandbox has been deleted. Its runtime is gone; retained history remains read-only.';
   if (sandbox.status === 'retiring')
@@ -110,7 +116,7 @@ export function sandboxLifecycleAction(sandbox: SandboxSummary, stale = false) {
   else if (!eligibility.allowed) {
     switch (eligibility.reason) {
       case 'checkpoint_in_progress':
-        reason = 'Progress is being saved.';
+        reason = 'Progress is being saved. Pause will be available when saving finishes.';
         break;
       case 'work_in_progress':
         reason = 'Sandbox work is in progress. This action will be available when it finishes.';
@@ -141,17 +147,22 @@ export function sandboxTone(sandbox: SandboxSummary) {
   return sandboxStatusPresentation(sandbox).tone;
 }
 
-export function sandboxCheckpointCaptureHeld(sandbox: SandboxSummary): boolean {
-  return sandbox.lifecycle?.pause.reason === 'checkpoint_in_progress';
-}
-
 export function sandboxRefreshDelay(sandbox: SandboxSummary, childrenChanging = false): number {
   if (sandboxHasParkedRuntimeUpdate(sandbox)) return 5000;
   return childrenChanging ||
+    sandbox.lifecycle?.checkpoint !== undefined ||
     ['queued', 'updating'].includes(sandbox.runtimeUpdate?.state ?? '') ||
+    sandbox.lifecycle?.backgroundSave !== undefined ||
     sandbox.lifecycle?.operation !== undefined ||
-    ['provisioning', 'pausing', 'reviving', 'rotating', 'retiring'].includes(sandbox.status) ||
-    sandboxCheckpointCaptureHeld(sandbox) ||
+    [
+      'provisioning',
+      'installing',
+      'pausing',
+      'reviving',
+      'rotating',
+      'credential_rotating',
+      'retiring',
+    ].includes(sandbox.status) ||
     sandbox.lifecycle?.pause.reason === 'work_in_progress' ||
     sandbox.lifecycle?.revive.reason === 'work_in_progress'
     ? 1500

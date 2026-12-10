@@ -246,7 +246,9 @@ impl AgentRuntimeRegistry for RecoveringAttachment {
     }
 
     async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {
-        use crate::sandbox::store::AgentConnectionRecoveryCandidate;
+        use crate::sandbox::store::{
+            AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, AgentWorkerStore,
+        };
         self.recoveries.fetch_add(1, Ordering::SeqCst);
         let current = self
             .store
@@ -257,6 +259,13 @@ impl AgentRuntimeRegistry for RecoveringAttachment {
         let candidate = AgentConnectionRecoveryCandidate::from_agent(&current).unwrap();
         assert_eq!(candidate.conversation_id, target.conversation_id);
         assert_eq!(candidate.runtime_generation, target.runtime_generation);
+        assert_eq!(
+            self.store
+                .schedule_agent_connection_recovery(candidate.restart_request(crate::now_rfc3339()))
+                .await
+                .unwrap(),
+            AgentConnectionRecoveryOutcome::Scheduled,
+        );
     }
 
     async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
@@ -298,25 +307,20 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
         assert!(queued.work.lease.is_none() && queued.work.dispatch.is_none());
         assert_eq!(queued.status, AgentResponseStatus::Queued);
         let pending = store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(pending, agent);
+        assert_eq!(pending.work.step, AgentWorkStep::PublishConnection);
         assert!(inputs.lock().unwrap().is_empty());
         assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 1);
 
         let successor = execution.worker("successor");
-        for attempt in 1_u64..=2 {
+        for _ in 0..2 {
             assert_eq!(
                 successor.run_scheduled(id).await.unwrap(),
                 Duration::from_secs(1)
             );
-            let current = store.get_command(id).await.unwrap().unwrap();
-            assert_eq!(current.revision, queued.revision + attempt * 2);
-            let mut expected = queued.clone();
-            expected.revision = current.revision;
-            assert_eq!(current, expected);
+            assert_eq!(store.get_command(id).await.unwrap(), Some(queued.clone()));
         }
-        let queued = store.get_command(id).await.unwrap().unwrap();
-        assert_eq!(execution.attempts.load(Ordering::SeqCst), 3);
-        assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 3);
+        assert_eq!(execution.attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 1);
 
         if completes {
             // Another ready Agent can use the same execution slot while this
@@ -343,10 +347,12 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
 
             // Represent the recovery worker's completed publication: the
             // same conversation and generation now have an available sender.
-            assert_eq!(
-                store.get_agent(&agent.id).await.unwrap(),
-                Some(pending.clone())
-            );
+            let mut published = pending.clone();
+            published
+                .work
+                .schedule(AgentWorkStep::None, crate::now_rfc3339());
+            published.revision += 1;
+            store.save_agent(pending.revision, published).await.unwrap();
             runtime.available.store(true, Ordering::SeqCst);
             let competing = execution.worker("other-successor");
             let (a, b) = tokio::join!(successor.run_scheduled(id), competing.run_scheduled(id));

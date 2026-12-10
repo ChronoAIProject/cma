@@ -1,5 +1,5 @@
 //! MongoDB grant verification without environment or HTTP dependencies.
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::Document;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -9,27 +9,9 @@ pub enum SharedSchemaPolicy {
     SharedSchema,
 }
 
-/// The one cluster-wide privilege a service credential may hold: reading server
-/// parameters. Account erasure reads `transactionLifetimeLimitSeconds` through
-/// it. It confers no data, write or configuration authority, so only the exact
-/// form is accepted: a grant of only `resource` and `actions`, a
-/// `{cluster: true}` resource and exactly one action, `getParameter`.
-pub fn is_readonly_get_parameter_privilege(grant: &Document) -> bool {
-    let (Ok(resource), Ok(actions)) = (grant.get_document("resource"), grant.get_array("actions"))
-    else {
-        return false;
-    };
-    grant.len() == 2
-        && resource.len() == 1
-        && matches!(resource.get("cluster"), Some(Bson::Boolean(true)))
-        && actions.len() == 1
-        && actions[0].as_str() == Some("getParameter")
-}
-
 /// Verify required operations against actual effective grants. A shared account
 /// may access other collections in the selected database; cluster/global and
-/// other-database authorities are still refused, except the exact read-only
-/// `getParameter` privilege above. This does not rewrite grants.
+/// other-database authorities are still refused. This does not rewrite grants.
 pub fn verify_shared_schema(
     status: &Document,
     database: &str,
@@ -51,9 +33,6 @@ pub fn verify_shared_schema(
         .map_err(|_| INVALID)?
     {
         let grant = grant.as_document().ok_or(INVALID)?;
-        if is_readonly_get_parameter_privilege(grant) {
-            continue;
-        }
         let resource = grant.get_document("resource").map_err(|_| INVALID)?;
         if resource.len() != 2 || resource.get_str("db").ok() != Some(database) {
             return Err(INVALID);

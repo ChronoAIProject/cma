@@ -5,7 +5,7 @@ use tower::{
     BoxError,
 };
 
-use super::super::{allocation_dispatch::SingleCreateDispatch, pool::API_VERSION};
+use super::super::pool::API_VERSION;
 
 #[derive(Clone)]
 pub(super) struct NativeRetry(RetryPolicy);
@@ -27,12 +27,8 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
 
     fn clone_request(&mut self, request: &Request<Body>) -> Option<Request<Body>> {
         // A resend can hide an earlier applied write behind a final 409.
-        // Single-dispatch Creates (numbered allocations and the guarded
-        // NetworkPolicy) and native pool writes are sent once, so their
-        // caller reconciles the original response, or its absence.
-        if request.extensions().get::<SingleCreateDispatch>().is_some()
-            || native_pool_write(request)
-        {
+        // These calls let the permit owner reconcile the original response.
+        if native_pool_write(request) {
             return None;
         }
         <RetryPolicy as Policy<Request<Body>, Response<R>, BoxError>>::clone_request(
@@ -61,29 +57,6 @@ fn native_pool_write(request: &Request<Body>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbered_create_request_cannot_be_retried_by_the_client() {
-        let mut request = Request::post("/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes")
-            .body(Body::from(b"{}".to_vec()))
-            .unwrap();
-        let mut policy = NativeRetry(RetryPolicy::server_retry());
-        assert!(
-            <NativeRetry as Policy<Request<Body>, Response<()>, BoxError>>::clone_request(
-                &mut policy,
-                &request,
-            )
-            .is_some()
-        );
-        request.extensions_mut().insert(SingleCreateDispatch);
-        assert!(
-            <NativeRetry as Policy<Request<Body>, Response<()>, BoxError>>::clone_request(
-                &mut policy,
-                &request,
-            )
-            .is_none()
-        );
-    }
 
     #[test]
     fn scopes_single_dispatch_to_native_pool_mutations() {

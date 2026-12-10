@@ -4,15 +4,17 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path, State,
     },
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedControlTransport, ProviderHostedControlTransport,
 };
 use layer3_adapter::provider::{ProviderSandboxRequest, SandboxClient};
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{AgentSlot, ConversationChannel, PromptIdentity, RuntimeObservation};
+use layer3_adapter::wire::{
+    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+};
+use layer3_adapter::{AgentLaunch, ConversationChannel, PromptIdentity, RuntimeObservation};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
@@ -40,8 +42,6 @@ pub(super) struct Journal {
 pub(super) struct Backend {
     pub memory: InMemoryHostedBackend,
     pub transport: ProviderHostedControlTransport,
-    runtime: RuntimeHandle,
-    journal: Arc<Journal>,
 }
 
 #[async_trait::async_trait]
@@ -66,40 +66,18 @@ impl HostedBackend for Backend {
     ) -> layer3_adapter::Result<ResponseFrame> {
         self.memory.exchange(handle, request).await
     }
-    async fn attach_agent(
+    async fn open_agent(
         &self,
         handle: &RuntimeHandle,
-        slot: &AgentSlot,
-        authority_fence: u64,
-        conversation: &str,
-        cwd: &str,
+        launch: FencedRequest<AgentLaunch>,
+        resume: Option<String>,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        let agent = &self.journal.agent;
-        assert_eq!(handle, &self.runtime);
-        assert_eq!(slot.as_str(), agent.id.as_str());
-        assert_eq!(
-            Some(conversation),
-            agent.conversation.conversation_id.as_deref()
-        );
-        assert!(authority_fence > 0);
-        let expected = PromptIdentity::new(
-            conversation,
-            agent.conversation.runtime_generation.unwrap(),
-            agent.conversation.active_turn.unwrap(),
-        );
-        assert_eq!(settings.recovered_prompt.as_ref(), Some(&expected));
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        assert!(resume.is_some());
+        assert!(settings.recovered_prompt.is_some());
         self.transport
-            .attach_agent(
-                handle,
-                slot,
-                authority_fence,
-                conversation,
-                cwd,
-                settings,
-                updates,
-            )
+            .open_agent(handle, launch, resume, settings, updates)
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -139,6 +117,26 @@ pub(super) async fn start(
             }),
         )
         .route(
+            "/runtime/control",
+            post(|Json(request): Json<RequestFrame>| async move {
+                let RequestFrame::OpenAgent(request) = request else {
+                    panic!("only original open is allowed")
+                };
+                let launch = request.request;
+                Json(ResponseFrame::OpenAgent(FencedReceipt::new(
+                    request.authority_fence,
+                    AgentOpenReceipt {
+                        operation_id: launch.operation_id,
+                        request_sha256: launch.request_sha256,
+                        agent_id: launch.agent_id,
+                        cwd: launch.cwd,
+                        home: launch.home,
+                        conversation_id: None,
+                    },
+                )))
+            }),
+        )
+        .route(
             "/runtime/agents/{agent}/conversation",
             get(
                 |Path(agent): Path<String>,
@@ -167,8 +165,6 @@ pub(super) async fn start(
         Arc::new(Backend {
             memory: h.backend.clone(),
             transport,
-            runtime: h.runtime.clone(),
-            journal: journal.clone(),
         }),
         journal,
         server,
@@ -196,10 +192,7 @@ async fn serve(mut socket: WebSocket, journal: Arc<Journal>) {
     socket
         .send(Message::Text(
             json!({"t":"ready","wireVersion":1,"lanes":["ctl","conv"],"agentId":agent.id,
-        "outputAcknowledgement":{"version":1,"streamId":STREAM},
-        "reattachedOutput":{"boundary":{"stream_id":STREAM,"acknowledged_through":0,
-            "first_retained":1,"observed_through":journal.chunks+2},
-            "acknowledgedPayloadSha256":null}})
+        "outputAcknowledgement":{"version":1,"streamId":STREAM}})
             .to_string()
             .into(),
         ))

@@ -1,9 +1,13 @@
 use super::*;
-use crate::hosted::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
+use crate::hosted::{HostedAgentOpenSettings, HostedBackend, HostedDeployment};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{RequestFrame, ResponseFrame};
-use crate::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::{
+    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeProvisionRequest,
+};
 use std::sync::Mutex;
+use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct ResumeBackend(Mutex<Vec<(ProviderSandboxRequest, ProviderSandboxRequest)>>);
@@ -29,12 +33,15 @@ impl HostedBackend for ResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume must not issue a control request")
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> crate::Result<HostedMutationReceipt> {
-        panic!("resume must not issue a runtime mutation")
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("resume must not open an Agent")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("resume must not delete the retained runtime")
@@ -241,11 +248,14 @@ impl HostedBackend for HomeResumeBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("resume only")
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> crate::Result<HostedMutationReceipt> {
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         panic!("resume only")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
@@ -262,8 +272,8 @@ impl crate::hosted::RuntimeRoutingStore for NoNewRoute {
 }
 
 #[tokio::test]
-async fn contextual_resume_routes_exact_home_and_keeps_pre_home_check() {
-    for phase in ["valid", "before"] {
+async fn contextual_resume_routes_exact_home_and_keeps_pre_and_post_home_checks() {
+    for phase in ["valid", "before", "after"] {
         let storage = Arc::new(Storage::default());
         storage.missing.store(phase == "before", Ordering::SeqCst);
         let backend = Arc::new(HomeResumeBackend {

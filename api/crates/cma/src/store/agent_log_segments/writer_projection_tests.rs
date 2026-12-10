@@ -59,7 +59,7 @@ fn fixture(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

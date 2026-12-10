@@ -6,7 +6,9 @@ const { dirname, join } = require("node:path");
 const { createInterface } = require("node:readline");
 const { createServer } = require("node:http");
 const { test } = require("node:test");
-const { bridgePath, bridgeCommand } = require("./native_tools_fixture.cjs");
+const { bridgePath, persistConversations } = require("./persist_conversations.cjs");
+const { subscriptionAuth } = require("./subscription_auth.cjs");
+const { managedModelCatalog } = require("./managed_model_catalog.cjs");
 
 test("native subscription handoff preserves a credential-free warm session and blocks warm prompts", { timeout: 60000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "cma-subscription-contract-"));
@@ -26,10 +28,14 @@ test("native subscription handoff preserves a credential-free warm session and b
   });
   await new Promise(resolve => discovery.listen(0, "127.0.0.1", resolve));
   const executable = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
-  const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+  let program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+  if (process.env.CMA_ACP_UPSTREAM_SOURCE) {
+    program = join(directory, "bridge.mjs");
+    writeFileSync(program, managedModelCatalog(subscriptionAuth(persistConversations(readFileSync(process.env.CMA_ACP_UPSTREAM_SOURCE, "utf8")))));
+  }
+  assert.throws(() => subscriptionAuth(readFileSync(program, "utf8")), /Unexpected Codex ACP source/);
   writeFileSync(join(home, "config.toml"), 'model = "gpt-5.6-sol"\nweb_search = "disabled"\ncli_auth_credentials_store = "file"\nchatgpt_base_url = "http://127.0.0.1:' + discovery.address().port + '"\n', {mode: 0o600});
-  const [exec, args] = bridgeCommand(program);
-  const child = spawn(exec, args, {
+  const child = spawn(process.execPath, [program], {
     cwd: directory,
     env: {PATH: dirname(process.execPath) + ":/usr/local/bin:/usr/bin:/bin", CODEX_HOME: home, CODEX_PATH: executable},
     stdio: ["pipe", "pipe", "pipe"], detached: true,

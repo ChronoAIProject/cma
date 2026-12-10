@@ -47,11 +47,9 @@ struct State {
     desktop_readiness: std::sync::Mutex<&'static str>,
     replaced: AtomicBool,
     wrong_owner: AtomicBool,
-    duplicate_owned_pod: AtomicBool,
     restarted: AtomicBool,
     missing_incarnation: AtomicBool,
     hold_response: AtomicBool,
-    hold_open_response: AtomicBool,
     retained_evidence: AtomicBool,
     startup_policy: StdMutex<Option<bool>>,
     hold_next_pod_reply: AtomicBool,
@@ -66,11 +64,8 @@ struct State {
     reject_next_upgrade: AtomicBool,
     fault: AtomicUsize,
     pod_reads: AtomicUsize,
-    pod_list_reads: AtomicUsize,
-    pod_get_reads: AtomicUsize,
     opened: AtomicUsize,
     active: AtomicUsize,
-    peak_active: AtomicUsize,
     requests: StdMutex<Vec<String>>,
     runtimes: StdMutex<BTreeMap<String, String>>,
 }
@@ -80,7 +75,7 @@ impl Drop for Active {
         self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
-pub(in crate::hosted::provider_transport) struct Fixture {
+struct Fixture {
     transport: Arc<ProviderHostedControlTransport>,
     state: Arc<State>,
     task: tokio::task::JoinHandle<()>,
@@ -91,30 +86,50 @@ impl Drop for Fixture {
     }
 }
 
-#[path = "native_transport_discovery_fixture.rs"]
-mod discovery_fixture;
-use discovery_fixture::{handle, name_hash, object, pod, pods, sandbox_uid};
-impl Fixture {
-    pub(in crate::hosted::provider_transport) async fn forward_to(
-        address: std::net::SocketAddr,
-    ) -> (Self, Arc<ProviderHostedControlTransport>, RuntimeEndpoint) {
-        use crate::hosted::HostedControlTransport as _;
-
-        let fixture = Self::start(
-            Mode::Forward(address),
-            NativeRuntimeTransport::KubernetesPortforward,
-        )
-        .await;
-        fixture
-            .transport
-            .bind_native_runtime(&handle(), "sandbox-fixture", &"a".repeat(64))
-            .await
-            .unwrap();
-        let endpoint = fixture.endpoint().await;
-        let transport = fixture.transport.clone();
-        (fixture, transport, endpoint)
+fn handle() -> RuntimeHandle {
+    RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid")
+}
+fn object(name: &str) -> Value {
+    json!({"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+        "metadata":{"name":name,"namespace":"fixture","uid":sandbox_uid(name),"resourceVersion":"7","generation":1,
+            "labels":{"cma/control-plane":"fixture"}},
+        "status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}})
+}
+fn sandbox_uid(name: &str) -> String {
+    if name == "claimed" {
+        "sandbox-uid".into()
+    } else {
+        format!("{name}-uid")
     }
+}
+fn name_hash(name: &str) -> String {
+    let hash = name.bytes().fold(2_166_136_261u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
+    format!("{hash:08x}")
+}
+fn pods(state: &State, name: &str) -> Value {
+    let mut pods = json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
+        "metadata":{"name":format!("{name}-pod"),"namespace":"fixture","uid":if state.replaced.load(Ordering::SeqCst) {"replacement-pod"} else {"original-pod"},
+            "labels":{"cma/control-plane":"fixture","agents.x-k8s.io/sandbox-name-hash":name_hash(name)},
+            "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,
+                "uid":if state.wrong_owner.load(Ordering::SeqCst) {"foreign-owner".to_string()} else {sandbox_uid(name)},"controller":true}]},
+        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}],
+        "containerStatuses":[{"name":"runtime","image":"runtime","imageID":"sha256:runtime","ready":true,
+            "restartCount":if state.restarted.load(Ordering::SeqCst) {1} else {0},
+            "containerID":if state.missing_incarnation.load(Ordering::SeqCst) {""} else if state.restarted.load(Ordering::SeqCst) {"containerd://replacement"} else {"containerd://original"},
+            "state":{"running":{}}}]}}]});
+    if state.retained_evidence.load(Ordering::SeqCst) {
+        let pod = &mut pods["items"][0];
+        pod["spec"] = json!({"containers":[{"name":"runtime"}]});
+        let container = &mut pod["status"]["containerStatuses"][0];
+        container["imageID"] = json!(format!("containerd://sha256:{}", "c".repeat(64)));
+        container["state"]["running"]["startedAt"] = json!("2026-09-05T00:00:00Z");
+    }
+    pods
+}
 
+impl Fixture {
     async fn start(mode: Mode, transport_mode: NativeRuntimeTransport) -> Self {
         Self::with_capacity(mode, transport_mode, Default::default()).await
     }
@@ -250,7 +265,13 @@ async fn api_request(
                     .filter(|(k, _)| k == "command")
                     .map(|(_, v)| v.into_owned())
                     .collect::<Vec<_>>(),
-                crate::runtime_control_relay::native_command()
+                [
+                    "/usr/bin/python3",
+                    "-I",
+                    "-u",
+                    "-c",
+                    crate::runtime_control_relay::SCRIPT
+                ]
             );
             let fields: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
             assert_eq!(fields.get("container").map(|v| v.as_ref()), Some("runtime"));
@@ -298,8 +319,7 @@ async fn api_request(
             assert!(preparing.is_some(), "unexpected upgrade failure");
             return;
         };
-        let current = state.active.fetch_add(1, Ordering::SeqCst) + 1;
-        state.peak_active.fetch_max(current, Ordering::SeqCst);
+        state.active.fetch_add(1, Ordering::SeqCst);
         let _active = Active(state.clone());
         serve_forwarder(ws, mode, is_exec, state, token).await;
     } else {
@@ -314,20 +334,9 @@ async fn api_request(
                 object["metadata"]["annotations"] = json!({"cma/runtime-generation":"1"});
             }
             object
-        } else if let Some(pod_path) = path.strip_prefix("/api/v1/namespaces/fixture/pods/") {
-            state.pod_reads.fetch_add(1, Ordering::SeqCst);
-            state.pod_get_reads.fetch_add(1, Ordering::SeqCst);
-            if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
-                state.pod_reply_entered.notify_one();
-                state.pod_reply_release.notified().await;
-            }
-            let pod_name = pod_path.split('?').next().unwrap();
-            let name = pod_name.strip_suffix("-pod").unwrap_or(pod_name);
-            pod(&state, name)
         } else {
             assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"));
             state.pod_reads.fetch_add(1, Ordering::SeqCst);
-            state.pod_list_reads.fetch_add(1, Ordering::SeqCst);
             if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
                 state.pod_reply_entered.notify_one();
                 state.pod_reply_release.notified().await;

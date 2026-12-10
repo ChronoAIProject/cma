@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -7,17 +8,19 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
-use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
-use crate::wire::v4::{ControlRequest, ControlResponse, StopAgentPayload, StopAgentReceipt};
-use crate::wire::{FencedReceipt, FencedRequest, ResponseFrame};
-use crate::{AgentSlot, ResourceReading};
+use crate::hosted::{
+    CheckpointArchiveDownload, CheckpointArchiveReceipt, CheckpointArchiveUpload,
+    HostedControlTransport,
+};
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
+use crate::{AgentLaunch, AgentSlot, ResourceReading};
 
 #[path = "provider_transport_agent_sandbox_tests.rs"]
 mod agent_sandbox;
+#[path = "provider_transport_checkpoint_tests.rs"]
+mod checkpoint;
 #[path = "provider_transport_history_tests.rs"]
 mod history;
-#[path = "provider_transport_observability_tests.rs"]
-mod observability;
 #[path = "provider_ownership_tests.rs"]
 mod ownership;
 #[path = "provider_ownership_renewal_tests.rs"]
@@ -26,6 +29,37 @@ mod ownership_renewal;
 mod restore;
 #[path = "provider_transport_retirement_tests.rs"]
 mod retirement;
+
+struct NullStore;
+
+#[async_trait::async_trait]
+impl CheckpointArchiveStore for NullStore {
+    async fn upload(
+        &self,
+        _archive: CheckpointArchiveUpload,
+    ) -> crate::Result<CheckpointArchiveReceipt> {
+        Err(AdapterError::Unavailable("not used by this test".into()))
+    }
+
+    async fn download(&self, _object_reference: &str) -> crate::Result<CheckpointArchiveDownload> {
+        Err(AdapterError::Unavailable("not used by this test".into()))
+    }
+}
+
+#[derive(Default)]
+struct RecordingFactory {
+    sandboxes: StdMutex<Vec<String>>,
+}
+
+impl CheckpointArchiveStoreFactory for RecordingFactory {
+    fn for_sandbox(&self, sandbox_id: &str) -> crate::Result<Arc<dyn CheckpointArchiveStore>> {
+        self.sandboxes
+            .lock()
+            .expect("factory record lock")
+            .push(sandbox_id.into());
+        Ok(Arc::new(NullStore))
+    }
+}
 
 pub(super) async fn listener() -> tokio::net::TcpListener {
     tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -56,7 +90,7 @@ pub(super) fn json_response(value: &impl serde::Serialize) -> Vec<u8> {
     )
 }
 
-pub(super) fn spawn_http(
+fn spawn_http(
     listener: tokio::net::TcpListener,
     response: Vec<u8>,
 ) -> tokio::task::JoinHandle<Vec<u8>> {
@@ -120,10 +154,11 @@ async fn transport_fixture(
     });
     let provider_task = spawn_http(provider, json_response(&endpoint));
     let runtime_task = spawn_http(runtime, runtime_response);
-    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
-        format!("http://{provider_address}"),
-        "provider-secret",
-    ))
+    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
+    let transport = ProviderHostedControlTransport::new(
+        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
+        factory,
+    )
     .expect("transport builds");
     (transport, provider_task, runtime_task)
 }
@@ -133,36 +168,15 @@ pub(super) fn request_text(request: Vec<u8>) -> String {
 }
 
 #[tokio::test]
-async fn fenced_stop_uses_provider_proxy_prefix_and_header_authentication() {
-    let stop = FencedRequest::new_v4(
-        7,
-        StopAgentPayload {
-            rt_op_id: "a".repeat(64),
-            slot: AgentSlot::new("agent-a"),
-        },
-        restore::retained_provenance(),
-    );
-    let receipt = FencedReceipt::new(
-        7,
-        StopAgentReceipt {
-            rt_op_id: stop.request.rt_op_id.clone(),
-            slot: stop.request.slot.clone(),
-            live_processes: 0,
-        },
-    );
-    let (transport, provider, runtime) =
-        transport_fixture(json_response(&ControlResponse::StopAgent(receipt.clone()))).await;
-    let handle = RuntimeHandle::new("runtime-1");
-    transport
-        .bind_runtime(&handle, "logical-sandbox")
-        .await
-        .unwrap();
+async fn exchange_uses_provider_proxy_prefix_and_header_authentication() {
+    let response = ResponseFrame::Resources(ResourceReading::default());
+    let (transport, provider, runtime) = transport_fixture(json_response(&response)).await;
 
     let actual = transport
-        .exchange_mutation(&handle, &HostedMutation::Stop(stop.clone()))
+        .exchange(&RuntimeHandle::new("runtime-1"), RequestFrame::Resources)
         .await
-        .expect("fenced Stop succeeds");
-    assert_eq!(actual, HostedMutationReceipt::Stop(receipt));
+        .expect("control exchange succeeds");
+    assert_eq!(actual, response);
 
     let provider = request_text(provider.await.expect("provider fixture completes"));
     assert!(provider
@@ -178,8 +192,8 @@ async fn fenced_stop_uses_provider_proxy_prefix_and_header_authentication() {
         .contains("open-sandbox-api-key: provider-secret"));
     let body = runtime.split_once("\r\n\r\n").expect("control body").1;
     assert_eq!(
-        serde_json::from_str::<ControlRequest>(body).unwrap(),
-        ControlRequest::StopAgent(stop)
+        serde_json::from_str::<RequestFrame>(body).unwrap(),
+        RequestFrame::Resources
     );
 }
 
@@ -236,14 +250,16 @@ async fn runtime_control_responses_are_bounded_before_allocation() {
 }
 
 #[tokio::test]
-async fn runtime_binding_keeps_the_accepted_sandbox_after_refusing_a_rebind() {
+async fn runtime_binding_selects_only_the_accepted_sandbox_store() {
     let provider = listener().await;
     let provider_address = provider.local_addr().expect("provider address");
     drop(provider);
-    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
-        format!("http://{provider_address}"),
-        "provider-secret",
-    ))
+    let factory = Arc::new(RecordingFactory::default());
+    let erased: Arc<dyn CheckpointArchiveStoreFactory> = factory.clone();
+    let transport = ProviderHostedControlTransport::new(
+        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
+        erased,
+    )
     .expect("transport builds");
     let handle = RuntimeHandle::new("runtime-1");
 
@@ -262,14 +278,12 @@ async fn runtime_binding_keeps_the_accepted_sandbox_after_refusing_a_rebind() {
 
     assert!(matches!(error, AdapterError::Rejected(_)));
     assert_eq!(
-        transport
-            .state
+        factory
+            .sandboxes
             .lock()
-            .await
-            .bindings
-            .get(&handle)
-            .map(|binding| binding.sandbox_id.as_str()),
-        Some("sandbox-a")
+            .expect("factory record lock")
+            .as_slice(),
+        ["sandbox-a"]
     );
 }
 
@@ -286,68 +300,6 @@ async fn hosted_capacity_recovery_maps_an_unadvertised_runtime_endpoint_to_unsup
             .await,
         Err(crate::agent_capacity_recovery::CapacityRecoveryError::Unsupported)
     ));
-    provider.await.expect("provider fixture completes");
-    runtime.await.expect("runtime fixture completes");
-}
-
-#[tokio::test]
-async fn cold_provider_transport_exchanges_prepared_agent_status_without_receipts_or_owner() {
-    let request = crate::PreparedAgentStatusRequest {
-        sandbox_id: "sbx-prepared-1".into(),
-        generation: 1,
-        home_identity: "A".repeat(43),
-        boot_id: "a".repeat(32),
-        workspace_id: "ws-prepared-1".into(),
-        slot: AgentSlot::new("agt-prepared-1"),
-        open_rt_op_id: "b".repeat(64),
-        conversation_id: crate::ConversationId::new("conv-prepared-1"),
-        authority_fence: 7,
-    };
-    let status = crate::PreparedAgentStatus {
-        sandbox_id: request.sandbox_id.clone(),
-        generation: request.generation,
-        home_identity: request.home_identity.clone(),
-        boot_id: request.boot_id.clone(),
-        workspace_id: request.workspace_id.clone(),
-        slot: request.slot.clone(),
-        open_rt_op_id: request.open_rt_op_id.clone(),
-        conversation_id: request.conversation_id.clone(),
-        authority_fence: request.authority_fence,
-    };
-    let (transport, provider, runtime) = transport_fixture(json_response(
-        &ResponseFrame::PreparedAgentStatus(status.clone()),
-    ))
-    .await;
-    assert!(transport.state.lock().await.attachment_receipts.is_empty());
-
-    let reply = transport
-        .exchange(
-            &RuntimeHandle::new("sbx-handle-1"),
-            RequestFrame::PreparedAgentStatus(request.clone()),
-        )
-        .await
-        .expect("cold transport prepared agent status succeeds");
-    assert_eq!(reply, ResponseFrame::PreparedAgentStatus(status.clone()));
-    provider.await.expect("provider fixture completes");
-    let raw = String::from_utf8(runtime.await.expect("runtime fixture completes")).unwrap();
-    assert!(raw.starts_with("POST /proxy/3001/runtime/control HTTP/1.1\r\n"));
-    let lower = raw.to_ascii_lowercase();
-    assert!(!lower.contains(crate::owner_protocol::OWNER_HEADER));
-    assert!(!lower.contains(crate::owner_protocol::SANDBOX_OWNER_HEADER));
-    assert!(raw.contains("\"t\":\"prepared_agent_status\""));
-
-    let mut wrong = status;
-    wrong.conversation_id = crate::ConversationId::new("conv-different");
-    let (transport, provider, runtime) =
-        transport_fixture(json_response(&ResponseFrame::PreparedAgentStatus(wrong))).await;
-    let error = transport
-        .exchange(
-            &RuntimeHandle::new("sbx-handle-1"),
-            RequestFrame::PreparedAgentStatus(request),
-        )
-        .await
-        .expect_err("uncorrelated prepared agent status must be rejected");
-    assert!(matches!(error, AdapterError::Rejected(_)));
     provider.await.expect("provider fixture completes");
     runtime.await.expect("runtime fixture completes");
 }

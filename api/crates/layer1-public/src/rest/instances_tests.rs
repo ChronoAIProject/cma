@@ -16,18 +16,17 @@ use layer2_core::profiles::{
     SandboxProfileSnapshot, ThinkingEffort, WorkspaceLocation, WorkspaceProfile,
     WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStore, InMemorySandboxStore, SandboxEventStore, SandboxStore, WorkspaceStore,
     WorktreeStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, HierarchyReadService,
-    Sandbox, SandboxCheckpointRef, SandboxCredentialState, SandboxEventKind,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
+    HierarchyReadService, Sandbox, SandboxCheckpointRef, SandboxCredentialState, SandboxEventKind,
     SandboxLifecycleCommandError, SandboxLimits, SandboxOrigin, SandboxPolicy, SandboxService,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, Workspace, WorkspaceOrigin,
-    WorkspaceService, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, Worktree,
-    WorktreeStatus,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep, Workspace,
+    WorkspaceOrigin, WorkspaceService, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    WorkspaceWorkStep, Worktree, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,
@@ -199,12 +198,12 @@ async fn response(router: &Router, request: Request<Body>) -> (StatusCode, Heade
     (status, headers, body)
 }
 
-pub(super) async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+async fn json_response(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
     let (status, _, body) = response(router, request).await;
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-pub(super) fn authenticated(
+fn authenticated(
     method: Method,
     path: &str,
     body: Option<Value>,
@@ -304,7 +303,7 @@ fn sandbox_content(max_workspaces: u8) -> SandboxProfileContent {
         runtime_image: None,
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        service_scopes: vec![],
+        nyxid_services: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces,
@@ -315,12 +314,7 @@ fn sandbox_content(max_workspaces: u8) -> SandboxProfileContent {
     }
 }
 
-pub(super) fn stored_sandbox(
-    id: &str,
-    owner: &str,
-    status: SandboxStatus,
-    max_workspaces: u8,
-) -> Sandbox {
+fn stored_sandbox(id: &str, owner: &str, status: SandboxStatus, max_workspaces: u8) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
@@ -348,7 +342,7 @@ pub(super) fn stored_sandbox(
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::settled(NOW.into()),
+        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
         limits: SandboxLimits {
             max_workspaces,
             max_agents_per_workspace: 4,
@@ -387,7 +381,7 @@ fn stored_workspace(parent: &Sandbox, id: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(NOW.into()),
+        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
         next_worktree_number: 2,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -414,7 +408,7 @@ fn stored_worktree(parent: &Workspace, id: &str, agent_id: &str) -> Worktree {
 }
 
 fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
-    let mut agent = Agent {
+    Agent {
         id: AgentId(id.into()),
         worktree_id: tree.id.clone(),
         workspace_id: parent.id.clone(),
@@ -453,7 +447,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::OpenConversation, NOW.into()),
         failure: None,
         title: Some("Hierarchy route".into()),
         created_at: NOW.into(),
@@ -465,64 +459,7 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
         deleted_at: None,
         origin: AgentOrigin::Manual,
         revision: 1,
-    };
-    agent.hydrate_operation_lease(Some(
-        ActiveOpLease::successor(
-            None,
-            agent.creation_key.clone(),
-            MajorOpKind::StartAgent,
-            "startup-worker".into(),
-            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
-        )
-        .unwrap(),
-    ));
-    agent
-}
-
-pub(super) fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::{
-        SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
-    };
-    use runtime_update_tests::{native_runtime_update_sandbox, retained};
-
-    let active = stored_sandbox(id, "owner", SandboxStatus::Active, 4);
-    let mut sandbox = if status == SandboxStatus::Paused {
-        retained::reopen::paused_with_retained_home(active)
-    } else {
-        native_runtime_update_sandbox(active, false)
-    };
-    sandbox.status = status;
-    sandbox.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
-        checked_at: NOW.into(),
-        observed_version: "runtime-v3".into(),
-        request: Some(SandboxRuntimeUpdateRequest {
-            target_version: "runtime-v2".into(),
-            requested_at: NOW.into(),
-            automatic: false,
-            started_at: Some(NOW.into()),
-            completed_at: None,
-            failed_at: None,
-            failure: Some(TypedFailure {
-                class: "terminal_validation".into(),
-                detail: "Synthetic provider refusal".into(),
-            }),
-            retained_transition: None,
-        }),
-    });
-    let admitted_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-    let mut lease = ActiveOpLease::successor(
-        None,
-        format!("{id}-runtime-update"),
-        MajorOpKind::UpdateSandboxImage,
-        "fixture-worker".into(),
-        admitted_ms,
-    )
-    .unwrap();
-    lease.phase = OpExecPhase::FencingRollback;
-    sandbox.hydrate_operation_lease(Some(lease));
-    sandbox
+    }
 }
 
 async fn insert_hierarchy(
@@ -647,14 +584,8 @@ async fn sandbox_lifecycle_routes_enforce_auth_and_operation_keys() {
 #[tokio::test]
 async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed() {
     let fixture = fixture(10);
-    let active = runtime_update_tests::native_runtime_update_sandbox(
-        stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4),
-        false,
-    );
-    let paused = runtime_update_tests::retained::reopen::paused_with_retained_home(paused_sandbox(
-        "sbx_revive",
-        "owner",
-    ));
+    let active = stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4);
+    let paused = paused_sandbox("sbx_revive", "owner");
     fixture.store.create_sandbox(active.clone()).await.unwrap();
     fixture.store.create_sandbox(paused.clone()).await.unwrap();
 
@@ -751,16 +682,9 @@ async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed()
 async fn sandbox_lifecycle_routes_project_conflicts_and_conceal_foreign_ids() {
     let fixture = fixture(10);
     let mut retiring = stored_sandbox("sbx_retiring", "owner", SandboxStatus::Retiring, 4);
-    retiring.hydrate_operation_lease(Some(
-        ActiveOpLease::successor(
-            None,
-            "retire-fixture".into(),
-            MajorOpKind::RetireSandbox,
-            "retirement-worker".into(),
-            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
-        )
-        .unwrap(),
-    ));
+    retiring
+        .work
+        .schedule(SandboxWorkStep::StopAgents, NOW.into());
     let foreign = paused_sandbox("sbx_foreign_lifecycle", "foreign");
     fixture.store.create_sandbox(retiring).await.unwrap();
     fixture.store.create_sandbox(foreign).await.unwrap();
@@ -974,7 +898,7 @@ async fn task_navigation_workspace_list_reports_completion_without_reading_conve
     let tree = stored_worktree(&workspace, "wkt_tasks", "agt_tasks");
     let mut agent = stored_agent(&workspace, &tree, "agt_tasks");
     agent.status = AgentStatus::Ready;
-    agent.work = AgentWorkState::settled(NOW.into());
+    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
     agent.conversation.conversation_id = Some("tasks-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 3;
@@ -1024,7 +948,7 @@ async fn task_clock_uses_its_recorded_turn_start_instead_of_last_metadata_update
     let tree = stored_worktree(&workspace, "wkt_clock", "agt_clock");
     let mut agent = stored_agent(&workspace, &tree, "agt_clock");
     agent.status = AgentStatus::Working;
-    agent.work = AgentWorkState::settled(NOW.into());
+    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
     agent.conversation.conversation_id = Some("clock-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;

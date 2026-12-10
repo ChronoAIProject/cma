@@ -2,6 +2,7 @@
 // Tests drive raw driver sessions to construct the faults the guarded
 // terminal commands defend against (#3288).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 // Avoid libc allocator retention and contention across async worker threads.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -39,7 +40,7 @@ mod home_backup_expiry;
 mod http_serving;
 mod image_manager_retirement;
 mod media_continuations;
-mod outbox;
+mod native_dispatch_evidence;
 mod runtime_policy;
 #[cfg(test)]
 use cma_am_auth::permissions;
@@ -56,7 +57,6 @@ mod read_telemetry;
 mod readiness_diagnostics;
 mod retirement_archive;
 mod runtime_pointer;
-mod runtime_request_audit;
 mod sandbox;
 mod sandbox_metrics;
 mod sandbox_usage_export;
@@ -67,7 +67,7 @@ mod store;
 mod telemetry;
 mod trigger;
 mod usage_billing;
-mod warm_pools_v2;
+mod warm_pools;
 mod worker_supervision;
 
 use std::sync::Arc;
@@ -114,6 +114,22 @@ fn main() {
 
 async fn run() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
+    if store::native_cold_pool_retirements::rollback::command(&arguments).await {
+        return;
+    }
+    if arguments
+        .first()
+        .is_some_and(|command| command == native_dispatch_evidence::COMMAND)
+    {
+        match native_dispatch_evidence::command(&arguments) {
+            Ok(count) => println!("native dispatch evidence verified requests={count}"),
+            Err(reason) => {
+                eprintln!("{reason}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     if arguments == ["--print-build-info"] {
         if let Err(error) = health::print_build_info() {
             eprintln!("{error}");
@@ -244,7 +260,15 @@ async fn run() {
         return;
     }
 
-    runtime_request_audit::init_tracing(DEFAULT_LOG_FILTER);
+    tracing_subscriber::fmt()
+        // Keep container text fields stable for the existing log sink's queries.
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("RUST_LOG")
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER)),
+        )
+        .event_format(diagnostic_format::text())
+        .init();
 
     if document_artifacts::quota_cli::is_command(&arguments) {
         match document_artifacts::quota_cli::command(&arguments).await {

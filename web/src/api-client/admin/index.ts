@@ -155,17 +155,13 @@ export class Administration {
   ) {
     return warmPools.configureWarmPool(this.config, body, options);
   }
-  resizeWarmPool(
-    id: string,
-    body: warmPools.ResizeWarmPoolBody,
-    options: warmPools.WarmPoolWriteOptions = {},
-  ) {
+  resizeWarmPool(id: string, body: warmPools.ResizeWarmPoolBody, options: OperationOptions = {}) {
     return warmPools.resizeWarmPool(this.config, id, body, options);
   }
   reconcileWarmPool(
     id: string,
     body: warmPools.ReconcileWarmPoolBody,
-    options: warmPools.WarmPoolWriteOptions = {},
+    options: OperationOptions = {},
   ) {
     return warmPools.reconcileWarmPool(this.config, id, body, options);
   }

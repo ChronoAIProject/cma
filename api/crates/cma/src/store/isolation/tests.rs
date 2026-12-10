@@ -11,12 +11,6 @@ async fn real_erasure_optional_authority_preserves_disabled_deployments() {
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn real_erasure_lifetime_denial_blocks_instead_of_reading_as_absent() {
-    crate::store::account_erasure::executor::tests::verify_lifetime_denial().await;
-}
-
-#[tokio::test]
-#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn real_allocation_buckets_activate_only_with_confined_namespace_grants() {
     super::allocation_tests::verify_runtime().await;
 }
@@ -320,36 +314,6 @@ async fn real_agent_manager_credential_cannot_read_gateway_or_images() {
         .unwrap();
     db.drop().await.unwrap();
 }
-
-#[test]
-fn only_the_exact_get_parameter_cluster_grant_joins_the_isolated_runtime_role() {
-    let base = role("cma").get_array("privileges").unwrap().clone();
-    let with = |grant: &Document| {
-        let mut grants = base.clone();
-        grants.push(grant.clone().into());
-        status(grants)
-    };
-    let exact = doc! {"resource":{"cluster":true},"actions":["getParameter"]};
-    validate(&with(&exact), "cma").unwrap();
-    for grant in [
-        doc! {"resource":{"cluster":true},"actions":["setParameter"]},
-        doc! {"resource":{"cluster":true},"actions":["getParameter","setParameter"]},
-        doc! {"resource":{"cluster":true},"actions":["getParameter","getParameter"]},
-        doc! {"resource":{"cluster":true},"actions":["getParameter"],"extra":true},
-        doc! {"resource":{"cluster":true},"actions":["listDatabases"]},
-        doc! {"resource":{"cluster":true},"actions":[]},
-        doc! {"resource":{"cluster":true,"db":"cma"},"actions":["getParameter"]},
-        doc! {"resource":{"cluster":false},"actions":["getParameter"]},
-        doc! {"resource":{"anyResource":true},"actions":["getParameter"]},
-        doc! {"resource":{"db":"other","collection":""},"actions":["getParameter"]},
-        doc! {"resource":{"db":"cma","collection":""},"actions":["getParameter"]},
-    ] {
-        assert!(validate(&with(&grant), "cma").is_err(), "{grant}");
-    }
-    // The privilege never stands in for the runtime role.
-    assert!(validate(&status(vec![exact.into()]), "cma").is_err());
-}
-
 #[test]
 fn rejects_foreign_and_database_wide_privileges() {
     let grants = role("cma").get_array("privileges").unwrap().clone();
@@ -371,7 +335,7 @@ fn rejects_foreign_and_database_wide_privileges() {
 #[test]
 fn durable_target_grants_are_required_without_database_wide_access() {
     for target in [
-        super::super::legacy_schema::NATIVE_WARM_POOL_TARGETS,
+        super::super::native_warm_pools::COLLECTION,
         super::super::native_prepared::COLLECTION,
         super::super::media_uploads::COLLECTION,
         super::super::sandbox_mongo::SANDBOX_BILLING,
@@ -758,113 +722,6 @@ async fn real_measured_custody_role_can_be_added_and_revoked_with_capture_off() 
             .await
             .unwrap(),
         0
-    );
-    db.drop().await.unwrap();
-}
-
-/// WP-4 retired the fixed-pin pool contract; the release authority boundary it proved remains.
-/// A runtime credential without the released-runtime grants can neither write a release nor
-/// fall back to its pins once the deployment has held durable release authority.
-#[tokio::test]
-#[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn real_runtime_without_release_grants_cannot_write_or_bypass_release_authority() {
-    use crate::store::released_runtimes::{
-        BootWriter, MongoReleasedRuntimes, StoreReleasedRuntime, COLLECTION, TRANSITIONS_COLLECTION,
-    };
-    use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
-    use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource as _};
-    use mongodb::{
-        options::{ClientOptions, Credential},
-        Client,
-    };
-
-    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
-    let admin = Client::with_uri_str(&uri).await.unwrap();
-    let name = format!("cma_release_grant_{}", uuid::Uuid::new_v4().simple());
-    let db = admin.database(&name);
-    let mut restricted = role(&name);
-    restricted
-        .get_array_mut("privileges")
-        .unwrap()
-        .retain(|grant| {
-            let resource = grant
-                .as_document()
-                .unwrap()
-                .get_document("resource")
-                .unwrap();
-            let collection = resource.get_str("collection").unwrap();
-            collection != COLLECTION && collection != TRANSITIONS_COLLECTION
-        });
-    db.run_command(restricted).await.unwrap();
-    let password = uuid::Uuid::new_v4().to_string();
-    db.run_command(doc! {"createUser": "release-runtime", "pwd": &password,
-    "roles": [{"role": "cma_am_runtime", "db": &name}]})
-        .await
-        .unwrap();
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.credential = Some(
-        Credential::builder()
-            .username("release-runtime".to_owned())
-            .password(password)
-            .source(name.clone())
-            .build(),
-    );
-    let runtime = Client::with_options(options).unwrap().database(&name);
-
-    // The refusal is the server's authorization, not an absent collection.
-    let denial = runtime
-        .collection::<Document>(COLLECTION)
-        .find_one(doc! {})
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(denial.kind.as_ref(), mongodb::error::ErrorKind::Command(command) if command.code == 13)
-    );
-
-    // It can neither publish a release nor join the writer cohort that fences one.
-    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
-    let lanes = MongoReleasedRuntimes::open(&runtime, "deployment-a");
-    let record = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, image.clone(), "t0").unwrap();
-    assert!(lanes.bootstrap(record).await.is_err());
-    let writer = BootWriter {
-        incarnation: uuid::Uuid::new_v4(),
-        pod_uid: uuid::Uuid::new_v4(),
-        build_digest: format!("sha256:{}", "a".repeat(64)),
-    };
-    assert!(lanes.publish_boot(&writer).await.is_err());
-    assert_eq!(
-        db.collection::<Document>(COLLECTION)
-            .count_documents(doc! {})
-            .await
-            .unwrap(),
-        0
-    );
-
-    // Without a durable footprint it serves its pins; a required authority refuses to start.
-    let pin = PinnedReleasedRuntime::new(image, None).snapshot();
-    assert!(
-        StoreReleasedRuntime::open(&runtime, "deployment-a", pin.clone(), false)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        StoreReleasedRuntime::open(&runtime, "deployment-a", pin.clone(), true)
-            .await
-            .is_err()
-    );
-
-    // Once the deployment has held durable authority, losing the grant cannot fall back to pins.
-    db.collection::<Document>(crate::store::legacy_schema::NATIVE_WARM_POOL_TARGETS)
-        .insert_one(
-            doc! {"plan": {"deployment": "deployment-a"}, "durable_release_authority": true},
-        )
-        .await
-        .unwrap();
-    assert!(
-        StoreReleasedRuntime::open(&runtime, "deployment-a", pin, false)
-            .await
-            .is_err()
     );
     db.drop().await.unwrap();
 }

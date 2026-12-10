@@ -36,20 +36,16 @@ impl MongoAccountStores {
             config.visitor_two_sandbox_defaults,
         );
         let mut schema = crate::store::schema::StartupObserver::new(config.startup_schema);
-        crate::store::schema::verify_existing_collections(
-            &database,
-            &[crate::store::settings::SETTINGS],
-        )
-        .await?;
-        crate::store::migrations::startup_schema::verify_accounts(&database)
-            .await
-            .map_err(|error| StoreError::Unavailable(error.into()))?;
         Ok(Arc::new(Self {
-            auth: Arc::new(MongoAuthStore::handles(
-                &database,
-                &database_config.deployment_id,
-                &config.encryption_key,
-            )?),
+            auth: Arc::new(
+                MongoAuthStore::open(
+                    &client,
+                    name,
+                    &database_config.deployment_id,
+                    &config.encryption_key,
+                )
+                .await?,
+            ),
             activity: Arc::new(
                 MongoActivityStore::open_with_schema(
                     &client,
@@ -59,14 +55,15 @@ impl MongoAccountStores {
                 )
                 .await?,
             ),
-            users: Arc::new(MongoUserDirectoryStore::handles(&database)),
-            settings: Arc::new(MongoPlatformSettingsStore::handles(
-                &database,
-                initial_settings,
-            )),
+            users: Arc::new(MongoUserDirectoryStore::open(&client, name).await?),
+            settings: Arc::new(
+                MongoPlatformSettingsStore::open_with_defaults(&client, name, initial_settings)
+                    .await?,
+            ),
             registration: Arc::new(
-                crate::store::MongoRegistrationCapacityStore::open_existing(
-                    &database,
+                crate::store::MongoRegistrationCapacityStore::open_with_defaults(
+                    &client,
+                    name,
                     config.admission_ceilings_writes,
                     initial_settings,
                 )
@@ -81,9 +78,9 @@ impl MongoAccountStores {
                     &database,
                 ),
             ),
-            request_limits: Arc::new(crate::store::request_limits::MongoRequestLimits::handles(
-                &database,
-            )),
+            request_limits: Arc::new(
+                crate::store::request_limits::MongoRequestLimits::open(&database).await?,
+            ),
             database,
         }))
     }

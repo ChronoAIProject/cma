@@ -73,7 +73,6 @@ pub(super) fn claims() -> Vec<Query> {
             "$or":[{"work_lease_expires_at":null},{"work_lease_expires_at":{"$lte":now.clone()}}]
         };
         if sandbox {
-            filter = crate::store::work_schema::query(filter);
             filter.insert(
                 "$nor",
                 vec![doc! {"record.lifecycle.retirement_archive.verified":{"$type":"null"}}],
@@ -141,13 +140,6 @@ mod tests {
             .is_ok());
         let claims = claims();
         assert!(claims[0].filter.contains_key("$nor"));
-        assert_eq!(
-            claims[0]
-                .filter
-                .get_document("document_schema_version")
-                .unwrap(),
-            &crate::store::work_schema::versions()
-        );
         assert!(!claims[1].filter.contains_key("$nor"));
         assert!(layer2_core::seconds_from_rfc3339(
             claims[0]

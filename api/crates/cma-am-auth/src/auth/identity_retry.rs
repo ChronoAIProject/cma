@@ -1,7 +1,6 @@
 //! One bounded retry sequence inside the existing verification single-flight.
 
 use std::{
-    borrow::Cow,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -40,27 +39,6 @@ pub(super) async fn verify_detailed(
     expiry: Option<SystemTime>,
     expected_subject: Option<&str>,
     budget: Duration,
-) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    verify_detailed_with_profile(
-        auth,
-        metadata,
-        token,
-        expiry,
-        expected_subject,
-        budget,
-        true,
-    )
-    .await
-}
-
-pub(super) async fn verify_detailed_with_profile(
-    auth: &AuthState,
-    metadata: Option<&ProviderMetadata>,
-    token: &str,
-    expiry: Option<SystemTime>,
-    expected_subject: Option<&str>,
-    budget: Duration,
-    need_profile: bool,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
     // No queue of distinct-token verifications accumulates during an outage.
     // Local overload is not evidence of provider unavailability and cannot fall back.
@@ -113,20 +91,17 @@ pub(super) async fn verify_detailed_with_profile(
             let started = Instant::now();
             let deadline = started + ATTEMPT;
             let result = async {
+                let discovered;
                 let metadata = match metadata {
-                    Some(metadata) => Cow::Borrowed(metadata),
-                    None => Cow::Owned(auth.verification_metadata_until(deadline).await?),
+                    Some(metadata) => metadata,
+                    None => {
+                        discovered = auth.verification_metadata_until(deadline).await?;
+                        &discovered
+                    }
                 };
-                identity::verify_subject_expected(
-                    auth,
-                    &metadata,
-                    token,
-                    expected_subject,
-                    deadline,
-                    need_profile,
-                )
-                .await
-                .map(|evidence| (evidence, metadata))
+                identity::verify_subject_expected(auth, metadata, token, expected_subject, deadline)
+                    .await
+                    .map(|evidence| (evidence, metadata.clone()))
             }
             .await;
             match result {
@@ -202,7 +177,7 @@ pub(super) async fn verify_detailed_with_profile(
         .err()
         .is_some_and(|failure| failure.error.invalidates_evidence())
     {
-        auth.identity_store.invalidate_key(&live_key, token);
+        auth.identity_store.invalidate_token(token);
     }
     result
 }

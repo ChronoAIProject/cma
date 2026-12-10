@@ -5,7 +5,7 @@ use layer2_core::{Authorization, Caller, Capability};
 
 #[path = "skill_resolution_contract_tests/fixture.rs"]
 mod fixture;
-use fixture::{operations, ready, ready_with_ownership, reference, reply};
+use fixture::{operations, ready, reference, reply};
 
 async fn assert_conversation(harness: &Harness, original: &Agent, state: &Agent, events: u64) {
     let mut expected = original.conversation.clone();
@@ -95,7 +95,7 @@ async fn invalid_http_material_preserves_installed_skill_until_explicit_retry_su
             entry.error.as_deref(),
             Some("skill_not_accessible_or_version_invalid")
         );
-        assert!(failed.work.is_settled());
+        assert_eq!(failed.work.step, AgentWorkStep::None);
         assert_eq!(peer.count(), 2, "one initial lookup and one failed upgrade");
         let failed_entry = entry.clone();
         operations
@@ -192,12 +192,12 @@ async fn request_timeout_keeps_original_installation_and_retries_the_same_intent
 #[tokio::test]
 async fn partial_initial_resolution_creates_no_home_and_keeps_existing_agent_untouched() {
     let mut peer = Peer::start().await;
-    let (harness, original, _, placement) = ready_with_ownership(&mut peer).await;
+    let (harness, original, _) = ready(&mut peer).await;
     let references = (0..4)
         .map(|index| reference(&format!("skill_{index}"), "2.0"))
         .collect();
     let admitted = harness.admit("partial", references).await;
-    placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
+    harness.run(&admitted.id, harness.now).await;
     let requests = harness.backend.requests().await.len();
     let ((), ()) = tokio::join!(harness.run(&admitted.id, harness.now), async {
         let mut exchanges = Vec::new();

@@ -19,7 +19,6 @@ mod control_receipt;
 #[derive(Default)]
 struct Provider {
     block: AtomicBool,
-    block_introspect: AtomicBool,
     denied: AtomicBool,
     userinfo_calls: AtomicUsize,
     introspection_calls: AtomicUsize,
@@ -36,10 +35,6 @@ async fn userinfo(State(state): State<Arc<Provider>>) -> Json<serde_json::Value>
 }
 async fn introspect(State(state): State<Arc<Provider>>) -> Json<serde_json::Value> {
     state.introspection_calls.fetch_add(1, Ordering::SeqCst);
-    if state.block_introspect.load(Ordering::SeqCst) {
-        state.entered.notify_one();
-        state.release.notified().await;
-    }
     Json(
         json!({"sub":"owner", "active":!state.denied.load(Ordering::SeqCst), "permissions":["cma:sandbox:use"]}),
     )
@@ -444,8 +439,7 @@ async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
         .await
         .unwrap();
     let before = f.provider_calls();
-    assert_eq!(before.0, 0);
-    f.provider.block_introspect.store(true, Ordering::SeqCst);
+    f.provider.block.store(true, Ordering::SeqCst);
     let (resolved, ()) = tokio::join!(f.auth.resolve_request(&f.headers), async {
         tokio::time::timeout(Duration::from_secs(2), f.provider.entered.notified())
             .await
@@ -470,7 +464,7 @@ async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
         resolved.delegated_credential.as_deref(),
         Some("test-access")
     );
-    assert_eq!(f.provider_calls(), (before.0, before.1 + 1));
+    assert_eq!(f.provider_calls(), (before.0 + 1, before.1 + 1));
     assert!(f
         .store
         .browser_login(&SecretDigest::identify(

@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { assertPublicHomeSeed, qualifySlotControls, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
-import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
-import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
+import { dirname, join } from 'node:path';
+import { pins, validateEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
 // original commit/image, with the eight original artifact fields. This frozen
@@ -21,80 +18,7 @@ const current = () => {
   Object.assign(value.proof.artifacts, { psVersion: '4.0.4', jqVersion: '1.7' });
   return value;
 };
-const read = value => validateHistoricalEvidence(value, historical.commit, historical.image.Id, expected);
-
-test('bootstrap fingerprint matches the receiver tuple and excludes transport authority and credential value', () => {
-  // SHA-256 from the receiver tuple serialized from Rust BootstrapRuntimePayload.
-  const expected = '7a4e68e99a5b6c610aeb30ec370a6f3b90530c1d1a06a72c3319d30fc7e7cf26';
-  const commands = ['printf "fixture"', 'λ'];
-  const first = bootstrapRequest({}, 'fixture', commands);
-  const retry = bootstrapRequest({ boot_id: 'b'.repeat(32) }, 'rotated-fixture', commands, 2);
-  assert.equal(bootstrapPayloadSha256(first.request), expected);
-  assert.equal(bootstrapPayloadSha256(retry.request), expected);
-  retry.request.credential.custody_generation = 2;
-  assert.notEqual(bootstrapPayloadSha256(retry.request), expected);
-  first.request.install.commands = ['printf "fixture" '];
-  assert.notEqual(bootstrapPayloadSha256(first.request), expected);
-});
-
-test('runtime response readback bounds bytes before decoding and rejects sensitive output', async () => {
-  const exact = '{"ok":true}'.padEnd(32768);
-  assert.deepEqual(await responseJson(new Response(exact)), { ok: true });
-  let cancelled = false;
-  const stream = new ReadableStream({
-    start(controller) { controller.enqueue(Buffer.from(exact + ' ')); },
-    cancel() { cancelled = true; },
-  });
-  await assert.rejects(responseJson(new Response(stream)), /exceeds the byte limit/);
-  assert.equal(cancelled, true);
-  await assert.rejects(responseJson(new Response(Buffer.from([0xff]))), TypeError);
-  await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
-});
-
-test('v4 slot qualification refuses failed preparation and mismatched retained restart receipts', async () => {
-  const provenance = { originating_fence: 3, workspace_id: 'workspace-fixture', runtime: {
-    sandbox_id: 'sandbox-fixture', generation: 1, home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32),
-  } };
-  const slot = 'agent-fixture';
-  const launch = { program: '/bin/sh', args: ['-c', 'exit 0'] };
-  const plan = { launch, resources: { agent_id: slot, worktree: { workspace: 'project', name: slot }, base: 'a'.repeat(40) } };
-  const credential = { value: 'synthetic-credential', custody_generation: 1 };
-  const resources = { agent_id: slot, worktree_path: '/project/.worktrees/agent-fixture',
-    home: '/agents/agent-fixture/home', branch: 'agent-fixture', base_commit: plan.resources.base };
-  const conversation_id = 'retained-conversation';
-  const reopened = { agent_id: slot, conversation_id };
-  const commands = [
-    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id }],
-    ['stop_agent', { slot }, { slot, live_processes: 0 }],
-    ['restart_agent', { agent: { ...reopened, cwd: resources.worktree_path, home: resources.home, launch } }, { reopened }],
-  ];
-  const complete = ['slot-prepare-retains-identity', 'slot-restart-retains-conversation'];
-  for (const fault of ['prepare-refused', 'prepare-mismatch', 'restart-refused', 'restart-mismatch', null]) {
-    const checks = [];
-    const opIds = new Set();
-    const issue = async (path, { t, d }) => {
-      assert.equal(path, '/runtime/control');
-      const [tag, payload, receipt] = commands[opIds.size];
-      assert.equal(t, tag);
-      const { rt_op_id, ...request } = d.request;
-      assert.match(rt_op_id, /^[0-9a-f]{64}$/);
-      assert.ok(!opIds.has(rt_op_id));
-      opIds.add(rt_op_id);
-      assert.deepEqual(d, { authority_fence: 3, provenance, request: { rt_op_id, ...payload } });
-      const response = { t, d: { authority_fence: 3, receipt: { rt_op_id, ...structuredClone(receipt) } } };
-      if (t === 'prepare_agent_resources_v4' && fault === 'prepare-refused') throw new Error('prepare refused');
-      if (t === 'restart_agent' && fault === 'restart-refused') throw new Error('restart refused');
-      if (t === 'prepare_agent_resources_v4' && fault === 'prepare-mismatch') response.d.receipt.resources.home = '/other/home';
-      if (t === 'restart_agent' && fault === 'restart-mismatch') response.d.receipt.reopened.conversation_id = 'new-conversation';
-      return response;
-    };
-    const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential, value => checks.push(value));
-    if (fault === null) await run;
-    else await assert.rejects(run, fault.endsWith('refused') ? / refused$/ : { code: 'ERR_ASSERTION' });
-    assert.equal(opIds.size, fault?.startsWith('prepare') ? 1 : 3);
-    assert.deepEqual(checks, complete.slice(0, fault === null ? 2 : fault.startsWith('prepare') ? 0 : 1));
-  }
-});
+const read = value => validateEvidence(value, historical.commit, historical.image.Id, expected);
 
 test('historical v1 passes its original artifact rules and valid v2 passes the new rules', () => {
   assert.ok(!Object.hasOwn(historical.proof.artifacts, 'psVersion'));
@@ -127,13 +51,6 @@ test('unknown schemas fail without fallback and v1 retains its exact artifact sh
   assert.throws(() => read({ ...current(), schema: 'cma-runtime-image-v1' }));
 });
 
-test('current release admission refuses immutable historical contract-3 records', () => {
-  for (const value of [historical, current()]) {
-    assert.throws(() => validateEvidence(value, historical.commit, historical.image.Id, expected));
-    assert.doesNotThrow(() => read(value));
-  }
-});
-
 test('both schema profiles preserve original commit, image, artifact, probe and cleanup fences', () => {
   for (const original of [historical, current()]) {
     for (const mutate of [
@@ -154,9 +71,9 @@ test('both schema profiles preserve original commit, image, artifact, probe and 
     const published = structuredClone(original);
     published.sourceReference = reference;
     published.image.RepoDigests = [reference];
-    validateHistoricalEvidence(published, historical.commit, historical.image.Id, expected, reference);
+    validateEvidence(published, historical.commit, historical.image.Id, expected, reference);
     published.image.RepoDigests = [];
-    assert.throws(() => validateHistoricalEvidence(published, historical.commit, historical.image.Id, expected, reference));
+    assert.throws(() => validateEvidence(published, historical.commit, historical.image.Id, expected, reference));
   }
 });
 
@@ -176,7 +93,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     mkdirSync(join(directory, 'api/crates/layer4-runtime'), { recursive: true });
     copyFileSync(originalPins, join(directory, 'api/crates/layer4-runtime/Dockerfile'));
     for (const name of ['runtime-image-evidence.mjs', 'runtime-image-probe.mjs',
-      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs']) {
+      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs', 'omarchy-contract-source.mjs']) {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     const script = join(scripts, 'runtime-image-evidence.mjs');
@@ -191,7 +108,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     ]) {
       const output = join(directory, 'evidence.json');
       writeFileSync(output, JSON.stringify(value), { mode: 0o600 });
-      const result = spawnSync(process.execPath, [script, 'verify-historical', 'runtime:historical', historical.commit, output], {
+      const result = spawnSync(process.execPath, [script, 'verify', 'runtime:historical', historical.commit, output], {
         cwd: dirname(script), env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
         encoding: 'utf8', timeout: 10000,
       });
@@ -202,129 +119,4 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
       else assert.equal(result.stderr, 'Runtime image evidence is not passing; raw diagnostics withheld\n');
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test('Omarchy workflow entry point reaches image admission and refuses the retired contract', () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'cma-omarchy-contract-test-')));
-  try {
-    const image = JSON.stringify([historical.image]);
-    const inspected = join(directory, 'inspected');
-    writeFileSync(join(directory, 'docker'), [
-      '#!' + process.execPath,
-      "const assert = require('node:assert/strict');",
-      "const { writeFileSync } = require('node:fs');",
-      'const args = process.argv.slice(2);',
-      "if (args[0] === 'image') {",
-      "  assert.deepEqual(args, ['image', 'inspect', 'cma-runtime-omarchy:ci']);",
-      '  writeFileSync(' + JSON.stringify(inspected) + ', args.at(-1));',
-      '  process.stdout.write(' + JSON.stringify(image) + ');',
-      '} else {',
-      "  assert.ok(args[0] === 'ps' || (args[0] === 'volume' && args[1] === 'ls'));",
-      '}',
-    ].join('\n'), { mode: 0o700 });
-    const output = join(directory, 'evidence', 'runtime-contract.json');
-    const script = fileURLToPath(new URL('./omarchy-contract.mjs', import.meta.url));
-    const result = spawnSync(process.execPath, [script, historical.commit, output], {
-      env: { ...process.env, PATH: directory + delimiter + process.env.PATH },
-      encoding: 'utf8', timeout: 10000,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, /^Runtime image campaign failed at image-admission; raw diagnostics withheld/m);
-    assert.equal(readFileSync(inspected, 'utf8'), 'cma-runtime-omarchy:ci');
-    const evidence = JSON.parse(readFileSync(output, 'utf8'));
-    assert.equal(evidence.schema, 'cma-runtime-image-v4');
-    assert.equal(evidence.result, 'fail');
-    assert.equal(evidence.commit, historical.commit);
-    assert.equal(evidence.image, null);
-    assert.deepEqual(evidence.cleanup, { containers: 0, volumes: 0 });
-  } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test('public seed requires materialized NyxID aliases and preserves their exact content', () => {
-  const root = mkdtempSync(join(tmpdir(), 'cma-public-seed-test-'));
-  const source = join(root, 'image-home');
-  const seed = join(root, 'public-seed');
-  const skill = join(source, '.codex', 'skills', 'nyxid');
-  try {
-    mkdirSync(join(skill, 'references'), { recursive: true });
-    mkdirSync(join(skill, 'scripts'));
-    writeFileSync(join(skill, 'references', 'post-install.md'), 'public install instructions');
-    writeFileSync(join(skill, 'scripts', 'inspect.sh'), 'public executable script', { mode: 0o755 });
-    symlinkSync('references/post-install.md', join(skill, 'POST_INSTALL.md'));
-    symlinkSync('scripts', join(skill, 'tools'));
-    assert.throws(() => assertPublicHomeSeed(source), /public home seed must contain only ordinary entries/);
-    execFileSync('cp', ['-aL', source, seed], { stdio: ['ignore', 'pipe', 'pipe'] });
-    assertPublicHomeSeed(seed);
-    assert.ok(lstatSync(join(skill, 'POST_INSTALL.md')).isSymbolicLink());
-    assert.ok(lstatSync(join(skill, 'tools')).isSymbolicLink());
-    const copied = join(seed, '.codex', 'skills', 'nyxid');
-    // GNU cp may preserve alias hardlinks; replace one entry to simulate drift.
-    rmSync(join(copied, 'POST_INSTALL.md'));
-    writeFileSync(join(copied, 'POST_INSTALL.md'), 'changed instructions');
-    assert.throws(() => assertPublicHomeSeed(seed));
-    writeFileSync(join(copied, 'POST_INSTALL.md'), readFileSync(join(skill, 'references', 'post-install.md')));
-    rmSync(join(copied, 'tools', 'inspect.sh'));
-    writeFileSync(join(copied, 'tools', 'inspect.sh'), readFileSync(join(skill, 'scripts', 'inspect.sh')), { mode: 0o644 });
-    assert.throws(() => assertPublicHomeSeed(seed));
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('writer progress waits for scheduling and refuses stopped or truncated counters', async () => {
-  let value = '1';
-  const started = performance.now();
-  const writer = setTimeout(() => { value = '2'; }, 250);
-  try {
-    assert.equal(await waitForWriterProgress(() => value), '2');
-    assert.ok(performance.now() - started >= 200);
-  } finally { clearTimeout(writer); }
-  for (const frozen of ['1', '', 'invalid']) {
-    await assert.rejects(waitForWriterProgress(() => frozen, { timeoutMs: 30, intervalMs: 5 }),
-      /background writer did not advance/);
-  }
-  const observations = ['1', '', '1', '2'];
-  assert.equal(await waitForWriterProgress(() => observations.shift(), { intervalMs: 1 }), '2');
-});
-
-test('bootstrap retains its original U2 operation key across a higher fence and a new boot', () => {
-  const origin = { sandbox_id: 'release-smoke-sandbox', generation: 1,
-    home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32) };
-  const first = bootstrapRequest(origin, 'fixture', ['true']);
-  const replay = bootstrapRequest({ ...origin, boot_id: 'c'.repeat(32) }, 'fixture', ['true'], 2);
-  assert.deepEqual(replay.request, first.request);
-  assert.equal(replay.provenance.originating_fence, 1);
-  assert.equal(replay.authority_fence, 2);
-  assert.notEqual(replay.provenance.runtime.boot_id, first.provenance.runtime.boot_id);
-  const payload = value => sha256(JSON.stringify(bootstrapRequest(origin, 'fixture', value).request.install));
-  assert.notEqual(payload(['true']), payload(['true ']));
-  assert.notEqual(payload(['a', 'bc']), payload(['ab', 'c']));
-});
-
-test('installation proof refuses failed commands, receipt drift and rerun marker', () => {
-  const request = bootstrapRequest({}, 'fixture', ['true']);
-  const workspace = request.request.default_workspace;
-  const receipt = { authority_fence: 1, receipt: { rt_op_id: request.request.rt_op_id,
-    default_workspace: { workspace_id: workspace.workspace_id, name: workspace.name,
-      path: '/fixture', resolved_commit: 'a'.repeat(40) },
-    install_commands: [{ index: 0, exit_code: 0, stdout_sha256: sha256(''), stderr_sha256: sha256('') }] } };
-  assertInstallReceipt(receipt, request);
-  assertInstallReplay(structuredClone(receipt), receipt, 'installed\n');
-  for (const mutate of [
-    (v) => { v.authority_fence = 2; }, (v) => { v.receipt.rt_op_id = 'other'; },
-    (v) => { v.receipt.default_workspace.workspace_id = 'other'; },
-    (v) => { v.receipt.install_commands = []; },
-    (v) => { v.receipt.install_commands[0].index = 1; },
-    (v) => { v.receipt.install_commands[0].exit_code = 1; },
-    (v) => { v.receipt.install_commands[0].stdout_sha256 = 'raw output'; },
-    (v) => { v.extra = true; },
-  ]) {
-    const changed = structuredClone(receipt);
-    mutate(changed);
-    assert.throws(() => assertInstallReceipt(changed, request));
-    assert.throws(() => assertInstallReplay(changed, receipt, 'installed\n'));
-  }
-  for (const marker of ['', 'installed', 'installed\ninstalled\n']) {
-    assert.throws(() => assertInstallReplay(receipt, receipt, marker));
-  }
 });

@@ -1,21 +1,19 @@
 use super::*;
 
 async fn pending_initial_credential() -> (Fixture, Agent) {
-    pending_initial_credential_in(Fixture::new().await).await
-}
-
-async fn pending_initial_credential_in(mut fixture: Fixture) -> (Fixture, Agent) {
     use layer2_core::sandbox::store::WorkAuthorityProtocol;
 
+    let mut fixture = Fixture::new().await;
     let protocol = Some(WorkAuthorityProtocol::RenewedV1);
     fixture.bootstrap.ready_parent.work.authority_protocol = protocol;
     fixture.bootstrap.ready_workspace.work.authority_protocol = protocol;
     let waiting = fixture.bootstrap.admit(Some("queued prompt")).await;
     let h = &fixture.bootstrap.harness;
-    let mut booted = fixture.bootstrap.ready_parent.clone();
-    booted.status = SandboxStatus::Provisioning;
-    booted.credential.pending = booted.credential.current.take();
-    booted.credential.delivered = false;
+    let mut installing = fixture.bootstrap.ready_parent.clone();
+    installing.status = SandboxStatus::Installing;
+    installing.work.step = SandboxWorkStep::DeliverInitialCredential;
+    installing.credential.pending = installing.credential.current.take();
+    installing.credential.delivered = false;
     let sandbox_revision = h
         .store
         .get_sandbox(&waiting.sandbox_id)
@@ -23,9 +21,9 @@ async fn pending_initial_credential_in(mut fixture: Fixture) -> (Fixture, Agent)
         .unwrap()
         .unwrap()
         .revision;
-    booted.revision = sandbox_revision + 1;
+    installing.revision = sandbox_revision + 1;
     h.store
-        .save_sandbox(sandbox_revision, booted)
+        .save_sandbox(sandbox_revision, installing)
         .await
         .unwrap();
 
@@ -58,7 +56,57 @@ async fn pending_initial_credential_in(mut fixture: Fixture) -> (Fixture, Agent)
     (fixture, waiting)
 }
 
-include!("workspace_wait_credential.rs");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
+async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() {
+    let (fixture, waiting) = pending_initial_credential().await;
+    let h = &fixture.bootstrap.harness;
+    let (claimed, now) = fixture.claim(&waiting.id).await;
+    let requests_before = h.backend.requests().await.len();
+    *fixture.trace.deliver_initial_credential.lock().unwrap() = Some(waiting.sandbox_id.clone());
+    h.worker
+        .execute_claimed_for_test(claimed.clone(), now)
+        .await
+        .unwrap();
+    let parent = h
+        .store
+        .get_sandbox(&waiting.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(parent.credential.delivered);
+    assert_eq!(parent.status, SandboxStatus::Installing);
+    assert_eq!(
+        h.store
+            .get_workspace(&waiting.workspace_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Preparing
+    );
+    let deferred = h.stored(&waiting.id).await;
+    assert_eq!(deferred.work.step, AgentWorkStep::WaitForWorkspace);
+    assert!(deferred.work.lease.is_none());
+    assert_eq!(
+        deferred.conversation.first_message,
+        waiting.conversation.first_message
+    );
+    assert_eq!(h.backend.requests().await.len(), requests_before);
+
+    fixture.bootstrap.ready().await;
+    let (next, now) = fixture.claim(&waiting.id).await;
+    assert!(next.work.next_fence > claimed.work.next_fence);
+    h.worker.execute_claimed_for_test(next, now).await.unwrap();
+    let ready = h
+        .store
+        .get_workspace(&waiting.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_bound(&fixture, &claimed, &ready, requests_before).await;
+    fixture.cleanup().await;
+}
 
 #[path = "workspace_wait_expiry.rs"]
 mod workspace_wait_expiry;
@@ -174,12 +222,7 @@ async fn workspace_wait_requeue_rebuilds_after_a_concurrent_workspace_revision()
     result.unwrap();
     assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 2);
     let deferred = h.stored(&claimed.id).await;
-    assert_eq!(deferred.status, AgentStatus::Starting);
-    assert_eq!(
-        deferred.operation_lease().map(|lease| lease.op_kind),
-        Some(MajorOpKind::StartAgent)
-    );
-    assert!(deferred.has_no_runtime_effects());
+    assert_eq!(deferred.work.step, AgentWorkStep::WaitForWorkspace);
     assert!(deferred.work.lease.is_none());
     assert_eq!(deferred.work.ready_at, deferred.updated_at);
     assert_eq!(
@@ -274,12 +317,7 @@ async fn exhausted_wait_binding_releases_the_lease_and_is_discovered_again() {
     assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 7);
     assert_eq!(fixture.trace.commits.load(Ordering::SeqCst), 1);
     let queued = h.stored(&claimed.id).await;
-    assert_eq!(queued.status, AgentStatus::Starting);
-    assert_eq!(
-        queued.operation_lease().map(|lease| lease.op_kind),
-        Some(MajorOpKind::StartAgent)
-    );
-    assert!(queued.has_no_runtime_effects());
+    assert_eq!(queued.work.step, AgentWorkStep::WaitForWorkspace);
     assert_eq!(queued.work.attempts, claimed.work.attempts + 1);
     assert!(queued.work.lease.is_none());
     assert_eq!(
@@ -355,13 +393,7 @@ async fn wait_binding_preserves_claim_when_workspace_cleanup_owns_the_parent() {
     let h = &fixture.bootstrap.harness;
     let waiting = fixture.bootstrap.admit(None).await;
     fixture.bootstrap.ready().await;
-    let claim = fixture
-        .claim_startup(&waiting, None)
-        .await
-        .map_err(|error| error.store_error)
-        .unwrap()
-        .unwrap();
-    let claimed = h.stored(&waiting.id).await;
+    let (claimed, now) = fixture.claim(&waiting.id).await;
     let requests_before = h.backend.requests().await.len();
     // Simulate cleanup admitted after the Agent claim, with a newer parent
     // revision. The new revision cannot authorize publishing through custody.
@@ -380,24 +412,14 @@ async fn wait_binding_preserves_claim_when_workspace_cleanup_owns_the_parent() {
         .unwrap();
     assert_eq!(update.matched_count, 1);
     fixture.trace.bodies.store(0, Ordering::SeqCst);
-    assert!(h
-        .store
-        .startup_custody(&claim, Some(&claim.lease))
-        .await
-        .unwrap()
-        .is_none());
-    assert!(fixture
-        .claim_startup(&waiting, Some(waiting.revision))
-        .await
-        .map_err(|error| error.store_error)
-        .unwrap()
-        .is_none());
-    assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 2);
-    assert_eq!(h.stored(&claimed.id).await, claimed);
     assert_eq!(
-        h.store.get_worktree(&waiting.worktree_id).await.unwrap(),
-        Some(claim.worktree)
+        h.worker
+            .execute_claimed_for_test(claimed.clone(), now)
+            .await,
+        Err(SandboxStoreError::Conflict)
     );
+    assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 1);
+    assert_eq!(h.stored(&claimed.id).await, claimed);
     assert_eq!(h.backend.requests().await.len(), requests_before);
     fixture.cleanup().await;
 }
@@ -410,12 +432,7 @@ async fn assert_bound(
 ) {
     let h = &fixture.bootstrap.harness;
     let agent = h.stored(&claimed.id).await;
-    assert_eq!(agent.status, AgentStatus::Starting);
-    assert_eq!(
-        agent.operation_lease().map(|lease| lease.op_kind),
-        Some(MajorOpKind::StartAgent)
-    );
-    assert!(agent.has_no_runtime_effects());
+    assert_eq!(agent.work.step, AgentWorkStep::AddWorktree);
     assert!(agent.work.lease.is_none());
     assert_eq!(
         agent.conversation.first_message,
@@ -432,10 +449,14 @@ async fn assert_bound(
     let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
     assert_eq!(
         logs.iter()
-            .filter(|entry| matches!(entry.kind, AgentLogKind::ConversationOpened { .. }))
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::WaitForWorkspace
+                }
+            ))
             .count(),
-        0
+        1
     );
-    assert!(agent.work.original_open.is_none());
     assert_eq!(h.backend.requests().await.len(), requests_before);
 }

@@ -29,18 +29,19 @@ pub(super) async fn run(path: &Path) -> Result<()> {
     // probe's 128 MiB filesystem once their emergency reserves were allocated.
     for collected in [false, true] {
         qualify(path, &config, &id, collected).await?;
-        std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
     }
     // Both owners are closed. Reuse this create-only synthetic allocation for
     // the new format without increasing the 128 MiB image probe footprint.
     std::fs::remove_dir_all(path).map_err(|_| invalid())?;
+    std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
     super::super::collection_storage_probe::run(path, &config).await
 }
 
 async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool) -> Result<()> {
-    let (ledger, reopen) = Ledger::create_historical_sample_with_reopen(
+    let ledger = Ledger::open(
         path.with_extension("source"),
         config.clone(),
+        !collected,
         16_384,
     )
     .await?;
@@ -59,7 +60,11 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         .finish(
             entry
                 .record
-                .completed(&historical_home_removal(&operation, name))?,
+                .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
+                    operation_id: operation.operation_id.clone(),
+                    request_sha256: operation.request_sha256.clone(),
+                    agent_id: AgentSlot::new(name),
+                })?,
         )
         .await?;
     let before = ledger.snapshot().await?;
@@ -175,7 +180,6 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
     }
     expect_refused(&archive, &operation).await?;
     let observation = observation(config, &operation)?;
-    let store_id = ledger.store_id().await?;
     let first = if collected {
         super::super::deactivate_collected_held(archive, ledger, proof.clone(), collection()?, ())
             .await?
@@ -192,20 +196,13 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         Version::Indexed,
     )
     .await?;
-    let ledger = Ledger::reopen_historical_sample(&reopen).await?;
+    let ledger = Ledger::open(path.with_extension("source"), config.clone(), false, 16_384).await?;
     let after = ledger.snapshot().await?;
-    if first.operations != before.operations as u64
-        || first.authority != before.authority as u64
-        || first.before_revision != before.revision as u64
-        || first.after_revision != first.before_revision + 1
-        || ledger.store_id().await? != store_id
-        || after.revision as u64 != first.after_revision
-        || after.operations != 0
+    if after.operations != 0
         || after.authority != 0
         || after.terminal != 0
         || after.reserved_bytes != 0
         || archive.require_ready().await.is_ok()
-        || archive.verify_indexed(proof.clone()).await? != receipt
     {
         return Err(invalid());
     }

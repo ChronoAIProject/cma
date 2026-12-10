@@ -3,8 +3,7 @@ use std::sync::Arc;
 use crate::profiles::store::InMemoryProfileStore;
 use crate::{Authorization, Caller, Capability, SubjectId};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
+use super::lifecycle_test_support::{checkpoint, sandbox};
 use super::store::SandboxStore;
 use super::*;
 
@@ -19,8 +18,7 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
         Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
     );
     let owner = caller("owner", [Capability::UseOwnSandboxes]);
-    let mut active = stored_sandbox();
-    bind_retained_home(&mut active);
+    let active = stored_sandbox();
     store.create_sandbox(active.clone()).await.unwrap();
 
     let scheduled = service.pause(&owner, &active.id).await.unwrap();
@@ -29,9 +27,6 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
         SandboxLifecycleCommandDisposition::Scheduled
     );
     assert_eq!(scheduled.sandbox.status, SandboxStatus::Pausing);
-    let pause = scheduled.sandbox.in_flight_operation().unwrap();
-    assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
-    assert_eq!(pause.phase, OpExecPhase::Executing);
     let replay = service.pause(&owner, &active.id).await.unwrap();
     assert_eq!(
         replay.disposition,
@@ -39,7 +34,12 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
     );
     assert_eq!(replay.sandbox, scheduled.sandbox);
 
-    let paused = paused_sandbox("sbx_owner_revive", "owner-revive");
+    let mut paused = stored_sandbox();
+    paused.id.0 = "sbx_owner_revive".into();
+    paused.name = "owner-revive".into();
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    paused.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
     store.create_sandbox(paused.clone()).await.unwrap();
     let revived = service.revive(&owner, &paused.id).await.unwrap();
     assert_eq!(
@@ -47,14 +47,13 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
         SandboxLifecycleCommandDisposition::Scheduled
     );
     assert_eq!(revived.sandbox.status, SandboxStatus::Reviving);
-    let revive = revived.sandbox.in_flight_operation().unwrap();
-    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(revive.phase, OpExecPhase::Executing);
-    assert_eq!(revived.sandbox.lifecycle.home, paused.lifecycle.home);
-    assert_eq!(
-        revived.sandbox.retained_runtime_binding(),
-        paused.retained_runtime_binding()
-    );
+    assert!(matches!(
+        revived.sandbox.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Revive {
+            cause: SandboxReviveCause::ExplicitRequest,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -108,15 +107,9 @@ async fn ineligible_lifecycle_states_have_route_specific_errors() {
     let owner = caller("owner", [Capability::UseOwnSandboxes]);
     let mut retiring = stored_sandbox();
     retiring.status = SandboxStatus::Retiring;
-    let operation = ActiveOpLease::successor(
-        None,
-        "retire-owner-sandbox".into(),
-        MajorOpKind::RetireSandbox,
-        "fixture-member".into(),
-        0,
-    )
-    .unwrap();
-    retiring.hydrate_operation_lease(Some(operation));
+    retiring
+        .work
+        .schedule(SandboxWorkStep::StopAgents, "2026-09-05T00:31:00Z".into());
     store.create_sandbox(retiring.clone()).await.unwrap();
 
     assert_eq!(
@@ -174,25 +167,6 @@ fn stored_sandbox() -> Sandbox {
     value
 }
 
-fn bind_retained_home(sandbox: &mut Sandbox) {
-    sandbox.lifecycle.home = Some(Box::new(retained_launch_home(&sandbox.id)));
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    let runtime = sandbox.runtime.as_mut().unwrap();
-    runtime.provision_generation = Some(1);
-    runtime.boot_id = Some("a".repeat(32));
-}
-
-fn paused_sandbox(id: &str, name: &str) -> Sandbox {
-    let mut sandbox = stored_sandbox();
-    sandbox.id.0 = id.into();
-    sandbox.name = name.into();
-    bind_retained_home(&mut sandbox);
-    sandbox.status = SandboxStatus::Paused;
-    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-    sandbox.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
-    sandbox
-}
-
 struct FixedSpend(crate::budget::PlatformAdmissionState);
 
 #[async_trait::async_trait]
@@ -244,7 +218,12 @@ async fn paused_service(
         Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
     );
     service.attach_platform_spend(spend);
-    let paused = paused_sandbox("sbx_platform_paused", "platform-paused");
+    let mut paused = stored_sandbox();
+    paused.id.0 = "sbx_platform_paused".into();
+    paused.name = "platform-paused".into();
+    paused.status = SandboxStatus::Paused;
+    paused.runtime = None;
+    paused.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
     store.create_sandbox(paused.clone()).await.unwrap();
     (service, store, paused)
 }
@@ -287,8 +266,7 @@ async fn revive_is_refused_while_the_platform_is_closed_for_commitments() {
 async fn cancel_pause_and_approval_decisions_stay_available_under_spend_stop() {
     let (service, store, _) = paused_service(closed(crate::budget::ClosureReason::SpendStop)).await;
     let owner = caller("owner", [Capability::UseOwnSandboxes]);
-    let mut active = stored_sandbox();
-    bind_retained_home(&mut active);
+    let active = stored_sandbox();
     store.create_sandbox(active.clone()).await.unwrap();
     let paused = service.pause(&owner, &active.id).await.unwrap();
     assert_eq!(

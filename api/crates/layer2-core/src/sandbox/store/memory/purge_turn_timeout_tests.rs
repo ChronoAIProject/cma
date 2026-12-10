@@ -11,8 +11,8 @@ use crate::sandbox::turn_timeout::approval::{
 use crate::sandbox::turn_timeout::{TurnTimeout, TurnTimeoutBinding, TurnTimeoutCause};
 use crate::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentStopReason, Sandbox, SandboxEventKind, SandboxStatus,
-    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, Worktree, WorktreeStatus,
+    SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep, Worktree, WorktreeStatus,
 };
 use crate::WorkspaceProfileId;
 
@@ -28,7 +28,7 @@ fn retired_sandbox(id: &str) -> Sandbox {
     sandbox.runtime = None;
     sandbox.credential.delivered = false;
     sandbox.credential.current = None;
-    sandbox.work = SandboxWorkState::settled(NOW.into());
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::Purge, NOW.into());
     sandbox.retired_at = Some(NOW.into());
     sandbox.purge_after = Some(NOW.into());
     sandbox.revision = 1;
@@ -57,7 +57,7 @@ fn child_workspace(sandbox: &Sandbox, id: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(NOW.into()),
+        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

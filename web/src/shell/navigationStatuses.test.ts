@@ -9,10 +9,10 @@ const statuses = {
   paused: 'paused',
   failed: 'needs_attention',
   provisioning: 'changing',
-
+  installing: 'changing',
   pausing: 'changing',
   reviving: 'changing',
-
+  credential_rotating: 'changing',
   rotating: 'changing',
   retiring: 'deleting',
   retired: 'hidden',
@@ -23,17 +23,12 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
     const sandbox = sandboxFixture(status);
     expect(sandboxStatusPresentation(sandbox)).toMatchObject({ status, group: statuses[status] });
     expect(sandboxStatusPresentation({ status }).group).toBe(statuses[status]);
-    for (const opKind of ['pause_sandbox', 'revive_sandbox', 'update_sandbox_image'] as const) {
+    for (const purpose of ['pause', 'revive', 'image_rotation'] as const) {
       for (const result of ['in_progress', 'recoverable_pending', 'failed'] as const) {
         const lifecycle: SandboxLifecycle = {
           ...sandbox.lifecycle!,
-          result: {
-            state: result,
-            operationId: 'current-operation',
-            continuing: result !== 'failed',
-            actions: ['observe'],
-          },
-          operation: { opId: 'current-operation', opKind, phase: 'executing' },
+          result: { state: result, continuing: result !== 'failed', actions: ['observe'] },
+          operation: { purpose, phase: 'provision', startedAt: sandbox.createdAt },
         };
         expect(sandboxStatusPresentation({ status, lifecycle }).group).toBe(
           status === 'failed' || status === 'retiring' || status === 'retired'
@@ -52,17 +47,17 @@ for (const status of Object.keys(statuses) as SandboxStatus[]) {
 }
 
 it('excludes parked runtime updates from rotating and reviving filters while keeping them under failed', () => {
-  const parkedRotation = { ...parkedRuntimeResultFixture('active'), id: 'sbx-parked-rot' };
-  const parkedRevive = { ...parkedRuntimeResultFixture('paused'), id: 'sbx-parked-rev' };
+  const parkedRotation = { ...parkedRuntimeResultFixture('image_rotation'), id: 'sbx-parked-rot' };
+  const parkedRevive = { ...parkedRuntimeResultFixture('revive'), id: 'sbx-parked-rev' };
   const activeRotation = {
     ...sandboxFixture('rotating'),
     id: 'sbx-active-rot',
     lifecycle: {
       ...sandboxFixture('rotating').lifecycle!,
       operation: {
-        opKind: 'update_sandbox_image' as const,
-        phase: 'executing' as const,
-        opId: 'rotation-operation',
+        purpose: 'image_rotation' as const,
+        phase: 'runtime_provisioning',
+        startedAt: '2026-09-05T00:00:00Z',
       },
       result: { state: 'in_progress' as const, continuing: true, actions: ['observe' as const] },
     },

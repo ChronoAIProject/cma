@@ -15,7 +15,7 @@ pub(super) fn is_channel_message(command: &AdmittedAgentCommand) -> bool {
 }
 
 pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duration {
-    if !is_channel_message(command) && !command.receipt.envelope.is_first_message() {
+    if !is_channel_message(command) {
         return UNCLAIMED_RECHECK_DELAY;
     }
     // A transient observation must not add fifteen seconds to a fresh chat
@@ -79,28 +79,4 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
         .map(|(deadline, now)| Duration::from_secs(deadline.saturating_sub(now)))
         .unwrap_or_default();
     delay.min(remaining)
-}
-
-pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
-    if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
-        && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
-        || current.queue_priority().0 == 0
-    {
-        Duration::from_millis(250)
-    } else {
-        api_message_recheck_delay(
-            &current.receipt.envelope,
-            &current.receipt.admitted_at,
-            &current.queue_deadline,
-            &now_rfc3339(),
-        )
-    }
-}
-
-pub(super) async fn bounded<T>(
-    work: impl std::future::Future<Output = Result<T, super::CommandLedgerError>>,
-) -> Result<T, super::CommandLedgerError> {
-    tokio::time::timeout(super::IO_BOUND, work)
-        .await
-        .map_err(|_| super::CommandLedgerError::Unavailable)?
 }

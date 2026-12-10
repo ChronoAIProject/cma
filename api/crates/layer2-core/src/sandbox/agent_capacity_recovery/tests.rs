@@ -1,10 +1,9 @@
-use super::state::OriginalOpenReceipt;
 use super::*;
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-use crate::sandbox::{event::AgentPreparationStage, lifecycle_test_support};
+use crate::sandbox::lifecycle_test_support;
 use crate::sandbox::{
-    AgentCleanupDebt, AgentLogKind, AgentStopReason, FirstMessageRecord, SandboxHome, TypedFailure,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
+    AgentCleanupDebt, AgentStopReason, AgentWorkLease, AgentWorkReceipt, FirstMessageRecord,
+    SandboxHome, TypedFailure, WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
 };
 use crate::WorkspaceProfileId;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -38,11 +37,12 @@ impl Fixture {
             detail: "retained capacity failure".into(),
         });
         agent.work.next_fence = 8;
-        agent.work.original_open = Some(OriginalOpenReceipt::new(
-            format!("agent:{}:open:v1", agent.id),
-            "e".repeat(64),
-            agent.created_at.clone(),
-        ));
+        agent.work.receipts.push(AgentWorkReceipt {
+            step: AgentWorkStep::OpenConversation,
+            operation_id: format!("agent:{}:open:v1", agent.id),
+            request_sha256: "e".repeat(64),
+            completed_at: agent.created_at.clone(),
+        });
         let mut sandbox = lifecycle_test_support::sandbox();
         let runtime = sandbox.runtime.as_mut().unwrap();
         runtime.boot_id = Some("a".repeat(32));
@@ -91,7 +91,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: Some("a".repeat(40)),
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(NOW.into()),
+            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
             next_worktree_number: 2,
             created_at: agent.created_at.clone(),
             ready_at: Some(NOW.into()),
@@ -174,7 +174,7 @@ fn nine_incident_parent_dispositions_do_not_imply_nine_recovered_agents() {
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retiring,
-        SandboxStatus::Rotating,
+        SandboxStatus::CredentialRotating,
     ];
     let dispositions: Vec<_> = parents
         .into_iter()
@@ -208,10 +208,18 @@ fn cleanup_and_terminal_intent_win_even_when_parent_is_failed() {
         f.sandbox.status = SandboxStatus::Failed;
         assert_eq!(f.classify(), CapacityRecoveryDisposition::TerminalPreserved);
     }
-    for status in [AgentStatus::Stopping, AgentStatus::Deleting] {
+    for step in [
+        AgentWorkStep::FenceInteraction,
+        AgentWorkStep::CloseProcess,
+        AgentWorkStep::PublishStopped,
+        AgentWorkStep::EnsureProcessClosed,
+        AgentWorkStep::RemoveHome,
+        AgentWorkStep::RemoveWorktree,
+        AgentWorkStep::PublishDeleted,
+    ] {
         let mut f = Fixture::new();
         f.sandbox.status = SandboxStatus::Failed;
-        f.agent.status = status;
+        f.agent.work.step = step;
         assert_eq!(f.classify(), CapacityRecoveryDisposition::CleanupOnly);
     }
     let mut f = Fixture::new();
@@ -225,39 +233,23 @@ fn cleanup_and_terminal_intent_win_even_when_parent_is_failed() {
     assert_eq!(f.classify(), CapacityRecoveryDisposition::CleanupOnly);
 }
 
-fn agent_lease(kind: MajorOpKind, expires_at: &str) -> super::super::lifecycle::ActiveOpLease {
-    use super::super::lifecycle::ActiveOpLease;
-    let now_ms = i64::try_from(seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-    let expires_at_ms = i64::try_from(seconds_from_rfc3339(expires_at).unwrap()).unwrap() * 1_000;
-    let mut lease = ActiveOpLease::successor(
-        None,
-        "capacity-original-operation".into(),
-        kind,
-        "original-worker".into(),
-        now_ms,
-    )
-    .unwrap();
-    lease.lease_until_ms = expires_at_ms;
-    lease
-}
-
 #[test]
 fn valid_old_lease_waits_expiry_and_malformed_lease_never_expires() {
     let mut f = Fixture::new();
-    let lease = agent_lease(MajorOpKind::StartAgent, LATER);
-    f.agent.hydrate_operation_lease(Some(lease.clone()));
+    f.agent.work.lease = Some(AgentWorkLease {
+        holder: "old-worker".into(),
+        fence: 7,
+        expires_at: LATER.into(),
+    });
     assert_eq!(f.classify(), CapacityRecoveryDisposition::LeaseActive);
     assert_eq!(
         f.context().classify(LATER),
         CapacityRecoveryDisposition::EvidenceRequired
     );
-
-    let mut corrupted = lease.clone();
-    corrupted.lease_until_ms = -1;
-    f.agent.hydrate_operation_lease(Some(corrupted));
+    f.agent.work.lease.as_mut().unwrap().expires_at = "invalid".into();
     assert_eq!(f.classify(), CapacityRecoveryDisposition::InvalidState);
-    f.agent.hydrate_operation_lease(Some(lease));
-    f.agent.hydrate_operation_fence(2);
+    f.agent.work.lease.as_mut().unwrap().expires_at = NOW.into();
+    f.agent.work.lease.as_mut().unwrap().fence = 8;
     assert_eq!(f.classify(), CapacityRecoveryDisposition::InvalidState);
 }
 
@@ -270,8 +262,7 @@ fn unrelated_failure_and_new_work_never_get_capacity_permission() {
         CapacityRecoveryDisposition::NotCapacityFailure
     );
     let mut f = Fixture::new();
-    f.agent
-        .hydrate_operation_lease(Some(agent_lease(MajorOpKind::Turn, NOW)));
+    f.agent.work.step = AgentWorkStep::DispatchFirstMessage;
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::NotCapacityFailure
@@ -283,8 +274,7 @@ fn unrelated_failure_and_new_work_never_get_capacity_permission() {
         f.classify(),
         CapacityRecoveryDisposition::NotCapacityFailure
     );
-    f.agent
-        .hydrate_operation_lease(Some(agent_lease(MajorOpKind::StartAgent, NOW)));
+    f.agent.work.step = AgentWorkStep::PublishConnection;
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::ContinueOriginalWork
@@ -305,22 +295,19 @@ fn lineage_is_checked_before_parent_disposition() {
 #[test]
 fn missing_duplicate_or_changed_open_receipt_is_not_replayed() {
     let mut f = Fixture::new();
-    f.agent.work.original_open = None;
+    f.agent.work.receipts.clear();
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::OpenReceiptRequired
     );
-    let f = Fixture::new();
-    let receipt = serde_json::to_string(f.agent.work.original_open.as_ref().unwrap()).unwrap();
-    let work = serde_json::to_string(&f.agent.work).unwrap();
-    let duplicate = format!(r#"{{"original_open":{receipt},{}"#, &work[1..]);
-    assert!(serde_json::from_str::<crate::sandbox::AgentWorkState>(&duplicate).is_err());
     let mut f = Fixture::new();
-    f.agent
-        .work
-        .original_open
-        .as_mut()
-        .unwrap()
+    f.agent.work.receipts.push(f.agent.work.receipts[0].clone());
+    assert_eq!(
+        f.classify(),
+        CapacityRecoveryDisposition::OpenReceiptRequired
+    );
+    let mut f = Fixture::new();
+    f.agent.work.receipts[0]
         .operation_id
         .push_str("-replacement");
     assert_eq!(
@@ -328,73 +315,15 @@ fn missing_duplicate_or_changed_open_receipt_is_not_replayed() {
         CapacityRecoveryDisposition::OpenReceiptRequired
     );
     let mut f = Fixture::new();
-    f.agent
-        .work
-        .cleanup_debt
-        .push(AgentCleanupDebt::open("original".into(), "a".repeat(64)));
+    f.agent.work.cleanup_debt.push(AgentCleanupDebt {
+        step: AgentWorkStep::OpenConversation,
+        operation_id: "original".into(),
+        request_sha256: "a".repeat(64),
+    });
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::EffectReconciliationRequired
     );
-}
-
-#[test]
-fn startup_receipt_keeps_the_original_open_across_lease_takeover() {
-    use crate::operation_keys::DeterministicKeyTree;
-    use crate::sandbox::store::AgentStartupReady;
-
-    let mut f = Fixture::new();
-    let operation_id = "start-agent";
-    let originating_fence = 4;
-    let effect_key =
-        DeterministicKeyTree::new(f.agent.id.as_str(), operation_id, originating_fence)
-            .supervisor_operation_key("open_agent_complete")
-            .as_str()
-            .to_owned();
-    let mut proof = AgentStartupReady {
-        agent_id: f.agent.id.clone(),
-        effect_key,
-        open_request_sha256: "b".repeat(64),
-        authority_fence: originating_fence + 1,
-        runtime_generation: 1,
-        conversation_id: f.agent.conversation.conversation_id.clone().unwrap(),
-        worktree_path: f.worktree.path.clone(),
-        worktree_branch: f.worktree.branch.clone(),
-        worktree_base_commit: f.worktree.base_commit.clone(),
-    };
-
-    let receipt = OriginalOpenReceipt::from_startup(
-        operation_id.into(),
-        originating_fence,
-        &proof,
-        NOW.into(),
-    )
-    .unwrap();
-    f.agent.work.original_open = Some(serde_json::from_value(serde_json::json!(receipt)).unwrap());
-    assert_eq!(f.classify(), CapacityRecoveryDisposition::EvidenceRequired);
-    f.agent.conversation.conversation_id = Some("replacement".into());
-    assert_eq!(
-        f.classify(),
-        CapacityRecoveryDisposition::OpenReceiptRequired
-    );
-
-    proof.authority_fence = originating_fence - 1;
-    assert!(OriginalOpenReceipt::from_startup(
-        operation_id.into(),
-        originating_fence,
-        &proof,
-        NOW.into()
-    )
-    .is_none());
-    proof.authority_fence = originating_fence + 1;
-    proof.effect_key = "different-open-effect".into();
-    assert!(OriginalOpenReceipt::from_startup(
-        operation_id.into(),
-        originating_fence,
-        &proof,
-        NOW.into()
-    )
-    .is_none());
 }
 
 #[test]
@@ -420,7 +349,7 @@ fn first_message_outcome_survives_repeated_dry_runs_and_restart() {
             f.agent = serde_json::from_slice(&serde_json::to_vec(&f.agent).unwrap()).unwrap();
         }
         assert_eq!(f.agent.conversation.first_message, Some(first));
-        assert!(f.agent.work.is_settled());
+        assert_eq!(f.agent.work.step, AgentWorkStep::None);
     }
 }
 
@@ -462,7 +391,7 @@ fn provider_and_conversation_generations_are_independent() {
     f.sandbox.runtime.as_mut().unwrap().provision_generation = Some(7);
     f.sandbox.lifecycle.runtime_generation_high_water = 7;
     assert_eq!(f.classify(), CapacityRecoveryDisposition::EvidenceRequired);
-    f.agent.work.original_open.as_mut().unwrap().operation_id = "unrelated-open".into();
+    f.agent.work.receipts[0].operation_id = f.agent.operation_id(AgentWorkStep::OpenConversation);
     assert_eq!(
         f.classify(),
         CapacityRecoveryDisposition::OpenReceiptRequired
@@ -473,9 +402,11 @@ fn provider_and_conversation_generations_are_independent() {
 fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
     for status in [
         SandboxStatus::Provisioning,
+        SandboxStatus::Installing,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
+        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
     ] {
         let mut f = Fixture::new();
@@ -483,9 +414,7 @@ fn transition_and_parent_work_are_never_superseded_by_capacity_recovery() {
         assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
     }
     let mut f = Fixture::new();
-    f.workspace.status = WorkspaceStatus::Preparing;
-    f.workspace.resolved_commit = None;
-    f.workspace.ready_at = None;
+    f.workspace.work.step = WorkspaceWorkStep::Remove;
     assert_eq!(f.classify(), CapacityRecoveryDisposition::ParentNotReady);
 }
 

@@ -81,7 +81,13 @@ async fn publish_validated(
     current: Sandbox,
     session: &mut mongodb::ClientSession,
 ) -> Result<PublicationReceipt, PublishError> {
-    store.fence_checkpoint_owners(mutation, session).await?;
+    store
+        .fence_checkpoint_owners(mutation, session)
+        .await
+        .map_err(|error| match error {
+            crate::store::agent_ownership::FenceError::Domain(error) => PublishError::Domain(error),
+            crate::store::agent_ownership::FenceError::Driver(error) => PublishError::Driver(error),
+        })?;
     store
         .checkpoints
         .insert_one(
@@ -129,6 +135,16 @@ async fn publish_validated(
         current.revision,
     )
     .await?;
+    let event = append_in_transaction(
+        store,
+        session,
+        &current.id,
+        mutation.appended_at.clone(),
+        SandboxEventKind::CheckpointSealed {
+            object_reference: mutation.checkpoint.object_reference.clone(),
+        },
+    )
+    .await?;
     // Archive reclamation shares this transaction so metadata and object
     // authority cannot disagree after a retry or ambiguous commit.
     for evicted in evicted_archives(
@@ -146,5 +162,6 @@ async fn publish_validated(
     Ok(PublicationReceipt {
         sandbox: mutation.sandbox.clone(),
         checkpoint: mutation.checkpoint.clone(),
+        event,
     })
 }

@@ -389,16 +389,10 @@ async fn unset_ceilings_add_zero_mongo_commands_to_fresh_messages() {
     assert_eq!(
         unset
             .iter()
-            .filter(|(_, command)| matches!(
-                command
-                    .get_str("findAndModify")
-                    .ok()
-                    .or_else(|| command.get_str("update").ok()),
-                Some("platform_settings")
-            ))
+            .filter(|(_, command)| command.get_str("update").ok() == Some("platform_settings"))
             .count(),
-        0
+        1
     );
-    eprintln!("active_sessions unset commands={} extra_commands=0 settings_fence_reads=1 capacity_counts=0 cohort_reads=0", unset.len());
+    eprintln!("active_sessions unset commands={} extra_commands=0 settings_reads=1 settings_fences=1 capacity_counts=0 cohort_reads=0", unset.len());
     client.database(&name).drop().await.unwrap();
 }

@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_sandbox::pool::runtime_tests::ready_for_assignment;
 use crate::agent_sandbox::pool::runtime_upgrade::UPGRADE_ANNOTATION;
 
 fn target(
@@ -56,11 +55,7 @@ async fn native_upgrade_keeps_entire_original_graph_and_supports_recovery_resume
         let mut expected = original[MEMBER]["spec"].clone();
         expected["operatingMode"] = json!("Running");
         expected["podTemplate"]["spec"]["containers"][0]["image"] = json!(next.image.uri);
-        expected["podTemplate"]["spec"]["initContainers"] = json!([]);
-        expected["podTemplate"]["spec"]["containers"][0]
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("readinessProbe");
+        expected["podTemplate"]["spec"]["initContainers"][0]["image"] = json!(next.image.uri);
         assert_eq!(state.rows[MEMBER]["spec"], expected);
         let writes: Vec<_> = state
             .calls
@@ -266,8 +261,8 @@ async fn native_upgrade_rejects_live_drift_and_missing_or_changed_upgrade_proof(
                     member["spec"]["podTemplate"]["spec"]["serviceAccountName"] = json!("foreign")
                 }
                 "init_image" => {
-                    member["spec"]["podTemplate"]["spec"]["initContainers"] =
-                        json!([{"name": "initialize-home", "image": image('c')}]);
+                    member["spec"]["podTemplate"]["spec"]["initContainers"][0]["image"] =
+                        json!(image('c'))
                 }
                 "pvc" => state.rows.get_mut(VOLUME).unwrap()["metadata"]["uid"] = json!("replaced"),
                 "oversized" => {
@@ -321,9 +316,9 @@ async fn native_upgrade_rejects_live_drift_and_missing_or_changed_upgrade_proof(
 async fn native_upgrade_waits_for_old_pod_absence_before_any_write() {
     let fixture = Resume::new().await;
     let next = target(&fixture.home, 2, &image('b'));
-    let path = "/api/v1/namespaces/cma-test/pods/warm-member";
+    let path = "/api/v1/namespaces/cma-test/pods/old-runtime";
     fixture.fixture.state.lock().unwrap().rows.insert(path.into(), json!({"apiVersion":"v1","kind":"Pod",
-        "metadata":{"name":"warm-member","namespace":"cma-test","uid":"old-pod",
+        "metadata":{"name":"old-runtime","namespace":"cma-test","uid":"old-pod",
             "labels":{crate::agent_sandbox::pods::TRACKING_LABEL:crate::agent_sandbox::pods::name_hash("warm-member")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]}}));
     assert!(tokio::time::timeout(
@@ -360,14 +355,10 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
                 "stale final authority must never write"
             );
             let path = request.uri().path();
-            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
-                (
-                    404,
-                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-                        "reason":"NotFound","code":404,"message":"absent"}),
-                )
+            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
+                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
             } else {
-                (200, rows[path].clone())
+                rows[path].clone()
             };
             if path == MEMBER && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                 match change {
@@ -390,7 +381,7 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(status)
+                        .status(200)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),
@@ -416,14 +407,8 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
 
 #[tokio::test]
 async fn native_upgrade_bootstrap_proves_exact_upgraded_request_before_delivering_authority() {
-    for digest in ['a', 'b'] {
-        assert_pinned_bootstrap(&image(digest)).await;
-    }
-}
-
-async fn assert_pinned_bootstrap(image: &str) {
     let fixture = Resume::new().await;
-    let next = target(&fixture.home, 2, image);
+    let next = target(&fixture.home, 2, &image('b'));
     upgrade(&fixture, &fixture.previous, &next).await.unwrap();
     {
         let mut state = fixture.fixture.state.lock().unwrap();
@@ -432,29 +417,19 @@ async fn assert_pinned_bootstrap(image: &str) {
                 "labels":{"cma/control-plane":"cma-test",crate::agent_sandbox::pods::TRACKING_LABEL:crate::agent_sandbox::pods::name_hash("warm-member")},
                 "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]},
             "status":{"phase":"Running","podIP":"10.0.0.7","conditions":[{"type":"Ready","status":"True"}]}}));
-        let pod = state
-            .rows
-            .get_mut("/api/v1/namespaces/cma-test/pods/warm-member")
-            .unwrap();
-        pod["spec"] = json!({"containers":[{"name":"runtime","image":next.image.uri}]});
-        pod["status"]["containerStatuses"] = json!([{
-            "name":"runtime","image":next.image.uri,"imageID":next.image.uri,"ready":true,
-            "containerID":"containerd://upgraded","restartCount":0,"state":{"running":{}}
-        }]);
         let member = state.rows.get_mut(MEMBER).unwrap();
         member["status"]["conditions"][0]["observedGeneration"] =
             member["metadata"]["generation"].clone();
     }
     let runtime = client(&fixture.fixture, true);
-    let ready = ready_for_assignment(&runtime, &fixture.handle).await;
+    let pod = runtime.pod_binding(&fixture.handle).await.unwrap();
     assert!(runtime
-        .assign_pool_runtime(&fixture.handle, &ready, &fixture.previous)
+        .assign_pool_runtime(&fixture.handle, &pod, &fixture.previous)
         .await
         .is_err());
     assert!(fixture.fixture.state.lock().unwrap().assignments.is_empty());
-    fixture.fixture.state.lock().unwrap().calls.clear();
     runtime
-        .assign_pool_runtime(&fixture.handle, &ready, &next)
+        .assign_pool_runtime(&fixture.handle, &pod, &next)
         .await
         .unwrap()
         .unwrap();
@@ -462,16 +437,6 @@ async fn assert_pinned_bootstrap(image: &str) {
         let state = fixture.fixture.state.lock().unwrap();
         assert_eq!(state.assignments.len(), 1);
         assert_eq!(state.assignments[0].pod_uid, "upgraded-pod");
-        for graph_resource in ["/sandboxclaims/", "/persistentvolumeclaims/", "/pods/"] {
-            assert_eq!(
-                state
-                    .calls
-                    .iter()
-                    .filter(|(call, _)| call.contains(graph_resource))
-                    .count(),
-                2
-            );
-        }
         assert_eq!(
             state.assignments[0].environment["CHRONO_RUNTIME_GENERATION"],
             "2"
@@ -548,14 +513,10 @@ async fn native_upgrade_revalidates_claim_and_pvc_after_pod_removal() {
         let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
             assert_eq!(request.method(), http::Method::GET);
             let path = request.uri().path();
-            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
-                (
-                    404,
-                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-                        "reason":"NotFound","code":404,"message":"absent"}),
-                )
+            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
+                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
             } else {
-                (200, rows[path].clone())
+                rows[path].clone()
             };
             if path == target_path && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                 body["metadata"]["uid"] = json!("replacement-after-drain");
@@ -563,7 +524,7 @@ async fn native_upgrade_revalidates_claim_and_pvc_after_pod_removal() {
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(status)
+                        .status(200)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),
@@ -599,17 +560,7 @@ async fn native_upgrade_requires_suspension_and_complete_pod_inventory() {
                 .get_mut(MEMBER)
                 .unwrap()["spec"]["operatingMode"] = json!("Running");
         }
-        let (reads, runtime) = fixture.reads(
-            BTreeMap::from([(
-                "/api/v1/namespaces/cma-test/pods/warm-member".into(),
-                (
-                    500,
-                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-                        "reason":"InternalError","code":500,"message":"synthetic pod read failure"}),
-                ),
-            )]),
-            BTreeMap::new(),
-        );
+        let (reads, runtime) = fixture.reads(BTreeMap::from([("/api/v1/namespaces/cma-test/pods".into(), (200, json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1","continue":"more-pods"},"items":[]})))]), BTreeMap::new());
         assert!(runtime
             .upgrade_with_home(&fixture.handle, &fixture.previous, &next, &fixture.home)
             .await
@@ -620,3 +571,6 @@ async fn native_upgrade_requires_suspension_and_complete_pod_inventory() {
 
 #[path = "native_retired_policy_tests.rs"]
 mod retired_policy_tests;
+
+#[path = "retirement_tests.rs"]
+mod retirement_tests;

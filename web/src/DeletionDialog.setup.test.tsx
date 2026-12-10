@@ -9,10 +9,9 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it.each(['provisioning', 'active'] as const)(
+it.each(['provisioning', 'installing', 'active'] as const)(
   'confirms the whole %s environment, and cancels without any write',
   async (status) => {
-    const sandbox = sandboxFixture(status);
     const deleteSandbox = vi.fn(),
       deleteAgent = vi.fn(),
       stopAgent = vi.fn(),
@@ -21,26 +20,7 @@ it.each(['provisioning', 'active'] as const)(
       <DeletionDialog
         viewerId="owner"
         client={agentClient({
-          readSandbox: async () =>
-            status === 'provisioning'
-              ? {
-                  ...sandbox,
-                  lifecycle: {
-                    ...sandbox.lifecycle!,
-                    operation: {
-                      opId: 'provision-operation',
-                      opKind: 'provision_sandbox',
-                      phase: 'executing',
-                    },
-                    result: {
-                      state: 'in_progress',
-                      operationId: 'provision-operation',
-                      continuing: true,
-                      actions: ['observe', 'retire'],
-                    },
-                  },
-                }
-              : sandbox,
+          readSandbox: async () => sandboxFixture(status),
           deleteSandbox,
           deleteAgent,
           stopAgent,
@@ -70,11 +50,11 @@ it.each(['provisioning', 'active'] as const)(
   },
 );
 
-it.each(['pausing', 'rotating', 'retiring'] as const)(
+it.each(['checkpoint', 'replacement', 'retiring'] as const)(
   'rechecks a setup confirmation when the parent changes to %s',
   async (change) => {
     vi.useFakeTimers();
-    let sandbox = sandboxFixture('provisioning');
+    let sandbox = sandboxFixture('installing');
     const deleteSandbox = vi.fn();
     render(
       <DeletionDialog
@@ -95,26 +75,16 @@ it.each(['pausing', 'rotating', 'retiring'] as const)(
     expect(screen.getByRole('button', { name: 'Request deletion' })).toBeEnabled();
     sandbox = {
       ...sandbox,
-      status: change,
+      status: change === 'retiring' ? 'retiring' : 'installing',
       lifecycle: {
         ...sandbox.lifecycle!,
+        checkpoint:
+          change === 'checkpoint'
+            ? { phase: 'capture', epoch: 1, startedAt: '2026-11-20T00:00:00Z' }
+            : undefined,
         operation:
-          change === 'retiring'
-            ? undefined
-            : {
-                opId: 'replacement-operation',
-                opKind: change === 'pausing' ? 'pause_sandbox' : 'update_sandbox_image',
-                phase: 'executing',
-              },
-        result:
-          change === 'rotating'
-            ? {
-                state: 'recoverable_pending',
-                code: 'runtime_update_stalled',
-                operationId: 'previous-operation',
-                continuing: true,
-                actions: ['observe', 'retire'],
-              }
+          change === 'replacement'
+            ? { purpose: 'image_rotation', phase: 'replace', startedAt: '2026-11-20T00:00:00Z' }
             : undefined,
       },
     };

@@ -8,134 +8,25 @@ use layer2_core::{
         OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
     },
     sandbox::{
-        store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, WorkspaceStore},
+        store::{
+            AgentLogStore, AgentStore, SandboxEventStore, SandboxLifecycleAgentScope,
+            SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
+            SandboxStore, SandboxWorkerStore, WorkspaceStore,
+        },
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, RetainedReopenError, RetainedReopenProof,
-        RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof, SandboxStatus,
+        RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof,
+        SandboxEventKind, SandboxRevivePhase, SandboxStatus,
     },
     Authorization, Caller, Capability, SubjectId,
 };
 
-use super::super::mongo_fixtures::{legacy_request, row, save_failed_revival};
 use super::*;
 use crate::store::{
     agent_log::log_document, agents::agent_document,
-    sandbox_maintenance::mongo_integration_tests::database, sandboxes::sandbox_replacement_fields,
+    sandbox_maintenance::mongo_integration_tests::database,
 };
 
 const AT: &str = "2026-09-05T00:30:00Z";
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn public_idle_replay_requires_the_original_numbered_receipt_after_pause() {
-    use crate::store::{
-        sandbox_events::{append_in_transaction, TransactionEventError},
-        sandbox_mongo::start_transaction,
-    };
-    use layer2_core::sandbox::{
-        lifecycle::OpExecPhase, SandboxEventKind, SandboxReviveFailureClass,
-    };
-
-    let (client, name, store) = database().await;
-    let mut request =
-        super::super::mongo_fixtures::reopen_fixture(&store, "sbx_public_idle_replay").await;
-    request.proof.observed_boot = "d".repeat(32);
-    let id = request.snapshot.retained.sandbox.id.clone();
-    let key = request.key_sha256.clone();
-    let accepted = store.admit_retained_reopen(request).await.unwrap();
-    let mut parent = store.get_sandbox(&id).await.unwrap().unwrap();
-    let revive = parent.in_flight_operation().unwrap();
-    assert_eq!(revive.op_id, accepted.operation_id);
-    let mut pause = ActiveOpLease::successor(
-        Some(revive),
-        "fixture-pause-successor".into(),
-        MajorOpKind::PauseSandbox,
-        "fixture-member".into(),
-        20_000,
-    )
-    .unwrap();
-    pause.phase = OpExecPhase::FencingRollback;
-
-    // Model retained failure and a later Pause while keeping the admitted idle event.
-    let historical_generation = 7;
-    let failure = SandboxReviveFailureClass::RestoreFailed.typed_failure("fixture reopen failed");
-    let at = parent.updated_at.clone();
-    parent.lifecycle.home_recovery = None;
-    parent.lifecycle.paused_notice = None;
-    parent.lifecycle.next_authority = historical_generation + 1;
-    parent.work.settle(at.clone());
-    parent
-        .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
-        .unwrap();
-    parent.revision += 1;
-    parent.hydrate_operation_lease(Some(pause.clone()));
-    parent.validate().unwrap();
-    let mut fields = sandbox_replacement_fields(&parent).unwrap();
-    fields.insert("op_lease", record_bson(&pause).unwrap());
-    let filter = doc! { "_id": id.as_str() };
-    let mut session = store.client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    let update = store
-        .sandboxes
-        .update_one(
-            filter.clone(),
-            doc! { "$set": fields, "$unset": { transaction::ADMITTED_FENCE_FIELD: "" } },
-        )
-        .session(&mut session)
-        .await
-        .unwrap();
-    assert_eq!(update.modified_count, 1);
-    match append_in_transaction(
-        &store,
-        &mut session,
-        &id,
-        at,
-        SandboxEventKind::Failed { failure },
-    )
-    .await
-    {
-        Ok(_) => session.commit_transaction().await.unwrap(),
-        Err(TransactionEventError::Domain(error)) => panic!("{error}"),
-        Err(TransactionEventError::Driver(error)) => panic!("{error}"),
-    }
-    let previous_format = row(&store, &id).await;
-    assert!(!previous_format.contains_key(transaction::ADMITTED_FENCE_FIELD));
-    assert!(
-        previous_format
-            .get_i64(transaction::EVENT_SEQ_FIELD)
-            .unwrap()
-            > 0
-    );
-    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent.clone()));
-    let replay = store.retained_reopen_replay(&id).await.unwrap().unwrap();
-    assert_eq!(replay.owner, parent.owner);
-    assert_eq!(replay.expected_revision + 1, accepted.revision);
-    assert_eq!(replay.key_sha256, key);
-    assert_eq!(replay.accepted, accepted);
-
-    let operation = format!("{FIELD}.accepted.operation_id");
-    let replacement = format!("sandbox-lifecycle-v1:{id}:{historical_generation}");
-    let update = store
-        .sandboxes
-        .update_one(filter, doc! { "$set": { operation: &replacement } })
-        .await
-        .unwrap();
-    assert_eq!(update.modified_count, 1);
-    assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(parent));
-    let substituted = row(&store, &id).await;
-    assert_eq!(
-        transaction::read_receipt(&substituted)
-            .unwrap()
-            .unwrap()
-            .accepted
-            .operation_id,
-        replacement
-    );
-    assert!(matches!(
-        store.retained_reopen_replay(&id).await,
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-    client.database(&name).drop().await.unwrap();
-}
 
 #[path = "suspended_assessment_tests.rs"]
 mod assessment;
@@ -143,20 +34,7 @@ mod assessment;
 #[path = "repeat_tests.rs"]
 mod repeat;
 
-#[path = "suspended_worker_stack_tests.rs"]
-mod worker_stack;
-
-/// Fixtures and selector scenarios here are pinned on the heap before their
-/// caller polls them, so libtest-thread frames hold handles, not their state.
-fn live<'a>(
-    store: &'a MongoSandboxStore,
-    id: &'a str,
-    active: bool,
-) -> impl std::future::Future<Output = Agent> + 'a {
-    Box::pin(build_live(store, id, active))
-}
-
-async fn build_live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
+async fn live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
     let original = super::super::mongo_fixtures::reopen_fixture(store, id).await;
     let agent = original.snapshot.retained.agents[0].clone();
     let generation = original
@@ -170,16 +48,7 @@ async fn build_live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent 
     set_live_child(store, agent, generation, active).await
 }
 
-fn set_live_child(
-    store: &MongoSandboxStore,
-    agent: Agent,
-    generation: u64,
-    active: bool,
-) -> impl std::future::Future<Output = Agent> + '_ {
-    Box::pin(write_live_child(store, agent, generation, active))
-}
-
-async fn write_live_child(
+async fn set_live_child(
     store: &MongoSandboxStore,
     mut agent: Agent,
     generation: u64,
@@ -278,14 +147,17 @@ fn proof(
     })
 }
 
-/// Builds a selector's scenario in this frame and pins it on the heap. The
-/// selector polls it to completion on its own runtime and task.
-fn pinned<F: std::future::Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
-    Box::pin(build())
-}
-
 fn caller(owner: SubjectId) -> Caller {
     Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]))
+}
+
+async fn row(store: &MongoSandboxStore, id: &SandboxId) -> Document {
+    store
+        .sandboxes
+        .find_one(doc! {"_id":id.as_str()})
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -370,10 +242,6 @@ async fn suspended_admission_refuses_changed_membership_and_organization_ownersh
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_replay() {
-    pinned(competing_consents_scenario).await
-}
-
-async fn competing_consents_scenario() {
     let (client, name, store) = database().await;
     let child = live(&store, "sbx_suspended_once", true).await;
     let id = &child.sandbox_id;
@@ -386,7 +254,6 @@ async fn competing_consents_scenario() {
     });
     let first = Arc::new(store);
     let later = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    later.install_sandbox_admission_routing_fixture().unwrap();
     let off = RetainedReopenService::new(later.clone(), verifier.clone(), false);
     assert!(matches!(
         off.request(&owner, id, parent.revision, "first-key", true)
@@ -458,6 +325,90 @@ async fn competing_consents_scenario() {
     client.database(&name).drop().await.unwrap();
 }
 
+async fn save_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
+    let mut bound = store.get_sandbox(id).await.unwrap().unwrap();
+    let observed_at = bound.updated_at.clone();
+    // Present the already installed synthetic replacement at its restore phase.
+    // The actual terminal state and event go through the ordinary claimed save.
+    let mut replacement = *bound.lifecycle.suspended_runtime.take().unwrap();
+    replacement.provision_generation = Some(4);
+    replacement.boot_id = Some("c".repeat(32));
+    bound.runtime = Some(replacement);
+    bound.lifecycle.runtime_generation_high_water = 4;
+    let Some(SandboxLifecycleOperation::Revive { phase, .. }) = bound.lifecycle.operation.as_mut()
+    else {
+        panic!("revive intent is required")
+    };
+    *phase = SandboxRevivePhase::ConversationReopen;
+    let revision = bound.revision;
+    bound.revision += 1;
+    bound.validate().unwrap();
+    store.save_sandbox(revision, bound).await.unwrap();
+    let claimed = store
+        .claim_sandbox_work(
+            id,
+            "fixture-worker",
+            observed_at.clone(),
+            crate::store::sandbox_mongo_integration_tests::work_lease_deadline(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let mut failed = claimed.clone();
+    let lease = claimed.work.lease.as_ref().unwrap();
+    let failure = failed
+        .fail_lifecycle(
+            "synthetic failed installation".into(),
+            &lease.holder,
+            lease.fence,
+            observed_at.clone(),
+        )
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&claimed),
+            sandbox: failed,
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: observed_at,
+            events: vec![SandboxEventKind::Failed { failure }],
+        })
+        .await
+        .unwrap();
+}
+
+fn legacy_request(snapshot: RetainedReopenSnapshot, key: String) -> RetainedReopenRequest {
+    let plan = serde_json::json!({"synthetic":"idle-reopen"});
+    let source = snapshot.retained.source().unwrap();
+    let proof = RetainedReopenProof {
+        expected_runtime: source.binding.clone(),
+        observed_boot: "d".repeat(32),
+        home_identity: source.home_identity,
+        provider_plan_sha256:
+            layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan)
+                .unwrap(),
+        provider_plan: plan,
+        histories: snapshot
+            .retained
+            .agents
+            .iter()
+            .map(|agent| layer3_adapter::RecoveryConversationHistory {
+                agent_id: agent.id.to_string(),
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                history_sha256: "e".repeat(64),
+            })
+            .collect(),
+    };
+    proof.validate(&snapshot).unwrap();
+    RetainedReopenRequest {
+        repeat_authorized: false,
+        snapshot,
+        proof,
+        key_sha256: key,
+        requested_at: AT.into(),
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
@@ -472,34 +423,9 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
         key_sha256: "a".repeat(64),
         requested_at: AT.into(),
     };
-    let original_parent = row(&store, id).await;
-    let original_events = store.sandbox_events(id, 0, 10).await.unwrap();
-    let original_log = store.agent_log(&child.id, 0, 100).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(matches!(
-        apply(&store, &request, Ok(1), scope).await,
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
-    ));
-    session.abort_transaction().await.unwrap();
-    assert_eq!(row(&store, id).await, original_parent);
-    assert_eq!(
-        store.get_agent(&child.id).await.unwrap().as_ref(),
-        Some(&child)
-    );
-    assert_eq!(
-        store.agent_log(&child.id, 0, 100).await.unwrap(),
-        original_log
-    );
-    assert_eq!(
-        store.sandbox_events(id, 0, 10).await.unwrap(),
-        original_events
-    );
-
-    let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
-    let scope = TransactionScope::start(&mut session).await.unwrap();
-    let Applied::Commit(receipt, event, repeat) =
-        apply(&store, &request, admitted_at, scope).await.unwrap()
+    let Applied::Commit(receipt, event, repeat) = apply(&store, &request, scope).await.unwrap()
     else {
         panic!("expected atomic settlement")
     };
@@ -508,24 +434,6 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     assert!(!repeat);
     let committed = row(&store, id).await;
     assert_eq!(pair(&committed).unwrap().as_ref(), Some(receipt.as_ref()));
-
-    let scope = TransactionScope::start(&mut session).await.unwrap();
-    let unavailable_clock = Err(SandboxStoreError::Unavailable(
-        "fixture admission clock".into(),
-    ));
-    let Applied::Replay(replayed) = apply(&store, &request, unavailable_clock, scope)
-        .await
-        .unwrap()
-    else {
-        panic!("expected the committed receipt without an admission clock")
-    };
-    session.abort_transaction().await.unwrap();
-    assert_eq!(replayed, receipt.accepted);
-    assert_eq!(row(&store, id).await, committed);
-    assert_eq!(
-        store.sandbox_events(id, 0, 10).await.unwrap().len(),
-        original_events.len() + 1
-    );
 
     for field in [FIELD, SUSPENDED_FIELD] {
         let mut half = committed.clone();
@@ -564,486 +472,4 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
         super::super::mongo_fixtures::reopen_fixture(&store, "sbx_unmarked_control").await;
     assert!(store.admit_retained_reopen(control).await.is_ok());
     client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn suspended_reopen_stamps_revive_routing_fields_for_discovery_and_takeover() {
-    pinned(routing_fields_scenario).await
-}
-
-async fn routing_fields_scenario() {
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, QuiescenceTarget};
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-
-    let (client, name, store) = database().await;
-    let child = live(&store, "sbx_suspended_routing", false).await;
-    let id = &child.sandbox_id;
-    let shard = sandbox_shard_id(id.as_str());
-    let before = row(&store, id).await;
-    assert!(!before.contains_key("shard_id"));
-    assert!(!before.contains_key("owner_epoch"));
-    store
-        .sandboxes
-        .update_one(
-            doc! { "_id": id.as_str() },
-            doc! { "$set": {
-                "op_retry_at_ms": 999_999_999_999_i64,
-                "op_rollback_cause": "deadline_exceeded",
-            } },
-        )
-        .await
-        .unwrap();
-
-    let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
-    let expected_claim = snapshot
-        .retained
-        .sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .native_pool
-        .as_ref()
-        .unwrap()
-        .claim
-        .clone()
-        .unwrap();
-    let request = RetainedSuspendedReopenRequest {
-        repeat_authorized: false,
-        proof: proof(&snapshot).unwrap(),
-        snapshot,
-        key_sha256: "d".repeat(64),
-        requested_at: AT.into(),
-    };
-    let accepted = store.admit_suspended_reopen(request).await.unwrap();
-    let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let persisted = row(&reader, id).await;
-    let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
-    assert_eq!(reviving.status, SandboxStatus::Reviving);
-    assert_eq!(persisted.get_i32("shard_id").unwrap(), i32::from(shard));
-    assert_eq!(persisted.get_i64("owner_epoch").unwrap(), 1);
-    assert_eq!(persisted.get_i64("op_attempt").unwrap(), 0);
-    assert!(persisted.get_document("op_quiescence_target").is_ok());
-    assert!(!persisted.contains_key("op_retry_at_ms"));
-    assert!(!persisted.contains_key("op_rollback_cause"));
-    assert_eq!(
-        reader
-            .retained_reopen_replay(id)
-            .await
-            .unwrap()
-            .unwrap()
-            .accepted,
-        accepted
-    );
-
-    let ctx = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .expect("suspended reopen row must read back as an admitted Revive operation");
-    assert_eq!(ctx.owner_epoch, 1);
-    assert_eq!(ctx.attempt, 0);
-    assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(ctx.lease.op_id, accepted.operation_id);
-    assert_eq!(Some(&ctx.lease), reviving.in_flight_operation());
-    assert_eq!(
-        ctx.runtime_generation,
-        reviving.lifecycle.runtime_generation_high_water
-    );
-    match &ctx.quiescence_target {
-        QuiescenceTarget::Allocation {
-            allocation_id,
-            claim,
-            controller,
-        } => {
-            assert_eq!(allocation_id, id.as_str());
-            let claim = claim.as_ref().expect("native suspended reopen keeps claim");
-            assert_eq!(claim.uid, expected_claim.uid);
-            assert_eq!(claim.resource_version, expected_claim.resource_version);
-            assert!(controller.is_none());
-        }
-        other => panic!("unexpected quiescence target: {other:?}"),
-    }
-    assert!(reader
-        .read_retained_revive_inputs(&ctx)
-        .await
-        .unwrap()
-        .is_some());
-
-    let buckets = [shard];
-    let owner_scope = WorkScope {
-        member_instance_id: &ctx.lease.owner_member,
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
-    let now_ms = reader
-        .sandbox_phases("reviving")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let due = reader
-        .due_sandbox_operations(&owner_scope, now_ms, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(due.candidates.len(), 1);
-    assert_eq!(due.candidates[0].id, *id);
-    assert_eq!(due.candidates[0].shard_id, shard);
-
-    // Expire the admitted lease and prove both incumbent reacquisition at epoch 1
-    // and cross-member takeover at epoch 2 succeed through the numbered worker.
-    reader
-        .sandboxes
-        .update_one(
-            doc! { "_id": id.as_str() },
-            doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
-        )
-        .await
-        .unwrap();
-    let expired_ctx = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let Confirmed::Applied(reacquired) = reader
-        .sandbox_phases("reviving")
-        .claim_expired_operation(
-            &expired_ctx,
-            &expired_ctx.lease.owner_member,
-            expired_ctx.owner_epoch,
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("expired suspended reopen Revive must allow incumbent reacquisition");
-    };
-    assert_eq!(reacquired.owner_epoch, 1);
-    assert_eq!(
-        reacquired.lease.owner_member,
-        expired_ctx.lease.owner_member
-    );
-    assert_eq!(reacquired.lease.op_fence, expired_ctx.lease.op_fence + 1);
-
-    let takeover_now = reader
-        .sandbox_phases("reviving")
-        .server_time_ms()
-        .await
-        .unwrap();
-    reader
-        .sandboxes
-        .update_one(
-            doc! { "_id": id.as_str() },
-            doc! { "$set": { "op_lease.lease_until_ms": takeover_now - 1 } },
-        )
-        .await
-        .unwrap();
-    let expired_again = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let successor_scope = WorkScope {
-        member_instance_id: "fixture-successor",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 2,
-    };
-    let due_for_takeover = reader
-        .due_sandbox_operations(&successor_scope, takeover_now, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(due_for_takeover.candidates.len(), 1);
-    assert_eq!(due_for_takeover.candidates[0].id, *id);
-
-    let Confirmed::Applied(successor) = reader
-        .sandbox_phases("reviving")
-        .claim_expired_operation(
-            &expired_again,
-            "fixture-successor",
-            expired_again.owner_epoch + 1,
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("expired suspended reopen Revive must be take-over-able");
-    };
-    assert_eq!(successor.owner_epoch, 2);
-    assert_eq!(successor.lease.owner_member, "fixture-successor");
-    assert_eq!(successor.lease.op_fence, expired_again.lease.op_fence + 1);
-
-    // A repeat suspended reopen after a failed revival preserves monotonic owner_epoch and shard_id.
-    save_failed_revival(&store, id).await;
-    let failed_parent = reader.get_sandbox(id).await.unwrap().unwrap();
-    let generation = failed_parent.runtime.unwrap().provision_generation.unwrap();
-    let child = reader.get_agent(&child.id).await.unwrap().unwrap();
-    let _ = set_live_child(&store, child, generation, false).await;
-    let repeat_snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
-    let repeat_request = RetainedSuspendedReopenRequest {
-        repeat_authorized: true,
-        proof: proof(&repeat_snapshot).unwrap(),
-        snapshot: repeat_snapshot,
-        key_sha256: "e".repeat(64),
-        requested_at: AT.into(),
-    };
-    let repeat_accepted = store.admit_suspended_reopen(repeat_request).await.unwrap();
-    let repeat_ctx = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .expect("repeat suspended reopen must read back cleanly");
-    assert_eq!(repeat_ctx.owner_epoch, 2);
-    assert_eq!(repeat_ctx.lease.op_id, repeat_accepted.operation_id);
-    assert_eq!(repeat_ctx.lease.op_fence, successor.lease.op_fence + 1);
-    let repeat_scope = WorkScope {
-        member_instance_id: &repeat_ctx.lease.owner_member,
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 3,
-    };
-    let repeat_now = reader
-        .sandbox_phases("reviving")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let repeat_due = reader
-        .due_sandbox_operations(&repeat_scope, repeat_now, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(repeat_due.candidates.len(), 1);
-    assert_eq!(repeat_due.candidates[0].id, *id);
-
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_resume() {
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
-
-    let (client, name, store) = database().await;
-    let child = live(&store, "sbx_suspended_provider_readback", false).await;
-    let id = &child.sandbox_id;
-    let shard = sandbox_shard_id(id.as_str());
-    let before = row(&store, id).await;
-    assert!(!before.contains_key("shard_id"));
-    assert!(!before.contains_key("owner_epoch"));
-
-    let snapshot = store.retained_suspended_reopen_snapshot(id).await.unwrap();
-    let source = snapshot.retained.sandbox.runtime.clone().unwrap();
-    let source_generation = source.provision_generation.unwrap();
-    let controller_uid = snapshot
-        .retained
-        .sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .receipt
-        .as_ref()
-        .unwrap()
-        .native_authority
-        .as_ref()
-        .unwrap()
-        .sandbox_uid
-        .clone();
-    let request = RetainedSuspendedReopenRequest {
-        repeat_authorized: false,
-        proof: proof(&snapshot).unwrap(),
-        snapshot,
-        key_sha256: "f".repeat(64),
-        requested_at: AT.into(),
-    };
-    let accepted = store.admit_suspended_reopen(request).await.unwrap();
-
-    let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let persisted = row(&reader, id).await;
-    let reviving = reader.get_sandbox(id).await.unwrap().unwrap();
-    let expected_generation = source_generation + 2;
-    assert_eq!(reviving.status, SandboxStatus::Reviving);
-    assert!(reviving.runtime.is_none());
-    assert_eq!(
-        reviving.retained_home_recovery().unwrap().source_generation,
-        source_generation
-    );
-
-    let ctx = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .expect("admitted suspended reopen must read back cleanly");
-    assert_eq!(ctx.owner_epoch, 1);
-    assert_eq!(ctx.lease.op_id, accepted.operation_id);
-
-    let buckets = [shard];
-    let now_ms = reader
-        .sandbox_phases("reviving")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let owner_scope = WorkScope {
-        member_instance_id: &ctx.lease.owner_member,
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
-    let due = reader
-        .due_sandbox_operations(&owner_scope, now_ms, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(due.candidates.len(), 1);
-    assert_eq!(due.candidates[0].id, *id);
-
-    // Read the source under the new custody before asserting its generation.
-    // The persisted source generation must be older than the current runtime generation.
-    let unlaunched = reader
-        .read_revive_unlaunched_source(&ctx)
-        .await
-        .unwrap()
-        .expect("provider readback must accept strictly newer runtime_generation");
-    assert_eq!(unlaunched, reviving);
-    assert_eq!(ctx.runtime_generation, expected_generation);
-    assert_eq!(
-        reviving.lifecycle.runtime_generation_high_water,
-        expected_generation
-    );
-    assert_eq!(
-        persisted.get_i64("runtime_generation").unwrap(),
-        i64::try_from(expected_generation).unwrap()
-    );
-    let inputs = reader
-        .read_retained_revive_inputs(&ctx)
-        .await
-        .unwrap()
-        .expect("retained revive inputs must read back cleanly");
-    assert_eq!(inputs.sandbox, reviving);
-    assert_eq!(inputs.slots.len(), 1);
-    assert_eq!(
-        inputs.slots[0].0.conversation.runtime_generation,
-        Some(source_generation + 1)
-    );
-    assert!(inputs.slots[0].0.conversation.runtime_generation.unwrap() < ctx.runtime_generation);
-
-    // Expire lease, take over on a successor member, then run provider readback and Resume permit.
-    reader
-        .sandboxes
-        .update_one(
-            doc! { "_id": id.as_str() },
-            doc! { "$set": { "op_lease.lease_until_ms": now_ms - 1 } },
-        )
-        .await
-        .unwrap();
-    let expired_ctx = reader
-        .read_admitted_sandbox_operation(id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let Confirmed::Applied(successor) = reader
-        .sandbox_phases("reviving")
-        .claim_expired_operation(
-            &expired_ctx,
-            "fixture-successor",
-            expired_ctx.owner_epoch + 1,
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("successor takeover must succeed");
-    };
-    assert_eq!(successor.owner_epoch, 2);
-    assert_eq!(successor.runtime_generation, expected_generation);
-
-    let after_takeover = reader
-        .read_revive_unlaunched_source(&successor)
-        .await
-        .unwrap()
-        .expect("provider readback at readback.rs:86 must pass after takeover");
-    let permit = RuntimeTransitionPermit {
-        operation_id: successor
-            .keys()
-            .supervisor_operation_key("revive.resume")
-            .to_string(),
-        action: RuntimeTransitionAction::Resume,
-        runtime: RuntimeHandle::new(source.runtime_id.clone()),
-        generation: source_generation,
-        controller_uid,
-        resource_version: "rv-suspended-resume-1".into(),
-    };
-    assert_eq!(
-        reader
-            .retained_transition_permit(&successor, &after_takeover, Some(&permit))
-            .await
-            .unwrap(),
-        Confirmed::Applied(Some(permit.clone()))
-    );
-    assert_eq!(
-        reader.read_revive_resume_replay(&successor).await.unwrap(),
-        Some(permit)
-    );
-    assert!(reader
-        .read_revive_unlaunched_source(&successor)
-        .await
-        .unwrap()
-        .is_none());
-
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
-async fn owner_epoch_suspended_recovery() {
-    use crate::dependency_test_support::owner_epoch_contract::{
-        assert_replacement_authorized, bind_admitted_replacement, owner, replacement,
-        seed_owner_epoch,
-    };
-
-    let (client, name, store) = database().await;
-    let child = live(&store, "sbx_suspended_owner_epoch", false).await;
-    let snapshot = store
-        .retained_suspended_reopen_snapshot(&child.sandbox_id)
-        .await
-        .unwrap();
-    let before = snapshot.retained.sandbox.clone();
-    seed_owner_epoch(&client, &name, &before, 7).await;
-    let accepted = store
-        .admit_suspended_reopen(RetainedSuspendedReopenRequest {
-            repeat_authorized: false,
-            proof: proof(&snapshot).unwrap(),
-            snapshot,
-            key_sha256: "f".repeat(64),
-            requested_at: AT.into(),
-        })
-        .await
-        .unwrap();
-    let operation = store
-        .read_admitted_sandbox_operation(&before.id, sandbox_shard_id(before.id.as_str()))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(operation.lease.op_id, accepted.operation_id);
-    let previous = owner(
-        &before,
-        &operation.lease.owner_member,
-        7,
-        before.runtime.as_ref().unwrap(),
-    );
-    assert!(operation.runtime_generation > previous.runtime.generation);
-    let mut next = replacement(
-        &previous,
-        operation.owner_epoch,
-        operation.runtime_generation,
-    );
-    next.runtime.boot_id = "c".repeat(32);
-    let next = bind_admitted_replacement(
-        &store,
-        &operation,
-        before.runtime.as_ref().unwrap(),
-        &previous,
-        next,
-    )
-    .await;
-    client.database(&name).drop().await.unwrap();
-    assert_replacement_authorized(previous, next);
 }

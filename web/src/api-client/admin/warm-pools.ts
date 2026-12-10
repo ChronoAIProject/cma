@@ -105,28 +105,24 @@ export function listWarmPools(config: ResolvedConfig, options: OperationOptions 
   return read(config, '/api/v1/admin/warm-pools', warmPoolList, options);
 }
 
-export interface WarmPoolWriteOptions extends OperationOptions {
-  readonly idempotencyKey?: string;
-}
-
-function keyHeaders(key: string) {
-  if (typeof key !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(key))
-    throw new ValidationError('a valid Idempotency-Key is required');
-  return { 'Idempotency-Key': key };
-}
-
 export function configureWarmPool(
   config: ResolvedConfig,
   body: ConfigureWarmPoolBody,
   options: OperationOptions & { readonly idempotencyKey: string },
 ) {
   validateWarmPoolTarget(body);
+  if (
+    !options.idempotencyKey ||
+    options.idempotencyKey.length > 128 ||
+    !/^[\x21-\x7e]+$/.test(options.idempotencyKey)
+  )
+    throw new ValidationError('a valid Idempotency-Key is required');
   return read(config, '/api/v1/admin/warm-pools', warmPoolView, {
     ...options,
     method: 'POST',
-    expectedStatus: [200, 202],
+    expectedStatus: 202,
     body,
-    headers: keyHeaders(options.idempotencyKey),
+    headers: { 'Idempotency-Key': options.idempotencyKey },
   });
 }
 
@@ -134,14 +130,13 @@ export function resizeWarmPool(
   config: ResolvedConfig,
   id: string,
   body: ResizeWarmPoolBody,
-  options: WarmPoolWriteOptions = {},
+  options: OperationOptions = {},
 ) {
   validateWarmPoolTarget(body);
   return read(config, `/api/v1/admin/warm-pools/${segment(id)}`, identity(warmPoolView, id), {
     ...options,
     method: 'PUT',
-    headers: options.idempotencyKey === undefined ? undefined : keyHeaders(options.idempotencyKey),
-    expectedStatus: [200, 202],
+    expectedStatus: 202,
     body,
   });
 }
@@ -150,7 +145,7 @@ export function reconcileWarmPool(
   config: ResolvedConfig,
   id: string,
   body: ReconcileWarmPoolBody,
-  options: WarmPoolWriteOptions = {},
+  options: OperationOptions = {},
 ) {
   validateWarmPoolRevision(body);
   return read(
@@ -160,9 +155,7 @@ export function reconcileWarmPool(
     {
       ...options,
       method: 'POST',
-      headers:
-        options.idempotencyKey === undefined ? undefined : keyHeaders(options.idempotencyKey),
-      expectedStatus: [200, 202],
+      expectedStatus: 202,
       body,
     },
   );

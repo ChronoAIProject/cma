@@ -36,7 +36,7 @@ function parkedAdminDetail(id: string, name: string): AdminSandboxDetail {
       id,
       owner: 'owner-1',
       name,
-      status: 'active',
+      status: 'rotating',
       profile: { id: 'sbp-1', revision: 1, digest: 'digest' },
       runtime: { runtime_version: 'runtime-1' },
       limits: { max_workspaces: 2, max_agents_per_workspace: 2 },
@@ -48,13 +48,17 @@ function parkedAdminDetail(id: string, name: string): AdminSandboxDetail {
     lifecycle: {
       pause: { allowed: false },
       revive: { allowed: false },
+      operation: {
+        purpose: 'image_rotation',
+        phase: 'conversation_reopen',
+        started_at: localTime,
+      },
       result: {
         state: 'failed',
         code: 'runtime_update_parked',
-        operation_id: 'original-runtime-update',
         started_at: localTime,
         continuing: false,
-        actions: ['observe', 'retire'],
+        actions: ['observe'],
       },
     },
     runtime_update: {
@@ -66,6 +70,7 @@ function parkedAdminDetail(id: string, name: string): AdminSandboxDetail {
       can_update: true,
       started_at: localTime,
       failure: { code: 'terminal_validation', message: 'The runtime update stopped safely.' },
+      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
       preserves_home: true,
     },
     workspaces: [],

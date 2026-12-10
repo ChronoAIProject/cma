@@ -33,7 +33,7 @@ async fn equivalent_live_success_preserves_receipt_before_bearer_consumption() {
     .await
     .unwrap();
     assert!(!Arc::ptr_eq(&receipt, &later));
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
     drop(entries);
     assert!(first.await.unwrap().is_ok());
@@ -64,11 +64,11 @@ fn current(f: &Fixture, evidence: &VerifiedSubject) -> bool {
 #[tokio::test]
 async fn profile_only_changes_keep_each_receipt_and_cannot_grant_permissions() {
     let f = Fixture::new().await;
-    let first = live(&f, None).await;
+    let first = f.verify("fixture-access").await.unwrap().unwrap();
     *f.control.userinfo_body.write().await = Some(json!({
         "sub":"fixture-owner", "name":"Display change", "permissions":["cma:*"]
     }));
-    let second = live(&f, None).await;
+    let second = f.verify("fixture-access").await.unwrap().unwrap();
     assert!(current(&f, &first) && current(&f, &second));
     assert_eq!(first.profile.display_name, None);
     assert_eq!(

@@ -6,7 +6,7 @@ use crate::profiles::{content_digest, SandboxProfileSnapshot};
 use crate::{seconds_from_rfc3339, SandboxId, ServiceId};
 
 use super::store::SandboxStoreError;
-use super::{ProvisioningExecution, RuntimeBinding, Sandbox, SandboxStatus};
+use super::{ProvisioningExecution, RuntimeBinding, Sandbox, SandboxStatus, SandboxWorkStep};
 
 mod hierarchy;
 pub use hierarchy::{WarmAgent, WarmWorkspace, WarmWorkspacePlan};
@@ -37,7 +37,7 @@ impl WarmSandboxPlan {
             || self
                 .profile
                 .content
-                .integration_connection_services()
+                .nyxid_connection_services()
                 .iter()
                 .any(|id| !self.reaches.contains(id))
         {
@@ -60,8 +60,7 @@ impl WarmSandboxPlan {
 #[serde(rename_all = "snake_case")]
 pub enum WarmSandboxState {
     Preparing,
-    #[serde(rename = "installing")]
-    Bootstrapping,
+    Installing,
     Ready,
     Claimed,
     Retiring,
@@ -72,12 +71,12 @@ impl WarmSandboxState {
     pub fn owns_runtime(self) -> bool {
         matches!(
             self,
-            Self::Preparing | Self::Bootstrapping | Self::Ready | Self::Retiring
+            Self::Preparing | Self::Installing | Self::Ready | Self::Retiring
         )
     }
 
     pub fn counts_toward_target(self) -> bool {
-        matches!(self, Self::Preparing | Self::Bootstrapping | Self::Ready)
+        matches!(self, Self::Preparing | Self::Installing | Self::Ready)
     }
 }
 
@@ -158,9 +157,7 @@ impl WarmSandbox {
             })
             || (matches!(
                 self.state,
-                WarmSandboxState::Bootstrapping
-                    | WarmSandboxState::Ready
-                    | WarmSandboxState::Claimed
+                WarmSandboxState::Installing | WarmSandboxState::Ready | WarmSandboxState::Claimed
             ) && self.runtime.is_none())
             || (matches!(
                 self.state,
@@ -190,15 +187,7 @@ impl WarmSandbox {
             || sandbox.runtime.is_some()
             || sandbox.lifecycle.home.is_some()
             || sandbox.status != SandboxStatus::Provisioning
-            || sandbox.work.lease.is_some()
-            || sandbox.lifecycle.runtime_provision.is_some()
-            || sandbox.operation_lease().is_some_and(|lease| {
-                !matches!(
-                    lease.op_kind,
-                    super::lifecycle::MajorOpKind::ProvisionSandbox
-                        | super::lifecycle::MajorOpKind::ClaimPreparedSandbox
-                ) || lease.phase != super::lifecycle::OpExecPhase::Executing
-            })
+            || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
             || sandbox.credential.key_generation != 0
             || sandbox.credential.delivered
             || sandbox.credential.current.is_some()

@@ -7,7 +7,7 @@ use axum::{
     Extension, Json,
 };
 use layer2_core::{
-    agent_ownership::PROTOCOL_VERSION,
+    agent_ownership::{candidates, PROTOCOL_VERSION},
     sandbox::store::{AgentStore, SandboxStore},
 };
 use layer3_adapter::{
@@ -77,18 +77,10 @@ impl Relay {
         {
             return Err(());
         }
-        let target = bounded(self.coordinator.store.placement_target(id))
-            .await
+        let member = candidates(id, &membership, None)
             .map_err(|_| ())?
-            .ok_or(())?;
-        let member = self
-            .coordinator
-            .store
-            .parent_placement()
-            .ok_or(())?
-            .preferred_member(&target.sandbox_id, &membership)
-            .map_err(|_| ())?
-            .filter(|member| member.can_claim(membership.now_ms))
+            .first()
+            .copied()
             .cloned()
             .ok_or(())?;
         if member.instance_id == self.coordinator.instance_id {

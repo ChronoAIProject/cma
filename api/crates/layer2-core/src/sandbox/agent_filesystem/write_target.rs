@@ -74,7 +74,8 @@ impl FileWriteTarget {
 
 fn same_runtime(original: &Sandbox, current: &Sandbox) -> bool {
     current.id == original.id
-        && current.status.accepts_work()
+        && current.status == SandboxStatus::Active
+        && current.lifecycle.operation.is_none()
         && current.runtime == original.runtime
         && current.lifecycle.home == original.lifecycle.home
 }

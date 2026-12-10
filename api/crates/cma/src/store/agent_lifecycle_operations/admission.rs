@@ -2,32 +2,10 @@
 //! single-document insert. Recovery never repeats this admission check.
 
 use super::*;
-use crate::agent_lifecycle::payload_digest;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::operation_keys::{sandbox_shard_id, DeterministicKeyTree};
 use layer2_core::sandbox::store::SandboxStoreError;
-
-const CREATE_ROUTE: &str = "create_agent_lifecycle";
-
-pub(super) async fn ensure_scope_index(
-    operations: &Collection<LifecycleRecord>,
-) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { "ingress_scope": 1 })
-            .options(
-                IndexOptions::builder()
-                    .unique(true)
-                    .partial_filter_expression(doc! { "ingress_scope": { "$exists": true } })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    Ok(())
-}
+use mongodb::bson::spec::BinarySubtype;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LifecycleCreateError {
@@ -46,19 +24,20 @@ impl LifecycleRecord {
         id: String,
         owner: &SubjectId,
         key: &str,
-        ingress_scope: String,
         input: LifecycleInput,
     ) -> Result<Self, StoreError> {
-        let payload_sha256 = payload_digest(&input.request)?;
+        let bytes = serde_json::to_vec(&input.request)
+            .map_err(|error| StoreError::Malformed(format!("encode lifecycle input: {error}")))?;
+        let fingerprint = Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: Sha256::digest(&bytes).to_vec(),
+        };
         let now = DateTime::now();
-        let shard_id = sandbox_shard_id(&id);
         Ok(Self {
             id,
             owner: owner.to_string(),
             key: key.to_owned(),
-            ingress_scope: Some(ingress_scope),
-            payload_sha256: Some(payload_sha256),
-            terminal_receipt: None,
+            fingerprint,
             creation_wire: None,
             creation_fence: None,
             input,
@@ -71,7 +50,6 @@ impl LifecycleRecord {
             phase: "queued".into(),
             events: Vec::new(),
             sandbox_id: None,
-            shard_id: Some(shard_id),
             agent_id: None,
             repository_commit: None,
             repository_access_pin: None,
@@ -80,7 +58,6 @@ impl LifecycleRecord {
             failure: None,
             connection: None,
             lease_expires_at: None,
-            op_lease: Some(doc! { "op_fence": 0_i64 }),
             lease_token: None,
             attempts: 0,
             sandbox_quota_refusals: None,
@@ -89,26 +66,6 @@ impl LifecycleRecord {
             updated_at: now,
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
         })
-    }
-
-    pub(crate) fn terminal_receipt(&self) -> Result<Option<(u16, Vec<u8>)>, StoreError> {
-        use super::super::creation_outcomes::TerminalReceipt;
-
-        let receipt = match self.status.as_str() {
-            "succeeded" | "failed" => match &self.terminal_receipt {
-                Some(receipt) => receipt.clone(),
-                // Pre-cutover operations have final outcome fields but no byte snapshot.
-                None => TerminalReceipt::from_outcome(
-                    &self.id,
-                    self.agent_id.as_deref(),
-                    self.error.as_deref(),
-                    self.failure.as_ref(),
-                    None,
-                )?,
-            },
-            _ => return Ok(None),
-        };
-        receipt.into_parts().map(Some)
     }
 
     /// The release selected by the ordinary creation of a new Machine Sandbox.
@@ -133,40 +90,6 @@ impl LifecycleRecord {
 }
 
 impl MongoAgentLifecycleStore {
-    pub(super) async fn lookup_ingress(
-        &self,
-        owner: &SubjectId,
-        key: &str,
-        request: &AgentLifecycleCreateRequest,
-    ) -> Result<Option<LifecycleRecord>, StoreError> {
-        let scope = DeterministicKeyTree::ingress_scope_key(owner.as_str(), CREATE_ROUTE, key);
-        let record = self
-            .operations
-            .find_one(doc! {
-                "owner": owner.as_str(),
-                "$or": [
-                    { "ingress_scope": scope },
-                    { "ingress_scope": { "$exists": false }, "key": key },
-                ],
-            })
-            .await
-            .map_err(driver)?;
-        if let Some(record) = &record {
-            schema::require_current(record.document_schema_version)?;
-            let saved = match &record.payload_sha256 {
-                Some(digest) => digest.clone(),
-                None => payload_digest(&record.input.request)?,
-            };
-            if saved != payload_digest(request)? {
-                return Err(StoreError::RevisionConflict {
-                    expected: 0,
-                    actual: 1,
-                });
-            }
-        }
-        Ok(record)
-    }
-
     #[cfg(test)]
     pub(crate) async fn create(
         &self,
@@ -193,7 +116,7 @@ impl MongoAgentLifecycleStore {
         &self,
         owner: &SubjectId,
         key: &str,
-        input: impl Into<LifecycleAdmission>,
+        input: LifecycleInput,
         submission: Option<layer1_public::rest::creation_outcomes::Submission>,
         release: Option<(
             &layer3_adapter::ReleasedRuntime,
@@ -202,7 +125,6 @@ impl MongoAgentLifecycleStore {
     ) -> Result<CreateResult, LifecycleCreateError> {
         use layer1_public::rest::creation_outcomes::is_covered_key;
 
-        let LifecycleAdmission { input, parent } = input.into();
         if canary_key::is_reserved(key) {
             return Err(StoreError::Malformed("reserved lifecycle key".into()).into());
         }
@@ -222,17 +144,24 @@ impl MongoAgentLifecycleStore {
             )
             .into());
         }
-        if let Some(existing) = self.lookup_ingress(owner, key, &input.request).await? {
+        if let Some(existing) = self
+            .operations
+            .find_one(doc! { "owner": owner.as_str(), "key": key })
+            .await
+            .map_err(driver)?
+        {
+            schema::require_current(existing.document_schema_version)?;
+            if !same_request(&existing.input.request, &input.request)? {
+                return Err(StoreError::RevisionConflict {
+                    expected: 0,
+                    actual: 1,
+                }
+                .into());
+            }
             return Ok(CreateResult::Existing(Box::new(existing)));
         }
-        let scope = DeterministicKeyTree::ingress_scope_key(owner.as_str(), CREATE_ROUTE, key);
-        // Covered proofs retain their fixed 32-character operation ID format.
-        let id = scope[..32].to_owned();
-        let mut record = LifecycleRecord::for_admission(id, owner, key, scope, input)?;
-        if let Some(parent) = parent {
-            record.shard_id = Some(sandbox_shard_id(parent.as_str()));
-            record.sandbox_id = Some(parent.to_string());
-        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let mut record = LifecycleRecord::for_admission(id, owner, key, input)?;
         record.creation_wire = creation_wire;
         record.creation_fence = creation_fence;
         self.finish_create(record, release).await
@@ -341,7 +270,10 @@ impl MongoAgentLifecycleStore {
                 .map_err(driver)?;
                 if !linked {
                     session.abort_guarded().await.map_err(driver)?;
-                    return self.read_winner(&record).await;
+                    return Err(StoreError::Unavailable(
+                        "creation submission fence is no longer held".into(),
+                    )
+                    .into());
                 }
             }
             match self
@@ -352,10 +284,8 @@ impl MongoAgentLifecycleStore {
             {
                 Ok(_) => match transaction::commit_transaction(&mut session).await {
                     transaction::CommitOutcome::Committed => Ok(()),
-                    transaction::CommitOutcome::Unknown(_) => {
-                        return self.read_winner(&record).await
-                    }
                     transaction::CommitOutcome::Retry(error)
+                    | transaction::CommitOutcome::Unknown(error)
                     | transaction::CommitOutcome::Failed(error) => Err(error),
                 },
                 Err(error) => Err(error),
@@ -369,7 +299,16 @@ impl MongoAgentLifecycleStore {
                 if is_duplicate_key(&error)
                     || error.contains_label("UnknownTransactionCommitResult") =>
             {
-                self.read_winner(&record).await
+                self.replay(
+                    &SubjectId::new(&record.owner),
+                    &record.key,
+                    &record.input.request,
+                )
+                .await?
+                .map(|existing| CreateResult::Existing(Box::new(existing)))
+                .ok_or_else(|| {
+                    StoreError::Unavailable("lifecycle operation raced out of view".into()).into()
+                })
             }
             Err(error)
                 if release.is_some() && error.contains_label("TransientTransactionError") =>
@@ -378,22 +317,6 @@ impl MongoAgentLifecycleStore {
             }
             Err(error) => Err(driver(error).into()),
         }
-    }
-
-    async fn read_winner(
-        &self,
-        record: &LifecycleRecord,
-    ) -> Result<CreateResult, LifecycleCreateError> {
-        self.lookup_ingress(
-            &SubjectId::new(&record.owner),
-            &record.key,
-            &record.input.request,
-        )
-        .await?
-        .map(|existing| CreateResult::Existing(Box::new(existing)))
-        .ok_or_else(|| {
-            StoreError::Unavailable("lifecycle operation is not majority visible".into()).into()
-        })
     }
 
     pub(crate) async fn fail_fenced_creation(
@@ -420,7 +343,7 @@ impl MongoAgentLifecycleStore {
             fence,
             &lease.id,
             &lease.token,
-            super::super::creation_outcomes::failure_update(&lease.id, message, failure, code)?,
+            super::writes::failure_update(message, failure)?,
             code,
         )
         .await
@@ -444,12 +367,8 @@ impl MongoAgentLifecycleStore {
             .operations
             .client()
             .database(&self.operations.namespace().db);
-        let mut failure = super::super::creation_outcomes::failure_update(
-            &record.id,
-            "Creation cancelled before Sandbox allocation",
-            None,
-            layer1_public::rest::creation_outcomes::RefusalCode::CreationCancelled,
-        )?;
+        let mut failure =
+            super::writes::failure_update("Creation cancelled before Sandbox allocation", None)?;
         failure
             .get_document_mut("$set")
             .expect("failure update is a set")
@@ -466,23 +385,5 @@ impl MongoAgentLifecycleStore {
             return Ok(true);
         }
         result.map(|_| false)
-    }
-}
-
-/// Shared discovery boundary; future retries and live leases are not due work.
-pub(in crate::store) fn pending_filter(now: DateTime) -> mongodb::bson::Document {
-    doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "$or": [
-            { "status": "queued", "$or": [
-                { "retry_at": Bson::Null },
-                { "retry_at": { "$lte": now } },
-            ] },
-            { "status": { "$in": ["running", "ready"] }, "$or": [
-                { "lease_expires_at": { "$exists": false } },
-                { "lease_expires_at": Bson::Null },
-                { "lease_expires_at": { "$lte": now } },
-            ] },
-        ],
     }
 }

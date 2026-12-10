@@ -101,7 +101,7 @@ async fn consumer_defaults_match_native_pool_and_admitted_replay_keeps_original_
             .profiles
             .sandbox
             .content
-            .service_scopes
+            .nyxid_services
             .iter()
             .map(layer2_core::ServiceId::as_str)
             .collect::<Vec<_>>(),

@@ -1,13 +1,9 @@
-use super::super::{
-    agent_access_tools::{AccessRecordAuthority, MongoAgentAccessToolSource},
-    agent_control_transaction::restart::plan::{PinnedRestartDispatch, SETTLED_RESTART_DISPATCH},
-    agent_tool_open::{self, OpenIdentity, OpenPublication},
-};
+use super::super::agent_access_tools::AccessRecordAuthority;
 use super::{Observation, Result, Snapshot};
 use crate::config::AgentAccessMigration;
 use layer2_core::resource_access::ResourceLineage;
 use layer2_core::sandbox::{Agent, AgentOperationIntent, AgentStatus, Sandbox, SandboxStatus};
-use layer3_adapter::AgentOpenRequest;
+use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::bson::{doc, Document};
 
 pub(super) enum Cohort {
@@ -27,12 +23,9 @@ const SANDBOXES: &str = "sandboxes";
 const ACCESS: &str = "agent_access_tools";
 
 const PROVENANCE: &str = "agent_creation_provenance";
-const WORKSPACES: &str = "workspaces";
 const WORKTREES: &str = "worktrees";
 
-pub(super) const SOURCES: [&str; 7] = [
-    ROUTES, AGENTS, SANDBOXES, ACCESS, PROVENANCE, WORKSPACES, WORKTREES,
-];
+pub(super) const SOURCES: [&str; 6] = [ROUTES, AGENTS, SANDBOXES, ACCESS, PROVENANCE, WORKTREES];
 
 impl Cohort {
     pub(super) fn name(&self) -> &'static str {
@@ -111,7 +104,7 @@ impl Cohort {
                 let Ok(agent) = super::super::agents::read_agent(row) else {
                     return Ok(Observation::Error);
                 };
-                endpoint(snapshot, migration, authority, agent, row).await
+                endpoint(snapshot, migration, authority, agent).await
             }
         }
     }
@@ -196,7 +189,6 @@ async fn endpoint(
     migration: &AgentAccessMigration,
     authority: &AccessRecordAuthority,
     agent: Agent,
-    row: &Document,
 ) -> Result<Observation> {
     if agent.status == AgentStatus::Deleted {
         return Ok(Observation::Skipped);
@@ -271,7 +263,7 @@ async fn endpoint(
         Ok(_) => return Ok(Observation::Pending),
         Err(()) => return Ok(Observation::Error),
     };
-    if !MongoAgentAccessToolSource::is_restart_attachment(&open) {
+    if open.restart_runtime.is_none() {
         return Ok(
             if runtime.provision_generation == conversation.runtime_generation {
                 Observation::Changed
@@ -280,19 +272,7 @@ async fn endpoint(
             },
         );
     }
-    let fence = record
-        .get_document("record")
-        .ok()
-        .and_then(|value| value.get("fence"))
-        .and_then(|value| match value {
-            mongodb::bson::Bson::Int32(fence) => u64::try_from(*fence).ok(),
-            mongodb::bson::Bson::Int64(fence) => u64::try_from(*fence).ok(),
-            _ => None,
-        });
-    let Some(fence) = fence else {
-        return Ok(Observation::Error);
-    };
-    restarted_endpoint(snapshot, sandbox, agent, &open, row, fence).await
+    restarted_endpoint(snapshot, sandbox, agent, &open).await
 }
 
 async fn restarted_endpoint(
@@ -300,60 +280,49 @@ async fn restarted_endpoint(
     sandbox: Sandbox,
     agent: Agent,
     open: &AgentOpenRequest,
-    row: &Document,
-    fence: u64,
 ) -> Result<Observation> {
-    let Some(dispatch) = row.get(SETTLED_RESTART_DISPATCH) else {
-        return Ok(Observation::Pending);
-    };
-    let Ok(dispatch) =
-        mongodb::bson::deserialize_from_bson::<PinnedRestartDispatch>(dispatch.clone())
-    else {
-        return Ok(Observation::Error);
-    };
-    if dispatch.attachment != *open || dispatch.write_fence != fence {
-        return Ok(Observation::Pending);
-    }
-    let Some(workspace_row) = snapshot
-        .one(WORKSPACES, doc! {"_id": agent.workspace_id.as_str()})
-        .await?
-    else {
-        return Ok(Observation::Pending);
-    };
-    let Ok(workspace) = super::super::workspaces::read_workspace(&workspace_row) else {
-        return Ok(Observation::Error);
-    };
-    let Some(worktree_row) = snapshot
+    let Some(row) = snapshot
         .one(WORKTREES, doc! {"_id": agent.worktree_id.as_str()})
         .await?
     else {
         return Ok(Observation::Pending);
     };
-    let Ok(tree) = super::super::worktrees::read_worktree(&worktree_row) else {
+    let Ok(tree) = super::super::worktrees::read_worktree(&row) else {
         return Ok(Observation::Error);
     };
-    if ResourceLineage::validate_agent_parent_records(&agent, &workspace, &tree).is_err() {
+    if tree.id != agent.worktree_id
+        || tree.sandbox_id != agent.sandbox_id
+        || tree.workspace_id != agent.workspace_id
+        || tree.owner != agent.owner
+        || tree.agent_id.as_ref() != Some(&agent.id)
+    {
         return Ok(Observation::Error);
     }
 
+    // The connection generation advances independently of the runtime pin.
+    // The current process must come from the same completed Open as the tools.
+    let Some(incarnation) =
+        AgentProcessAction::Open.incarnation(agent.id.as_str(), &open.operation_id)
+    else {
+        return Ok(Observation::Error);
+    };
+    if !agent.close_process_request().is_ok_and(|current| {
+        current.operation_id
+            == AgentProcessAction::Close.operation_id(agent.id.as_str(), incarnation)
+    }) {
+        return Ok(Observation::Pending);
+    }
     let lineage = ResourceLineage {
         sandbox,
-        workspace: Some(workspace),
+        workspace: None,
         worktree: Some(tree),
         agent: Some(agent),
     };
-    let expected = OpenIdentity {
-        effect_id: &dispatch.payload.rt_op_id,
-        request_sha256: &dispatch.payload_sha256,
-        provenance: &dispatch.provenance,
-        conversation_id: open.resume_conversation.as_deref(),
-        write_fence: fence,
-    };
     Ok(
-        match agent_tool_open::verify_published_row(row, &lineage, &expected) {
-            Ok(Some(OpenPublication::Published)) => Observation::Changed,
-            Ok(_) => Observation::Pending,
-            Err(_) => Observation::Error,
+        if super::super::agent_tool_open::published(&lineage, open) {
+            Observation::Changed
+        } else {
+            Observation::Pending
         },
     )
 }

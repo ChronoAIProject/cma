@@ -1,11 +1,10 @@
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 
 use layer2_core::StoreError;
 use layer3_adapter::{
     ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource, StaleReleasedRuntime,
 };
 use mongodb::bson::doc;
-use tokio::sync::Notify;
 
 use super::*;
 
@@ -13,8 +12,6 @@ pub(crate) struct StoreReleasedRuntime {
     pub(crate) lanes: MongoReleasedRuntimes,
     current: RwLock<ReleasedRuntime>,
     refreshed: tokio::sync::Mutex<()>,
-    /// Notified whenever a refresh publishes a different release.
-    changed: Arc<Notify>,
     machine: bool,
     quarantined: bool,
 }
@@ -39,7 +36,6 @@ impl StoreReleasedRuntime {
             machine: pins.machine.is_some(),
             current: RwLock::new(pins),
             refreshed: tokio::sync::Mutex::new(()),
-            changed: Arc::new(Notify::new()),
             quarantined: false,
         };
         if !required {
@@ -84,21 +80,13 @@ impl StoreReleasedRuntime {
         self.quarantined
     }
 
-    /// Notified after a refresh publishes a different release, however the durable pointer
-    /// moved. Waiters must register before reading the release they act on.
-    pub(crate) fn changed(&self) -> Arc<Notify> {
-        self.changed.clone()
-    }
-
     async fn require_never_enabled(
         &self,
         database: &Database,
         deployment: &str,
     ) -> Result<(), StoreError> {
-        let targets: Collection<mongodb::bson::Document> = majority_collection(
-            database,
-            super::super::legacy_schema::NATIVE_WARM_POOL_TARGETS,
-        );
+        let targets: Collection<mongodb::bson::Document> =
+            majority_collection(database, super::super::native_warm_pools::COLLECTION);
         let footprint = targets
             .find_one(doc! {"plan.deployment": deployment, "durable_release_authority": true})
             .projection(doc! {"_id": 1})
@@ -165,15 +153,7 @@ impl StoreReleasedRuntime {
             machine: machine.map(|record| record.active.image).or(old.machine),
             lane_revisions: Some(revisions),
         };
-        let moved = {
-            let mut current = self.current.write().expect("released runtime lock");
-            let moved = *current != release;
-            *current = release.clone();
-            moved
-        };
-        if moved {
-            self.changed.notify_waiters();
-        }
+        *self.current.write().expect("released runtime lock") = release.clone();
         Ok(release)
     }
 }

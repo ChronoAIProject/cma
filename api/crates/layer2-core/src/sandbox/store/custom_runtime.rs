@@ -2,11 +2,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::runtime_update::runtime_update_agents_are_idle_for;
 use crate::sandbox::{
-    Agent, RuntimeBinding, RuntimeMigrationIdentity, Sandbox, SandboxCustomRuntimeMigration,
-    SandboxEventKind, SandboxRotationIdentity, SandboxStatus,
+    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind,
+    SandboxRotationIdentity, SandboxStatus,
 };
 
 const MAX_RETAINED_REQUEST_KEYS: usize = 128;
@@ -20,7 +18,7 @@ pub enum RuntimeMigrationClearance {
     Observed { proof: Box<RuntimeActivityProof> },
 }
 
-/// Retained in the same aggregate write that starts a manual image update. This is
+/// Retained in the same aggregate write that starts ImageRotation. This is
 /// permanent replay authority, not a reusable permission to start future work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,21 +110,19 @@ pub fn matching_custom_runtime_replay(
         if state.migration != *request {
             return Err(SandboxStoreError::Conflict);
         }
-        // The retained bases are ordered from the original request through
-        // each explicit restart. Only a recorded restart can replay as one.
-        let accepted = basis
-            .earlier_admissions
-            .iter()
-            .chain(std::iter::once(basis.as_ref()))
-            .skip(usize::from(restart_failed))
+        if restart_failed {
+            return Ok(false);
+        }
+        let accepted = std::iter::once(basis.as_ref())
+            .chain(basis.earlier_admissions.iter())
             .any(|basis| {
                 basis.authority_id == authority_id
                     && basis.identity.revision == expected_current_revision
             });
-        if !accepted && !restart_failed {
+        if !accepted {
             return Err(SandboxStoreError::Conflict);
         }
-        return Ok(accepted);
+        return Ok(true);
     }
     if basis.previous_request_keys.contains(&request.request_key) {
         return Err(SandboxStoreError::Conflict);
@@ -134,13 +130,13 @@ pub fn matching_custom_runtime_replay(
     Ok(false)
 }
 
-/// Plan an operator migration under the store's exact activity and write guard.
+/// Pure part of admission. Adapters compare the original activity proof and
+/// fence all source authority before persisting this application atomically.
 #[doc(hidden)]
 pub fn apply_custom_runtime_migration(
     current: &Sandbox,
     agents: &[Agent],
     admission: &SandboxCustomRuntimeMigrationAdmission,
-    issue_lease: impl FnOnce(MajorOpKind) -> Result<ActiveOpLease, SandboxStoreError>,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     if admission.is_replay(current)? {
         return Ok(SandboxMaintenanceApplication::Complete(
@@ -151,58 +147,51 @@ pub fn apply_custom_runtime_migration(
     basis.validate_at(runtime_migration_now_ms()?)?;
     if current.revision != admission.expected_current_revision
         || admission.sandbox_id() != &current.id
-        || basis.identity != RuntimeMigrationIdentity::capture(current)?
+        || basis.identity != crate::sandbox::RuntimeMigrationIdentity::capture(current)?
         || basis.request_key != admission.migration.request_key
         || basis.approved_target != admission.migration.target_image
         || !valid_label(&basis.authority_id)
         || !valid_label(&basis.policy_id)
         || crate::seconds_from_rfc3339(&basis.admitted_at).is_none()
         || current.retained_runtime_binding() != basis.source_runtime.as_ref()
-        || !runtime_update_agents_are_idle_for(current, agents)
-        || SandboxRotationIdentity::capture(current, agents).is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let existing = current.lifecycle.custom_runtime.as_ref();
-    if admission.restart_failed
-        && (!matches!(
-            current.status,
-            SandboxStatus::Active | SandboxStatus::Paused
-        ) || current.operation_lease().is_none_or(|lease| {
-            lease.op_kind != MajorOpKind::UpdateSandboxImage
-                || lease.phase != OpExecPhase::FencingRollback
-        }) || current
-            .retained_runtime_binding()
-            .is_none_or(|binding| binding.runtime_version != admission.migration.expected_image)
-            || existing.is_none_or(|state| {
-                state.migration != admission.migration
-                    || state.completed_at.is_some()
-                    || current
-                        .runtime_update_request()
-                        .is_none_or(|request| request.failure.is_none())
-            }))
+        || !crate::sandbox::runtime_update_agents_are_idle(agents)
     {
         return Err(SandboxStoreError::Conflict);
     }
     if matches!(basis.clearance, RuntimeMigrationClearance::Paused)
-        && current.status != SandboxStatus::Paused
+        && (current.status != SandboxStatus::Paused || admission.restart_failed)
     {
         return Err(invalid());
     }
-    let previous_basis = existing.and_then(|state| state.admission_basis.as_deref());
+    let existing = current.lifecycle.custom_runtime.as_ref();
+    if admission.restart_failed
+        && existing.is_none_or(|state| {
+            state.migration != admission.migration
+                || state.completed_at.is_some()
+                || current
+                    .runtime_update_request()
+                    .is_none_or(|request| request.failure.is_none())
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
     basis.earlier_admissions.clear();
     if admission.restart_failed {
-        let previous = previous_basis.ok_or_else(invalid)?;
-        basis.earlier_admissions = previous.earlier_admissions.clone();
-        let mut original = previous.clone();
-        original.earlier_admissions.clear();
-        basis.earlier_admissions.push(original);
+        let prior = existing
+            .and_then(|state| state.admission_basis.as_ref())
+            .ok_or_else(invalid)?;
+        basis.earlier_admissions = prior.earlier_admissions.clone();
+        let mut last = (**prior).clone();
+        last.earlier_admissions.clear();
+        basis.earlier_admissions.push(last);
         if basis.earlier_admissions.len() > 8 {
             return Err(invalid());
         }
     }
-    basis.previous_request_keys = previous_basis
-        .map(|previous| previous.previous_request_keys.clone())
+    // History comes only from durable authority, never from the supplied bundle.
+    basis.previous_request_keys = existing
+        .and_then(|state| state.admission_basis.as_ref())
+        .map(|basis| basis.previous_request_keys.clone())
         .unwrap_or_default();
     if let Some(state) = existing {
         if state.migration.request_key != admission.migration.request_key {
@@ -215,41 +204,40 @@ pub fn apply_custom_runtime_migration(
         || basis
             .previous_request_keys
             .contains(&admission.migration.request_key)
-        || serde_json::to_vec(&basis).map_err(|_| invalid())?.len() > 4 * 1024 * 1024
     {
         return Err(invalid());
     }
-
+    if serde_json::to_vec(&basis).map_err(|_| invalid())?.len() > 4 * 1024 * 1024 {
+        return Err(invalid());
+    }
     let mut next = current.clone();
-    let target = basis.approved_target.clone();
-    let at = basis.admitted_at.clone();
     if !next
-        .request_custom_runtime_migration(admission.migration.clone(), &target, at.clone())
+        .request_custom_runtime_migration(
+            admission.migration.clone(),
+            &basis.approved_target,
+            basis.admitted_at.clone(),
+        )
         .map_err(|_| invalid())?
     {
         return Err(invalid());
     }
+    if !admission.restart_failed {
+        let identity = SandboxRotationIdentity::capture(current, agents).map_err(|_| invalid())?;
+        next.begin_image_rotation(
+            basis.approved_target.clone(),
+            identity,
+            basis.admitted_at.clone(),
+        )
+        .map_err(|_| invalid())?;
+    }
+    // Queue and start are one visible mutation and one CAS, with no stale
+    // clearance waiting in a queue. The model request keeps its original guard.
+    next.revision = current.revision.checked_add(1).ok_or_else(invalid)?;
     next.lifecycle
         .custom_runtime
         .as_mut()
         .ok_or_else(invalid)?
         .admission_basis = Some(Box::new(basis));
-    match current.status {
-        SandboxStatus::Paused => {
-            let lease = issue_lease(MajorOpKind::ReviveSandbox)?;
-            next.begin_revive(at, lease).map_err(|_| invalid())?;
-            next.hydrate_pending_followup_update(Some(target))
-                .map_err(|_| invalid())?;
-        }
-        SandboxStatus::Active => {
-            let lease = issue_lease(MajorOpKind::UpdateSandboxImage)?;
-            next.begin_image_rotation(target, at, lease)
-                .map_err(|_| invalid())?;
-        }
-        _ => return Err(SandboxStoreError::Conflict),
-    }
-    // The request and the first numbered operation are one visible admission.
-    next.revision = current.revision.checked_add(1).ok_or_else(invalid)?;
     next.validate().map_err(|_| invalid())?;
     Ok(SandboxMaintenanceApplication::Persist {
         expected_revision: current.revision,
@@ -272,7 +260,6 @@ pub fn apply_scoped_image_rotation(
     agents: &[Agent],
     request: &super::SandboxImageRotationRequest,
     basis: &RuntimeMigrationAdmissionBasis,
-    issue_lease: impl FnOnce(MajorOpKind) -> Result<ActiveOpLease, SandboxStoreError>,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     basis.validate_at(runtime_migration_now_ms()?)?;
     if basis.identity != crate::sandbox::RuntimeMigrationIdentity::capture(current)?
@@ -282,7 +269,7 @@ pub fn apply_scoped_image_rotation(
     {
         return Err(invalid());
     }
-    let mut application = super::apply_image_rotation(current, agents, request, issue_lease)?;
+    let mut application = super::apply_image_rotation(current, agents, request)?;
     if let SandboxMaintenanceApplication::Persist { sandbox, .. } = &mut application {
         sandbox.lifecycle.runtime_migration_admission = Some(Box::new(basis.clone()));
     }
@@ -320,6 +307,3 @@ impl RuntimeMigrationAdmissionBasis {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

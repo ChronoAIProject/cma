@@ -25,7 +25,7 @@ impl layer3_adapter::ConversationSettingsSupport for MaintenanceProbe {
     }
 }
 
-pub(super) async fn manager(
+async fn manager(
     store: &MongoSandboxStore,
     id: &str,
 ) -> (Arc<MongoSandboxStore>, Arc<OwnershipCoordinator>) {
@@ -77,7 +77,10 @@ fn configured_worker(
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: Arc::new(ReconnectAdapter::default()),
+            adapter: Arc::new(CodexAdapter::with_backend(
+                InMemoryHostedBackend::default(),
+                CodexSandboxSpec::default(),
+            )),
             skills: Arc::new(EmptyAgentSkillResolver),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
             operations: AgentOperationService::new(store, registry.clone()),
@@ -102,12 +105,12 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     }));
     let client = Client::with_options(options).unwrap();
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = retained_connection_agent(&fixture, "foreign", AgentStatus::Paused).await;
+    let mut agent = idle_connection_fixture(&fixture, "foreign", AgentStatus::Paused).await;
     let (left_store, left) = manager(&fixture, "left").await;
     let owner = left.acquire(&agent.id).await.unwrap().unwrap();
     for index in 0..7 {
         let name = format!("foreign_peer_{index}");
-        let peer = retained_connection_agent(&fixture, &name, AgentStatus::Paused).await;
+        let peer = idle_connection_fixture(&fixture, &name, AgentStatus::Paused).await;
         left.acquire(&peer.id).await.unwrap().unwrap();
     }
     let build = |store: Arc<MongoSandboxStore>, coordinator: Arc<OwnershipCoordinator>, enabled| {
@@ -120,41 +123,30 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
         )
     };
     let left_baseline = build(left_store.clone(), left.clone(), false);
-    let left_enabled = build(left_store.clone(), left.clone(), true);
-    let measure =
-        |worker: Arc<AgentWorker>, store: Arc<MongoSandboxStore>, member: &'static str| {
-            let checkouts = checkouts.clone();
-            async move {
-                let connections = worker.scoped_connections(store);
-                let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
-                let scope = WorkScope {
-                    member_instance_id: member,
-                    protocol: PROTOCOL_VERSION,
-                    buckets: &buckets,
-                    placement_revision: 1,
-                };
-                let before = checkouts.load(Ordering::Relaxed);
-                assert_eq!(
-                    connections
-                        .reconcile_in(&scope, SystemTime::now())
-                        .await
-                        .unwrap(),
-                    0
-                );
-                checkouts.load(Ordering::Relaxed) - before
-            }
-        };
-    let single_baseline = measure(left_baseline.clone(), left_store.clone(), "left").await;
-    let single_enabled = measure(left_enabled.clone(), left_store.clone(), "left").await;
+    let left_enabled = build(left_store, left.clone(), true);
+    let measure = |worker: Arc<AgentWorker>| {
+        let checkouts = checkouts.clone();
+        async move {
+            let before = checkouts.load(Ordering::Relaxed);
+            assert_eq!(
+                worker
+                    .reconcile_connections(SystemTime::now())
+                    .await
+                    .unwrap(),
+                0
+            );
+            checkouts.load(Ordering::Relaxed) - before
+        }
+    };
+    let single_baseline = measure(left_baseline.clone()).await;
+    let single_enabled = measure(left_enabled.clone()).await;
     assert_eq!(single_enabled, single_baseline);
 
     let (right_store, right) = manager(&fixture, "right").await;
     let right_baseline = build(right_store.clone(), right.clone(), false);
     let right_enabled = build(right_store.clone(), right.clone(), true);
-    let paired_baseline = measure(left_baseline, left_store.clone(), "left").await
-        + measure(right_baseline, right_store.clone(), "right").await;
-    let paired_enabled = measure(left_enabled, left_store.clone(), "left").await
-        + measure(right_enabled.clone(), right_store.clone(), "right").await;
+    let paired_baseline = measure(left_baseline).await + measure(right_baseline).await;
+    let paired_enabled = measure(left_enabled).await + measure(right_enabled.clone()).await;
     assert_eq!(paired_enabled, single_enabled + 2);
     assert!(paired_baseline >= paired_enabled + 3);
     println!("reconciliation checkout count N=1 {single_baseline}->{single_enabled} N=2 {paired_baseline}->{paired_enabled}");
@@ -170,10 +162,7 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     agent.status = AgentStatus::Ready;
     agent.revision += 1;
     replace_agent_fixture(&fixture, &agent).await;
-    assert_eq!(
-        measure(right_enabled.clone(), right_store.clone(), "right").await,
-        2
-    );
+    assert_eq!(measure(right_enabled.clone()).await, 2);
     assert_eq!(
         fixture.get_agent(&agent.id).await.unwrap().as_ref(),
         Some(&agent)
@@ -181,25 +170,12 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
 
     left.begin_drain().await;
     left.handoff(&owner, async { Ok(()) }).await.unwrap();
-    let right_connections = right_enabled.scoped_connections(right_store);
-    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
-    let scope = WorkScope {
-        member_instance_id: "right",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
     let now = SystemTime::now();
-    assert_eq!(
-        right_connections.reconcile_in(&scope, now).await.unwrap(),
-        1
-    );
-    assert_eq!(
-        right_connections.reconcile_in(&scope, now).await.unwrap(),
-        0
-    );
+    assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 1);
+    assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 0);
     let saved = fixture.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(saved, agent);
+    assert_eq!(saved.revision, agent.revision + 1);
+    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
     let successor = right.store.owner(&agent.id).await.unwrap().unwrap();
     assert_eq!(successor.token.instance_id, "right");
     assert!(successor.token.epoch > owner.token.epoch);
@@ -219,7 +195,7 @@ fn attach(
             agent.id.clone(),
             agent.conversation.conversation_id.clone().unwrap(),
             agent.conversation.runtime_generation.unwrap() + generation_offset,
-            agent.operation_fence(),
+            agent.work.next_fence - 1,
             RuntimeCapabilities::new([RuntimeCapability::Conversation]),
             input,
             receiver,
@@ -240,12 +216,11 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
     let (store, authority) = manager(&fixture, "owner").await;
     let ownership = store.agent_ownership.as_ref().unwrap();
     let registry = Arc::new(LiveAgentRegistry::default());
-    let staged = retained_connection_agent(&fixture, "staged", AgentStatus::Paused).await;
-    let published = retained_connection_agent(&fixture, "published", AgentStatus::Paused).await;
-    let detached = retained_connection_agent(&fixture, "detached", AgentStatus::Paused).await;
-    let stale = retained_connection_agent(&fixture, "mismatched", AgentStatus::Paused).await;
-    let mut maintained =
-        retained_connection_agent(&fixture, "maintained", AgentStatus::Ready).await;
+    let staged = idle_connection_fixture(&fixture, "staged", AgentStatus::Paused).await;
+    let published = idle_connection_fixture(&fixture, "published", AgentStatus::Paused).await;
+    let detached = idle_connection_fixture(&fixture, "detached", AgentStatus::Paused).await;
+    let stale = idle_connection_fixture(&fixture, "mismatched", AgentStatus::Paused).await;
+    let mut maintained = idle_connection_fixture(&fixture, "maintained", AgentStatus::Ready).await;
     let mut settings = maintained.settings();
     settings.model = "fixture-model".into();
     maintained.conversation.settings = Some(settings);
@@ -266,17 +241,9 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
         ),
     ];
     let enabled = worker(store.clone(), authority.clone(), registry.clone(), true);
-    let enabled_connections = enabled.scoped_connections(store.clone());
-    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
-    let scope = WorkScope {
-        member_instance_id: "owner",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
     assert_eq!(
-        enabled_connections
-            .reconcile_in(&scope, SystemTime::now())
+        enabled
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         0
@@ -290,10 +257,9 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
     }
 
     let disabled = worker(store.clone(), authority, registry, false);
-    let disabled_connections = disabled.scoped_connections(store.clone());
     assert_eq!(
-        disabled_connections
-            .reconcile_in(&scope, SystemTime::now())
+        disabled
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         0
@@ -313,49 +279,29 @@ async fn ownership_skip_uses_exact_staged_and_published_targets_and_keeps_defaul
 async fn ownership_skip_reloads_an_agent_changed_without_a_wake_and_fences_one_recovery() {
     let (client, name) = database("ownership_recovery").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = retained_connection_agent(&fixture, "missed_wake", AgentStatus::Paused).await;
+    let mut agent = idle_connection_fixture(&fixture, "missed_wake", AgentStatus::Paused).await;
     let (left_store, left_manager) = manager(&fixture, "left").await;
     let (right_store, right_manager) = manager(&fixture, "right").await;
-    let left_registry = Arc::new(LiveAgentRegistry::default());
-    let right_registry = Arc::new(LiveAgentRegistry::default());
     let left = worker(
         left_store.clone(),
         left_manager,
-        left_registry.clone(),
+        Arc::new(LiveAgentRegistry::default()),
         true,
     );
     let right = worker(
-        right_store.clone(),
+        right_store,
         right_manager,
-        right_registry.clone(),
+        Arc::new(LiveAgentRegistry::default()),
         true,
     );
     let ownership = left_store.agent_ownership.as_ref().unwrap();
-    let left_connections = left.scoped_connections(left_store.clone());
-    let right_connections = right.scoped_connections(right_store);
-    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
-    let left_scope = WorkScope {
-        member_instance_id: "left",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
-    let right_scope = WorkScope {
-        member_instance_id: "right",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
     assert_eq!(
-        left_connections
-            .reconcile_in(&left_scope, SystemTime::now())
-            .await
-            .unwrap(),
+        left.reconcile_connections(SystemTime::now()).await.unwrap(),
         0
     );
     assert_eq!(
-        right_connections
-            .reconcile_in(&right_scope, SystemTime::now())
+        right
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         0
@@ -368,36 +314,25 @@ async fn ownership_skip_reloads_an_agent_changed_without_a_wake_and_fences_one_r
     replace_agent_fixture(&fixture, &agent).await;
     let now = SystemTime::now();
     let (first, second) = tokio::join!(
-        left_connections.reconcile_in(&left_scope, now),
-        right_connections.reconcile_in(&right_scope, now)
+        left.reconcile_connections(now),
+        right.reconcile_connections(now)
     );
     assert_eq!(first.unwrap() + second.unwrap(), 1);
     let saved = fixture.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(saved, agent);
+    assert_eq!(saved.revision, agent.revision + 1);
+    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
     assert_eq!(saved.conversation, agent.conversation);
-    let owner = ownership.owner(&agent.id).await.unwrap().unwrap();
-    let left_attached = records_under(&left_registry, &agent, &owner.token);
-    let right_attached = records_under(&right_registry, &agent, &owner.token);
-    assert_ne!(left_attached, right_attached);
-    assert_eq!(
-        left_attached,
-        owner.token.instance_id == left_scope.member_instance_id
-    );
-    assert_eq!(
-        right_attached,
-        owner.token.instance_id == right_scope.member_instance_id
-    );
-    assert_recording(
-        if left_attached {
-            &left_registry
-        } else {
-            &right_registry
-        },
-        &agent,
-    );
+    let owner = client
+        .database(&name)
+        .collection::<Document>(crate::store::agent_ownership::OWNERS)
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.get_i64("effect_revision").unwrap(), 1);
     let (again_left, again_right) = tokio::join!(
-        left_connections.reconcile_in(&left_scope, now),
-        right_connections.reconcile_in(&right_scope, now)
+        left.reconcile_connections(now),
+        right.reconcile_connections(now)
     );
     assert_eq!(again_left.unwrap() + again_right.unwrap(), 0);
     assert_eq!(fixture.get_agent(&agent.id).await.unwrap(), Some(saved));

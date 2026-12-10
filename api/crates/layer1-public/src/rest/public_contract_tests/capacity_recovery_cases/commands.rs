@@ -4,12 +4,10 @@ use layer2_core::{
             commands::{CapacityRecoveryCommands, RecoveryStatus},
             ports::{CommitOutcome, RecoveryError},
             preflight::CapacityRecoveryPreflightService,
-            state::{
-                OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
-            },
+            state::{RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork},
             CapacityRecoveryDisposition,
         },
-        RuntimeBinding,
+        AgentWorkReceipt, AgentWorkStep, RuntimeBinding,
     },
     AgentId, Caller,
 };
@@ -98,11 +96,12 @@ fn completed(request: &RecoveryRequest) -> RecoveryWork {
                 bound_at: now.clone(),
             },
             home_identity: "private-home".into(),
-            original_open: OriginalOpenReceipt::new(
-                "agent:agt_shared_read:open:v1".into(),
-                "c".repeat(64),
-                now.clone(),
-            ),
+            original_open: AgentWorkReceipt {
+                step: AgentWorkStep::OpenConversation,
+                operation_id: "agent:agt_shared_read:open:v1".into(),
+                request_sha256: "c".repeat(64),
+                completed_at: now.clone(),
+            },
             active_turn: None,
             input_sha256: "d".repeat(64),
         },

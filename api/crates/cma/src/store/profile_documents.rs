@@ -52,17 +52,13 @@ pub(super) fn profile_document<T: Serialize>(
     })
 }
 
-pub(in crate::store) fn revision_key(profile_id: &str, revision: u32) -> String {
-    format!("{profile_id}:{revision:010}")
-}
-
 pub(super) fn revision_document<T: Serialize>(
     profile_id: &str,
     revision: u32,
     record: &T,
 ) -> Result<Document, ProfileStoreError> {
     Ok(doc! {
-        "_id": revision_key(profile_id, revision),
+        "_id": format!("{profile_id}:{revision:010}"),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "profile_id": profile_id,
         "revision": i64::from(revision),

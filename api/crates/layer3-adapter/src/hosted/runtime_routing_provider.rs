@@ -3,14 +3,8 @@ use super::*;
 /// Persistence port for the provider chosen before a runtime creation request.
 #[async_trait::async_trait]
 pub trait RuntimeRoutingStore: Send + Sync {
-    /// Inspect the currently eligible route without recording a new selection.
-    async fn preview(
-        &self,
-        _sandbox: &str,
-        _generation: u64,
-        _default_new: bool,
-    ) -> Result<Option<bool>> {
-        Ok(None)
+    fn require_allocation_image(&self, _image: &str) -> Result<()> {
+        Ok(())
     }
 
     async fn select(&self, sandbox: &str, generation: u64, default_new: bool) -> Result<bool>;
@@ -66,6 +60,7 @@ impl RuntimeBackends {
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<bool> {
+        self.routing.require_allocation_image(&request.image.uri)?;
         let identity = crate::hosted::deployment::provider_request_identity(request)?;
         self.routing
             .select(
@@ -75,24 +70,6 @@ impl RuntimeBackends {
             )
             .await
     }
-    pub(super) async fn allocation_backend(
-        &self,
-        request: &ProviderSandboxRequest,
-    ) -> Result<&dyn HostedBackend> {
-        let selected = self.allocation_provider(request).await?;
-        let backend = self.select(selected)?;
-        if crate::create_allocation::ALLOCATION_DISPATCH
-            .try_with(|_| ())
-            .is_ok()
-            && !backend.supports_journaled_create(request).await?
-        {
-            return Err(AdapterError::Rejected(
-                "recorded runtime route does not support journaled Create".into(),
-            ));
-        }
-        Ok(backend)
-    }
-
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
         self.select(handle.0.starts_with("agent-sandbox:"))
     }

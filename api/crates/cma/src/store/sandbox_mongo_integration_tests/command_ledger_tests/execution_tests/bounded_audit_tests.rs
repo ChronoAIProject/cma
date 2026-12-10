@@ -86,7 +86,9 @@ async fn semantic_audit_quarantines_middle_damage_across_revision_writes_and_res
                     .append_agent_log(
                         &agent.id,
                         NOW.into(),
-                        AgentLogKind::AvailableCommandsSet { commands: vec![] }
+                        AgentLogKind::WorkStepCompleted {
+                            step: AgentWorkStep::None,
+                        }
                     )
                     .await,
                 Err(SandboxStoreError::Corrupt(_))
@@ -140,7 +142,9 @@ async fn flag_off_semantic_admission_audit_also_revokes_the_shared_checkpoint() 
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::AvailableCommandsSet { commands: vec![] }
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::None,
+            }
         )
         .await
         .is_err());
@@ -189,7 +193,9 @@ async fn incomplete_legacy_turn_stays_eligible_for_full_fallback_without_quarant
                 .append_agent_log(
                     &agent.id,
                     NOW.into(),
-                    AgentLogKind::AvailableCommandsSet { commands: vec![] },
+                    AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::None,
+                    },
                 )
                 .await
                 .unwrap();
@@ -226,7 +232,9 @@ async fn incomplete_legacy_turn_stays_eligible_for_full_fallback_without_quarant
             .append_agent_log(
                 &agent.id,
                 NOW.into(),
-                AgentLogKind::AvailableCommandsSet { commands: vec![] },
+                AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::None,
+                },
             )
             .await
             .unwrap();

@@ -11,23 +11,14 @@ struct BoundaryWork {
 
 #[async_trait::async_trait]
 impl AgentScheduleWork for BoundaryWork {
-    async fn due(
-        &self,
-        _: SystemTime,
-        _: u16,
-        _: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError> {
+    async fn due(&self, _: SystemTime, _: u16) -> Result<Vec<AgentId>, SandboxStoreError> {
         if self.deadline {
             std::future::pending::<()>().await;
         }
         Err(SandboxStoreError::Unavailable("private-discovery".into()))
     }
 
-    async fn reconcile(
-        &self,
-        _: SystemTime,
-        _: &WorkScope<'_>,
-    ) -> Result<usize, SandboxStoreError> {
+    async fn reconcile(&self, _: SystemTime) -> Result<usize, SandboxStoreError> {
         Err(SandboxStoreError::Corrupt("private-reconciliation".into()))
     }
 
@@ -35,19 +26,16 @@ impl AgentScheduleWork for BoundaryWork {
         &self,
         _: SystemTime,
         _: &mut ConnectionSweep,
-        _: &WorkScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
         Err(SandboxStoreError::Corrupt("private-reconciliation".into()))
     }
 
     async fn run_one(
         &self,
-        candidate: &Candidate,
+        id: &AgentId,
         _: SystemTime,
         attempt: &LifecycleAttempt,
-        _: &DispatchRouting,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
-        let id = &candidate.id;
         self.admitted
             .lock()
             .unwrap()
@@ -80,12 +68,7 @@ async fn discovery_and_reconciliation_errors_are_projected_at_real_spawn_boundar
             deadline,
             ..Default::default()
         });
-        let mut work = ScheduledWork::new(
-            worker,
-            2,
-            crate::background::BackgroundBudget::new(),
-            DispatchRouting::fixture(),
-        );
+        let mut work = ScheduledWork::new(worker, 2, crate::background::BackgroundBudget::new());
         work.reconcile();
         work.discover();
         let expected: Vec<_> = work
@@ -139,11 +122,9 @@ async fn interleaved_agents_keep_context_and_success_or_claim_loss_emit_no_failu
         worker.clone(),
         2,
         crate::background::BackgroundBudget::new(),
-        DispatchRouting::fixture(),
     );
     let ids = [AgentId("private-a".into()), AgentId("private-b".into())];
-    work.queued
-        .extend(ids.iter().cloned().map(|id| fixture_candidate(id, 1)));
+    work.queued.extend(ids.clone());
     work.fill_slots();
     while let Some(result) = work.tasks.join_next_with_id().await {
         work.completed(result, None);
@@ -170,8 +151,7 @@ async fn interleaved_agents_keep_context_and_success_or_claim_loss_emit_no_failu
         assert_ne!(admitted[0].1, admitted[1].1);
     }
     worker.fail.store(false, Ordering::Relaxed);
-    work.queued
-        .extend(ids.into_iter().map(|id| fixture_candidate(id, 1)));
+    work.queued.extend(ids);
     work.fill_slots();
     while let Some(result) = work.tasks.join_next_with_id().await {
         work.completed(result, None);

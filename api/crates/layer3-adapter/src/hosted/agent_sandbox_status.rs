@@ -5,33 +5,21 @@ impl AgentSandboxBackend {
     pub(super) async fn exchange_bound_status(
         &self,
         handle: &RuntimeHandle,
-        sandbox_id: &str,
-        generation: u64,
-        home_identity: &str,
-        frame: RequestFrame,
+        request: RuntimeStatusRequest,
     ) -> Result<ResponseFrame> {
         let assigned = self.assignments.lock().unwrap().get(handle).cloned();
         if let Some(assigned) = &assigned {
             let identity = crate::hosted::provider_request_identity(&assigned.request)?;
-            if sandbox_id != identity.sandbox_id
-                || generation != identity.generation
-                || assigned
-                    .request
-                    .metadata
-                    .get("cma/home-identity")
-                    .map(String::as_str)
-                    != Some(home_identity)
+            if request.sandbox_id != identity.sandbox_id
+                || request.generation != identity.generation
+                || assigned.request.metadata.get("cma/home-identity")
+                    != Some(&request.home_identity)
             {
                 return Err(AdapterError::Rejected(
                     "status request differs from its acknowledged assignment".into(),
                 ));
             }
         } else {
-            if matches!(&frame, RequestFrame::PreparedAgentStatus(_)) {
-                return Err(AdapterError::Unavailable(
-                    "native status requires a fresh acknowledged assignment".into(),
-                ));
-            }
             // Eviction or a missing incarnation requires adoption/bootstrap to
             // supply a new acknowledgement; it must not bypass native proof.
             let object = self
@@ -48,7 +36,10 @@ impl AgentSandboxBackend {
                 ));
             }
         }
-        let exchange = self.transport.exchange(handle, frame);
+        let generation = request.generation;
+        let exchange = self
+            .transport
+            .exchange(handle, RequestFrame::RuntimeStatus(request));
         let response = match &assigned {
             Some(assigned) => {
                 crate::agent_sandbox::relay_readiness_retry::bind(
@@ -67,27 +58,15 @@ impl AgentSandboxBackend {
             crate::file_read_diagnostics::measure(
                 crate::file_read_diagnostics::Stage::StatusPostValidation,
                 timed(Stage::NativeIdentity, async {
-                    let pod = if let Some(home) = &assigned.native_home {
-                        let (proof, policy) = tokio::join!(
-                            self.client
-                                .native_runtime_proof(handle, &assigned.request, home),
-                            self.client.verify_native_runtime_policy(handle, home),
-                        );
-                        let proof = proof?;
-                        self.client
-                            .complete_native_runtime_policy(home, proof.member(), policy)?;
-                        proof.pod().clone()
-                    } else {
-                        let object = self
-                            .client
-                            .validate_request(handle, &assigned.request)
-                            .await?
-                            .ok_or_else(|| {
-                                AdapterError::Unavailable("status runtime disappeared".into())
-                            })?;
-                        self.client.verify_explicit_runtime_policy(&object).await?;
-                        self.client.pod_binding(handle).await?
-                    };
+                    let object = self
+                        .client
+                        .validate_request(handle, &assigned.request)
+                        .await?
+                        .ok_or_else(|| {
+                            AdapterError::Unavailable("status runtime disappeared".into())
+                        })?;
+                    self.client.verify_explicit_runtime_policy(&object).await?;
+                    let pod = self.client.pod_binding(handle).await?;
                     // Bootstrap can replay the same assignment while status is in flight.
                     // Compare its authority after the fresh Pod and policy reads.
                     if pod != assigned.pod
@@ -109,39 +88,10 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> Result<ResponseFrame> {
-        match request {
-            RequestFrame::RuntimeStatus(status) => {
-                let (sandbox_id, generation, home_identity) = (
-                    status.sandbox_id.clone(),
-                    status.generation,
-                    status.home_identity.clone(),
-                );
-                self.exchange_bound_status(
-                    handle,
-                    &sandbox_id,
-                    generation,
-                    &home_identity,
-                    RequestFrame::RuntimeStatus(status),
-                )
-                .await
-            }
-            RequestFrame::PreparedAgentStatus(status) => {
-                let (sandbox_id, generation, home_identity) = (
-                    status.sandbox_id.clone(),
-                    status.generation,
-                    status.home_identity.clone(),
-                );
-                self.exchange_bound_status(
-                    handle,
-                    &sandbox_id,
-                    generation,
-                    &home_identity,
-                    RequestFrame::PreparedAgentStatus(status),
-                )
-                .await
-            }
-            other => self.transport.exchange(handle, other).await,
+        if let RequestFrame::RuntimeStatus(status) = request {
+            return self.exchange_bound_status(handle, status).await;
         }
+        self.transport.exchange(handle, request).await
     }
 
     pub(super) fn exchange_admitted_frame<'a>(
@@ -156,10 +106,7 @@ impl AgentSandboxBackend {
             }
             .into());
         }
-        if matches!(
-            &*request,
-            RequestFrame::RuntimeStatus(_) | RequestFrame::PreparedAgentStatus(_)
-        ) {
+        if matches!(&*request, RequestFrame::RuntimeStatus(_)) {
             // Status must retain exchange_bound_status's assignment and Pod
             // checks. Its native reads do not yet have admitted ports.
             return Err(AdmittedError::Unsupported(

@@ -55,9 +55,9 @@ it.each([
                 lifecycle: {
                   ...sandbox.lifecycle!,
                   operation: {
-                    opId: 'pause-operation',
-                    opKind: 'pause_sandbox',
-                    phase: 'executing',
+                    purpose: 'pause',
+                    phase: 'checkpoint',
+                    startedAt: sandbox.createdAt,
                   },
                 },
               },
@@ -303,9 +303,9 @@ it.each<{
                   ? {
                       ...sandbox.lifecycle!,
                       operation: {
-                        opId: 'revive-operation',
-                        opKind: 'revive_sandbox',
-                        phase: 'executing',
+                        purpose: 'revive',
+                        phase: 'home_restore',
+                        startedAt: sandbox.createdAt,
                       },
                     }
                   : sandbox.lifecycle,

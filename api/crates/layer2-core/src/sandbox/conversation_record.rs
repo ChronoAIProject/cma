@@ -11,8 +11,7 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::AgentOutputCommit;
 use crate::sandbox::{
-    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentStatus,
-    AgentUpdateOutcome,
+    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentUpdateOutcome,
 };
 use crate::{seconds_from_rfc3339, AgentId};
 
@@ -66,7 +65,7 @@ impl DurableAgentUpdateRecorder {
                 Some(guard) => guard
                     .project(&persisted)
                     .map_err(|_| AgentConversationError::StaleGeneration)?,
-                None if persisted.status == AgentStatus::Restarting => {
+                None if persisted.work.step.fences_conversation_output() => {
                     return Err(AgentConversationError::StaleGeneration);
                 }
                 None => persisted.clone(),
@@ -238,7 +237,7 @@ impl DurableAgentUpdateRecorder {
                         "uncertain update receipt is no longer the current checkpoint".into(),
                     ));
                 }
-                if (pending.active_turn.is_some() && turn_changed) || last_seq < pending.after_seq {
+                if turn_changed || last_seq < pending.after_seq {
                     return Err(AgentConversationError::InvalidState(
                         "unpublished update cannot follow a different turn or an older log head",
                     ));
@@ -277,7 +276,7 @@ impl DurableAgentUpdateRecorder {
                 )?,
                 None => FoldedConversationUpdate::Quiet(recovered.clone()),
             };
-            let (mut next_agent, mut next_assembly, logs, turn_closed) = match folded {
+            let (next_agent, mut next_assembly, logs, turn_closed) = match folded {
                 FoldedConversationUpdate::Quiet(next) => (current.clone(), next, Vec::new(), false),
                 FoldedConversationUpdate::Changed(change) => (
                     change.agent,
@@ -286,18 +285,6 @@ impl DurableAgentUpdateRecorder {
                     change.turn_closed,
                 ),
             };
-            if identity_terminal
-                && turn_closed
-                && update.is_some_and(|update| {
-                    matches!(
-                        update.effect(),
-                        layer3_adapter::ConversationUpdate::TurnEndedForPrompt { .. }
-                    )
-                })
-            {
-                self.prune_completed_queued_message(&current, &mut next_agent, &logs)
-                    .await?;
-            }
             let fragment = update.as_ref().and_then(|update| {
                 live::accepted_fragment(
                     &current,
@@ -424,14 +411,14 @@ impl DurableAgentUpdateRecorder {
                         committed: source.cloned(),
                     });
                 }
-                Err(SandboxStoreError::Conflict) => {}
                 Err(SandboxStoreError::SequenceConflict) => {
                     return Err(AgentConversationError::Corrupt(
                         "agent log sequence is inconsistent".into(),
                     ));
                 }
                 Err(
-                    error @ (SandboxStoreError::AgentMessageUpdateUnpublished(_)
+                    error @ (SandboxStoreError::Conflict
+                    | SandboxStoreError::AgentMessageUpdateUnpublished(_)
                     | SandboxStoreError::Unavailable(_)),
                 ) => {
                     let pending = assembly.pending_update.get_or_insert_with(|| {
@@ -449,7 +436,9 @@ impl DurableAgentUpdateRecorder {
                         pending.after_seq = current.conversation.last_seq;
                         pending.may_have_committed = true;
                     }
-                    return Err(store_error(error));
+                    if error != SandboxStoreError::Conflict {
+                        return Err(store_error(error));
+                    }
                 }
                 Err(error) => return Err(store_error(error)),
             }

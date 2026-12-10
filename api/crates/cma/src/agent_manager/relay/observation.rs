@@ -249,15 +249,11 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
-    let opening = request
-        .extensions()
-        .get::<layer2_core::account_deletion::OpeningAccountStanding>()
-        .cloned();
     // Both replicas authenticate actual wire credentials independently. The read
     // proof only selects custody; the public handler still authorizes commands.
     let authorized = match observation
         .reads
-        .authorize_event_stream_with_opening_standing(context, credential, &id, opening.as_ref())
+        .authorize_event_stream(context, credential, &id)
         .await
     {
         Ok(value) => value,
@@ -266,43 +262,15 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         }
         Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
     };
-    let Some(created) = authorized.incarnation().map(str::to_owned) else {
+    let Some(created) = authorized.incarnation() else {
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
-    let peer = if let Some(raw) = request.headers().get(PROOF) {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let Some(verified) = raw.to_str().ok().and_then(|raw| {
-            relay
-                .authentication
-                .verify(
-                    raw,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(&request),
-                    &bytes,
-                )
-                .ok()
-        }) else {
-            return StatusCode::FORBIDDEN.into_response();
-        };
-        if let Some(trace) = &mut trace {
-            trace.peer_verified = true;
-        }
-        Some(verified)
-    } else {
-        None
-    };
-    if peer.is_none() && control::finite_agui_replay(&request) {
-        request.extensions_mut().insert(authorized);
-        return http::retain(control::durable(next, request).await, permit);
-    }
+    let peer = request.headers().get(PROOF).cloned();
     let resolve = async {
         if peer.is_some() {
-            observation.store.peer_destination(&id, &created).await
+            observation.store.peer_destination(&id, created).await
         } else {
-            observation.store.destination(&id, &created).await
+            observation.store.destination(&id, created).await
         }
     };
     let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
@@ -330,7 +298,28 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             trace.reselected(&token);
         }
     }
-    if let Some(verified) = &peer {
+    if let Some(raw) = &peer {
+        if request.headers().get_all(PROOF).iter().count() != 1 {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let verified = raw.to_str().ok().and_then(|raw| {
+            relay
+                .authentication
+                .verify(
+                    raw,
+                    request.method(),
+                    request.uri(),
+                    ingress::headers(&request),
+                    &bytes,
+                )
+                .ok()
+        });
+        let Some(verified) = verified else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        if let Some(trace) = &mut trace {
+            trace.peer_verified = true;
+        }
         if verified.owner != token || token.instance_id != relay.coordinator.instance_id {
             return trace::refuse(
                 trace.as_ref(),
@@ -339,9 +328,8 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 Some(verified.owner.epoch),
             );
         }
-        match relay.verify_peer_sender(&verified.sender).await {
-            Ok(true) => {}
-            Ok(false) => return StatusCode::FORBIDDEN.into_response(),
+        let membership = match bounded(relay.coordinator.store.membership()).await {
+            Ok(value) => value,
             Err(_) => {
                 return trace::refuse(
                     trace.as_ref(),
@@ -350,6 +338,15 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                     None,
                 );
             }
+        };
+        if membership.require_compatible().is_err()
+            || !membership.members.iter().any(|member| {
+                member.instance_id == verified.sender
+                    && member.is_live(membership.now_ms)
+                    && !member.draining
+            })
+        {
+            return StatusCode::FORBIDDEN.into_response();
         }
         request.headers_mut().remove(PROOF);
     }
@@ -357,9 +354,6 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         // Only a verified peer may request the internal admission envelope.
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
         request.headers_mut().remove(admission::HEADER);
-        if request.method() == Method::GET && request.uri().path() == "/api/v1/agui/events" {
-            request.extensions_mut().insert(authorized);
-        }
         let response = async move {
             let _budget = _budget;
             let response = live::admitted_observation(
@@ -489,7 +483,7 @@ async fn forward(
     };
     // The peer has admitted capacity and custody. Cold replay now runs under
     // the existing read/transport bounds, outside the admission deadline.
-    match admission::response_for_path(response, request.uri().path()).await {
+    match admission::response(response).await {
         Ok(response) => {
             if let Some(trace) = trace {
                 trace.forwarded(&response, &token);

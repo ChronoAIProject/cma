@@ -17,10 +17,7 @@ mod snapshot;
 use super::transaction_scope::{TransactionIdentity, TransactionScope};
 
 use super::Head;
-use crate::store::{
-    agent_log_integrity::TransactionLogError, agent_log_telemetry::ScanCaller,
-    sandbox_mongo::MongoSandboxStore,
-};
+use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::MongoSandboxStore};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::store) enum CaptureMode {
@@ -130,16 +127,7 @@ pub(in crate::store) async fn capture(
         )
         .await;
     }
-    source(
-        store,
-        current,
-        &row,
-        session,
-        context,
-        true,
-        ScanCaller::Other,
-    )
-    .await
+    source(store, current, &row, session, context, true).await
 }
 
 pub(in crate::store) async fn points(
@@ -177,7 +165,6 @@ async fn source(
     session: &mut ClientSession,
     context: SourceContext,
     snapshot: bool,
-    caller: ScanCaller,
 ) -> Result<CapturedLog, TransactionLogError> {
     if super::read_format(row)?.is_some() {
         segmented::read(
@@ -191,7 +178,7 @@ async fn source(
         )
         .await
     } else {
-        legacy::read(store, current, row, session, context, snapshot, caller).await
+        legacy::read(store, current, row, session, context, snapshot).await
     }
 }
 
@@ -229,87 +216,11 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
-pub(in crate::store) struct PrefetchedSegmentedCapture {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub segments_empty: bool,
-    pub creation_entry: Option<Option<Document>>,
-    pub active_proof: Option<Option<Document>>,
-}
-
-/// Capture an already-loaded segmented Agent row in the exclusive transaction
-/// scope without repeating its `agents.find_one` read, reusing any prefetched
-/// metadata from the same transaction snapshot.
-pub(in crate::store) async fn capture_transaction_segmented_row(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    row: &Document,
-    prefetched: Option<PrefetchedSegmentedCapture>,
-    scope: &mut TransactionScope<'_>,
-) -> Result<CapturedLog, TransactionLogError> {
-    if crate::store::agents::read_agent(row)? != *current {
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    if super::read_format(row)?.is_none() {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    let context = SourceContext::Transaction {
-        identity: scope.identity(),
-        database: store.agents.namespace().db,
-    };
-    match prefetched {
-        Some(prefetched) => {
-            segmented::read_prefetched(
-                store,
-                current,
-                row,
-                scope.session(),
-                context,
-                segmented::PrefetchedFields {
-                    head: super::reads::PrefetchedHead {
-                        head: prefetched.head,
-                        corrupt_audit: prefetched.corrupt_audit,
-                        unexpected_seal: None,
-                        creation: prefetched.creation_entry,
-                        outside: None,
-                        segments_empty: prefetched.segments_empty,
-                    },
-                    projection: prefetched.projection,
-                    active_proof: prefetched.active_proof,
-                },
-            )
-            .await
-        }
-        None => {
-            segmented::read(
-                store,
-                current,
-                row,
-                scope.session(),
-                context,
-                false,
-                segmented::ReadBudget::Standard,
-            )
-            .await
-        }
-    }
-}
-
 /// Only the exclusive scope can establish transaction identity.
 pub(in crate::store) async fn capture_transaction(
     store: &MongoSandboxStore,
     current: &Agent,
     scope: &mut TransactionScope<'_>,
-) -> Result<CapturedLog, TransactionLogError> {
-    capture_transaction_for(store, current, scope, ScanCaller::Other).await
-}
-
-pub(in crate::store) async fn capture_transaction_for(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    scope: &mut TransactionScope<'_>,
-    caller: ScanCaller,
 ) -> Result<CapturedLog, TransactionLogError> {
     let row = scope
         .find_one(&store.agents, doc! {"_id":current.id.as_str()})
@@ -323,16 +234,7 @@ pub(in crate::store) async fn capture_transaction_for(
         identity: scope.identity(),
         database: store.agents.namespace().db,
     };
-    source(
-        store,
-        current,
-        &row,
-        scope.session(),
-        context,
-        false,
-        caller,
-    )
-    .await
+    source(store, current, &row, scope.session(), context, false).await
 }
 
 /// Size the exact segment that the conversation writer will hash. Keep the

@@ -7,7 +7,7 @@ import { ManagerNavigation } from './ManagerNavigation';
 import { navigationFixture } from '../test/hierarchy';
 import { chooseOption, expandNavigationFilters, openedOptions } from '../test/select';
 
-const items = ['provisioning', 'pausing', 'retiring', 'retired'].map((status) => {
+const items = ['provisioning', 'installing', 'retiring', 'retired'].map((status) => {
   const item = navigationFixture()[0]!;
   return {
     ...item,
@@ -114,9 +114,6 @@ it.each([
       'Working',
       'Waiting for approval',
       'Preparing',
-      'Stopping',
-      'Restarting',
-      'Deleting',
       'Paused',
       'Stopped',
       'Failed',
@@ -138,7 +135,7 @@ it.each([
   },
 );
 
-it.each(['Provisioning', 'Pausing'])(
+it.each(['Provisioning', 'Installing'])(
   'aligns %s rows, count and empty state without changing deletion progress',
   async (label) => {
     const callbacks = { onAction: vi.fn(), onNavigate: vi.fn() };
@@ -185,12 +182,12 @@ it('restores each view after returning, remounting and clearing without opening 
   await expandNavigationFilters(user);
   await chooseOption(user, 'Agent status filter', 'Working');
   await environments(user);
-  await chooseOption(user, 'Sandbox status filter', 'Pausing');
+  await chooseOption(user, 'Sandbox status filter', 'Installing');
   await user.click(screen.getByRole('button', { name: 'Tasks' }));
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
   await environments(user);
   expect(screen.getByRole('button', { name: 'Sandbox status filter' })).toHaveTextContent(
-    'Pausing',
+    'Installing',
   );
   view.unmount();
   view = render(<ManagerNavigation {...props} />);
@@ -199,7 +196,7 @@ it('restores each view after returning, remounting and clearing without opening 
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
   await environments(user);
   expect(screen.getByRole('button', { name: 'Sandbox status filter' })).toHaveTextContent(
-    'Pausing',
+    'Installing',
   );
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   view.unmount();
@@ -227,7 +224,7 @@ it('keeps scope and viewer filters separate and resets the environment view on a
   });
   const view = render(<ManagerNavigation {...props} client={client} />);
   await environments(user);
-  await chooseOption(user, 'Sandbox status filter', 'Pausing');
+  await chooseOption(user, 'Sandbox status filter', 'Installing');
   await chooseOption(user, 'Navigation scope', 'Shared');
   expect(screen.getByRole('button', { name: 'Sandbox status filter' })).toHaveTextContent(
     'All statuses',
@@ -249,7 +246,7 @@ it('keeps scope and viewer filters separate and resets the environment view on a
   );
   await chooseOption(user, 'Navigation scope', 'Personal');
   expect(screen.getByRole('button', { name: 'Sandbox status filter' })).toHaveTextContent(
-    'Pausing',
+    'Installing',
   );
   await chooseOption(user, 'Navigation scope', 'Shared');
   view.rerender(<ManagerNavigation {...props} client={client} viewerId="another-viewer" />);
@@ -270,12 +267,14 @@ it('shows a storage failure notice and still filters immediately', async () => {
   render(<ManagerNavigation {...props} />);
   const user = userEvent.setup();
   await environments(user);
-  await chooseOption(user, 'Sandbox status filter', 'Pausing');
+  await chooseOption(user, 'Sandbox status filter', 'Installing');
   expect(screen.getByRole('status')).toHaveTextContent(
     'Filters apply now but cannot be remembered after refresh.',
   );
   expect(
-    screen.getByRole('tree', { name: 'Pausing sandboxes' }).querySelectorAll('[role="treeitem"]'),
+    screen
+      .getByRole('tree', { name: 'Installing sandboxes' })
+      .querySelectorAll('[role="treeitem"]'),
   ).toHaveLength(1);
 });
 
@@ -318,7 +317,7 @@ it('discards a late shared inventory response from the previous viewer', async (
             last_activity_at: '2026-11-01T00:00:00Z',
             id: 'sbx_old',
             name: 'Previous viewer resource',
-            status: 'pausing',
+            status: 'installing',
             agent_count: 0,
             workspace_count: 0,
             worktree_count: 0,

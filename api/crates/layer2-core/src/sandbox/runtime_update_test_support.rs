@@ -1,6 +1,6 @@
 use super::*;
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
-use layer3_adapter::{RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION};
+use layer3_adapter::{RuntimeImage, RUNTIME_CONTRACT_LABEL};
 
 pub(super) fn native() -> Sandbox {
     let mut sandbox = super::lifecycle_test_support::sandbox();
@@ -14,7 +14,7 @@ pub(super) fn native() -> Sandbox {
     sandbox
 }
 
-pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
+fn home(id: &crate::SandboxId) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
@@ -35,14 +35,10 @@ pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (
-                            RUNTIME_CONTRACT_LABEL.into(),
-                            RUNTIME_CONTRACT_VERSION.to_string(),
-                        ),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -81,15 +77,15 @@ pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
         cleaned: false,
     }));
     home.bind(HomeVolumeReceipt {
-        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+        native_authority: Some(Box::new(NativePoolHomeOrigin {
             claim,
-            "sandbox-uid".into(),
-            "storage-uid".into(),
-        ))),
+            sandbox_uid: "sandbox-uid".into(),
+            pvc_uid: "pvc-uid".into(),
+        })),
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "home-member".into(),
-        storage_generation: "storage-uid".into(),
+        storage_generation: "pvc-uid".into(),
     })
     .unwrap();
     home

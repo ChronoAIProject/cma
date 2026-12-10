@@ -28,10 +28,8 @@ pub struct Binding {
     pub runtime_container_id: Option<String>,
     pub restart_count: Option<i32>,
     pub runtime_generation: Option<u64>,
-    #[serde(rename = "pvc_name")]
-    pub volume_name: String,
-    #[serde(rename = "pvc_uid")]
-    pub volume_uid: String,
+    pub pvc_name: String,
+    pub pvc_uid: String,
     pub kind: BindingKind,
     pub cpu_limit_cores: Option<f64>,
     pub memory_limit_bytes: Option<f64>,
@@ -73,12 +71,12 @@ impl Binding {
             if self.kind == BindingKind::Compute {
                 "pod"
             } else {
-                layer3_adapter::sandbox_metrics::VOLUME_IDENTITY_KIND
+                "pvc"
             },
             if self.kind == BindingKind::Compute {
                 self.pod_uid.as_deref().unwrap_or("")
             } else {
-                &self.volume_uid
+                &self.pvc_uid
             }
         )
     }

@@ -11,17 +11,17 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
         [(1_i64, 1_i64), (3, 1), (1, 3), (3, 3), (4, 1), (4, 3)]
     {
         let (client, name, store, agent, mut observed) = fixture().await;
-        let open_proof = proof(&agent, &observed.worktree);
         let workspace_before_change = store
             .get_workspace(&agent.workspace_id)
             .await
             .unwrap()
             .unwrap();
-        {
+        if sandbox_version != 1 {
             let sandbox = &mut observed.sandbox;
             let previous = sandbox.revision;
-            sandbox.work.authority_protocol = (sandbox_version == 3).then_some(RenewedV1);
-            if sandbox_version == 4 {
+            if sandbox_version == 3 {
+                sandbox.work.authority_protocol = Some(RenewedV1);
+            } else {
                 let reservation = store
                     .native_prepared
                     .find_one(doc! {"_id": sandbox.id.as_str(), "state": "claimed"})
@@ -39,9 +39,6 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                         .unwrap()
                         .to_owned(),
                 );
-            } else {
-                // Prepared admission normally installs the version-4 proof.
-                sandbox.work.prepared_installation_digest = None;
             }
             sandbox.revision += 1;
             store.save_sandbox(previous, sandbox.clone()).await.unwrap();
@@ -56,24 +53,7 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 .await
                 .unwrap();
         }
-        // Independent benign parent revision updates remain eligible when the
-        // publication carries the newly observed parent.
-        let mut newer = observed.sandbox.clone();
-        newer.revision += 1;
-        newer.updated_at = "2026-09-05T00:01:00Z".into();
-        store
-            .save_sandbox(observed.sandbox.revision, newer.clone())
-            .await
-            .unwrap();
         let done = completion(&agent, &observed.worktree);
-        assert!(matches!(
-            store
-                .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof,)
-                .await,
-            Err(SandboxStoreError::Conflict) | Ok(false)
-        ));
-        assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-        observed.sandbox = newer;
         if workspace_version == 3 {
             // The parallel Workspace read can complete before the Sandbox read.
             // A second reader of the same Sandbox cannot certify this context.
@@ -83,7 +63,7 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 worktree: observed.worktree.clone(),
             };
             let rejected = store
-                .commit_prepared_agent_open_ready(done.clone(), mixed, &open_proof)
+                .commit_prepared_agent_open_ready(done.clone(), mixed)
                 .await;
             assert!(matches!(
                 rejected,
@@ -92,24 +72,13 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
             assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
         }
         assert!(store
-            .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
+            .commit_prepared_agent_open_ready(done.clone(), observed.clone())
             .await
             .unwrap());
         assert!(!store
-            .commit_prepared_agent_open_ready(done.clone(), observed.clone(), &open_proof)
+            .commit_prepared_agent_open_ready(done.clone(), observed.clone())
             .await
             .unwrap());
-        let row = store
-            .agents
-            .find_one(doc! {"_id": agent.id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        let fence = i64::try_from(agent.operation_lease().unwrap().op_fence).unwrap();
-        assert_eq!(
-            row.get_document("op_lease").unwrap(),
-            &doc! {"op_fence": fence}
-        );
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap().unwrap(),
             done.agent
@@ -133,18 +102,8 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                row.get_i64("document_schema_version").unwrap(),
-                schema,
-                "{} for parent schemas ({sandbox_version}, {workspace_version})",
-                collection.name(),
-            );
-            assert_eq!(
-                row.get_i64("agent_prepared_open_ready_fence").unwrap(),
-                1,
-                "{} for parent schemas ({sandbox_version}, {workspace_version})",
-                collection.name(),
-            );
+            assert_eq!(row.get_i64("document_schema_version").unwrap(), schema);
+            assert_eq!(row.get_i64("agent_prepared_open_ready_fence").unwrap(), 1);
         }
         client.database(&name).drop().await.unwrap();
     }
@@ -153,7 +112,74 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
-    super::startup::assert_pause_fences_startup().await;
+    use layer2_core::sandbox::{
+        store::{
+            SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
+            SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+        },
+        SandboxLifecycleOperation, SandboxStatus,
+    };
+
+    let (client, name, store, agent, observed) = fixture().await;
+    let SandboxLifecycleCommandResult::Accepted(pause) = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            observed.sandbox.id.clone(),
+            observed.sandbox.owner.clone(),
+            layer2_core::now_rfc3339(),
+            None,
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("owner pause admission was refused");
+    };
+    assert_eq!(
+        pause.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
+    );
+    assert_eq!(pause.sandbox.status, SandboxStatus::Pausing);
+    assert!(matches!(
+        pause.sandbox.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Pause { .. })
+    ));
+    assert!(pause.sandbox.lifecycle.home.is_some());
+    let paused = store
+        .get_sandbox(&observed.sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(paused, pause.sandbox);
+    let done = completion(&agent, &observed.worktree);
+    let stale = store
+        .commit_prepared_agent_open_ready(done.clone(), observed.clone())
+        .await;
+    assert!(matches!(
+        stale,
+        Err(SandboxStoreError::Conflict) | Ok(false)
+    ));
+    let current = PreparedAgentOpenContext {
+        sandbox: paused,
+        ..observed
+    };
+    assert!(!store
+        .commit_prepared_agent_open_ready(done, current.clone())
+        .await
+        .unwrap());
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+    for (collection, id) in [
+        (&store.sandboxes, current.sandbox.id.as_str()),
+        (&store.workspaces, current.workspace.id.as_str()),
+        (&store.worktrees, current.worktree.id.as_str()),
+        (&store.native_prepared, current.sandbox.id.as_str()),
+    ] {
+        let row = collection
+            .find_one(doc! {"_id": id})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!row.contains_key("agent_prepared_open_ready_fence"));
+    }
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -161,24 +187,10 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
 async fn prepared_open_ready_preserves_an_independent_parent_renewal() {
     use layer2_core::sandbox::store::SandboxWorkerStore;
     let (client, name, store, agent, mut observed) = fixture().await;
-    let open_proof = proof(&agent, &observed.worktree);
     let now = layer2_core::now_rfc3339();
     let until = crate::store::sandbox_mongo_integration_tests::work_lease_deadline();
-    // Active parents have no queued ordinary work under numbered admission.
-    // Establish the retained ordinary claim that this renewal must preserve.
-    let previous = observed.sandbox.revision;
-    observed
-        .sandbox
-        .work
-        .claim("parent-worker".into(), &now, until)
-        .unwrap();
-    observed.sandbox.revision += 1;
-    store
-        .save_sandbox(previous, observed.sandbox.clone())
-        .await
-        .unwrap();
     observed.sandbox = store
-        .get_sandbox(&observed.sandbox.id)
+        .claim_sandbox_work(&observed.sandbox.id, "parent-worker", now.clone(), until)
         .await
         .unwrap()
         .unwrap();
@@ -195,11 +207,7 @@ async fn prepared_open_ready_preserves_an_independent_parent_renewal() {
         .unwrap();
     assert!(extended > observed.sandbox.work.lease.as_ref().unwrap().expires_at);
     assert!(store
-        .commit_prepared_agent_open_ready(
-            completion(&agent, &observed.worktree),
-            observed.clone(),
-            &open_proof
-        )
+        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), observed.clone())
         .await
         .unwrap());
     let parent = successor
@@ -242,14 +250,9 @@ async fn prepared_open_ready_reads_eligibility_once_inside_its_publication_trans
         workspace,
         worktree,
     };
-    let open_proof = proof(&agent, &observed.worktree);
     trace.lock().unwrap().clear();
     assert!(store
-        .commit_prepared_agent_open_ready(
-            completion(&agent, &observed.worktree),
-            observed,
-            &open_proof
-        )
+        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), observed,)
         .await
         .unwrap());
     let commands = trace.lock().unwrap().clone();
@@ -282,7 +285,6 @@ async fn prepared_open_ready_reads_eligibility_once_inside_its_publication_trans
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_ineligible_snapshot_leaves_all_publication_records_unchanged() {
     let (client, name, store, agent, observed) = fixture().await;
-    let open_proof = proof(&agent, &observed.worktree);
     let mut incompatible = observed.clone();
     incompatible.sandbox.credential.delivered = false;
     let collections = [
@@ -309,11 +311,7 @@ async fn prepared_open_ready_ineligible_snapshot_leaves_all_publication_records_
         );
     }
     assert!(!store
-        .commit_prepared_agent_open_ready(
-            completion(&agent, &observed.worktree),
-            incompatible,
-            &open_proof
-        )
+        .commit_prepared_agent_open_ready(completion(&agent, &observed.worktree), incompatible,)
         .await
         .unwrap());
     for (collection, expected) in collections.into_iter().zip(before) {
@@ -369,7 +367,6 @@ async fn prepared_open_ready_preparation_write_conflicts_with_the_consumed_snaps
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() {
     let (client, name, store, agent, observed) = fixture().await;
-    let open_proof = proof(&agent, &observed.worktree);
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
@@ -406,7 +403,7 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
     session.abort_transaction().await.unwrap();
     assert!(matches!(
         store
-            .commit_prepared_agent_open_ready(done, observed.clone(), &open_proof)
+            .commit_prepared_agent_open_ready(done, observed.clone())
             .await,
         Err(SandboxStoreError::Corrupt(message))
             if message.starts_with("unsupported document schema version ")
@@ -434,56 +431,5 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
             .unwrap();
         assert!(!row.contains_key("agent_prepared_open_ready_fence"));
     }
-    client.database(&name).drop().await.unwrap();
-}
-
-pub(super) async fn assert_parent_write_conflicts_after_snapshot_read() {
-    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
-    let (client, name, store, agent, observed) = fixture().await;
-    let mut session = client.start_session().await.unwrap();
-    let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    scope
-        .find_one(&store.sandboxes, doc! {"_id":observed.sandbox.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut pause = client.start_session().await.unwrap();
-    crate::store::sandbox_mongo::start_transaction(&mut pause)
-        .await
-        .unwrap();
-    let (pausing, lease) = store
-        .stage_retained_pause(
-            &mut pause,
-            &observed.sandbox,
-            RetainedPause {
-                operation_id: "prepared-ready-parent-race",
-                owner_member: "open-worker",
-                owner_epoch: 1,
-                at: "2026-09-05T00:00:00Z",
-                cause: RetainedPauseCause::Manual,
-                notice: None,
-            },
-        )
-        .await
-        .unwrap();
-    pause.commit_transaction().await.unwrap();
-    assert_eq!(pausing.status, layer2_core::sandbox::SandboxStatus::Pausing);
-    assert_eq!(pausing.in_flight_operation(), Some(&lease));
-    assert!(
-        matches!(apply_publication_observed(&store,&completion(&agent,&observed.worktree),Some((&observed, &proof(&agent, &observed.worktree))),None,&mut publication_history::AttemptHistory::default(),PublicationGuards::default(),scope).await,Err(ApplyError::Driver(error)) if is_transient(&error))
-    );
-    session.abort_transaction().await.unwrap();
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-    assert!(matches!(
-        store
-            .commit_prepared_agent_open_ready(
-                completion(&agent, &observed.worktree),
-                observed.clone(),
-                &proof(&agent, &observed.worktree),
-            )
-            .await,
-        Err(SandboxStoreError::Conflict) | Ok(false)
-    ));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
     client.database(&name).drop().await.unwrap();
 }

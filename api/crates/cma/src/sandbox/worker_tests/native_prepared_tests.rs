@@ -2,12 +2,7 @@ use super::*;
 use crate::sandbox::native_prepared::{prepare_step, retire_step};
 use layer2_core::profiles::{content_digest, AgentProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::{
-    ProvisioningExecution, RuntimeBinding, WarmSandbox, WarmSandboxPlan, WarmSandboxState,
-    WarmWorkspacePlan,
-};
-use layer3_adapter::wire::v4::{
-    CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
-    RuntimeIdentity,
+    ProvisioningExecution, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspacePlan,
 };
 
 #[path = "installation_transfer_tests.rs"]
@@ -17,46 +12,10 @@ mod workspace_transfer_tests;
 
 #[path = "native_prepared_guard_tests.rs"]
 mod native_prepared_guard_tests;
-pub(in crate::sandbox::worker_tests) use native_prepared_guard_tests::assert_prepared_terminal_transactions;
-#[path = "native_prepared_cold_am_tests.rs"]
-mod native_prepared_cold_am_tests;
 #[path = "native_prepared_guidance_tests.rs"]
 mod native_prepared_guidance_tests;
 #[path = "native_prepared_health_tests.rs"]
 mod native_prepared_health_tests;
-
-fn rotate_request(
-    id: &SandboxId,
-    binding: &RuntimeBinding,
-    home: &HomeVolumeAttachment,
-    action: &str,
-) -> RotateCredentialRequest {
-    let fence = 1;
-    let rt_op_id = layer2_core::DeterministicKeyTree::new(id.as_str(), action, fence)
-        .supervisor_operation_key("rotate_credential")
-        .to_string();
-    RotateCredentialRequest::new_v4(
-        fence,
-        RotateCredentialPayload {
-            rt_op_id,
-            credential: CredentialPlan {
-                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-        },
-        MutationProvenance {
-            originating_fence: fence,
-            runtime: RuntimeIdentity {
-                sandbox_id: id.to_string(),
-                generation: binding.provision_generation.unwrap(),
-                home_identity: home.identity().unwrap(),
-                boot_id: binding.boot_id.clone().unwrap(),
-            },
-            workspace_id: None,
-        },
-    )
-}
 
 async fn reservation(harness: &Harness) -> WarmSandbox {
     let mut parent = harness.create().await;
@@ -211,7 +170,6 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
     let mut record = reservation(&harness).await;
-    harness.backend.record_workspace_recovery_requests();
     let mut proof: Option<NativePreparedWorkspaceProof> = None;
     for _ in 0..20 {
         (record, proof) = prepare_step_with_proof(
@@ -235,15 +193,21 @@ async fn native_workspace_proof_captures_real_receipts_across_preparation_restar
     assert_eq!(record.state, WarmSandboxState::Ready);
     let proof = proof.unwrap();
     assert!(proof.setup.is_some());
-    let requests = harness.backend.workspace_recovery_requests();
-    let [(_, HostedMutation::InitializeWorkspace(initialize))] = requests.as_slice() else {
-        panic!("expected one Workspace initialization across preparation restarts");
-    };
+    let requests = harness.backend.requests().await;
     assert_eq!(
-        initialize.request.workspace.workspace_id,
-        record.workspaces[0].id.as_str()
+        requests
+            .iter()
+            .filter(|(_, frame)| matches!(frame, RequestFrame::PrepareWorkspace(_)))
+            .count(),
+        1
     );
-    assert!(initialize.request.setup.commands.is_empty());
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(_, frame)| matches!(frame, RequestFrame::WorkspaceSetup(_)))
+            .count(),
+        1
+    );
     let (retained, retained_proof) = prepare_step_with_proof(
         adapter(&harness, pools.clone()).as_ref(),
         "test",
@@ -315,13 +279,16 @@ async fn native_prepared_owner_credential_contamination_retires_exact_runtime() 
     )
     .await
     .unwrap();
-    let binding = prepared.runtime.as_ref().unwrap();
-    let home = prepared.home.as_ref().unwrap().attachment().unwrap();
-    let handle = RuntimeHandle::new(&binding.runtime_id);
+    let handle = RuntimeHandle::new(&prepared.runtime.as_ref().unwrap().runtime_id);
     adapter
-        .rotate_credential(
+        .deliver_credential(
             &handle,
-            &rotate_request(&prepared.id, binding, &home, "fixture-contamination"),
+            layer3_adapter::CredentialFrame {
+                operation_id: "fixture-contamination".into(),
+                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
         )
         .await
         .unwrap();
@@ -427,93 +394,4 @@ async fn native_prepared_rejects_custom_setup_before_allocating_capacity() {
     assert!(advance(&harness, &pools, &record).await.is_err());
     assert!(pools.calls.lock().unwrap().is_empty());
     assert!(harness.actions.snapshot().is_empty());
-}
-
-#[tokio::test]
-async fn native_prepared_releases_idle_transport_only_on_ready_verify_and_retire() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let pools = pools(&harness, &[]);
-    let mut record = reservation(&harness).await;
-    for _ in 0..20 {
-        record = advance(&harness, &pools, &record).await.unwrap();
-        if record.state == WarmSandboxState::Ready {
-            break;
-        }
-        assert!(
-            pools.released_idle_handles.lock().unwrap().is_empty(),
-            "bootstrap steps must retain pooled transport reuse until Ready"
-        );
-    }
-    assert_eq!(record.state, WarmSandboxState::Ready);
-    let handle = RuntimeHandle::new(&record.runtime.as_ref().unwrap().runtime_id);
-    assert_eq!(
-        *pools.released_idle_handles.lock().unwrap(),
-        vec![handle.clone()],
-        "transition to Ready must evict idle transport immediately"
-    );
-
-    // ready::verify on a healthy Ready slot evicts its idle probe transport.
-    let verified = advance(&harness, &pools, &record).await.unwrap();
-    assert_eq!(verified.state, WarmSandboxState::Ready);
-    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 2);
-
-    // ready::verify detecting restart transitions to Retiring and evicts idle transport.
-    harness
-        .backend
-        .restart_persistent_process(&handle)
-        .await
-        .unwrap();
-    let retiring = advance(&harness, &pools, &verified).await.unwrap();
-    assert_eq!(retiring.state, WarmSandboxState::Retiring);
-    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 3);
-
-    // retire_step evicts any idle transport on the retiring runtime.
-    let _ = retire_step(adapter(&harness, pools.clone()).as_ref(), &retiring)
-        .await
-        .unwrap();
-    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 4);
-}
-
-#[tokio::test(start_paused = true)]
-async fn native_prepared_retire_step_polls_transient_gc_without_30s_stall() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let pools = pools(&harness, &[]);
-    let mut record = reservation(&harness).await;
-    while record
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .is_none()
-    {
-        record = advance(&harness, &pools, &record).await.unwrap();
-    }
-    record.state = WarmSandboxState::Retiring;
-    record = persist(&harness, record).await;
-    pools.fail_next("cleanup");
-    pools.fail_next("cleanup");
-    pools.fail_next("remove");
-
-    let started = tokio::time::Instant::now();
-    for _ in 0..10 {
-        record = persist(
-            &harness,
-            retire_step(adapter(&harness, pools.clone()).as_ref(), &record)
-                .await
-                .unwrap(),
-        )
-        .await;
-        if record.state == WarmSandboxState::Retired {
-            break;
-        }
-    }
-    let elapsed = started.elapsed();
-    assert_eq!(record.state, WarmSandboxState::Retired);
-    assert!(record.home.as_ref().unwrap().released);
-    assert!(
-        elapsed < Duration::from_secs(3),
-        "foreground GC transient unavailability should resolve via bounded poll, not 30s stall (elapsed={elapsed:?})"
-    );
-    let calls = pools.calls();
-    assert_eq!(calls.iter().filter(|c| **c == "cleanup").count(), 3);
-    assert_eq!(calls.iter().filter(|c| **c == "remove").count(), 2);
 }

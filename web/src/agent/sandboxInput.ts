@@ -4,7 +4,6 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import {
-  sandboxCheckpointCaptureHeld,
   sandboxLifecycleLabel,
   sandboxRefreshDelay,
   sandboxUnavailableNotice,
@@ -13,7 +12,7 @@ import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
 import { createPollDelay, sandboxPollKey } from '../sandbox/pollDelay';
 
 // Refresh at the existing cadence, leaving a full request timeout before expiry.
-// Server admission still fences lifecycle and current authority.
+// Server admission still fences checkpoint, lifecycle and current authority.
 const READ_TIMEOUT_MS = 10_000;
 const FAILURE_LIMIT = 2;
 type StaleReason = 'revalidating' | 'unavailable';
@@ -22,6 +21,7 @@ class InvalidObservation extends Error {}
 export interface SandboxInputAvailability {
   readonly allowed: boolean;
   readonly notice?: string;
+  readonly savingStartedAt?: string;
 }
 
 export type SandboxResourceAvailability =
@@ -145,8 +145,7 @@ export function useSandboxInput(
               owner !== undefined &&
               sandbox.owner === owner &&
               sandbox.status === 'reviving' &&
-              sandbox.lifecycle?.operation?.opKind === 'revive_sandbox' &&
-              sandbox.lifecycle.operation.phase === 'executing'
+              sandbox.lifecycle?.operation?.purpose === 'revive'
                 ? client.readAgent(agentId, { signal })
                 : undefined,
             ),
@@ -284,7 +283,10 @@ function resourceAvailability(observation: Observation | undefined): SandboxReso
       state: 'paused',
       notice: 'Sandbox paused. Your work is preserved. Resume the Sandbox to use live Computer.',
     };
-  if (sandbox.status !== 'active' || !sandbox.runtimeVersion?.trim())
+  if (
+    !['active', 'credential_rotating'].includes(sandbox.status) ||
+    !sandbox.runtimeVersion?.trim()
+  )
     return {
       state: 'inactive',
       notice:
@@ -300,6 +302,7 @@ function inputAvailability(
 ): SandboxInputAvailability {
   if (observation === undefined) return { allowed: false, notice: 'Checking Sandbox status.' };
   const { sandbox, stale } = observation;
+  const savingStartedAt = sandbox?.lifecycle?.checkpoint?.startedAt;
   if (stale)
     return {
       allowed: false,
@@ -307,18 +310,24 @@ function inputAvailability(
         observation.staleReason === 'revalidating'
           ? 'Checking Sandbox status.'
           : 'Sandbox status is unavailable. Reconnecting.',
+      savingStartedAt,
     };
   if (sandbox?.lifecycle === undefined)
     return { allowed: false, notice: 'Message availability is not reported.' };
-  if (sandbox.status === 'failed' || sandbox.status === 'retired')
-    return { allowed: false, notice: 'This Sandbox is unavailable. Messages cannot be sent.' };
-  if (sandboxCheckpointCaptureHeld(sandbox))
+  if (sandbox.lifecycle.checkpoint !== undefined)
     return {
       allowed: false,
-      notice: 'Progress is being saved. Messages will be available when saving finishes.',
+      notice: `${sandbox.lifecycle.checkpoint.phase === 'capture' ? 'Saving progress' : 'Finishing save'}. Messages will be available when saving finishes.`,
+      savingStartedAt,
     };
+  if (sandbox.status === 'failed' || sandbox.status === 'retired')
+    return { allowed: false, notice: 'This Sandbox is unavailable. Messages cannot be sent.' };
   if (queueWhileStarting && observation.bootstrapAllowed) return { allowed: true };
   if (observation.revivalAllowed) return { allowed: true };
+  // Credential delivery replaces the live proxy's key without replacing its
+  // runtime or conversation. Lifecycle/checkpoint barriers remain authoritative.
+  if (sandbox.status === 'credential_rotating' && sandbox.lifecycle.operation === undefined)
+    return { allowed: true };
   if (
     sandbox.lifecycle.operation !== undefined ||
     (sandbox.status !== 'active' && (queueWhileStarting || sandbox.status !== 'paused'))
@@ -331,8 +340,13 @@ function inputAvailability(
   const eligibility =
     sandbox.status === 'paused' ? sandbox.lifecycle.revive : sandbox.lifecycle.pause;
   if (!eligibility.allowed) {
+    if (eligibility.reason === 'checkpoint_in_progress')
+      return {
+        allowed: false,
+        notice: 'Progress is being saved. Messages will be available when saving finishes.',
+      };
     // Starting v2 messages are durably queued, so preparation work need not finish first.
-    // Fresh Active status and the operation barrier above still apply.
+    // Fresh Active status and the operation/checkpoint barriers above still apply.
     if (eligibility.reason === 'work_in_progress' && !queueWhileStarting)
       return {
         allowed: false,

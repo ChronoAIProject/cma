@@ -9,8 +9,9 @@ use mongodb::bson::Document;
 use mongodb::options::IndexOptions;
 use mongodb::IndexModel;
 
-use super::read_transaction;
-use super::sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS};
+use super::sandbox_mongo::{
+    is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+};
 
 mod admission;
 mod artifacts;
@@ -28,10 +29,8 @@ mod observation;
 pub(super) mod records;
 mod sandbox_inventory;
 mod snapshot;
-pub(super) use snapshot::read_in_transaction as read_snapshot_in_transaction;
 pub(super) mod snapshot_lineage;
 mod snapshot_session;
-mod startup_command;
 
 pub(super) async fn read_execution_snapshot(
     store: &MongoSandboxStore,
@@ -64,25 +63,6 @@ impl From<mongodb::error::Error> for ReadError {
 
 #[async_trait::async_trait]
 impl ResourceAccessStore for MongoSandboxStore {
-    async fn manual_startup_command_is_current(
-        &self,
-        envelope: &layer2_core::sandbox::agent_io::AgentCommandEnvelope,
-    ) -> Result<bool, ResourceAccessStoreError> {
-        startup_command::is_current(self, envelope).await
-    }
-
-    async fn personal_sandbox_page_fence(
-        &self,
-        sandboxes: &[layer2_core::sandbox::Sandbox],
-    ) -> Result<
-        Option<Vec<layer2_core::resource_access::PersonalSandboxFence>>,
-        ResourceAccessStoreError,
-    > {
-        personal_inventory::sandbox_fence::fence(self, sandboxes)
-            .await
-            .map(Some)
-    }
-
     async fn personal_agent_inventory_fence(
         &self,
         agents: &[layer2_core::sandbox::Agent],
@@ -152,12 +132,14 @@ impl ResourceAccessStore for MongoSandboxStore {
         query: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut session) = read_transaction::open(&self.client, "organization_sandboxes")
+            let mut session = self
+                .client
+                .start_session()
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?
-            else {
-                continue;
-            };
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
             let result = sandbox_inventory::read(self, organization, query, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -177,12 +159,14 @@ impl ResourceAccessStore for MongoSandboxStore {
         query: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut session) = read_transaction::open(&self.client, "shared_sandboxes")
+            let mut session = self
+                .client
+                .start_session()
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?
-            else {
-                continue;
-            };
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
             let result =
                 sandbox_inventory::read_shared(self, recipient, organizations, query, &mut session)
                     .await;
@@ -223,12 +207,14 @@ impl ResourceAccessStore for MongoSandboxStore {
             return Err(ResourceAccessStoreError::Unavailable);
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut session) = read_transaction::open(&self.client, "organization_agents")
+            let mut session = self
+                .client
+                .start_session()
                 .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?
-            else {
-                continue;
-            };
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
             let result = inventory::read(self, organization, query, page, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
@@ -293,13 +279,14 @@ impl ResourceAccessStore for MongoSandboxStore {
             return Err(ResourceAccessStoreError::Unavailable);
         }
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut session) =
-                read_transaction::open(&self.client, "resource_access_snapshots")
-                    .await
-                    .map_err(|_| ResourceAccessStoreError::Unavailable)?
-            else {
-                continue;
-            };
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?;
             let result: Result<Vec<_>, ReadError> = async {
                 let mut snapshots = Vec::with_capacity(targets.len());
                 for target in targets {
@@ -319,10 +306,6 @@ impl ResourceAccessStore for MongoSandboxStore {
             }
         }
         Err(ResourceAccessStoreError::Unavailable)
-    }
-
-    fn supports_direct_personal_command_admission(&self) -> bool {
-        true
     }
 }
 
@@ -360,16 +343,16 @@ async fn ensure_index(
     name: &str,
     keys: Document,
 ) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(
-        collection,
-        [IndexModel::builder()
-            .keys(keys)
-            .options(IndexOptions::builder().name(name.to_owned()).build())
-            .build()],
-    )
-    .await
-    .map(|_| ())
-    .map_err(|_| {
-        layer2_core::StoreError::Unavailable("create resource authorization indexes".into())
-    })
+    collection
+        .create_index(
+            IndexModel::builder()
+                .keys(keys)
+                .options(IndexOptions::builder().name(name.to_owned()).build())
+                .build(),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|_| {
+            layer2_core::StoreError::Unavailable("create resource authorization indexes".into())
+        })
 }

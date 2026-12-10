@@ -1,14 +1,14 @@
 //! Native pool Pods have no network listener or tenant identity until assigned.
 //! Kubernetes exec forwards the assignment through stdin to this local socket.
 use std::collections::BTreeMap;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use layer3_adapter::runtime_bootstrap::{
-    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
-    MAX_RUNTIME_BOOTSTRAP_BYTES,
+    valid_pod_uid, RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
+    MAX_RUNTIME_BOOTSTRAP_BYTES, RUNTIME_BOOTSTRAP_SOCKET,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -17,14 +17,6 @@ use tokio::sync::{oneshot, Mutex};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::{config::RuntimeConfig, control_auth::ControlAuth};
-
-#[path = "pool_bootstrap_socket.rs"]
-mod socket;
-
-#[cfg(test)]
-use socket::bind_socket;
-use socket::socket_path;
-pub(crate) use socket::{bind_assignment_socket, BoundAssignmentSocket};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 8;
@@ -67,34 +59,32 @@ struct Admission {
 }
 
 impl AssignmentServer {
-    #[cfg(test)]
     async fn start(
         path: PathBuf,
         pod_uid: String,
         base: BTreeMap<String, String>,
     ) -> Result<(Self, oneshot::Receiver<AssignedRuntime>), String> {
-        Self::from_bound(bind_socket(path, pod_uid, base)?)
-    }
-
-    fn from_bound(
-        bound: BoundAssignmentSocket,
-    ) -> Result<(Self, oneshot::Receiver<AssignedRuntime>), String> {
-        let socket::BoundParts {
-            listener: std_listener,
-            path,
-            inode,
-            pod_uid,
-            base,
-        } = bound.into_parts()?;
-        let listener = match UnixListener::from_std(std_listener) {
-            Ok(listener) => listener,
-            Err(_) => {
-                if std::fs::symlink_metadata(&path).is_ok_and(|m| m.ino() == inode) {
-                    let _ = std::fs::remove_file(&path);
-                }
-                return Err("cannot adopt runtime assignment socket".into());
-            }
-        };
+        if !valid_pod_uid(&pod_uid)
+            || !path.is_absolute()
+            || path.components().any(|p| {
+                matches!(
+                    p,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+            || base.contains_key("CHRONO_RUNTIME_CONTROL_TOKEN")
+            || base.contains_key("CHRONO_SANDBOX_ID")
+        {
+            return Err("invalid unassigned runtime configuration".into());
+        }
+        prepare_socket(&path).await?;
+        let listener =
+            UnixListener::bind(&path).map_err(|_| "cannot bind runtime assignment socket")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| "cannot protect runtime assignment socket")?;
+        let inode = std::fs::symlink_metadata(&path)
+            .map_err(|_| "cannot inspect runtime assignment socket")?
+            .ino();
         let (sender, receiver) = oneshot::channel();
         let admission = Arc::new(Mutex::new(Admission {
             receipt: None,
@@ -133,6 +123,34 @@ impl AssignmentServer {
             receiver,
         ))
     }
+}
+
+async fn prepare_socket(path: &Path) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or("invalid runtime assignment directory")?;
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|_| "cannot prepare runtime assignment directory")?;
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) => {
+            if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() } {
+                return Err("runtime assignment path is not an owned socket".into());
+            }
+            match UnixStream::connect(path).await {
+                Ok(_) => return Err("runtime assignment socket is already serving".into()),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    tokio::fs::remove_file(path)
+                        .await
+                        .map_err(|_| "cannot remove stale runtime assignment socket")?;
+                }
+                Err(_) => return Err("runtime assignment socket is unavailable".into()),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("cannot inspect runtime assignment path".into()),
+    }
+    Ok(())
 }
 
 async fn serve(
@@ -268,107 +286,87 @@ async fn accept(
     Ok(receipt)
 }
 
-pub(crate) async fn wait_for_assignment(
-    shutdown: &mut crate::ShutdownSignal,
-    prebound: Option<BoundAssignmentSocket>,
-) -> Result<(AssignedRuntime, AssignmentServer), String> {
-    let bound = match prebound {
-        Some(bound) => bound,
-        None => bind_assignment_socket()?,
-    };
-    let (server, receiver) = AssignmentServer::from_bound(bound)?;
+fn socket_path() -> PathBuf {
+    std::env::var_os("CHRONO_RUNTIME_BOOTSTRAP_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(RUNTIME_BOOTSTRAP_SOCKET))
+}
+
+pub(crate) async fn wait_for_assignment() -> Result<(AssignedRuntime, AssignmentServer), String> {
+    let pod_uid =
+        std::env::var("CHRONO_RUNTIME_POD_UID").map_err(|_| "runtime Pod UID is absent")?;
+    let (server, receiver) =
+        AssignmentServer::start(socket_path(), pod_uid, std::env::vars().collect()).await?;
     tokio::select! {
         runtime = receiver => runtime.map(|runtime| (runtime, server)).map_err(|_| "runtime assignment stopped".into()),
-        () = shutdown.wait() => Err("runtime assignment interrupted".into()),
+        () = crate::shutdown_signal() => Err("runtime assignment interrupted".into()),
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum AssignError {
-    Refused {
-        code: &'static str,
-        message: &'static str,
-    },
-    Retryable(String),
-}
-
-fn format_typed_assignment_refusal(code: &str) -> String {
-    serde_json::json!({
-        "error": code,
-        "refusal": true,
-    })
-    .to_string()
-}
-
-fn emit_typed_assignment_refusal(code: &str) {
-    use std::io::Write;
-    let line = format_typed_assignment_refusal(code);
-    let _ = writeln!(std::io::stderr(), "{line}");
-}
-
-pub(crate) fn assign_from_stdio() -> Result<(), String> {
-    let bytes = socket::read_stdin_bounded(MAX_RUNTIME_BOOTSTRAP_BYTES, IO_TIMEOUT)?;
+pub(crate) async fn assign_from_stdio() -> Result<(), String> {
+    let bytes = tokio::time::timeout(
+        IO_TIMEOUT,
+        tokio::task::spawn_blocking(|| {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .take(MAX_RUNTIME_BOOTSTRAP_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "cannot read runtime assignment")?;
+            if bytes.len() > MAX_RUNTIME_BOOTSTRAP_BYTES {
+                return Err("runtime assignment exceeds its bound");
+            }
+            Ok(bytes)
+        }),
+    )
+    .await
+    .map_err(|_| "runtime assignment input timed out")?
+    .map_err(|_| "runtime assignment input task failed")??;
     let request: RuntimeBootstrapRequest =
         serde_json::from_slice(&bytes).map_err(|_| "invalid runtime assignment input")?;
-    let receipt = match assign_sync(&socket_path(), &request) {
-        Ok(receipt) => receipt,
-        Err(AssignError::Refused { code, message }) => {
-            emit_typed_assignment_refusal(code);
-            return Err(message.into());
-        }
-        Err(AssignError::Retryable(message)) => return Err(message),
-    };
+    let receipt = assign(&socket_path(), &request).await?;
     let mut output =
         serde_json::to_vec(&receipt).map_err(|_| "cannot encode runtime assignment receipt")?;
     output.push(b'\n');
-    // Post-assignment receipt write errors must stay plain/retryable, never typed refusals.
     std::io::Write::write_all(&mut std::io::stdout(), &output)
         .map_err(|_| "cannot write runtime assignment receipt".into())
 }
 
-fn assign_sync(
-    path: &Path,
-    request: &RuntimeBootstrapRequest,
-) -> Result<RuntimeBootstrapReceipt, AssignError> {
-    request.validate().map_err(|_| AssignError::Refused {
-        code: "invalid_runtime_assignment_request",
-        message: "invalid runtime assignment input",
-    })?;
-    let bytes = serde_json::to_vec(request).map_err(|_| AssignError::Refused {
-        code: "invalid_runtime_assignment_request",
-        message: "invalid runtime assignment input",
-    })?;
-    let reply = socket::exchange_assignment_sync(path, &bytes, 1024, IO_TIMEOUT)
-        .map_err(|message| AssignError::Retryable(message.into()))?;
-    match serde_json::from_slice::<Reply>(&reply)
-        .map_err(|_| AssignError::Retryable("invalid runtime assignment acknowledgement".into()))?
-    {
-        Reply::Accepted { receipt } => {
-            receipt
-                .validate_for(request)
-                .map_err(|_| AssignError::Refused {
-                    code: "runtime_assignment_receipt_mismatch",
-                    message: "runtime assignment receipt mismatch",
-                })?;
-            Ok(receipt)
-        }
-        Reply::Rejected => Err(AssignError::Refused {
-            code: "runtime_assignment_rejected",
-            message: "runtime assignment was rejected",
-        }),
-    }
-}
-
-#[cfg(test)]
 async fn assign(
     path: &Path,
     request: &RuntimeBootstrapRequest,
-) -> Result<RuntimeBootstrapReceipt, AssignError> {
-    let path = path.to_path_buf();
-    let request = request.clone();
-    tokio::task::spawn_blocking(move || assign_sync(&path, &request))
-        .await
-        .map_err(|_| AssignError::Retryable("runtime assignment task failed".into()))?
+) -> Result<RuntimeBootstrapReceipt, String> {
+    request
+        .validate()
+        .map_err(|_| "invalid runtime assignment input")?;
+    let bytes = serde_json::to_vec(request).map_err(|_| "invalid runtime assignment input")?;
+    tokio::time::timeout(IO_TIMEOUT, async {
+        let mut stream = UnixStream::connect(path)
+            .await
+            .map_err(|_| "runtime assignment socket is unavailable")?;
+        stream
+            .write_all(&bytes)
+            .await
+            .map_err(|_| "cannot send runtime assignment")?;
+        stream
+            .shutdown()
+            .await
+            .map_err(|_| "cannot finish runtime assignment input")?;
+        let bytes = read_bounded(stream, 1024).await?;
+        match serde_json::from_slice::<Reply>(&bytes)
+            .map_err(|_| "invalid runtime assignment acknowledgement")?
+        {
+            Reply::Accepted { receipt } => {
+                receipt
+                    .validate_for(request)
+                    .map_err(|_| "runtime assignment receipt mismatch")?;
+                Ok(receipt)
+            }
+            Reply::Rejected => Err("runtime assignment was rejected".into()),
+        }
+    })
+    .await
+    .map_err(|_| "runtime assignment timed out")?
 }
 
 async fn read_bounded(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {

@@ -6,7 +6,7 @@ use layer2_core::{
     profiles::{SkillRef, SkillSource},
     sandbox::{
         store::{AgentWorkMutation, AgentWorkerStore},
-        AgentLogKind, AgentOperationService, AgentSkillInstallStatus, AgentStatus,
+        AgentLogKind, AgentOperationService, AgentSkillInstallStatus, AgentStatus, AgentWorkStep,
         ResolvedAgentSkill, Sandbox, SandboxCredentialPrerequisite,
         SandboxCredentialPrerequisiteError,
     },
@@ -308,7 +308,7 @@ async fn settle_skill(fixture: &agents::Fixture, mode: &str, version: &str) {
                 skill_id: "research".into(),
                 status: item.status,
             });
-            next.work.settle(stamp.clone());
+            next.work.schedule(AgentWorkStep::None, stamp.clone());
         }
         next.updated_at = stamp.clone();
         next.revision += 1;

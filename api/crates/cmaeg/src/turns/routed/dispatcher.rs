@@ -14,9 +14,7 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 
-pub use super::execution_port::{
-    ContinuationPreparation, ExecutionPort, PrepareOutcome, StartResult,
-};
+pub use super::execution_port::{ContinuationPreparation, ExecutionPort, StartResult};
 
 #[path = "execution_deadline.rs"]
 mod deadline;
@@ -295,12 +293,7 @@ impl Dispatcher {
             )
             .await
         {
-            Ok(PrepareOutcome::Ready(body)) => body,
-            Ok(PrepareOutcome::Refused { code }) => {
-                let phase = Phase::Refused { code };
-                self.journal.transition(lease, phase.clone()).await?;
-                return Ok(RunResult::Done(DispatchOutcome::Terminal(phase)));
-            }
+            Ok(body) => body,
             Err(error) => {
                 self.observe_preparation_failure(plan, target, &error).await;
                 return Err(error);

@@ -3,7 +3,10 @@ use std::time::Instant;
 
 use mongodb::error::{Error, ErrorKind, WriteFailure};
 
+use super::ChildWriterClaim;
+
 pub(super) struct ClaimDiagnostics {
+    kind: &'static str,
     pub(super) phase: &'static str,
     attempt: usize,
     started: Instant,
@@ -11,8 +14,12 @@ pub(super) struct ClaimDiagnostics {
 }
 
 impl ClaimDiagnostics {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(claim: &ChildWriterClaim) -> Self {
         Self {
+            kind: match claim {
+                ChildWriterClaim::Agent(_) => "agent",
+                ChildWriterClaim::Workspace(_) => "workspace",
+            },
             phase: "start",
             attempt: 0,
             started: Instant::now(),
@@ -37,7 +44,7 @@ impl ClaimDiagnostics {
         };
         self.only_parent_write_conflicts &= self.phase == "parent_fence" && code == Some(112);
         tracing::info!(
-            child_kind = "agent",
+            child_kind = self.kind,
             phase = self.phase,
             attempt = self.attempt,
             driver_code = code,
@@ -47,8 +54,8 @@ impl ClaimDiagnostics {
         // The scheduler logs exhaustion. Give it bounded diagnostic values,
         // never the driver's message, which may contain document content.
         format!(
-            "kind=agent phase={} attempt={} driver_code={code:?}",
-            self.phase, self.attempt
+            "kind={} phase={} attempt={} driver_code={code:?}",
+            self.kind, self.phase, self.attempt
         )
     }
 }

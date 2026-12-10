@@ -25,7 +25,9 @@ async fn public_proof_retains_one_snapshot_when_a_writer_advances() {
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::AvailableCommandsSet { commands: vec![] },
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::None,
+            },
         )
         .await
         .unwrap();
@@ -125,7 +127,9 @@ async fn public_proof_shares_trust_rules_without_writes_or_audits() {
                             agent_id: agent.id.clone(),
                             seq: 21,
                             appended_at: NOW.into(),
-                            kind: AgentLogKind::AvailableCommandsSet { commands: vec![] },
+                            kind: AgentLogKind::WorkStepCompleted {
+                                step: AgentWorkStep::None,
+                            },
                         })
                         .unwrap(),
                     )

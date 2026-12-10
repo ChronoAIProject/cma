@@ -105,9 +105,7 @@ pub(super) fn control_error(error: AgentControlStoreError) -> AgentServiceError 
         AgentControlStoreError::StatusConflict { status } => {
             AgentServiceError::StatusConflict { status }
         }
-        AgentControlStoreError::WorkConflict { op_kind } => {
-            AgentServiceError::WorkConflict { op_kind }
-        }
+        AgentControlStoreError::WorkConflict { step } => AgentServiceError::WorkConflict { step },
         AgentControlStoreError::StopReasonConflict => AgentServiceError::StopReasonConflict,
         AgentControlStoreError::Conflict | AgentControlStoreError::RestartEvidenceRequired => {
             AgentServiceError::ControlConflict

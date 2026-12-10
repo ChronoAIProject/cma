@@ -1,22 +1,16 @@
 //! Fixed recovery observations with optional opaque correlation for a selected fixture.
-use std::{
-    future::Future,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::future::Future;
 use tokio::time::Instant;
 
 tokio::task_local! { static REFUSAL_CORRELATION: String; }
-static LOCAL_INSPECTION: AtomicU64 = AtomicU64::new(0);
 
-/// Scope diagnostics to the admitted operation's diagnostic key or a request hash.
-/// Read-only inspections without either key receive process-local correlation.
+/// Scope a fixture inspection to the HTTP request hash or a generated worker attempt ID.
 pub async fn with_refusal_diagnostics<F: Future>(request_hash: &str, inspection: F) -> F::Output {
     let correlation =
         if request_hash.len() == 64 && request_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             request_hash.to_owned()
         } else {
-            let ordinal = LOCAL_INSPECTION.fetch_add(1, Ordering::Relaxed);
-            format!("{:08x}{ordinal:024x}", std::process::id())
+            uuid::Uuid::new_v4().simple().to_string()
         };
     REFUSAL_CORRELATION.scope(correlation, inspection).await
 }
@@ -65,7 +59,6 @@ impl Reason {
             crate::AdapterError::RuntimeStartupHold(_)
             | crate::AdapterError::Unavailable(_)
             | crate::AdapterError::RuntimeCapacity(_)
-            | crate::AdapterError::TransactionCleanupCapacityExhausted
             | crate::AdapterError::AtCapacity(_) => Self::Unavailable,
             _ => refusal,
         }

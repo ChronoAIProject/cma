@@ -173,15 +173,6 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
         .metadata
         .insert(RUNTIME_IMAGE_METADATA.into(), image_sha256(&image));
     predecessor
-        .metadata
-        .insert(RUNTIME_CONTRACT_METADATA.into(), "3".into());
-    predecessor
-        .env
-        .insert("CHRONO_RUNTIME_CONTRACT".into(), "3".into());
-    predecessor
-        .env
-        .insert(crate::hosted::JOURNAL_RECOVERY.into(), String::from("true"));
-    predecessor
         .env
         .insert("CHRONO_RUNTIME_GENERATION".into(), "2".into());
     predecessor
@@ -197,23 +188,18 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
     );
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
 
-    for image in [&image, &target] {
+    for (image, enabled) in [(&image, true), (&target, false)] {
         let successor = predecessor
-            .retained_startup_policy_successor(image, 5)
+            .retained_startup_policy_successor(image, 5, enabled)
             .unwrap();
         let mut expected = predecessor.clone();
         expected.image.uri.clone_from(image);
         expected
             .env
             .insert("CHRONO_RUNTIME_GENERATION".into(), "5".into());
-        expected.env.remove(crate::hosted::JOURNAL_RECOVERY);
         expected.env.insert(
-            "CHRONO_RUNTIME_CONTRACT".into(),
-            crate::RUNTIME_CONTRACT_VERSION.into(),
-        );
-        expected.metadata.insert(
-            RUNTIME_CONTRACT_METADATA.into(),
-            crate::RUNTIME_CONTRACT_VERSION.into(),
+            "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED".into(),
+            enabled.to_string(),
         );
         expected
             .metadata
@@ -230,14 +216,14 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
     }
 
     assert!(predecessor
-        .retained_startup_policy_successor(&target, 2)
+        .retained_startup_policy_successor(&target, 2, false)
         .is_err());
     predecessor.env.insert(
         "CHRONO_SANDBOX_REACHES".into(),
         "changed-after-freeze".into(),
     );
     assert!(predecessor
-        .retained_startup_policy_successor(&target, 5)
+        .retained_startup_policy_successor(&target, 5, false)
         .is_err());
 }
 
@@ -340,14 +326,6 @@ fn rendered_runtime_identity_covers_nonzero_generation_image_and_contract() {
     let first = deployment.render_runtime(&spec, 1).unwrap();
     let replacement = deployment.render_runtime(&spec, 2).unwrap();
 
-    assert_eq!(
-        SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
-        &["NYXID_URL", "NYXID_ACCESS_TOKEN"]
-    );
-    for rendered in [&first, &replacement] {
-        assert_eq!(rendered.env["NYXID_URL"], NYXID_PROXY_BASE_URL);
-        assert_eq!(rendered.env["NYXID_ACCESS_TOKEN"], PLACEHOLDER_CREDENTIAL);
-    }
     assert_eq!(first.metadata[RUNTIME_GENERATION_METADATA], "1");
     assert_eq!(replacement.metadata[RUNTIME_GENERATION_METADATA], "2");
     assert_eq!(replacement.env["CHRONO_RUNTIME_GENERATION"], "2");

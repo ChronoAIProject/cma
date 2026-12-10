@@ -2,15 +2,11 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use std::collections::BTreeMap;
 
 use layer2_core::sandbox::store::{
-    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossMutation, SandboxRuntimeLossRequest,
-    SandboxStoreError,
+    SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    Agent, AgentLogEntry, AgentStatus, Sandbox,
-};
-use layer2_core::{AgentId, SandboxId};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox};
+use layer2_core::SandboxId;
+use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 use super::super::agent_capacity_recovery::source::{capture_segmented, fence_filter};
@@ -19,7 +15,7 @@ use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSumma
 use super::super::agent_log_segments::capture::CapturedLog;
 use super::super::agents::agent_replacement_fields;
 use super::super::lifecycle_execution::load_sandbox_agents;
-use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
+use super::super::sandbox_mongo::{is_duplicate_key, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
 use super::transaction::ApplyError;
 
@@ -57,7 +53,7 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
         }
     }
     let session = scope.release();
-    let legacy = super::validate_settled_agents(store, legacy, session)
+    let legacy = validate_agents(store, legacy, session)
         .await
         .map_err(error)?;
     publish_agents(store, sandbox, legacy, changes, request, session)
@@ -70,113 +66,6 @@ pub(super) enum Source {
     Legacy(Box<LogSummary>),
     Segmented(Box<CapturedLog>),
     Head(u64),
-}
-
-#[derive(Default)]
-pub(super) struct AgentPublications {
-    pub agents: Vec<Agent>,
-    pub logs: Vec<AgentLogEntry>,
-    pub retired_stops: BTreeMap<AgentId, RetiredStopReceipt>,
-}
-
-pub(super) fn native_revive_lease<'a>(
-    sandbox: &'a Sandbox,
-    request: &SandboxRuntimeLossRequest,
-) -> Option<&'a ActiveOpLease> {
-    sandbox.in_flight_operation().filter(|lease| {
-        lease.op_kind == MajorOpKind::ReviveSandbox
-            && request.retain_runtime
-            && sandbox.lifecycle.suspended_runtime.is_some()
-            && sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .is_some_and(|home| home.retained_native_claim().is_some())
-    })
-}
-
-/// Match retained Revive admission's initial child fence and retain any
-/// already allocated child authority in the publication and its readback.
-pub(super) fn prepare_revive_children(
-    mutation: &mut SandboxRuntimeLossMutation,
-    evidence: &[(Agent, u64)],
-    request: &SandboxRuntimeLossRequest,
-) -> Result<(), ApplyError> {
-    let Some(revive) = native_revive_lease(&mutation.sandbox, request) else {
-        return Ok(());
-    };
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let duration =
-        i64::try_from(revive.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
-    let admitted_at = revive
-        .deadline_at_ms
-        .checked_sub(duration)
-        .ok_or_else(conflict)?;
-    let initial = ActiveOpLease::successor(
-        None,
-        revive.op_id.clone(),
-        revive.op_kind,
-        revive.owner_member.clone(),
-        admitted_at,
-    )
-    .ok_or_else(conflict)?;
-    for change in &mut mutation.agents {
-        if change.agent.status != AgentStatus::Paused {
-            continue;
-        }
-        let (current, _) = evidence
-            .iter()
-            .find(|(agent, _)| agent.id == change.agent.id)
-            .ok_or_else(conflict)?;
-        if current.operation_fence() == 0 {
-            change.agent.hydrate_operation_lease(Some(initial.clone()));
-        } else {
-            change
-                .agent
-                .hydrate_operation_lease(current.operation_lease().cloned());
-        }
-    }
-    Ok(())
-}
-
-fn stage_initial_revive_child(
-    current: &Agent,
-    next: &Agent,
-    filter: &mut Document,
-    fields: &mut Document,
-) -> Result<(), ApplyError> {
-    if current.operation_fence() == 0 && next.status == AgentStatus::Paused {
-        if let Some(lease) = next
-            .operation_lease()
-            .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
-        {
-            *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
-                current.id.as_str(),
-                None,
-                current.status.as_str(),
-                std::mem::take(filter),
-            )?;
-            fields.insert(
-                "op_lease",
-                record_bson(lease)
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-            );
-        }
-    }
-    Ok(())
-}
-
-#[derive(Clone)]
-pub(super) struct RetiredStopReceipt {
-    lease: Bson,
-    settlement: Document,
-}
-
-impl RetiredStopReceipt {
-    pub(super) fn matches(&self, row: &Document) -> bool {
-        row.get("op_lease") == Some(&self.lease)
-            && row.get_document("agent_settled_operation").ok() == Some(&self.settlement)
-    }
 }
 
 impl Source {
@@ -253,12 +142,13 @@ pub(super) async fn publish_agents(
     changes: &[SandboxRuntimeLossAgentMutation],
     request: &SandboxRuntimeLossRequest,
     session: &mut ClientSession,
-) -> Result<AgentPublications, ApplyError> {
+) -> Result<(Vec<Agent>, Vec<AgentLogEntry>), ApplyError> {
     let changes = changes
         .iter()
         .map(|change| (&change.agent.id, change))
         .collect::<BTreeMap<_, _>>();
-    let mut published = AgentPublications::default();
+    let mut agents = Vec::with_capacity(rows.len());
+    let mut logs = Vec::new();
     let mut encoded_logs = Vec::new();
     for (current, complete) in rows {
         let mut filter = fence_filter(store, &current, session).await?;
@@ -303,12 +193,6 @@ pub(super) async fn publish_agents(
 
                 let mut fields =
                     agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
-                stage_initial_revive_child(&current, &next_agent, &mut filter, &mut fields)?;
-                if let Some(receipt) =
-                    settle_retired_stop(&current, &next_agent, &mut filter, &mut fields)?
-                {
-                    published.retired_stops.insert(current.id.clone(), receipt);
-                }
                 let semantic = complete.semantic().cloned().ok_or(ApplyError::Domain(
                     SandboxStoreError::Corrupt(
                         "runtime reconciliation scan did not produce semantic checkpoint".into(),
@@ -346,8 +230,8 @@ pub(super) async fn publish_agents(
                 if let Some(extra_fields) = extra_fields {
                     fields.extend(extra_fields);
                 }
-                published.agents.push(next_agent);
-                published.logs.extend(batch);
+                agents.push(next_agent);
+                logs.extend(batch);
                 let mut update = doc! { "$set": fields };
                 if let Some(unset) = unset {
                     update.insert("$unset", unset);
@@ -356,7 +240,7 @@ pub(super) async fn publish_agents(
             }
             None => {
                 // Terminal Agent evidence participates in the same snapshot decision.
-                published.agents.push(current);
+                agents.push(current);
                 doc! { "$inc": { "sandbox_recovery_fence": 1_i64 } }
             }
         };
@@ -385,57 +269,7 @@ pub(super) async fn publish_agents(
                 }
             })?;
     }
-    Ok(published)
-}
-
-/// Retain the exact Stop identity and fence as settled evidence. The BSON
-/// reader clears active custody when this witness matches the retained lease.
-fn settle_retired_stop(
-    current: &Agent,
-    next: &Agent,
-    filter: &mut Document,
-    fields: &mut Document,
-) -> Result<Option<RetiredStopReceipt>, ApplyError> {
-    if current.status != AgentStatus::Stopping || next.status != AgentStatus::Stopped {
-        return Ok(None);
-    }
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let lease = current.operation_lease().ok_or_else(conflict)?;
-    if lease.op_kind != MajorOpKind::StopAgent
-        || lease.op_id.is_empty()
-        || lease.owner_member.is_empty()
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || lease.op_fence != current.operation_fence()
-        || next.operation_lease().is_some()
-        || next.operation_fence() != lease.op_fence
-        || !next.work.is_settled()
-    {
-        return Err(conflict());
-    }
-    let envelope = record_bson(lease)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
-    filter.insert("op_lease", envelope.clone());
-    *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
-        current.id.as_str(),
-        Some(lease.op_fence),
-        AgentStatus::Stopping.as_str(),
-        std::mem::take(filter),
-    )
-    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let settlement = doc! {
-            "operation_id": &lease.op_id,
-            "op_fence": signed(lease.op_fence, "retired Stop fence")
-                .map_err(SandboxStoreError::Corrupt).map_err(ApplyError::Domain)?,
-            "observation_generation": signed(next.revision, "retired Stop revision")
-                .map_err(SandboxStoreError::Corrupt).map_err(ApplyError::Domain)?,
-    };
-    fields.insert("op_lease", envelope.clone());
-    fields.insert("agent_settled_operation", settlement.clone());
-    Ok(Some(RetiredStopReceipt {
-        lease: envelope,
-        settlement,
-    }))
+    Ok((agents, logs))
 }
 
 fn materialize_logs(

@@ -3,71 +3,11 @@
 use std::collections::{LinkedList, VecDeque};
 use std::sync::{Arc, OnceLock};
 
-use crate::ingress_budget::diagnostic::text;
 use crate::ingress_budget::{IngressBudget, IngressReservation};
-use serde::Deserialize;
 use tokio::sync::Semaphore;
 
-use crate::{AdapterError, ConversationUpdate};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::hosted) struct OutputCapability {
-    version: u32,
-    stream_id: uuid::Uuid,
-}
-
-impl OutputCapability {
-    pub(in crate::hosted) fn validate(self) -> crate::Result<uuid::Uuid> {
-        if self.version != 1 || self.stream_id.is_nil() {
-            return Err(AdapterError::Rejected(text(
-                "unsupported runtime output acknowledgement",
-            )));
-        }
-        Ok(self.stream_id)
-    }
-}
-
-pub(in crate::hosted) struct HeldOutput {
-    pub(in crate::hosted) cursor: u64,
-    pub(in crate::hosted) payload: Vec<u8>,
-    pub(in crate::hosted) decoded: Option<crate::hosted::retained_json::JsonFrame>,
-    /// Bootstrap RPCs must run now; their domain effect still owns this cursor.
-    pub(in crate::hosted) prepared: Option<Option<ConversationUpdate>>,
-    pub(in crate::hosted) sign_in: Option<crate::hosted::sign_in_retention::Admission>,
-    pub(in crate::hosted) observation: Option<crate::RuntimeOutputUpdate>,
-    // Last field: release only after the payload and queued node are gone.
-    pub(in crate::hosted) _storage: Option<IngressReservation>,
-}
-
-impl HeldOutput {
-    pub(in crate::hosted) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
-        match &self.decoded {
-            Some(frame) => Some(std::borrow::Cow::Borrowed(frame)),
-            None => serde_json::from_slice(&self.payload)
-                .ok()
-                .map(std::borrow::Cow::Owned),
-        }
-    }
-
-    pub(in crate::hosted) fn validate_session(&self, session: Option<&str>) -> crate::Result<()> {
-        if let Some(frame) = self.frame() {
-            if matches!(
-                frame.get("method").and_then(serde_json::Value::as_str),
-                Some("session/update" | "session/request_permission")
-            ) && frame
-                .pointer("/params/sessionId")
-                .and_then(serde_json::Value::as_str)
-                != session
-            {
-                return Err(AdapterError::Rejected(text(
-                    "retained output changed the original conversation identity",
-                )));
-            }
-        }
-        Ok(())
-    }
-}
+use super::HeldOutput;
+use crate::AdapterError;
 
 const PROCESS_BYTES: usize = 16 * 1024 * 1024;
 // A linked node has two pointers plus its value. Include conservative layout
@@ -129,16 +69,6 @@ impl OutputQueue {
         match self {
             Self::Legacy(queue) => queue.pop_front(),
             Self::Bounded(queue) => queue.pop_front(),
-        }
-    }
-
-    pub(super) fn try_for_each<E>(
-        &self,
-        visit: impl FnMut(&HeldOutput) -> Result<(), E>,
-    ) -> Result<(), E> {
-        match self {
-            Self::Legacy(queue) => queue.iter().try_for_each(visit),
-            Self::Bounded(queue) => queue.iter().try_for_each(visit),
         }
     }
 }

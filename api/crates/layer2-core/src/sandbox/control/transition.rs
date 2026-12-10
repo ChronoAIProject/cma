@@ -1,4 +1,3 @@
-use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
     SandboxLifecycleCommandDisposition,
@@ -27,7 +26,7 @@ pub fn plan_sandbox_control(
     record: &SandboxControlRecord,
     current: &Sandbox,
     at: &str,
-    lease: Option<ActiveOpLease>,
+    managed_runtime_version: Option<&str>,
 ) -> Result<SandboxControlPlan, SandboxControlError> {
     record.validate()?;
     current
@@ -49,7 +48,7 @@ pub fn plan_sandbox_control(
             SandboxControlFailure::TargetChanged,
         ));
     }
-    let command = match record.envelope.command {
+    let mut command = match record.envelope.command {
         SandboxControl::Pause => SandboxLifecycleCommand::pause(
             current.id.clone(),
             current.owner.clone(),
@@ -72,8 +71,7 @@ pub fn plan_sandbox_control(
                 });
             }
             let mut next = current.clone();
-            let lease = lease.ok_or(SandboxControlError::Conflict)?;
-            next.begin_retirement(at.into(), lease)
+            next.begin_retirement(at.into())
                 .map_err(|_| SandboxControlError::Conflict)?;
             next.validate().map_err(|_| SandboxControlError::Corrupt)?;
             let event = SandboxEventKind::StatusChanged {
@@ -86,11 +84,28 @@ pub fn plan_sandbox_control(
             });
         }
     };
+    command.managed_runtime_version = managed_runtime_version.map(str::to_owned);
     Ok(
-        match apply_sandbox_lifecycle_command(current.clone(), &command, lease)
+        match apply_sandbox_lifecycle_command(current.clone(), &command)
             .map_err(|_| SandboxControlError::Corrupt)?
         {
-            SandboxLifecycleCommandApplication::Commit { sandbox, event, .. } => {
+            SandboxLifecycleCommandApplication::Commit {
+                mut sandbox, event, ..
+            } => {
+                // Apply time owns transitions, scheduling and allocation usage.
+                // Only a newly admitted lifecycle's observation budget carries
+                // the queued receipt time; never rewrite a continuing operation.
+                if let Some(operation) = &mut sandbox.lifecycle.operation {
+                    if current.lifecycle.operation.as_ref().is_none_or(|previous| {
+                        previous.authority().operation_id != operation.authority().operation_id
+                    }) {
+                        use crate::sandbox::SandboxLifecycleOperation;
+                        let (SandboxLifecycleOperation::Pause { authority, .. }
+                        | SandboxLifecycleOperation::Revive { authority, .. }
+                        | SandboxLifecycleOperation::ImageRotation { authority, .. }) = operation;
+                        authority.requested_at = record.admitted_at.clone();
+                    }
+                }
                 SandboxControlPlan::Transition {
                     sandbox: Box::new(sandbox),
                     event,

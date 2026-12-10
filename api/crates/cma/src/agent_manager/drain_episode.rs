@@ -24,7 +24,6 @@ impl DrainCause {
 
 pub(super) struct DrainEpisode {
     pub until: Instant,
-    pub membership_withdrawn: tokio::sync::OnceCell<()>,
     started: Instant,
     cause: DrainCause,
     driver: tokio::sync::Mutex<()>,
@@ -36,7 +35,6 @@ impl DrainEpisode {
         let started = Instant::now();
         Self {
             until: limit.min(started + Duration::from_secs(23)),
-            membership_withdrawn: tokio::sync::OnceCell::new(),
             started,
             cause,
             driver: tokio::sync::Mutex::new(()),

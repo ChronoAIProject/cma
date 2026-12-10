@@ -2,6 +2,7 @@ use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, database, insert_agent, ready_agent,
 };
+use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::*;
 use layer3_adapter::{
@@ -22,9 +23,6 @@ pub(in crate::store) async fn fixture(
     store: &MongoSandboxStore,
     id: &str,
 ) -> SandboxUnpublishedRecoveryRequest {
-    if store.sandbox_admission_routing().is_none() {
-        store.install_sandbox_admission_routing_fixture().unwrap();
-    }
     let mut sandbox = active_sandbox(id);
     sandbox.status = SandboxStatus::Failed;
     sandbox.failure = Some(TypedFailure {
@@ -37,13 +35,13 @@ pub(in crate::store) async fn fixture(
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.provision_generation = Some(2);
     runtime.boot_id = Some("b".repeat(32));
-    sandbox.work.settle(NOW.into());
+    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
     sandbox.validate().unwrap();
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut agent = ready_agent(&sandbox, &format!("agt_{id}"));
     agent.status = AgentStatus::Paused;
     agent.work.receipts.push(AgentWorkReceipt {
-        effect: layer2_core::sandbox::AgentEffect::OpenConversation,
+        step: AgentWorkStep::OpenConversation,
         operation_id: format!("agent:{}:open:v1", agent.id),
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),
@@ -326,11 +324,10 @@ pub(in crate::store) fn home(id: &layer2_core::SandboxId) -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -386,10 +383,10 @@ pub(in crate::store) fn home(id: &layer2_core::SandboxId) -> SandboxHome {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_generation_floor() {
-    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::store::{SandboxReconciliationStore, SandboxRuntimeLossRequest};
+    use layer2_core::sandbox::store::{
+        SandboxReconciliationStore, SandboxRuntimeLossRequest, SandboxWorkerStore,
+    };
     let (client, name, store) = database().await;
-    store.install_sandbox_admission_routing_fixture().unwrap();
     let mut sandbox = active_sandbox("sbx_empty_stalled_revival");
     sandbox.lifecycle.home = Some(Box::new(home(&sandbox.id)));
     let binding = sandbox.runtime.as_mut().unwrap();
@@ -409,45 +406,42 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
         })
         .await
         .unwrap();
-    let mut reviving = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    let revive = reviving.in_flight_operation().unwrap().clone();
-    assert_eq!(reviving.status, SandboxStatus::Reviving);
-    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(revive.phase, OpExecPhase::Executing);
-    assert!(reviving.runtime.is_none());
-    let original = sandbox.runtime.as_ref();
-    assert_eq!(reviving.retained_runtime_binding(), original);
-    assert_eq!(reviving.lifecycle.home, sandbox.lifecycle.home);
-    let reservation = SandboxRuntimeProvisionReservation {
-        operation_id: revive.op_id,
-        generation: 2,
-    };
-    reviving.lifecycle.runtime_generation_high_water = reservation.generation;
-    reviving.lifecycle.runtime_provision = Some(reservation.clone());
-    reviving.work.attempts = 1;
-    reviving.validate().unwrap();
-
-    let result = store.sandboxes.update_one(
-        doc! {"_id": sandbox.id.as_str(), "revision": i64::try_from(reviving.revision).unwrap()},
-        doc! {"$set": {
-            "record.lifecycle.runtime_generation_high_water": 2_i64,
-            "record.lifecycle.runtime_provision": mongodb::bson::serialize_to_document(&reservation).unwrap(),
-            "record.work.attempts": 1_i64,
-        }},
-    ).await.unwrap();
-    assert_eq!(result.modified_count, 1);
+    for phase in 0..3 {
+        let claimed = store
+            .claim_sandbox_work(&sandbox.id, "fixture", NOW.into(), work_lease_deadline())
+            .await
+            .unwrap()
+            .unwrap();
+        let fence = claimed.work.lease.as_ref().unwrap().fence;
+        let mut next = claimed.clone();
+        match phase {
+            0 => next
+                .complete_lifecycle_home_verification(
+                    claimed.retained_home_recovery().unwrap(),
+                    "fixture",
+                    fence,
+                    NOW.into(),
+                )
+                .unwrap(),
+            1 => {
+                next.reserve_lifecycle_runtime_generation(2, "fixture", fence, NOW.into())
+                    .unwrap();
+            }
+            _ => next
+                .retry_lifecycle(NOW.into(), "fixture", fence, NOW.into())
+                .unwrap(),
+        }
+        store.save_sandbox(claimed.revision, next).await.unwrap();
+    }
     let snapshot = store
         .unpublished_runtime_recovery_snapshot(&sandbox.id)
         .await
         .unwrap();
     snapshot.validate().unwrap();
     let provider_plan = serde_json::json!({"original": "nonexecuting-provider-proof"});
-    assert_eq!(
-        snapshot.recovery_provision_reservation().unwrap(),
-        Some(&reservation)
-    );
+    let reservation = snapshot.recovery_provision_reservation().unwrap().cloned();
     let proof = SandboxUnpublishedRecoveryProof {
-        reserved_provision: Some(reservation.clone()),
+        reserved_provision: reservation.clone(),
         observed_provision_generation: None,
         sandbox_id: sandbox.id.clone(),
         runtime_id: sandbox.runtime.as_ref().unwrap().runtime_id.clone(),
@@ -491,10 +485,12 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
             .unwrap()
             .proof
             .reserved_provision,
-        Some(reservation)
+        reservation
     );
-    let persisted = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
-    assert_eq!(persisted, admitted);
+    assert_eq!(
+        store.get_sandbox(&sandbox.id).await.unwrap().unwrap(),
+        admitted
+    );
     client.database(&name).drop().await.unwrap();
 }
 

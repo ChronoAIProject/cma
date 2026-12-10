@@ -15,9 +15,11 @@ it('greets a ready Agent with a decorative pixel poster above the prompt', () =>
 
 it.each([
   ['provisioning', 'preparing'],
+  ['installing', 'preparing'],
   ['preparing', 'preparing'],
   ['creating', 'preparing'],
   ['starting', 'preparing'],
+  ['credential_rotating', 'preparing'],
   ['rotating', 'preparing'],
   ['active', 'ready'],
   ['working', 'working'],
@@ -27,9 +29,6 @@ it.each([
   ['reviving', 'preparing'],
   ['failed', 'failed'],
   ['stopped', 'rest'],
-  ['stopping', 'rest'],
-  ['restarting', 'preparing'],
-  ['deleting', 'rest'],
   ['retiring', 'rest'],
   ['retired', 'rest'],
   ['removing', 'rest'],

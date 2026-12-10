@@ -272,7 +272,7 @@ async fn resource_share_transaction_refuses_erasing_recipient() {
     use crate::auth::test_resources;
     use layer2_core::resource_access::*;
     use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
-    use layer2_core::sandbox::AgentStatus;
+    use layer2_core::sandbox::{AgentStatus, AgentWorkState, AgentWorkStep};
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
@@ -293,7 +293,7 @@ async fn resource_share_transaction_refuses_erasing_recipient() {
         "standing-agent",
         "owner",
     );
-    let agent = test_resources::agent(
+    let mut agent = test_resources::agent(
         "standing-agent",
         "standing-worktree",
         "standing-workspace",
@@ -301,6 +301,8 @@ async fn resource_share_transaction_refuses_erasing_recipient() {
         "owner",
         AgentStatus::Starting,
     );
+    agent.conversation.last_seq = 0;
+    agent.work = AgentWorkState::new(AgentWorkStep::AddWorktree, agent.created_at.clone());
     let target = ResourceTarget::Agent {
         agent_id: agent.id.clone(),
     };

@@ -1,8 +1,10 @@
 //! Recovery planning observations, never authority to retry, retire or erase.
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::MajorOpKind;
-use super::{Agent, AgentStatus, Sandbox, SandboxModelError, SandboxStatus, Workspace, Worktree};
+use super::{
+    Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxModelError, SandboxStatus, Workspace,
+    Worktree,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,7 +23,7 @@ pub struct LedgerCensusAssessment {
     pub parent_state: SandboxStatus,
     pub agent_revision: u64,
     pub parent_revision: u64,
-    pub scheduled_operation: Option<MajorOpKind>,
+    pub scheduled_step: AgentWorkStep,
     pub cleanup_scheduled: bool,
     pub cleanup_debt: usize,
     pub lease_present: bool,
@@ -93,24 +95,13 @@ impl Agent {
             || !self.conversation.queued_messages.is_empty()
             || self.conversation.first_message.is_some()
             || self.conversation.operation.is_some();
-        let operation_lease = self.operation_lease();
-        let scheduled_operation = operation_lease.map(|lease| lease.op_kind).filter(|kind| {
-            matches!(
-                (self.status, *kind),
-                (AgentStatus::Starting, MajorOpKind::StartAgent)
-                    | (AgentStatus::Stopping, MajorOpKind::StopAgent)
-                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
-                    | (
-                        AgentStatus::Deleting | AgentStatus::Failed,
-                        MajorOpKind::DeleteAgent
-                    )
-                    | (
-                        AgentStatus::Working | AgentStatus::WaitingApproval,
-                        MajorOpKind::Turn
-                    )
-            )
-        });
-        let cleanup_scheduled = scheduled_operation == Some(MajorOpKind::DeleteAgent);
+        let cleanup_scheduled = matches!(
+            self.work.step,
+            AgentWorkStep::EnsureProcessClosed
+                | AgentWorkStep::RemoveHome
+                | AgentWorkStep::RemoveWorktree
+                | AgentWorkStep::PublishDeleted
+        );
         let route = if self.status != AgentStatus::Failed {
             "changed_agent_state_requires_reclassification"
         } else if matches!(
@@ -142,10 +133,10 @@ impl Agent {
             parent_state: parent.status,
             agent_revision: self.revision,
             parent_revision: parent.revision,
-            scheduled_operation,
+            scheduled_step: self.work.step,
             cleanup_scheduled,
             cleanup_debt: self.work.cleanup_debt.len(),
-            lease_present: operation_lease.is_some(),
+            lease_present: self.work.lease.is_some(),
             conversation_present,
             input_state_present,
             attempted_or_recorded_work: self.work.attempts > 0

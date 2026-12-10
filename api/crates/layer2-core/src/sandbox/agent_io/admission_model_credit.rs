@@ -10,12 +10,6 @@ pub(super) struct ModelCreditRefusal {
     pending: Option<AdmissionHold>,
 }
 
-pub(super) struct ReservationPolicy {
-    pub(super) requires_funding: bool,
-    pub(super) may_refresh: bool,
-    pub(super) sandbox_fence: Option<u64>,
-}
-
 impl ModelCreditRefusal {
     pub(super) async fn settle(&mut self) -> Result<(), CommandAdmissionError> {
         if let Some(held) = &self.pending {
@@ -76,21 +70,17 @@ impl AgentCommandService {
         })
     }
 
-    pub fn supports_folded_outer_claim(&self) -> bool {
-        self.store.supports_folded_outer_claim()
-    }
-
     pub(super) async fn reserve_with_model_credit(
         &self,
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         mut request: CommandReservation,
-        policy: ReservationPolicy,
+        required: bool,
+        may_refresh: bool,
         deferred_refusal: &mut ModelCreditRefusal,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
         let capability = command_capability(&request.envelope.command);
-        let funding = policy
-            .requires_funding
+        let funding = required
             .then(|| {
                 self.model_funding
                     .as_ref()
@@ -133,52 +123,24 @@ impl AgentCommandService {
                 return Err(error);
             }
         }
-        let key_sha256 = request.key_sha256.clone();
         let result = self
             .with_authority_bound(authorized, capability, async {
                 // During the store call a dropped future may hide a commit.
                 let in_flight = refusal.pending.take();
-                let result = match policy.sandbox_fence {
-                    Some(fence) => {
-                        self.store
-                            .reserve_command_at_sandbox_fence(request, fence)
-                            .await
-                    }
-                    None => self.store.reserve_command(request).await,
-                };
+                let result = self.store.reserve_command(request).await;
                 refusal.pending =
                     in_flight.filter(|held| admission_refused(&result, &held.checkpoint));
                 result
             })
             .await;
-        if !matches!(&result, Ok(Ok(CommandReservationResult::Created(_)))) {
-            crate::sandbox::agent_io::outer_completion::clear_current_outer_completion_sealed();
-        }
-        if crate::sandbox::agent_io::outer_completion::current_outer_completion_needs_fallback(
-            &key_sha256,
-        ) {
-            refusal.settle().await?;
-            return Err(CommandLedgerError::Conflict.into());
-        }
-        if policy.may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
+        if may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
             deferred_refusal.pending = refusal.pending.take();
         } else {
             refusal.settle().await?;
         }
         // An unavailable write or a failed authorization response may hide a commit.
         // Keep the exact hold so a worker can settle it from the durable receipt.
-        // Fresh personal-owner commands under a static-response outer completion
-        // return no private state and were already fenced inside the snapshot tx.
-        let skip_post_commit_fence = !policy.requires_funding
-            && matches!(&result, Ok(Ok(CommandReservationResult::Created(_))))
-            && crate::sandbox::agent_io::outer_completion::current_outer_operation_completion(
-                &key_sha256,
-            )
-            .is_some()
-            && is_personal_owner_direct(authorized, target, capability);
-        if !skip_post_commit_fence {
-            self.fence(authorized, target, capability).await?;
-        }
+        self.fence(authorized, target, capability).await?;
         result
     }
 
@@ -235,26 +197,6 @@ async fn report_refusal(
     bounded(funding.refuse_admission(held))
         .await?
         .map_err(|error| AgentOperationError::from(error).into())
-}
-
-fn is_personal_owner_direct(
-    authorized: &AuthorizedResource,
-    target: &ResourceTarget,
-    capability: ResourceCapability,
-) -> bool {
-    authorized.binding.is_none()
-        && authorized
-            .decision
-            .revalidation_deadline(capability)
-            .is_none()
-        && authorized.decision.require(capability).is_ok()
-        && authorized.snapshot.scope(target).is_ok_and(|scope| {
-            matches!(
-                &scope.owner,
-                crate::resource_access::ResourceOwner::Person { subject }
-                    if subject == &authorized.caller.subject
-            )
-        })
 }
 
 fn admission_refused(

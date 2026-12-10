@@ -1,31 +1,10 @@
 //! Claim discovery retains pages; malformed pages never advance the cursor.
 use super::{
-    claims, cleanup_inventory::PageCursor, model, rejected, AgentSandboxConfig, AgentSandboxPools,
-    NativePoolClaim, NativePoolClaimRequest, Result, OWNER_LABEL,
+    claims, cleanup_inventory::PageCursor, model, rejected, AgentSandboxPools, NativePoolClaim,
+    NativePoolClaimRequest, Result, OWNER_LABEL,
 };
 use crate::InventoryCursor;
-use kube::{api::DynamicObject, ResourceExt};
-
-pub(super) fn parse_claim(
-    config: &AgentSandboxConfig,
-    claim: &DynamicObject,
-) -> Result<Option<NativePoolClaim>> {
-    if claim.labels().get(OWNER_LABEL) != Some(&config.deployment) {
-        return Ok(None);
-    }
-    let encoded = claim
-        .annotations()
-        .get("cma/pool-claim-request")
-        .filter(|v| v.len() <= 128 * 1024)
-        .ok_or_else(|| rejected("native claim has no allocation request"))?;
-    let request: NativePoolClaimRequest = serde_json::from_str(encoded)
-        .map_err(|_| rejected("native claim allocation request is invalid"))?;
-    let mut claim = claim.clone();
-    claim.metadata.deletion_timestamp = None;
-    let receipt = claims::receipt(&request, &claim)?;
-    claims::verify_claim(&claim, &model::claim_for_receipt(config, &receipt)?)?;
-    Ok(Some(receipt))
-}
+use kube::ResourceExt;
 
 pub(super) struct Cursor {
     pools: AgentSandboxPools,
@@ -46,11 +25,6 @@ impl Cursor {
 #[async_trait::async_trait]
 impl InventoryCursor<NativePoolClaim> for Cursor {
     async fn advance(&mut self) -> Result<Option<Vec<NativePoolClaim>>> {
-        if self.pools.zero_list_enabled() {
-            return Err(super::unavailable(
-                "native SandboxClaim LIST is disabled under Warm Pool v2 zero-LIST mode",
-            ));
-        }
         let page =
             crate::inventory_cursor::request(crate::inventory_cursor::Child::RouteList, async {
                 self.pools
@@ -62,9 +36,20 @@ impl InventoryCursor<NativePoolClaim> for Cursor {
             .await?;
         let mut items = Vec::new();
         for claim in &page.items {
-            if let Some(receipt) = parse_claim(&self.pools.config, claim)? {
-                items.push(receipt);
+            if claim.labels().get(OWNER_LABEL) != Some(&self.pools.config.deployment) {
+                continue;
             }
+            let encoded = claim
+                .annotations()
+                .get("cma/pool-claim-request")
+                .filter(|v| v.len() <= 128 * 1024)
+                .ok_or_else(|| rejected("native claim has no allocation request"))?;
+            let request: NativePoolClaimRequest = serde_json::from_str(encoded)
+                .map_err(|_| rejected("native claim allocation request is invalid"))?;
+            let mut claim = claim.clone();
+            claim.metadata.deletion_timestamp = None;
+            claims::verify_claim(&claim, &model::claim(&self.pools.config, &request)?)?;
+            items.push(claims::receipt(&request, &claim)?);
         }
         let complete = self.pages.accept(&page)?;
         self.items.extend(items);

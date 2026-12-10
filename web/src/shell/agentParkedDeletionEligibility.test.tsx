@@ -4,7 +4,6 @@ import {
   parkedRuntimeResultFixture,
   parkedRuntimeUpdateFixture,
   sandboxFixture,
-  updatingRuntimeFixture,
 } from '../test/hierarchy';
 import type { TreePermissions } from './Tree';
 import type { TreeRowAction } from './TreeRow';
@@ -22,17 +21,17 @@ const permissions: TreePermissions = {
   exportHistory: false,
 };
 
-function parked(status: 'active' | 'paused' = 'active'): SandboxDetail {
-  return { ...parkedRuntimeResultFixture(status), owner };
+function parked(purpose: 'image_rotation' | 'revive' = 'image_rotation'): SandboxDetail {
+  return { ...parkedRuntimeResultFixture(purpose), owner };
 }
 
-function observeOnlyParkedRevive(): SandboxDetail {
-  const sandbox = parked('paused');
+function retireableRevive(): SandboxDetail {
+  const sandbox = parked('revive');
   return {
     ...sandbox,
     lifecycle: {
       ...sandbox.lifecycle!,
-      result: { ...sandbox.lifecycle!.result!, actions: ['observe'] },
+      result: { ...sandbox.lifecycle!.result!, actions: ['observe', 'retire'] },
     },
   };
 }
@@ -49,8 +48,8 @@ function expectDeletionBlocked(actions: TreeRowAction[], reason?: RegExp) {
 describe('parked task environment deletion eligibility', () => {
   const eligible = [
     { name: 'list-only ImageRotation', sandbox: parked() },
-    { name: 'owner detail ImageRotation', sandbox: { ...parkedRuntimeUpdateFixture(), owner } },
-    { name: 'Paused rollback with retire action', sandbox: parked('paused') },
+    { name: 'legacy detail ImageRotation', sandbox: { ...parkedRuntimeUpdateFixture(), owner } },
+    { name: 'managed Revive with retire action', sandbox: retireableRevive() },
   ];
 
   it.each(eligible)('offers a distinct environment action for $name', ({ sandbox }) => {
@@ -66,7 +65,7 @@ describe('parked task environment deletion eligibility', () => {
         disabled: true,
       });
       expect(actions.find((action) => action.id === 'stop_agent')).toMatchObject({
-        disabled: sandbox.status !== 'active' || status === 'stopped' || status === 'failed',
+        disabled: true,
       });
     }
   });
@@ -103,16 +102,13 @@ describe('parked task environment deletion eligibility', () => {
   });
 
   it.each([
-    { name: 'foreign viewer', context: { sandbox: parked('paused'), viewerId: 'another-owner' } },
-    { name: 'unknown viewer', context: { sandbox: parked('paused') } },
+    { name: 'foreign viewer', context: { sandbox: parked(), viewerId: 'another-owner' } },
+    { name: 'unknown viewer', context: { sandbox: parked() } },
     {
       name: 'unknown owner',
-      context: { sandbox: { ...parked('paused'), owner: undefined }, viewerId: owner },
+      context: { sandbox: { ...parked(), owner: undefined }, viewerId: owner },
     },
-    {
-      name: 'unknown owner and viewer',
-      context: { sandbox: { ...parked('paused'), owner: undefined } },
-    },
+    { name: 'unknown owner and viewer', context: { sandbox: { ...parked(), owner: undefined } } },
     { name: 'missing parent', context: { viewerId: owner } },
   ] satisfies { name: string; context: AgentActionContext }[])(
     'does not expose environment deletion to $name',
@@ -125,26 +121,15 @@ describe('parked task environment deletion eligibility', () => {
     },
   );
 
-  it.each([
-    { sandbox: parked(), viewerId: 'another-owner' },
-    { sandbox: parked() },
-    { sandbox: { ...parked(), owner: undefined }, viewerId: owner },
-    { sandbox: { ...parked(), owner: undefined } },
-  ])('withholds environment deletion on Active rollback without owner evidence', (context) => {
-    const actions = agentActions('stopped', permissions, context);
-    expect(actions.find((action) => action.id === 'delete_sandbox')).toBeUndefined();
-    expect(actions.find((action) => action.id === 'open_runtime_update')).toBeUndefined();
-  });
-
-  it.each(['active', 'paused'] as const)(
-    'does not let %s rollback bypass stale, submission or checkpoint guards',
-    (status) => {
-      const sandbox = parked(status);
+  it.each(['image_rotation', 'revive'] as const)(
+    'does not let parked %s bypass stale, submission or checkpoint guards',
+    (purpose) => {
+      const sandbox = purpose === 'revive' ? retireableRevive() : parked();
       const checkpoint: SandboxDetail = {
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          pause: { allowed: false, reason: 'checkpoint_in_progress' },
+          checkpoint: { phase: 'capture', epoch: 2, startedAt: '2026-11-19T00:01:00Z' },
         },
       };
       for (const context of [
@@ -162,7 +147,7 @@ describe('parked task environment deletion eligibility', () => {
   );
 
   it('does not treat a parked Revive observation as permission to retire', () => {
-    const sandbox = observeOnlyParkedRevive();
+    const sandbox = parked('revive');
     const actions = agentActions('failed', permissions, { sandbox, viewerId: owner });
     expectDeletionBlocked(actions, /operation|resum/i);
     expect(actions.find((action) => action.id === 'delete_agent')).toMatchObject({
@@ -174,22 +159,17 @@ describe('parked task environment deletion eligibility', () => {
   });
 
   const legacy = { ...parkedRuntimeUpdateFixture(), owner };
-  const normalRotation = { ...updatingRuntimeFixture(), owner };
+  const normalRotation: SandboxDetail = {
+    ...parked(),
+    lifecycle: { ...parked().lifecycle!, result: undefined },
+  };
   it.each([
     { name: 'normal rotation', sandbox: normalRotation },
     {
       name: 'ordinary Revive',
       sandbox: {
-        ...sandboxFixture('reviving'),
-        owner,
-        lifecycle: {
-          ...sandboxFixture('reviving').lifecycle!,
-          operation: {
-            opId: 'revive-retry',
-            opKind: 'revive_sandbox',
-            phase: 'executing',
-          } as const,
-        },
+        ...parked('revive'),
+        lifecycle: { ...parked('revive').lifecycle!, result: undefined },
       },
     },
     {
@@ -238,10 +218,10 @@ describe('parked task environment deletion eligibility', () => {
     });
   });
 
-  it.each(['active', 'paused'] as const)(
-    'gives %s rollback a reachable retry while preserving Agent action availability',
-    (status) => {
-      const sandbox = parked(status);
+  it.each(['image_rotation', 'revive'] as const)(
+    'gives parked %s Stop and Agent Delete a reachable runtime recovery hint',
+    (purpose) => {
+      const sandbox = parked(purpose);
       const actions = agentActions(
         'working',
         { ...permissions, deleteSandbox: false },
@@ -253,14 +233,7 @@ describe('parked task environment deletion eligibility', () => {
         route: { kind: 'sandbox', sandboxId: sandbox.id },
       });
       expect(retry?.disabled).not.toBe(true);
-      const stop = actions.find((item) => item.id === 'stop_agent');
-      if (sandbox.status === 'active') {
-        expect(stop).toMatchObject({ disabled: false });
-        expect(stop?.reason).toBeUndefined();
-      }
-      const blockedActions =
-        sandbox.status === 'active' ? ['delete_agent'] : ['stop_agent', 'delete_agent'];
-      for (const id of blockedActions) {
+      for (const id of ['stop_agent', 'delete_agent']) {
         const action = actions.find((item) => item.id === id);
         expect(action).toMatchObject({
           disabled: true,
@@ -275,24 +248,24 @@ describe('parked task environment deletion eligibility', () => {
 
   it.each([
     {
-      status: 'active',
+      purpose: 'image_rotation',
       stale: true,
       busy: false,
       reason: /status|refresh|checking|unavailable|reconnect/i,
     },
     {
-      status: 'paused',
+      purpose: 'revive',
       stale: true,
       busy: false,
       reason: /status|refresh|checking|unavailable|reconnect/i,
     },
-    { status: 'active', stale: false, busy: true, reason: /action|confirm/i },
-    { status: 'paused', stale: false, busy: true, reason: /action|confirm/i },
+    { purpose: 'image_rotation', stale: false, busy: true, reason: /action|confirm/i },
+    { purpose: 'revive', stale: false, busy: true, reason: /action|confirm/i },
   ] as const)(
-    'prioritizes stale=$stale and busy=$busy over $status rollback recovery hints',
-    ({ status, stale, busy, reason }) => {
+    'prioritizes stale=$stale and busy=$busy over parked $purpose recovery hints',
+    ({ purpose, stale, busy, reason }) => {
       const actions = agentActions('working', permissions, {
-        sandbox: parked(status),
+        sandbox: parked(purpose),
         viewerId: owner,
         stale,
         busy,

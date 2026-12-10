@@ -11,7 +11,7 @@ impl Dispatcher {
         target: &StoredTarget,
         lease: &mut Lease,
         acknowledgement_at: Option<tokio::time::Instant>,
-    ) -> Result<PrepareOutcome<Option<u64>>, ExecutionError> {
+    ) -> Result<Option<u64>, ExecutionError> {
         const BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
         if lease.state.binding_preparation.is_none() {
             let current = self.current(plan, target).await?;
@@ -26,21 +26,19 @@ impl Dispatcher {
                         .await?
                     {
                         GenerationProvenance::Fresh => {
-                            self.port
-                                .inspect_binding_outcome(plan, target, &current)
-                                .await
+                            self.port.inspect_binding(plan, target, &current).await
                         }
                         GenerationProvenance::Inherited {
                             original_admission_id,
                             original_target_id,
                             generation,
-                        } => Ok(PrepareOutcome::Ready(BindingPreparation::Inherited {
+                        } => Ok(BindingPreparation::Inherited {
                             version: 1,
                             binding_id: target.launch.provider.binding_id.to_string(),
                             original_admission_id,
                             original_target_id,
                             generation,
-                        })),
+                        }),
                     }
                 })
                 .await
@@ -49,10 +47,6 @@ impl Dispatcher {
             let observed = self
                 .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, inspect)
                 .await?;
-            let observed = match observed {
-                PrepareOutcome::Ready(value) => value,
-                PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
-            };
             self.journal
                 .pin_binding_preparation(lease, plan, target, observed)
                 .await?;
@@ -69,20 +63,13 @@ impl Dispatcher {
                 return Err(ExecutionError::Expired);
             }
             let reserve = async {
-                tokio::time::timeout(
-                    BUDGET,
-                    self.port.reserve_binding_outcome(target, &current, &intent),
-                )
-                .await
-                .map_err(|_| ExecutionError::Unavailable)?
+                tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent))
+                    .await
+                    .map_err(|_| ExecutionError::Unavailable)?
             };
             let receipt = self
                 .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, reserve)
                 .await?;
-            let receipt = match receipt {
-                PrepareOutcome::Ready(value) => value,
-                PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
-            };
             self.journal
                 .record_binding_preparation(lease, plan, target, receipt)
                 .await?;
@@ -93,29 +80,34 @@ impl Dispatcher {
             .as_ref()
             .ok_or(ExecutionError::Corrupt)?
             .resolved_generation()
-            .map(PrepareOutcome::Ready)
     }
 
-    async fn prepare_pending(
+    pub(super) async fn prepare_pending(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut Lease,
         current: Arc<ResolvedChannel>,
         acknowledgement_at: Option<tokio::time::Instant>,
-        fenced: bool,
-    ) -> Result<PrepareOutcome<Option<PreparedInput>>, ExecutionError> {
-        if lease.state.phase != Phase::Pending {
-            return Ok(PrepareOutcome::Ready(None));
-        }
+    ) -> Result<FrozenTurn, ExecutionError> {
+        let body = self
+            .prepare_body(plan, target, lease, current, acknowledgement_at)
+            .await?;
+        self.journal.freeze(lease, plan, target, &body).await
+    }
+
+    /// Prepare the binding, conversation and frozen body of a pending target.
+    async fn prepare_body(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        lease: &mut Lease,
+        current: Arc<ResolvedChannel>,
+        acknowledgement_at: Option<tokio::time::Instant>,
+    ) -> Result<FrozenTurn, ExecutionError> {
         let generation = if plan.prepares_binding(target) {
-            match self
-                .prepare_binding(plan, target, lease, acknowledgement_at)
+            self.prepare_binding(plan, target, lease, acknowledgement_at)
                 .await?
-            {
-                PrepareOutcome::Ready(generation) => generation,
-                PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
-            }
         } else {
             None
         };
@@ -134,27 +126,13 @@ impl Dispatcher {
         );
         let prepare = self
             .port
-            .prepare_outcome_at_generation(plan, target, &current, generation)
+            .prepare_at_generation(plan, target, &current, generation)
             .instrument(span);
         let body = self
             .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, prepare)
             .await?;
-        let body = match body {
-            PrepareOutcome::Ready(body) => body,
-            PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
-        };
         validate_delivery(&body, &current, target)?;
-        let prepared = if !fenced
-            && !plan.prepares_binding(target)
-            && !crate::turns::preparation::has_attachments(&plan.activity)
-        {
-            PreparedInput::Staged(self.journal.stage_body(lease, plan, target, &body).await?)
-        } else {
-            PreparedInput::Frozen(Box::new(
-                self.journal.freeze(lease, plan, target, &body).await?,
-            ))
-        };
-        Ok(PrepareOutcome::Ready(Some(prepared)))
+        Ok(body)
     }
 
     /// A target that cannot be prepared stays queued; name why on its activity
@@ -236,13 +214,32 @@ impl Dispatcher {
         current: Arc<ResolvedChannel>,
         acknowledgement_at: Option<tokio::time::Instant>,
         ticket: &mut cmaeg_execution::turns::sequencer::Ticket,
-    ) -> Result<PrepareOutcome<Option<PreparedInput>>, ExecutionError> {
+    ) -> Result<Option<PreparedInput>, ExecutionError> {
         let fenced = ticket.waits();
+        if lease.state.phase == Phase::Pending
+            && !fenced
+            && !plan.prepares_binding(target)
+            && !crate::turns::preparation::has_attachments(&plan.activity)
+        {
+            ticket.wait(self.journal.start_fence.bound).await;
+            let body = self
+                .prepare_body(plan, target, lease, current, acknowledgement_at)
+                .await?;
+            let staged = self.journal.stage_body(lease, plan, target, &body).await?;
+            return Ok(Some(PreparedInput::Staged(staged)));
+        }
         let wait = ticket.wait(self.journal.start_fence.bound);
         tokio::pin!(wait);
         let (body, waited) = {
-            let prepare =
-                self.prepare_pending(plan, target, lease, current, acknowledgement_at, fenced);
+            let prepare = async {
+                if lease.state.phase == Phase::Pending {
+                    self.prepare_pending(plan, target, lease, current, acknowledgement_at)
+                        .await
+                        .map(|body| Some(PreparedInput::Frozen(Box::new(body))))
+                } else {
+                    Ok(None)
+                }
+            };
             tokio::pin!(prepare);
             tokio::select! {
                 biased;

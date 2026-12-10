@@ -3,7 +3,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BillingMode {
     Legacy,
-    External,
+    NyxId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +70,7 @@ mod tests {
             .require_legacy_compatible()
             .is_ok());
         for epoch in [0, 1, i64::MAX] {
-            for mode in [BillingMode::Legacy, BillingMode::External] {
+            for mode in [BillingMode::Legacy, BillingMode::NyxId] {
                 let value = AuthorityObservation::Retained {
                     epoch: epoch.try_into().unwrap(),
                     mode,

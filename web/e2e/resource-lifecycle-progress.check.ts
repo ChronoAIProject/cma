@@ -65,25 +65,14 @@ for (const width of [1440, 390]) {
       const boundary = new LocalStartup();
       const startedAt = new Date(Date.now() - 185_000).toISOString();
       const operation = {
-        op_id: 'resume-fixture',
-        op_kind: 'revive_sandbox' as const,
-        phase: 'executing' as const,
+        purpose: 'revive' as const,
+        phase: 'home_restore' as const,
+        started_at: startedAt,
       };
       boundary.sandbox = {
         ...boundary.sandbox,
         status: 'reviving',
-        lifecycle: {
-          pause: { allowed: false },
-          revive: { allowed: false },
-          operation,
-          result: {
-            state: 'in_progress',
-            operation_id: operation.op_id,
-            started_at: startedAt,
-            continuing: true,
-            actions: ['observe'],
-          },
-        },
+        lifecycle: { pause: { allowed: false }, revive: { allowed: false }, operation },
       };
       await boundary.route(page, baseURL!);
       const original = recorded<Launch>('launches-state.json', 'launch-state-repeat-new');
@@ -118,11 +107,10 @@ for (const width of [1440, 390]) {
       await expect(progress).toBeVisible();
       await expect(progress.getByText(/Elapsed: 3m/)).toBeVisible();
       await expect(
-        progress.getByText('The Sandbox is carrying out the recorded operation.'),
+        progress.getByText(/Checking your files and installed software before your agents reopen./),
       ).toBeVisible();
       await progress.getByText('Activity details').click();
-      await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
-      await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
+      await expect(progress.getByText('Done', { exact: true })).toHaveCount(3);
       for (const dark of [false, true]) {
         await page.evaluate(
           (value) => document.body.toggleAttribute('data-ds-dark-theme', value),
@@ -152,14 +140,11 @@ for (const width of [1440, 390]) {
         ...boundary.sandbox,
         lifecycle: {
           ...boundary.sandbox.lifecycle!,
-          operation: { ...operation, phase: 'fencing_rollback' },
+          operation: { ...operation, phase: 'conversation_reopen' },
         },
       };
-      await expect(progress.getByText('Rolling back the operation', { exact: true })).toBeVisible({
-        timeout: 10_000,
-      });
-      await expect(progress.getByText('Done', { exact: true })).toHaveCount(0);
-      await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
+      await expect(progress.getByText('Done', { exact: true })).toHaveCount(4, { timeout: 10_000 });
+      await expect(progress).toContainText('Reopening');
       await expect(progress.getByText(/Status updates interrupted/)).toHaveCount(0);
       await page.reload();
       await expect(progress).toBeVisible();

@@ -6,25 +6,19 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
     use layer2_core::sandbox::{AgentTitle, AgentTitleStore};
 
-    use crate::store::child_writer_claims::persist;
+    use crate::store::child_writer_claims::{persist, ChildWriterClaim};
 
     let (client, name) = database("capture_claim_agent_cas").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     for kind in ["log", "title"] {
         let (parent, _, mut agent) = capture_fixture(&store, &format!("claim_cas_{kind}")).await;
         let revision = agent.revision;
+        agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
         agent
-            .request_stop(AgentStopReason::Owner, NOW.into())
+            .work
+            .claim("writer".into(), NOW, MINUTE.into())
             .unwrap();
-        let lease = ActiveOpLease::successor(
-            None,
-            format!("capture-racing-stop-{}", agent.id),
-            MajorOpKind::StopAgent,
-            "writer".into(),
-            mongodb::bson::DateTime::now().timestamp_millis(),
-        )
-        .unwrap();
-        agent.hydrate_operation_lease(Some(lease));
+        agent.revision += 1;
         if kind == "log" {
             store
                 .append_agent_log(
@@ -50,7 +44,7 @@ async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
         let current = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(current.revision, revision + u64::from(kind == "title"));
         assert_eq!(
-            persist(&store, revision, Box::new(agent)).await,
+            persist(&store, revision, ChildWriterClaim::Agent(Box::new(agent))).await,
             Err(SandboxStoreError::Conflict)
         );
         assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(current));
@@ -73,7 +67,8 @@ async fn checkpoint_capture_begin_and_sandbox_writer_claim_have_one_winner() {
     for index in 0..16 {
         let (mut parent, _, _) = capture_fixture(&store, &format!("claim_race_{index}")).await;
         let revision = parent.revision;
-        parent.work.ready_at = MINUTE.into();
+        parent.work =
+            SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, MINUTE.into());
         parent.revision += 1;
         store.save_sandbox(revision, parent.clone()).await.unwrap();
         let request = begin(&parent);
@@ -100,7 +95,7 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
     let (client, name) = database("capture_parent_fence").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     for kind in ["agent", "workspace"] {
-        let (parent, mut workspace, agent) =
+        let (parent, mut workspace, mut agent) =
             capture_fixture(&store, &format!("fence_{kind}")).await;
         let request = begin(&parent);
         let mut session = client.start_session().await.unwrap();
@@ -115,7 +110,10 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
         assert_eq!(old.get_i64("revision").unwrap(), parent.revision as i64);
 
         if kind == "agent" {
-            let agent = schedule_stop_writer(&store, agent, None).await;
+            let revision = agent.revision;
+            agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
+            agent.revision += 1;
+            store.save_agent(revision, agent.clone()).await.unwrap();
             assert!(store
                 .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
                 .await
@@ -124,7 +122,7 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
         } else {
             let revision = workspace.revision;
             workspace.status = WorkspaceStatus::Removing;
-            workspace.work = WorkspaceWorkState::new(NOW.into());
+            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
             workspace.revision += 1;
             store
                 .save_workspace(revision, workspace.clone())
@@ -192,10 +190,13 @@ async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
     );
 
     for kind in ["agent", "workspace"] {
-        let (parent, mut workspace, agent) =
+        let (parent, mut workspace, mut agent) =
             capture_fixture(&store, &format!("ambiguous_{kind}")).await;
         let claimed = if kind == "agent" {
-            let agent = schedule_stop_writer(&store, agent, None).await;
+            let revision = agent.revision;
+            agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
+            agent.revision += 1;
+            store.save_agent(revision, agent.clone()).await.unwrap();
             ambiguous_commits(&admin, &app_name).await;
             store
                 .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
@@ -204,7 +205,7 @@ async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
         } else {
             let revision = workspace.revision;
             workspace.status = WorkspaceStatus::Removing;
-            workspace.work = WorkspaceWorkState::new(NOW.into());
+            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
             workspace.revision += 1;
             store
                 .save_workspace(revision, workspace.clone())

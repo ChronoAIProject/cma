@@ -47,13 +47,13 @@ fn measured_preview_requires_a_physical_id_and_completed_window() {
 
 async fn exporter(State(used): State<Arc<AtomicU64>>, uri: Uri) -> String {
     let selected = uri.query().unwrap();
-    let metric = if selected.contains(SourceMetric::VolumeUsed.name()) {
-        SourceMetric::VolumeUsed
+    let metric = if selected.contains(SourceMetric::PvcUsed.name()) {
+        SourceMetric::PvcUsed
     } else {
-        assert!(selected.contains(SourceMetric::VolumeCapacity.name()));
-        SourceMetric::VolumeCapacity
+        assert!(selected.contains(SourceMetric::PvcCapacity.name()));
+        SourceMetric::PvcCapacity
     };
-    let value = if metric == SourceMetric::VolumeUsed {
+    let value = if metric == SourceMetric::PvcUsed {
         used.load(Ordering::Relaxed)
     } else {
         100

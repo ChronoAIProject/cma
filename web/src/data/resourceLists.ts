@@ -1,6 +1,5 @@
 import { ApiError, type AgentProvenanceInventoryOptions } from '@cma/client';
 import { isInventoryTaskStatus } from '../shell/navigationStatuses';
-import { isLifecycleActionStatus } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import type { ResourceViewsClient } from '../resources/client';
 import { useResourceQuery } from './resourceQuery';
@@ -20,7 +19,6 @@ export function useSharedAgentList(
       const page = await client.agents.provenanceInventory({
         shared,
         organization,
-        status: isLifecycleActionStatus(statusFilter) ? statusFilter : undefined,
         taskStatus: isInventoryTaskStatus(statusFilter) ? statusFilter : undefined,
         cursor,
         limit: 50,
@@ -37,20 +35,17 @@ export function useSharedAgentList(
           throw new Error('Shared Agent order changed. Refresh this scope.');
         previous = row.agent_id;
       }
-      const items = isInventoryTaskStatus(statusFilter)
-        ? page.items.filter((row) => !isLifecycleActionStatus(row.status))
-        : page.items;
       // The provenance projection can retain the creation placeholder while
       // the authorized point read contains the current title.
       const titles = new Map<string, string>();
       const refused = new Set<string>();
       let next = 0;
       const worker = async () => {
-        while (next < items.length) {
+        while (next < page.items.length) {
           signal.throwIfAborted();
           const remaining = Math.floor(deadline - performance.now());
           if (remaining <= 0) return;
-          const row = items[next++]!;
+          const row = page.items[next++]!;
           try {
             const detail = await client.agents.readAccessible(row.agent_id, {
               signal,
@@ -65,9 +60,9 @@ export function useSharedAgentList(
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
+      await Promise.all(Array.from({ length: Math.min(4, page.items.length) }, worker));
       return {
-        value: { ...page, items: items.filter((row) => !refused.has(row.agent_id)), titles },
+        value: { ...page, items: page.items.filter((row) => !refused.has(row.agent_id)), titles },
       };
     },
   });

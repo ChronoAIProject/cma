@@ -310,12 +310,7 @@ fn validate_live_agent(agent: &Agent) -> Result<(), LaunchResolutionError> {
         | AgentStatus::Working
         | AgentStatus::WaitingApproval
         | AgentStatus::Paused => agent.ready_at.is_some(),
-        AgentStatus::Stopping
-        | AgentStatus::Stopped
-        | AgentStatus::Restarting
-        | AgentStatus::Deleting
-        | AgentStatus::Deleted
-        | AgentStatus::Failed => false,
+        AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed => false,
     };
     let ready_time_is_valid = agent
         .ready_at

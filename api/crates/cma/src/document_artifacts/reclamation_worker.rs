@@ -24,9 +24,8 @@ impl ReclamationWorker {
         storage: Arc<StorageMaintenance>,
     ) -> Result<Self, DocumentError> {
         let store = ReclamationStore::new(documents, storage.namespace_sha256());
-        if !store.ready().await? {
-            return Err(DocumentError::Unavailable);
-        }
+        store.ensure_indexes().await?;
+        store.enable_generations().await?;
         Ok(Self {
             store,
             storage,

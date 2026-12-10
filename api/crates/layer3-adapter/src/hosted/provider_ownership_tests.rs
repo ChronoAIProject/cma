@@ -133,19 +133,18 @@ async fn retained_receiver_with_incompatible_lifetime_never_renews_or_confirms()
             let endpoint =
                 RuntimeEndpoint::parse("http://fixture.invalid", &format!("http://{address}"))
                     .unwrap();
-            let (_fixture, transport, endpoint) = if native {
-                let (fixture, transport, endpoint) =
-                    native_transport::tests::Fixture::forward_to(address).await;
-                (Some(fixture), transport, endpoint)
+            let (transport, endpoint) = if native {
+                (
+                    super::agent_sandbox::native_transport(address),
+                    endpoint.with_control_token("synthetic-control".into()),
+                )
             } else {
                 (
-                    None,
-                    Arc::new(
-                        ProviderHostedControlTransport::for_retained_opensandbox(
-                            SandboxClient::new("http://unused.invalid", "fixture-key"),
-                        )
-                        .unwrap(),
-                    ),
+                    ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+                        "http://unused.invalid",
+                        "fixture-key",
+                    ))
+                    .unwrap(),
                     endpoint,
                 )
             };

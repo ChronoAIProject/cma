@@ -286,7 +286,6 @@ async fn detail_request_keeps_its_enrichment_and_timing_policy_during_flips() {
     let output = TraceOutput::default();
     let _trace = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
             .without_time()
             .with_ansi(false)
             .with_writer({

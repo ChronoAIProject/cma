@@ -13,33 +13,36 @@ use mongodb::{
     IndexModel,
 };
 
-pub(super) async fn prepare_schema(db: &mongodb::Database) -> Result<()> {
-    ReportingStore::index(db, COLLECTION, doc! {"valid_from":1}, false, false).await?;
-    ReportingStore::index(
-        db,
-        COLLECTION,
-        doc! {"sandbox_id":1,"valid_from":1},
-        false,
-        false,
-    )
-    .await?;
-    ReportingStore::index(
-        db,
-        COLLECTION,
-        doc! {"physical_key":1,"valid_from":1},
-        false,
-        false,
-    )
-    .await?;
-    super::schema::startup_indexes(
-        &db.collection::<Document>(COLLECTION),
-        [IndexModel::builder()
-            .keys(doc! {"active_physical":1})
-            .options(IndexOptions::builder().unique(true).sparse(true).build())
-            .build()],
-    )
-    .await
-    .map_err(unavailable)?;
+pub(crate) async fn initialize(store: &ReportingStore) -> Result<()> {
+    store
+        .index(COLLECTION, doc! {"valid_from":1}, false, false)
+        .await?;
+    store
+        .index(
+            COLLECTION,
+            doc! {"sandbox_id":1,"valid_from":1},
+            false,
+            false,
+        )
+        .await?;
+    store
+        .index(
+            COLLECTION,
+            doc! {"physical_key":1,"valid_from":1},
+            false,
+            false,
+        )
+        .await?;
+    store
+        .collection(COLLECTION)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! {"active_physical":1})
+                .options(IndexOptions::builder().unique(true).sparse(true).build())
+                .build(),
+        )
+        .await
+        .map_err(unavailable)?;
     Ok(())
 }
 impl ReportingStore {
@@ -275,8 +278,8 @@ fn same_assignment(a: &Binding, b: &Binding) -> bool {
         && a.claim_uid == b.claim_uid
         && a.sandbox_id == b.sandbox_id
         && a.owner_subject == b.owner_subject
-        && a.volume_uid == b.volume_uid
-        && a.volume_name == b.volume_name
+        && a.pvc_uid == b.pvc_uid
+        && a.pvc_name == b.pvc_name
         && a.kind == b.kind
         && (a.kind == BindingKind::Home
             || (a.pod_name == b.pod_name

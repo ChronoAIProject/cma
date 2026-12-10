@@ -132,7 +132,7 @@ async fn current(
     .ok_or(SandboxStoreError::NotFound)?;
     let agent = crate::store::agents::read_agent(&row)?;
     let head = super::super::reads::metadata::read_head_from(
-        database, &row, session, snapshot, None, None, None,
+        database, &row, session, snapshot, None, None,
     )
     .await?;
     let projections = majority_collection::<Document>(database, super::super::PROJECTIONS);

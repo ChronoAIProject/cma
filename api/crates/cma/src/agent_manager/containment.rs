@@ -1,12 +1,9 @@
-use super::retirement::{has_cooperative_handoff_blocker, inactive_receiver};
 use super::*;
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
-    sandbox::{store::AgentWorkerStore as _, Agent},
-    AgentId,
+    sandbox::AgentWorkStep,
 };
-use std::collections::BTreeMap;
 
 #[cfg(test)]
 mod mongo_tests;
@@ -23,114 +20,50 @@ struct Timers {
 }
 
 impl IntentTimes {
-    pub(super) fn eligible(
-        &mut self,
-        authority: &Authority,
-        intent: RetirementIntent,
-        observed: bool,
-    ) -> bool {
-        if !authority.is_current() {
-            return false;
+    fn eligible(&mut self, authority: &Authority, intent: RetirementIntent, active: bool) -> bool {
+        let timers = self
+            .entries
+            .entry(authority.token.agent_id.clone())
+            .or_insert_with(|| Timers {
+                token: authority.token.clone(),
+                cooperative: None,
+                inactive: None,
+            });
+        if timers.token != authority.token {
+            *timers = Timers {
+                token: authority.token.clone(),
+                cooperative: None,
+                inactive: None,
+            };
         }
-        let timer = self.timer(&authority.token, intent);
-        if !observed {
+        let timer = match intent {
+            RetirementIntent::Cooperative => &mut timers.cooperative,
+            RetirementIntent::Inactive => &mut timers.inactive,
+        };
+        if !active {
             *timer = None;
             return false;
         }
         timer.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60)
     }
 
-    fn timer(&mut self, token: &OwnershipToken, intent: RetirementIntent) -> &mut Option<Instant> {
-        let timers = self
-            .entries
-            .entry(token.agent_id.clone())
-            .or_insert_with(|| Timers::new(token));
-        if timers.token != *token {
-            *timers = Timers::new(token);
-        }
-        match intent {
-            RetirementIntent::Cooperative => &mut timers.cooperative,
-            RetirementIntent::Inactive => &mut timers.inactive,
-        }
-    }
-
-    pub(super) fn remove(&mut self, token: &OwnershipToken) {
+    fn remove(&mut self, authority: &Authority) {
         if self
             .entries
-            .get(&token.agent_id)
-            .is_some_and(|entry| entry.token == *token)
+            .get(&authority.token.agent_id)
+            .is_some_and(|entry| entry.token == authority.token)
         {
-            self.entries.remove(&token.agent_id);
+            self.entries.remove(&authority.token.agent_id);
         }
     }
 
-    pub(super) fn retain(&mut self, owned: &[Arc<Authority>]) {
+    fn retain(&mut self, owned: &[Arc<Authority>]) {
         self.entries
             .retain(|_, entry| owned.iter().any(|authority| authority.token == entry.token));
-    }
-
-    #[cfg(test)]
-    pub(super) fn seed_elapsed(&mut self, token: &OwnershipToken, intent: RetirementIntent) {
-        *self.timer(token, intent) = Some(Instant::now() - Duration::from_secs(61));
-    }
-}
-
-impl Timers {
-    fn new(token: &OwnershipToken) -> Self {
-        Self {
-            token: token.clone(),
-            cooperative: None,
-            inactive: None,
-        }
     }
 }
 
 impl AgentManager {
-    pub(super) fn cooperative_retirement_eligible(
-        &self,
-        authority: &Authority,
-        agent: Option<&Agent>,
-    ) -> bool {
-        let missing_elapsed = self.containment_times.lock().unwrap().eligible(
-            authority,
-            RetirementIntent::Cooperative,
-            agent.is_none(),
-        );
-        match agent {
-            Some(agent) => {
-                authority.is_current() && !has_cooperative_handoff_blocker(authority, agent)
-            }
-            None => missing_elapsed,
-        }
-    }
-
-    pub(super) async fn release_displaced_lease(
-        &self,
-        authority: &Authority,
-        agent: Option<&Agent>,
-    ) {
-        let (Some(store), Some(lease)) = (
-            self.mongo_store.as_ref(),
-            agent.and_then(|agent| agent.operation_lease()),
-        ) else {
-            return;
-        };
-        if lease.owner_member != authority.token.instance_id {
-            return;
-        }
-        if let Err(error) = store
-            .release_displaced_agent_operation_lease(&authority.token.agent_id, lease)
-            .await
-        {
-            tracing::warn!(
-                agent_id = %authority.token.agent_id,
-                op_id = %lease.op_id,
-                error = %error,
-                "Failed to release displaced Agent operation lease during cooperative handoff"
-            );
-        }
-    }
-
     pub(super) async fn service_retirements(
         &self,
         hints: Vec<Arc<Authority>>,
@@ -142,11 +75,7 @@ impl AgentManager {
             .map(|authority| async move {
                 self.registry.detach_owner(&authority.token);
                 match self.coordinator.retirement_background(&authority).await {
-                    Ok(Some(_)) => self
-                        .containment_times
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token),
+                    Ok(Some(_)) => self.containment_times.lock().unwrap().remove(&authority),
                     Ok(None) => {}
                     Err(error) => authority.log_retirement_pending(&error),
                 }
@@ -184,21 +113,28 @@ impl AgentManager {
                     };
                     let eligible = match intent {
                         RetirementIntent::Inactive => {
-                            let inactive = agent.as_ref().is_none_or(inactive_receiver);
+                            let inactive = agent.is_none_or(|agent| {
+                                !agent.status.is_live() && agent.work.step == AgentWorkStep::None
+                            });
                             self.containment_times
                                 .lock()
                                 .unwrap()
                                 .eligible(&authority, intent, inactive)
                         }
                         RetirementIntent::Cooperative => {
-                            self.cooperative_retirement_eligible(&authority, agent.as_ref())
+                            let busy = agent.is_none_or(|agent| {
+                                agent.conversation.active_turn.is_some()
+                                    || agent.work.lease.is_some()
+                            });
+                            !busy
+                                || self
+                                    .containment_times
+                                    .lock()
+                                    .unwrap()
+                                    .eligible(&authority, intent, true)
                         }
                     };
                     if eligible {
-                        if matches!(intent, RetirementIntent::Cooperative) {
-                            self.release_displaced_lease(&authority, agent.as_ref())
-                                .await;
-                        }
                         match authority.begin_retirement(intent) {
                             Ok(()) => self.registry.detach_owner(&authority.token),
                             Err(error) => authority.log_retirement_pending(&error),
@@ -238,10 +174,10 @@ mod tests {
         assert!(!times.eligible(&old, RetirementIntent::Inactive, true));
         tokio::time::advance(Duration::from_secs(50)).await;
         assert!(!times.eligible(&next, RetirementIntent::Inactive, true));
-        times.remove(&old.token);
+        times.remove(&old);
         tokio::time::advance(Duration::from_secs(60)).await;
         assert!(times.eligible(&next, RetirementIntent::Inactive, true));
-        times.remove(&next.token);
+        times.remove(&next);
         assert!(times.entries.is_empty());
     }
 }

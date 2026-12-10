@@ -7,11 +7,12 @@ const { createInterface } = require("node:readline");
 const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { bridgePath, bridgeCommand, stop } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { stop } = require("./native_tools_fixture.cjs");
+const { withoutOpenCompletion, sourceSha256 } = require("./open_completion.cjs");
 
 function rpc(program, binary, directory, home, observe = () => {}) {
-  const [exec, args] = bridgeCommand(program);
-  const child = spawn(exec, args, {
+  const child = spawn(process.execPath, [program], {
     cwd: directory, detached: true, stdio: ["pipe", "pipe", "pipe"],
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
   });
@@ -103,6 +104,8 @@ test("retained load permits concurrent initialize and rejects prompts until inst
   const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
   const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
   assert.match(execFileSync(binary, ["--version"], { encoding: "utf8" }), /^codex-cli 0\.(147|165)\.0/);
+  const source = withoutOpenCompletion(readFileSync(program, "utf8"));
+  assert.equal(createHash("sha256").update(source).digest("hex"), sourceSha256);
   const directory = mkdtempSync(join(tmpdir(), "cma-rejoin-test-"));
   const home = join(directory, "agent-home"); mkdirSync(home);
   const f = await fixture();

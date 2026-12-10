@@ -1,10 +1,7 @@
 //! Scoped observations from actual failed receiver negotiations. Never an ACK.
 use std::{
     future::Future,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// Reconstructs a challenge without retaining an endpoint or secret.
@@ -42,16 +39,7 @@ impl ReceiverFailureCapture {
 }
 
 pub fn capture<F: Future>(attempt: F) -> (ReceiverFailureCapture, impl Future<Output = F::Output>) {
-    static LOCAL_CAPTURE: AtomicU64 = AtomicU64::new(0);
-    let ordinal = LOCAL_CAPTURE.fetch_add(1, Ordering::Relaxed);
-    let name = format!(
-        "cma-local-receiver-capture:{}:{ordinal}",
-        std::process::id()
-    );
-    capture_attempt(
-        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes()),
-        attempt,
-    )
+    capture_attempt(uuid::Uuid::new_v4(), attempt)
 }
 
 /// Bind the sealed result to the immutable attempt supplied at admission.

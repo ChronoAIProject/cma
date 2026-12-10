@@ -25,10 +25,12 @@ import {
 
 export const sandboxStatus = enumeration(
   'provisioning',
+  'installing',
   'active',
   'pausing',
   'paused',
   'reviving',
+  'credential_rotating',
   'rotating',
   'failed',
   'retiring',
@@ -45,12 +47,9 @@ const agentStatusValues = [
   'working',
   'waiting_approval',
   'paused',
-  'stopping',
   'stopped',
-  'restarting',
-  'deleting',
-  'failed',
   'deleted',
+  'failed',
 ] as const;
 export const agentStatus = enumeration(...agentStatusValues);
 export const agentInventoryStatus = enumerationOrUnknown(...agentStatusValues);

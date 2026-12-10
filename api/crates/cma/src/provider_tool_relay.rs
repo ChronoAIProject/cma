@@ -123,8 +123,7 @@ async fn accept(state: RelayState, request: Request) -> Response {
         }
         Err(
             layer3_adapter::AdapterError::Unavailable(_)
-            | layer3_adapter::AdapterError::RuntimeStartupHold(_)
-            | layer3_adapter::AdapterError::TransactionCleanupCapacityExhausted,
+            | layer3_adapter::AdapterError::RuntimeStartupHold(_),
         ) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
     };

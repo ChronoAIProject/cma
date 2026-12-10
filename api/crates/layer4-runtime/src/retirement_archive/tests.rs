@@ -1,4 +1,3 @@
-use super::probe::historical_home_removal;
 use super::*;
 #[path = "collection_tests.rs"]
 mod completion_tests;
@@ -51,7 +50,11 @@ impl Fixture {
         ));
         let journal = Journal::started(&self.config, &operation)
             .unwrap()
-            .completed(&historical_home_removal(&operation, name))
+            .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
+                operation_id: operation.operation_id.clone(),
+                request_sha256: operation.request_sha256.clone(),
+                agent_id: AgentSlot::new(name),
+            })
             .unwrap();
         let authority = Authority::new(&self.config, 4, &operation);
         let records = vec![

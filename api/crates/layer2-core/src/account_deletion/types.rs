@@ -81,11 +81,13 @@ pub enum ErasureBlock {
     CorruptRecord {
         collection: String,
     },
-    /// Retained reference refusal accepted when reading persisted receipts and events.
+    /// Historical C1 record/event format; keep the exact wire name and fields.
+    /// The C2 publisher executor no longer emits this refusal.
     RetainedReferencePending {
         collection: String,
     },
-    /// A reference that requires identity redaction before account erasure can proceed.
+    /// Keep the C1/C2 record/event format when replacing identity handling.
+    /// C2 still emits this refusal; later identity executors retain only its reader.
     IdentityRedactionPending {
         collection: String,
     },
@@ -109,12 +111,6 @@ pub enum ErasureBlock {
     /// Static residue class names supplied by the reconciler.
     ResidueFound {
         classes: Vec<String>,
-    },
-    /// The record engine needs operator intervention for the whole cohort,
-    /// such as a missing or mismatched transaction drain qualification. A
-    /// static reason name, never caller-supplied text.
-    CohortInterventionRequired {
-        reason: String,
     },
 }
 impl ErasureBlock {
@@ -256,92 +252,10 @@ pub struct Receipt {
     pub completed_at: Option<String>,
     pub steps: Vec<StepProgress>,
 }
-#[derive(Debug)]
 pub enum StepOutcome {
-    /// The step finished with this durable inventory, recorded before it advances.
-    Inventoried {
-        inventory: ErasureInventory,
-        counts: BTreeMap<String, u64>,
-        checkpoint: Option<ErasureCheckpoint>,
-    },
-    /// Bounded progress: record the inventory and resume the same step later.
-    Progressed {
-        inventory: ErasureInventory,
-        retry_after: Duration,
-        checkpoint: Option<ErasureCheckpoint>,
-    },
-    /// The verification step's owner-wide residue report; zero completes.
-    Verified {
-        residue: ResidueReport,
-        checkpoint: Option<ErasureCheckpoint>,
-    },
-    /// A permanent refusal after partial progress: the progress and inventory
-    /// are kept with the block, so nothing already applied is forgotten.
-    Refused {
-        inventory: ErasureInventory,
-        reason: ErasureBlock,
-        checkpoint: Option<ErasureCheckpoint>,
-    },
+    Completed { counts: BTreeMap<String, u64> },
+    Pending { retry_after: Duration },
 }
-/// Opaque effect progress that a store commits in the same transaction as
-/// the receipt transition it accompanies. On completion it is the committed,
-/// identity-free completion evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErasureCheckpoint(pub String);
-
-impl ErasureCheckpoint {
-    pub fn validate_completion(
-        &self,
-        receipt_id: &str,
-        committed_at: &str,
-    ) -> Result<(), AccountDeletionError> {
-        let evidence: ErasureCompletionEvidence =
-            serde_json::from_str(&self.0).map_err(|_| AccountDeletionError::Invalid)?;
-        if !evidence.valid_for(receipt_id, committed_at) {
-            return Err(AccountDeletionError::Invalid);
-        }
-        Ok(())
-    }
-}
-/// Account erasure completion evidence requires at least two minutes of drain.
-const MIN_QUALIFIED_DRAIN_MS: i64 = 120_000;
-
-/// Identity-free evidence that the receipt passed its drain and fence recheck.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ErasureCompletionEvidence {
-    pub receipt_id: String,
-    pub sandbox_ids_sha256: String,
-    pub started_at_ms: i64,
-    pub deadline_at_ms: i64,
-    pub deadline_reached_at_ms: i64,
-    pub qualified_minimum_ms: i64,
-    pub fence_recheck_new_rows: u64,
-}
-
-impl ErasureCompletionEvidence {
-    pub fn valid_for(&self, id: &str, committed_at: &str) -> bool {
-        let committed_ms = crate::seconds_from_rfc3339(committed_at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1_000));
-        self.receipt_id == id
-            && crate::document_artifacts::valid_id(id, "acd_")
-            && self.sandbox_ids_sha256.len() == 64
-            && self
-                .sandbox_ids_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            && self.started_at_ms > 0
-            && self.qualified_minimum_ms >= MIN_QUALIFIED_DRAIN_MS
-            && self.deadline_at_ms.checked_sub(self.started_at_ms)
-                == Some(self.qualified_minimum_ms)
-            && self.deadline_reached_at_ms >= self.deadline_at_ms
-            && committed_ms.is_some_and(|at| at >= self.deadline_reached_at_ms)
-            && self.fence_recheck_new_rows == 0
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum ErasureFailure {
     Transient { reason: ErasureFailureCode },
     Blocked { reason: ErasureBlock },

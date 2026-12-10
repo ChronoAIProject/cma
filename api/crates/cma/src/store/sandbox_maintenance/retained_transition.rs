@@ -160,7 +160,6 @@ impl MongoSandboxStore {
         };
         let mut retries = retry::Retries::new();
         while retries.next().await {
-            let admitted_at_ms = self.sandbox_phases("paused").server_time_ms().await?;
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
             let applied = self
@@ -169,7 +168,7 @@ impl MongoSandboxStore {
                     &path,
                     &request,
                     fresh_policy.as_ref(),
-                    (&operation, admitted_at_ms),
+                    &operation,
                     &mut session,
                 )
                 .await;
@@ -207,7 +206,7 @@ impl MongoSandboxStore {
         path: &str,
         request: &RetainedRuntimeTransitionRequest,
         fresh_policy: Option<&RetainedRuntimeGrantPolicy<'_>>,
-        (operation, admitted_at_ms): (&MaintenanceRequest, i64),
+        operation: &MaintenanceRequest,
         session: &mut ClientSession,
     ) -> Result<(RetainedRuntimeTransition, bool), ApplyError> {
         if erasing_in_session(database, &request.owner, session)
@@ -246,13 +245,12 @@ impl MongoSandboxStore {
             session,
         )
         .await?;
-        let applied = transaction::apply_with_clock(
+        let applied = transaction::apply_with_sources(
             self,
             operation,
             session,
             None,
             IntegrityFailurePolicy::ReportOnly,
-            Some(admitted_at_ms),
         )
         .await?;
         let receipt = applied

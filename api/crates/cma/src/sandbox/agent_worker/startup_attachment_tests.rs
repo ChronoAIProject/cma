@@ -9,27 +9,28 @@ use crate::sandbox::agent_worker::{AgentWorkerConfig, AgentWorkerDependencies};
 use crate::sandbox::live_agents::LiveAgentRegistry;
 use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentLogStore, AgentMessageCheckpoint,
     AgentMessageSnapshot, AgentStore, Page, PageRequest, SandboxCheckpointMutation,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStore, SandboxStoreError,
-    WorkspaceStore, WorktreeStore,
+    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStore, WorkspaceStore,
+    WorktreeStore,
 };
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationIntent,
     AgentOperationRecord, AgentOperationService, AgentSettings, AgentStatus, AgentUpdateOutcome,
-    DurableAgentUpdateRecorder, InMemorySandboxStore, Sandbox,
+    AgentWorkLease, AgentWorkReceipt, DurableAgentUpdateRecorder, InMemorySandboxStore, Sandbox,
 };
 use layer2_core::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, InMemoryHostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{
-    AvailableCommand, AvailableCommandsUpdate, ConversationInput, ConversationInputSender,
-    ConversationUpdate, RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest,
-    SandboxAdapter as _, SessionUpdate,
+    AgentLaunch, AvailableCommand, AvailableCommandsUpdate, ConversationInput,
+    ConversationInputSender, ConversationUpdate, RuntimeHandle, RuntimeObservation,
+    RuntimeProvisionRequest, SandboxAdapter as _, SessionUpdate,
 };
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -62,16 +63,14 @@ impl HostedBackend for ReattachBackend {
     async fn exchange(&self, h: &RuntimeHandle, req: RequestFrame) -> AdapterRes<ResponseFrame> {
         self.inner.exchange(h, req).await
     }
-    async fn attach_agent(
+    async fn open_agent(
         &self,
         _handle: &RuntimeHandle,
-        _slot: &layer3_adapter::AgentSlot,
-        _fence: u64,
-        conversation_id: &str,
-        _cwd: &str,
+        launch: FencedRequest<AgentLaunch>,
+        resume_conversation: Option<String>,
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> AdapterRes<layer3_adapter::ConversationChannel> {
+    ) -> AdapterRes<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         let update = self.startup_update.lock().unwrap().take();
         if let Some(update) = update {
             updates.send(update).await.unwrap();
@@ -88,10 +87,25 @@ impl HostedBackend for ReattachBackend {
                 Ok(())
             }
         });
-        Ok(layer3_adapter::ConversationChannel {
-            input,
-            conversation_id: Some(conversation_id.to_owned()),
-        })
+        let conversation_id = resume_conversation.or_else(|| Some(CONVERSATION_ID.into()));
+        let receipt = FencedReceipt::new(
+            launch.authority_fence,
+            AgentOpenReceipt {
+                operation_id: launch.request.operation_id,
+                request_sha256: launch.request.request_sha256,
+                agent_id: launch.request.agent_id,
+                cwd: launch.request.cwd,
+                home: launch.request.home,
+                conversation_id: conversation_id.clone(),
+            },
+        );
+        Ok((
+            ConversationChannel {
+                input,
+                conversation_id,
+            },
+            receipt,
+        ))
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> AdapterRes<()> {
         self.inner.teardown(handle).await
@@ -213,6 +227,7 @@ struct Fixture {
     agent: Agent,
     context: AgentContext,
     target: LiveAgentTarget,
+    now: SystemTime,
 }
 
 fn desired_settings() -> AgentSettings {
@@ -269,35 +284,19 @@ async fn fixture(
         None,
     );
     agent.status = AgentStatus::Starting;
-    let admitted_ms = i64::try_from(
-        now.duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap();
-    let lease = ActiveOpLease::successor(
-        None,
-        format!("start:{}", agent.id),
-        MajorOpKind::StartAgent,
-        HOLDER.into(),
-        admitted_ms,
-    )
-    .unwrap();
-    assert_eq!(lease.op_fence, 1);
-    agent.hydrate_operation_lease(Some(lease));
-    agent.work.lease = Some(layer2_core::sandbox::AgentWorkLease {
+    agent.work.step = AgentWorkStep::PublishReady;
+    agent.work.lease = Some(AgentWorkLease {
         holder: HOLDER.into(),
         fence: 1,
         expires_at: rfc3339_at(now + Duration::from_secs(60)),
     });
     agent.work.next_fence = 2;
-    agent.work.original_open = Some(
-        layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt::new(
-            open.operation_id,
-            open.request_sha256,
-            stamp.clone(),
-        ),
-    );
+    agent.work.receipts.push(AgentWorkReceipt {
+        step: AgentWorkStep::OpenConversation,
+        operation_id: open.operation_id,
+        request_sha256: open.request_sha256,
+        completed_at: stamp.clone(),
+    });
     agent.conversation.conversation_id = Some(CONVERSATION_ID.into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.active_turn = None;
@@ -331,9 +330,8 @@ async fn fixture(
         .append_agent_log(
             &agent.id,
             stamp,
-            AgentLogKind::ConversationOpened {
-                conversation_id: CONVERSATION_ID.into(),
-                runtime_generation: 1,
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::OpenConversation,
             },
         )
         .await
@@ -372,8 +370,9 @@ async fn fixture(
             workspace,
             worktree,
             runtime,
-            runtime_status: None,
+            agent_resource_preparation: false,
         },
+        now,
     }
 }
 
@@ -409,7 +408,7 @@ async fn startup_attachment_non_quiet_reattach_times_out_when_settings_send_stal
         [ConversationInput::Configure { model, .. }] if model == "gpt-reattach"
     ));
     assert!(!f.registry.target_is_staged(&f.target));
-    assert!(!f.registry.target_is_attached(&f.target));
+    assert!(!f.registry.published_target_is_attached(&f.target));
 }
 
 #[tokio::test(start_paused = true)]
@@ -472,16 +471,25 @@ async fn startup_attachment_non_quiet_reattach_replays_managed_context_and_attac
 }
 
 #[tokio::test(start_paused = true)]
-async fn startup_attachment_timeout_cannot_publish_the_recording_or_agent() {
+async fn startup_attachment_publish_ready_retries_on_non_quiet_reattach_timeout() {
     let f = fixture(PendingReplay::Settings, false, true, None).await;
     let started = tokio::time::Instant::now();
-    let failure = f.reattach().await.unwrap_err();
-    assert_eq!(failure.class(), "agent_conversation_open_timeout");
+    f.worker
+        .publish_ready(f.agent.clone(), f.now)
+        .await
+        .unwrap();
     assert_eq!(started.elapsed(), OPEN_TIMEOUT);
     let stored = f.stored().await;
     assert_eq!(stored.status, AgentStatus::Starting);
-    assert_eq!(stored.work, f.agent.work);
-    assert!(stored.settings_pending());
-    assert!(!f.registry.target_is_staged(&f.target));
-    assert!(!f.registry.target_is_attached(&f.target));
+    assert_eq!(stored.work.step, AgentWorkStep::PublishReady);
+    assert!(stored.work.lease.is_none());
+    assert_eq!(stored.work.attempts, 1);
+    let logs = f.store.agent_log(&f.agent.id, 0, 20).await.unwrap();
+    assert!(logs.iter().any(|entry| matches!(
+        &entry.kind,
+        AgentLogKind::WorkStepFailed {
+            step: AgentWorkStep::PublishReady,
+            failure,
+        } if failure.class == "agent_conversation_open_timeout"
+    )));
 }

@@ -4,7 +4,6 @@ use crate::store::agent_access_requests::{AgentAccessProgress, AgentAccessRecord
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxWorkState;
 use layer2_core::ServiceId;
@@ -56,12 +55,10 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
         .await
         .unwrap()
         .unwrap();
-    let pause = sandbox.in_flight_operation().unwrap().clone();
-    assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
     sandbox.status = SandboxStatus::Paused;
-    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-    assert!(sandbox.in_flight_operation().is_none());
-    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
+    sandbox.runtime = None;
+    sandbox.lifecycle.operation = None;
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
     sandbox.revision += 1;
     revival_tests::save_parent(store, &sandbox).await;
     let record = store.read_access_request(&first.id).await.unwrap().unwrap();
@@ -81,16 +78,12 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
         .await
         .unwrap()
         .unwrap();
-    let revive = sandbox.in_flight_operation().unwrap().clone();
-    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
-    assert!(revive.op_fence > pause.op_fence);
     sandbox.status = SandboxStatus::Active;
     sandbox.runtime = Some(first.requester.runtime.clone());
-    sandbox.lifecycle.suspended_runtime = None;
-    assert!(sandbox.in_flight_operation().is_none());
+    sandbox.lifecycle.operation = None;
     sandbox.lifecycle.home_recovery = None;
     sandbox.lifecycle.paused_notice = None;
-    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
     sandbox.credential.key_generation += 1;
     let current = sandbox.credential.current.as_mut().unwrap();
     current.generation = sandbox.credential.key_generation;

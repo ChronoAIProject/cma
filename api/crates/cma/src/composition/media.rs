@@ -43,15 +43,7 @@ pub(super) fn compose(
                 stores.sandbox_model.clone(),
                 access.clone(),
                 auth,
-                AgentAttachmentService::with_runtime_hydrator(
-                    access,
-                    adapter.clone(),
-                    Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
-                        adapter,
-                        &config.deployment_id,
-                        stores.sandbox_model.clone(),
-                    )),
-                ),
+                AgentAttachmentService::new(access, adapter),
                 &gateway.base_url,
             )
         })

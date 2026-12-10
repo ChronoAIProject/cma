@@ -22,9 +22,7 @@ mod agent_v2;
 #[path = "projections/response_readers_tests.rs"]
 mod response_readers_tests;
 mod rest;
-mod runtime_support;
 pub(crate) use rest::{rest_links, rest_router, REST_LINKS};
-pub(crate) use runtime_support::AdapterAgentSkillSupport;
 
 pub(crate) struct AgentProjectionServices {
     external_review_origin: String,
@@ -261,7 +259,6 @@ impl SandboxResourceReader for UnavailableSandboxResources {
 
 pub(crate) struct AdapterSandboxResources {
     adapter: Arc<dyn SandboxAdapter>,
-    runtime_hydrator: Option<Arc<dyn layer2_core::sandbox::RetainedRuntimeHydrator>>,
 }
 
 pub(crate) struct AdapterAgentHistoryExporter {
@@ -290,10 +287,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
             .await
             .map_err(|error| {
                 let reason = match error {
-                    AdapterError::RuntimeCapacity(_)
-                    | AdapterError::TransactionCleanupCapacityExhausted => {
-                        AgentHistoryExportError::Capacity
-                    }
+                    AdapterError::RuntimeCapacity(_) => AgentHistoryExportError::Capacity,
                     AdapterError::Unsupported(_) => AgentHistoryExportError::Unsupported,
                     AdapterError::InputAuthorityUnavailable(_)
                     | AdapterError::PromptNotWritten(_)
@@ -304,8 +298,6 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::RuntimeLedgerHold(_)
                     | AdapterError::AtCapacity(_) => AgentHistoryExportError::Unavailable,
                     AdapterError::Rejected(_)
-                    | AdapterError::InitializeWorkspaceDiscarded(_)
-                    | AdapterError::StaleFence { .. }
                     | AdapterError::AdmittedSandboxSpecDrift
                     | AdapterError::NativePoolBindingUidMismatch
                     | AdapterError::NativePoolTargetWatermarkDrift
@@ -318,10 +310,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::AccessRevoked
                     | AdapterError::SkillUpgradeRefused(_)
                     | AdapterError::OperationIdentityConflict(_)
-                    | AdapterError::RuntimeContractMismatch(_)
-                    | AdapterError::RuntimeTargetStartupExited(_) => {
-                        AgentHistoryExportError::Rejected
-                    }
+                    | AdapterError::RuntimeContractMismatch(_) => AgentHistoryExportError::Rejected,
                 };
                 tracing::warn!(parent: None, reason = ?reason, "Agent raw history export failed");
                 reason
@@ -332,18 +321,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
 
 impl AdapterSandboxResources {
     pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>) -> Self {
-        Self {
-            adapter,
-            runtime_hydrator: None,
-        }
-    }
-
-    pub(crate) fn with_runtime_hydrator(
-        mut self,
-        hydrator: Arc<dyn layer2_core::sandbox::RetainedRuntimeHydrator>,
-    ) -> Self {
-        self.runtime_hydrator = Some(hydrator);
-        self
+        Self { adapter }
     }
 }
 
@@ -360,12 +338,6 @@ impl SandboxResourceReader for AdapterSandboxResources {
             return Err(SandboxResourceReadError::Corrupt(
                 "the sandbox runtime identity is invalid".into(),
             ));
-        }
-        if let Some(hydrator) = &self.runtime_hydrator {
-            hydrator
-                .hydrate(sandbox, runtime)
-                .await
-                .map_err(|error| resource_failure(sandbox.id.as_str(), error))?;
         }
         let reading = self
             .adapter
@@ -399,8 +371,6 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
             "the runtime does not support resource readings".into(),
         ),
         AdapterError::Rejected(_)
-        | AdapterError::InitializeWorkspaceDiscarded(_)
-        | AdapterError::StaleFence { .. }
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch
         | AdapterError::NativePoolTargetWatermarkDrift
@@ -413,8 +383,7 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         | AdapterError::AccessRevoked
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
-        | AdapterError::RuntimeContractMismatch(_)
-        | AdapterError::RuntimeTargetStartupExited(_) => SandboxResourceReadError::Corrupt(
+        | AdapterError::RuntimeContractMismatch(_) => SandboxResourceReadError::Corrupt(
             "the runtime resource authority or reply is invalid".into(),
         ),
         AdapterError::InputAuthorityUnavailable(_)
@@ -425,9 +394,61 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         | AdapterError::Unavailable(_)
         | AdapterError::RuntimeLedgerHold(_)
         | AdapterError::RuntimeCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted
         | AdapterError::AtCapacity(_) => SandboxResourceReadError::Unavailable(
             "the runtime resource transport is unavailable".into(),
         ),
+    }
+}
+
+pub(crate) struct AdapterAgentSkillSupport(pub Arc<dyn SandboxAdapter>);
+#[async_trait::async_trait]
+impl layer1_public::rest::AgentSkillRuntimeSupport for AdapterAgentSkillSupport {
+    async fn supported(&self, sandbox: &Sandbox) -> bool {
+        self.observe(sandbox, false).await.unwrap_or(false)
+    }
+    async fn upgrade_supported(&self, sandbox: &Sandbox) -> bool {
+        self.observe(sandbox, true).await.unwrap_or(false)
+    }
+    async fn checked_supported(
+        &self,
+        sandbox: &Sandbox,
+        upgrade: bool,
+    ) -> Result<bool, layer2_core::sandbox::RuntimeCapacityError> {
+        self.observe(sandbox, upgrade).await
+    }
+}
+impl AdapterAgentSkillSupport {
+    async fn observe(
+        &self,
+        sandbox: &Sandbox,
+        upgrade: bool,
+    ) -> Result<bool, layer2_core::sandbox::RuntimeCapacityError> {
+        let Some(binding) = &sandbox.runtime else {
+            return Ok(false);
+        };
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.0
+                .runtime_status(&RuntimeHandle::new(&binding.runtime_id)),
+        )
+        .await;
+        Ok(match result {
+            Ok(Ok(status)) => {
+                status.agent_skill_install
+                    && (!upgrade || status.agent_skill_upgrade)
+                    && status.installation_ready
+                    && status.credential_ready
+                    && sandbox.runtime_process_matches(&status).unwrap_or(false)
+            }
+            Ok(Err(error)) => {
+                if let Some(capacity) =
+                    layer2_core::sandbox::RuntimeCapacityError::from_adapter(&error)
+                {
+                    return Err(capacity);
+                }
+                false
+            }
+            _ => false,
+        })
     }
 }

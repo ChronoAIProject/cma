@@ -4,7 +4,7 @@ use layer2_core::{
     sandbox::{SandboxHome, SandboxNativePool},
     SandboxId,
 };
-use layer3_adapter::{wire::v4, *};
+use layer3_adapter::*;
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio::sync::mpsc;
@@ -293,53 +293,80 @@ impl SandboxAdapter for Files {
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
         panic!("unexpected runtime effect")
     }
-    async fn bootstrap_runtime(
+    async fn run_install(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::BootstrapRuntimeRequest,
-    ) -> Result<v4::BootstrapRuntimeResponse> {
+        _request: &InstallRequest,
+    ) -> Result<InstallReceipt> {
         panic!("unexpected runtime effect")
     }
-    async fn rotate_credential(
+    async fn deliver_credential(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::RotateCredentialRequest,
-    ) -> Result<v4::RotateCredentialResponse> {
+        _frame: CredentialFrame,
+    ) -> Result<()> {
         panic!("unexpected runtime effect")
     }
-    async fn initialize_workspace(
+    async fn prepare_workspace(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::InitializeWorkspaceRequest,
-    ) -> Result<v4::InitializeWorkspaceResponse> {
+        _request: &WorkspaceRequest,
+    ) -> Result<WorkspaceReceipt> {
+        panic!("unexpected runtime effect")
+    }
+    async fn run_workspace_setup(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &WorkspaceSetupRequest,
+    ) -> Result<SetupReceipt> {
         panic!("unexpected runtime effect")
     }
     async fn remove_workspace(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::RemoveWorkspaceRequest,
-    ) -> Result<v4::RemoveWorkspaceResponse> {
+        _request: &WorkspaceRemoveRequest,
+    ) -> Result<()> {
         panic!("unexpected runtime effect")
     }
-    async fn prepare_agent_resources(
+    async fn add_worktree(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::PrepareAgentResourcesRequest,
-    ) -> Result<v4::PrepareAgentResourcesResponse> {
+        _authority_fence: u64,
+        _request: &WorktreeRequest,
+    ) -> Result<WorktreeReceipt> {
         panic!("unexpected runtime effect")
     }
-    async fn open_agent_complete(
+    async fn remove_worktree(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::OpenAgentCompleteRequest,
-    ) -> Result<v4::OpenAgentCompleteResponse> {
+        _authority_fence: u64,
+        _request: &WorktreeRef,
+    ) -> Result<()> {
         panic!("unexpected runtime effect")
     }
-    async fn purge_agent_slot(
+    async fn materialize_agent_home(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::PurgeAgentSlotRequest,
-    ) -> Result<v4::PurgeAgentSlotResponse> {
+        _authority_fence: u64,
+        _request: &AgentHomeRequest,
+    ) -> Result<()> {
+        panic!("unexpected runtime effect")
+    }
+    async fn remove_agent_home(
+        &self,
+        _handle: &RuntimeHandle,
+        _authority_fence: u64,
+        _request: &AgentHomeRemoveRequest,
+    ) -> Result<()> {
+        panic!("unexpected runtime effect")
+    }
+    async fn open_agent(
+        &self,
+        _handle: &RuntimeHandle,
+        _authority_fence: u64,
+        _request: &AgentOpenRequest,
+        _updates: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<ConversationChannel> {
         panic!("unexpected runtime effect")
     }
     async fn reconnect_agent(
@@ -352,18 +379,29 @@ impl SandboxAdapter for Files {
     ) -> Result<ConversationChannel> {
         panic!("unexpected runtime effect")
     }
-    async fn stop_agent(
+    async fn close_agent(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::StopAgentRequest,
-    ) -> Result<v4::StopAgentResponse> {
+        _authority_fence: u64,
+        _request: &AgentCloseRequest,
+    ) -> Result<()> {
         panic!("unexpected runtime effect")
     }
-    async fn restore_and_reopen_batch(
+    async fn capture_agent(
         &self,
         _handle: &RuntimeHandle,
-        _request: &v4::RestoreAndReopenBatchRequest,
-    ) -> Result<v4::RestoreAndReopenBatchResponse> {
+        _agent: &AgentSlot,
+    ) -> Result<ConversationSnapshot> {
+        panic!("unexpected runtime effect")
+    }
+    async fn checkpoint(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &CheckpointRequest,
+    ) -> Result<CheckpointReceipt> {
+        panic!("unexpected runtime effect")
+    }
+    async fn restore(&self, _handle: &RuntimeHandle, _request: &RestoreRequest) -> Result<()> {
         panic!("unexpected runtime effect")
     }
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {
@@ -395,11 +433,10 @@ pub(super) fn persistent_home() -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),

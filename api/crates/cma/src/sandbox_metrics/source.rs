@@ -130,7 +130,6 @@ fn fixture_worker(store: Arc<ReportingStore>, source: MetricsClient) -> MetricsW
         native: None,
         cluster: "fixture".into(),
         enabled: true,
-        zero_list_mode: false,
     }
 }
 
@@ -353,13 +352,13 @@ impl MetricsWorkers {
         let mut groups = BTreeMap::<_, BTreeMap<String, BTreeSet<&str>>>::new();
         for b in bindings {
             for metric in SourceMetric::ALL {
-                if (metric.is_volume() && b.kind != BindingKind::Home)
-                    || (!metric.is_volume() && b.kind != BindingKind::Compute)
+                if (metric.is_pvc() && b.kind != BindingKind::Home)
+                    || (!metric.is_pvc() && b.kind != BindingKind::Compute)
                 {
                     continue;
                 }
-                let name = if metric.is_volume() {
-                    Some(&b.volume_name)
+                let name = if metric.is_pvc() {
+                    Some(&b.pvc_name)
                 } else {
                     b.pod_name.as_ref()
                 };

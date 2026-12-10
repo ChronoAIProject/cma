@@ -1,18 +1,18 @@
 import type { AgentTaskStatus } from '@cma/client';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { statusLabel } from '../vocabulary/status';
-import { isLifecycleActionStatus, taskWords } from './taskStatus';
+import { taskWords } from './taskStatus';
 
 export type NavigationView = 'agent' | 'sandbox';
 const sandboxFilters = [
   'active',
   'provisioning',
-
+  'installing',
   'pausing',
   'paused',
   'reviving',
   'rotating',
-
+  'credential_rotating',
   'failed',
 ] as const;
 
@@ -36,9 +36,7 @@ export const navigationStatuses = (view: NavigationView, scoped = false) => [
   { value: 'all', label: 'All statuses' },
   ...(view === 'agent'
     ? Object.entries(taskWords)
-        .filter(
-          ([value]) => !scoped || isInventoryTaskStatus(value) || isLifecycleActionStatus(value),
-        )
+        .filter(([value]) => !scoped || isInventoryTaskStatus(value))
         .map(([value, label]) => ({ value, label }))
     : sandboxFilters.map((value) => ({ value, label: statusLabel(value) }))),
 ];

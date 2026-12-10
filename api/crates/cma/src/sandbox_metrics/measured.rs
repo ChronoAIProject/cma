@@ -87,7 +87,6 @@ pub(crate) async fn measured_fixture(
         measured: None,
         cluster: "fixture".into(),
         enabled: true,
-        zero_list_mode: false,
     }
     .measured_minute(capture, key)
     .await

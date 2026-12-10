@@ -6,7 +6,6 @@ pub(super) struct CreationAttribution {
     pub desktop: bool,
     pub actor: Option<ResourceActor>,
     pub initiation: Option<LaunchInitiation>,
-    pub lifecycle_token: Option<String>,
     pub first_message_purpose: super::super::FirstMessagePurpose,
 }
 impl CreationAttribution {
@@ -15,7 +14,6 @@ impl CreationAttribution {
             desktop: false,
             actor: Some(actor),
             initiation: None,
-            lifecycle_token: None,
             first_message_purpose: super::super::FirstMessagePurpose::Task,
         }
     }
@@ -81,7 +79,6 @@ impl AgentService {
                 desktop: false,
                 actor: Some(actor),
                 initiation,
-                lifecycle_token: None,
                 first_message_purpose: super::super::FirstMessagePurpose::Task,
             },
         )

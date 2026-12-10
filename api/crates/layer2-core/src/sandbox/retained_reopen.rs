@@ -5,11 +5,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     store::SandboxStoreError, AgentOperationDelivery, AgentStatus, RetainedRecoverySnapshot,
-    RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus, WorkspaceStatus, Worktree,
-    WorktreeStatus,
+    RuntimeBinding, Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxReviveCause,
+    SandboxRevivePhase, SandboxStatus, SandboxWorkStep, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,7 +262,6 @@ impl From<RetainedReopenReceipt> for RetainedReopenReplay {
 pub fn apply_retained_reopen(
     current: &RetainedReopenSnapshot,
     request: &RetainedReopenRequest,
-    lease: ActiveOpLease,
 ) -> Result<(Sandbox, RetainedReopenReceipt, SandboxEventKind), SandboxStoreError> {
     if current != &request.snapshot || !hex(&request.key_sha256, 64) {
         return Err(SandboxStoreError::Conflict);
@@ -274,9 +272,35 @@ pub fn apply_retained_reopen(
     if crate::seconds_from_rfc3339(&previous.updated_at).is_none_or(|at| at > now) {
         return Err(refused());
     }
-    let operation_id = lease.op_id.clone();
-    let mut next = admit_retained_revive(previous, lease, &request.requested_at)?;
+    let mut next = previous.clone();
+    // The provider generation is already restored and newer than all published
+    // conversations. Start only the existing reopen/queue/publication suffix.
+    next.lifecycle
+        .start_revive(
+            &next.id,
+            request.requested_at.clone(),
+            SandboxReviveCause::RuntimeLost,
+        )
+        .map_err(|_| refused())?;
+    let Some(SandboxLifecycleOperation::Revive {
+        phase, authority, ..
+    }) = &mut next.lifecycle.operation
+    else {
+        return Err(refused());
+    };
+    *phase = SandboxRevivePhase::ConversationReopen;
+    let operation_id = authority.operation_id.clone();
     next.runtime.as_mut().ok_or_else(refused)?.boot_id = Some(request.proof.observed_boot.clone());
+    next.status = SandboxStatus::Reviving;
+    next.failure = None;
+    next.lifecycle.paused_notice =
+        Some("Reopening your original conversations on the same saved environment.".into());
+    next.work.schedule(
+        SandboxWorkStep::RunLifecycleOperation,
+        request.requested_at.clone(),
+    );
+    next.updated_at = request.requested_at.clone();
+    next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
     next.validate().map_err(|_| {
         SandboxStoreError::InvalidTransaction("retained reopening result is invalid")
     })?;
@@ -304,36 +328,6 @@ pub fn apply_retained_reopen(
             to: SandboxStatus::Reviving,
         },
     ))
-}
-
-pub(super) fn admit_retained_revive(
-    previous: &Sandbox,
-    lease: ActiveOpLease,
-    at: &str,
-) -> Result<Sandbox, SandboxStoreError> {
-    if previous.status != SandboxStatus::Failed
-        || previous
-            .validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)
-            .is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut next = previous.clone();
-    next.lifecycle.home_recovery = Some(
-        previous
-            .lifecycle
-            .select_home_recovery()
-            .map_err(|_| refused())?
-            .ok_or_else(refused)?,
-    );
-    next.status = SandboxStatus::Reviving;
-    next.failure = None;
-    next.lifecycle.paused_notice =
-        Some("Reopening your original conversations on the same saved environment.".into());
-    next.updated_at = at.to_owned();
-    next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
-    next.hydrate_operation_lease(Some(lease));
-    Ok(next)
 }
 
 pub(super) fn digest(value: &impl Serialize) -> Result<String, SandboxStoreError> {

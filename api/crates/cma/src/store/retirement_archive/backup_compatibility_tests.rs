@@ -51,29 +51,6 @@ async fn historical_archive_readback(schema_sha256: &str, collections: &[&str]) 
     .await
     .unwrap();
     assert!(super::super::matches_current(&previous, current).unwrap());
-    let mut peer = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
-        "sbx_unrelated_to_archive",
-    );
-    peer.work.authority_protocol =
-        Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-    store
-        .parents()
-        .insert_one(crate::store::sandboxes::sandbox_document(&peer, 1).unwrap())
-        .await
-        .unwrap();
-    let (checked, external) =
-        super::super::export::read_census(&store, &request, &bytes, &custody, None, &previous)
-            .await
-            .unwrap();
-    assert_eq!(external, previous.external);
-    for row in &previous.database {
-        assert_eq!(
-            checked
-                .iter()
-                .find(|current| current.collection == row.collection),
-            Some(row)
-        );
-    }
     let held = store.inspect(&request.sandbox_id).await.unwrap();
     for (collection, row, other) in [
         (

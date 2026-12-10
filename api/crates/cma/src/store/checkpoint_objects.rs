@@ -5,7 +5,7 @@ use std::sync::Arc;
 use layer2_core::StoreError;
 use layer3_adapter::hosted::{
     CheckpointArchiveDownload, CheckpointArchiveReceipt, CheckpointArchiveStore,
-    CheckpointArchiveUpload,
+    CheckpointArchiveStoreFactory, CheckpointArchiveUpload,
 };
 use layer3_adapter::{AdapterError, Result as AdapterResult};
 use mongodb::bson::Document;
@@ -13,12 +13,15 @@ use mongodb::{Client, Collection};
 
 use super::checkpoint_storage::CheckpointBlobStore;
 use super::durability::majority_collection;
+use super::schema::initialize_collections;
 
 mod download;
 mod model;
+mod publication;
 mod purge;
 mod retention;
 mod tombstones;
+mod upload;
 
 use model::{ensure_indexes, validate_sandbox_id, GATES, MANIFESTS, TOMBSTONES};
 pub(super) use retention::{prune_evicted, RetentionError};
@@ -47,28 +50,20 @@ impl MongoCheckpointObjectStore {
         .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn open_with_storage(
         client: &Client,
         database_name: &str,
         objects: Arc<dyn CheckpointBlobStore>,
     ) -> Result<Self, StoreError> {
         let database = client.database(database_name);
-        Self::prepare_schema(&database).await?;
-        Ok(Self::handles(client, database_name, objects))
-    }
+        initialize_collections(&database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
 
-    pub(in crate::store) async fn prepare_schema(
-        database: &mongodb::Database,
-    ) -> Result<(), StoreError> {
-        super::schema::ensure_collections(database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
-
-        let manifests = majority_collection(database, MANIFESTS);
+        let manifests = majority_collection(&database, MANIFESTS);
         ensure_indexes(&manifests).await?;
-        let tombstones = majority_collection(database, TOMBSTONES);
+        let tombstones = majority_collection(&database, TOMBSTONES);
         tombstones::ensure_indexes(&tombstones).await?;
 
-        Ok(())
+        Ok(Self::handles(client, database_name, objects))
     }
 
     pub(in crate::store) fn handles(
@@ -87,18 +82,8 @@ impl MongoCheckpointObjectStore {
         }
     }
 
-    pub(in crate::store) fn with_client(&self, client: &Client) -> Self {
-        Self::handles(
-            client,
-            &self.manifests.namespace().db,
-            Arc::clone(&self.objects),
-        )
-    }
-
-    pub(super) fn for_sandbox(
-        &self,
-        sandbox_id: &str,
-    ) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
+    /// Return an archive authority whose every operation is bound to one sandbox.
+    pub fn for_sandbox(&self, sandbox_id: &str) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
         validate_sandbox_id(sandbox_id)?;
         Ok(Arc::new(SandboxCheckpointArchiveStore {
             store: self.clone(),
@@ -126,6 +111,12 @@ impl MongoCheckpointObjectStore {
     }
 }
 
+impl CheckpointArchiveStoreFactory for MongoCheckpointObjectStore {
+    fn for_sandbox(&self, sandbox_id: &str) -> AdapterResult<Arc<dyn CheckpointArchiveStore>> {
+        MongoCheckpointObjectStore::for_sandbox(self, sandbox_id)
+    }
+}
+
 #[derive(Clone)]
 struct SandboxCheckpointArchiveStore {
     store: MongoCheckpointObjectStore,
@@ -134,8 +125,11 @@ struct SandboxCheckpointArchiveStore {
 
 #[async_trait::async_trait]
 impl CheckpointArchiveStore for SandboxCheckpointArchiveStore {
-    async fn upload(&self, _: CheckpointArchiveUpload) -> AdapterResult<CheckpointArchiveReceipt> {
-        Err(rejected("historical archive access is read-only"))
+    async fn upload(
+        &self,
+        archive: CheckpointArchiveUpload,
+    ) -> AdapterResult<CheckpointArchiveReceipt> {
+        upload::upload(&self.store, &self.sandbox_id, archive).await
     }
 
     async fn download(&self, object_reference: &str) -> AdapterResult<CheckpointArchiveDownload> {

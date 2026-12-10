@@ -75,17 +75,10 @@ impl SandboxService {
         )
         .await
         .map_err(command_snapshot_error)?;
-        let Some(agent) = snapshot.lineage.agent.as_ref() else {
-            return Err(SandboxLifecycleCommandError::Unavailable(
-                "revival authority must be checked again".into(),
-            ));
-        };
-        if command.predates_owner_restart(agent) {
-            return Err(SandboxLifecycleCommandError::NotFound);
-        }
+        let sandbox = snapshot.lineage.sandbox;
         // Existing runtime/lifecycle work needs no new credential prerequisite.
         if matches!(
-            snapshot.lineage.sandbox.status,
+            sandbox.status,
             SandboxStatus::Paused | SandboxStatus::Pausing
         ) {
             self.require_platform_open(crate::admission::AdmissionCause::Continuation)
@@ -94,7 +87,7 @@ impl SandboxService {
             observe_command_preparation(
                 command,
                 "revival_prerequisites",
-                self.credentials.check_sandbox(&snapshot.lineage.sandbox),
+                self.credentials.check_sandbox(&sandbox),
                 |error| match error {
                     super::SandboxCredentialPrerequisiteError::SetupRequired => {
                         "credential_setup_required"
@@ -125,8 +118,7 @@ impl SandboxService {
         let result = observe_command_preparation(
             command,
             "revival_scheduling",
-            self.store
-                .schedule_command_revival_with_snapshot(authorization.clone(), snapshot),
+            self.store.schedule_command_revival(authorization.clone()),
             |error| match error {
                 SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict => {
                     "scheduling_conflict"

@@ -5,7 +5,6 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
@@ -42,7 +41,7 @@ pub(crate) fn publish(
     if let Some(existing) = existing(&agent, request, &identity)? {
         return Ok(existing);
     }
-    let stage = Stage::for_transfer(&agent, request)?;
+    let stage = Stage::new(&agent, &request.name)?;
     write_new(&stage.directory, &request.name, content)?;
     write_new(&stage.directory, RECORD, &identity)?;
     stage.directory.sync_all().map_err(io_error)?;
@@ -146,12 +145,7 @@ fn child(parent: &File, name: &str, create: bool) -> Result<File> {
         .map_err(|_| rejected("attachment directory is missing or linked"))
 }
 
-pub(crate) fn open_at(
-    parent: &File,
-    name: &str,
-    flags: i32,
-    mode: libc::mode_t,
-) -> std::io::Result<File> {
+fn open_at(parent: &File, name: &str, flags: i32, mode: libc::mode_t) -> std::io::Result<File> {
     let name = CString::new(name).map_err(std::io::Error::other)?;
     // SAFETY: all paths are one validated component beneath an owned descriptor.
     let fd = unsafe {
@@ -192,7 +186,7 @@ fn write_new(parent: &File, name: &str, content: &[u8]) -> Result<()> {
     file.sync_all().map_err(io_error)
 }
 
-pub(crate) fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
+fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
     let from = CString::new(from).map_err(std::io::Error::other)?;
     let to = CString::new(to).map_err(std::io::Error::other)?;
     #[cfg(target_os = "linux")]
@@ -232,88 +226,19 @@ struct Stage {
     payload: String,
 }
 impl Stage {
-    fn for_transfer(parent: &File, request: &AgentAttachmentRequest) -> Result<Self> {
-        let prefix = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
-        for name in staging_names(prefix) {
-            match Self::create(parent, name, &request.name) {
-                Ok(stage) => return Ok(stage),
-                // A live transfer or an unidentified leftover keeps its inode.
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(io_error(error)),
-            }
-        }
-        Err(staging_exhausted())
-    }
-
-    #[cfg(test)]
     fn new(parent: &File, payload: &str) -> Result<Self> {
-        Self::create(parent, ".upload-test-transfer".into(), payload).map_err(io_error)
-    }
-
-    fn create(parent: &File, name: String, payload: &str) -> std::io::Result<Self> {
-        let encoded = CString::new(name.as_str()).map_err(std::io::Error::other)?;
-        let parent = parent.try_clone()?;
-        // SAFETY: validated transfer and boot IDs form one component beneath the
-        // retained directory. Exclusive creation rejects a concurrent writer.
+        let name = format!(".upload-{}", uuid::Uuid::new_v4().simple());
+        let encoded = cstring(&name)?;
+        // SAFETY: fresh random, single component relative to the retained directory.
         if unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) } != 0 {
-            return Err(std::io::Error::last_os_error());
+            return Err(io_error(std::io::Error::last_os_error()));
         }
         Ok(Self {
-            directory: open_at(&parent, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
-            parent,
+            parent: parent.try_clone().map_err(io_error)?,
+            directory: child(parent, &name, false)?,
             name,
-            payload: payload.to_owned(),
+            payload: payload.into(),
         })
-    }
-}
-
-static NEXT_STAGING_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
-
-pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
-    // Most attempts find a name in the original range. A full range acquires
-    // a fresh suffix interval, so unrelated callers cannot reset a retry.
-    let continuation = std::iter::once_with(|| {
-        NEXT_STAGING_RANGE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |start| {
-                start.checked_add(STAGING_PROBES)
-            })
-            .ok()
-    })
-    .flatten()
-    .flat_map(|start| start..start + STAGING_PROBES);
-    (0..STAGING_PROBES)
-        .chain(continuation)
-        .map(move |attempt| staging_name(&prefix, attempt))
-}
-
-#[cfg(test)]
-pub(crate) fn held_staging_probe() -> (
-    std::sync::MutexGuard<'static, ()>,
-    impl Iterator<Item = usize>,
-) {
-    static EXHAUSTION_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let guard = EXHAUSTION_TEST.lock().unwrap();
-    let start = NEXT_STAGING_RANGE.load(Ordering::Relaxed);
-    (
-        guard,
-        (0..STAGING_PROBES).chain(start..start + STAGING_PROBES),
-    )
-}
-
-pub(crate) fn staging_exhausted() -> RuntimeError {
-    RuntimeError::unavailable(
-        "staging_names_occupied",
-        "the current staging name search range is occupied; retry the operation",
-    )
-}
-
-pub(crate) const STAGING_PROBES: usize = 64;
-
-pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
-    if attempt == 0 {
-        prefix.to_owned()
-    } else {
-        format!("{prefix}-{attempt}")
     }
 }
 impl Drop for Stage {
@@ -375,59 +300,3 @@ fn io_error(error: impl std::fmt::Display) -> RuntimeError {
 #[cfg(test)]
 #[path = "agent_attachment_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn equal_upload_skips_live_and_abandoned_stages_then_replays_the_published_receipt() {
-    let root = std::env::temp_dir().join(format!("cma-upload-collision-{}", uuid::Uuid::new_v4()));
-    let bytes = b"complete upload";
-    let request = AgentAttachmentRequest {
-        sandbox_id: "sbx_fixture".into(),
-        runtime_generation: 1,
-        boot_id: "a".repeat(32),
-        agent_id: layer3_adapter::AgentSlot::new("agt_fixture"),
-        attachment_id: format!("att_{}", "b".repeat(64)),
-        name: "upload.txt".into(),
-        media_type: "text/plain".into(),
-        size_bytes: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(bytes)),
-    };
-    let directory_path = root.join("attachments").join(request.agent_id.as_str());
-    std::fs::create_dir_all(&directory_path).unwrap();
-    let directory = directory(&directory_path).unwrap();
-    let prefix = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
-    let live = Stage::create(&directory, prefix.clone(), &request.name).unwrap();
-    write_new(&live.directory, &request.name, b"in flight").unwrap();
-    let abandoned = directory_path.join(format!("{prefix}-1"));
-    std::fs::create_dir(&abandoned).unwrap();
-    std::fs::write(abandoned.join(&request.name), b"unknown partial").unwrap();
-
-    let (_probe_guard, probe) = held_staging_probe();
-    for attempt in probe.filter(|attempt| *attempt >= 2) {
-        std::fs::create_dir(directory_path.join(staging_name(&prefix, attempt))).unwrap();
-    }
-    let error = publish(&root, &request, bytes).unwrap_err();
-    assert!(error.retryable);
-    assert!(!directory_path.join(&request.attachment_id).exists());
-    let receipt = publish(&root, &request, bytes).unwrap();
-    assert_eq!(publish(&root, &request, bytes).unwrap(), receipt);
-    assert_eq!(
-        std::fs::read(directory_path.join(prefix).join(&request.name)).unwrap(),
-        b"in flight"
-    );
-    assert_eq!(
-        std::fs::read(abandoned.join(&request.name)).unwrap(),
-        b"unknown partial"
-    );
-    assert_eq!(
-        std::fs::read(
-            directory_path
-                .join(&request.attachment_id)
-                .join(&request.name)
-        )
-        .unwrap(),
-        bytes
-    );
-    drop(live);
-    std::fs::remove_dir_all(root).unwrap();
-}

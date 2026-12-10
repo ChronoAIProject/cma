@@ -5,8 +5,9 @@ use layer2_core::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
 };
 
-use super::super::read_transaction::{self, ReadStart};
-use super::super::sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS};
+use super::super::sandbox_mongo::{
+    is_transient, start_transaction, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+};
 use super::{snapshot, ReadError};
 
 impl MongoSandboxStore {
@@ -38,8 +39,6 @@ pub(super) async fn read_with_snapshot_session(
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
     tracing::debug!(parent: None, snapshot_session, "reading resource authorization snapshot");
     for _ in 0..TRANSACTION_ATTEMPTS {
-        // The driver starts a session locally; its only error is an invalid
-        // option, which no retry can change.
         let mut session = store
             .client
             .start_session()
@@ -49,19 +48,11 @@ pub(super) async fn read_with_snapshot_session(
         // A cancelled first read can open the server transaction before the
         // driver has marked it as started. Cover that interval through abort.
         let cleanup = (!snapshot_session).then(|| KillOnDrop::arm(&session));
-        if !snapshot_session {
-            match read_transaction::start(&mut session, "resource_authority").await {
-                Ok(ReadStart::Started) => {}
-                failed => {
-                    if let Some(cleanup) = cleanup {
-                        cleanup.disarm();
-                    }
-                    if failed.is_err() {
-                        return Err(ResourceAccessStoreError::Unavailable);
-                    }
-                    continue;
-                }
+        if !snapshot_session && start_transaction(&mut session).await.is_err() {
+            if let Some(cleanup) = cleanup {
+                cleanup.disarm();
             }
+            return Err(ResourceAccessStoreError::Unavailable);
         }
         let result = snapshot::read_with_concern(
             store,

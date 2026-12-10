@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { validateHistoricalImage, validateImage } from './runtime-image-evidence.mjs';
+import { validateImage } from './runtime-image-evidence.mjs';
 
 export function verifyRefusal(state, logs) {
   assert.equal(state.Running, false);
@@ -19,8 +19,7 @@ export async function downgrade(currentRef, currentRevision, priorRef, priorRevi
   const docker = args => execFileSync('docker', args, { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 }).trim();
   const inspect = ref => JSON.parse(docker(['image', 'inspect', ref]))[0];
   const current = inspect(currentRef), prior = inspect(priorRef);
-  validateImage(current, currentRevision);
-  validateHistoricalImage(prior, priorRevision);
+  validateImage(current, currentRevision); validateImage(prior, priorRevision);
   const name = `cma-ledger-downgrade-${randomUUID()}`;
   const currentName = `${name}-current`, oldName = `${name}-old`;
   const result = { schema: 'cma-runtime-ledger-downgrade-v1', currentRevision, priorRevision, currentImage: current.Id, priorImage: prior.Id, result: 'fail', cleanup: false };

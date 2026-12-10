@@ -1,52 +1,13 @@
 use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 
-pub(in crate::store::agent_log_segments) struct PrefetchedHead {
-    pub head: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub unexpected_seal: Option<Option<Document>>,
-    pub creation: Option<Option<Document>>,
-    pub outside: Option<bool>,
-    pub segments_empty: bool,
-}
-
 pub(in crate::store) async fn read_head(
     store: &MongoSandboxStore,
     aggregate: &Document,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        aggregate,
-        session,
-        snapshot,
-        None,
-        None,
-        None,
-    )
-    .await
-}
-
-pub(in crate::store::agent_log_segments) async fn read_head_with_prefetched(
-    store: &MongoSandboxStore,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    snapshot: bool,
-    prefetched: Option<PrefetchedHead>,
-) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        aggregate,
-        session,
-        snapshot,
-        None,
-        None,
-        prefetched,
-    )
-    .await
+    read_head_from(&database(store), aggregate, session, snapshot, None, None).await
 }
 
 pub(in crate::store::agent_log_segments) async fn read_export_head(
@@ -56,14 +17,12 @@ pub(in crate::store::agent_log_segments) async fn read_export_head(
     max_entries: i64,
     max_bytes: i64,
 ) -> Result<Head> {
-    read_head_inner(
+    read_head_from(
         &database(store),
-        Some(store),
         aggregate,
         session,
         true,
         Some((max_entries, max_bytes)),
-        None,
         None,
     )
     .await
@@ -75,98 +34,46 @@ pub(in crate::store::agent_log_segments) async fn read_head_from(
     session: &mut ClientSession,
     snapshot: bool,
     tail_budget: Option<(i64, i64)>,
-    budget: Option<&mut PreviewBudget>,
-    prefetched: Option<PrefetchedHead>,
-) -> Result<Head> {
-    read_head_inner(
-        db,
-        None,
-        aggregate,
-        session,
-        snapshot,
-        tail_budget,
-        budget,
-        prefetched,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn read_head_inner(
-    db: &Database,
-    store: Option<&MongoSandboxStore>,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    snapshot: bool,
-    tail_budget: Option<(i64, i64)>,
     mut budget: Option<&mut PreviewBudget>,
-    prefetched: Option<PrefetchedHead>,
 ) -> Result<Head> {
     let agent = crate::store::agents::read_agent(aggregate)?;
     if aggregate.contains_key(QUARANTINE_FIELD) {
         return Err(corrupt().into());
     }
     let (incarnation, revision) = read_format(aggregate)?.ok_or_else(corrupt)?;
-    let (
-        prefetched_head,
-        prefetched_audit,
-        prefetched_unexpected_seal,
-        prefetched_creation,
-        prefetched_outside,
-        segments_empty,
-    ) = match prefetched {
-        Some(prefetched) => (
-            Some(prefetched.head),
-            Some(prefetched.corrupt_audit),
-            prefetched.unexpected_seal,
-            prefetched.creation,
-            prefetched.outside,
-            prefetched.segments_empty,
-        ),
-        None => (None, None, None, None, None, false),
-    };
-    let has_corrupt_audit = match prefetched_audit {
-        Some(None) => false,
-        Some(Some(ref row)) if row.get_str("incarnation").ok() == Some(incarnation) => true,
-        None | Some(Some(_)) => {
-            let audits = majority_collection::<Document>(db, AUDITS);
-            one(
-                &audits,
-                doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
-                Some(doc! {"_id":1}),
-                None,
-                session,
-                snapshot,
-                budget.as_deref_mut(),
-            )
-            .await?
-            .is_some()
-        }
-    };
-    if has_corrupt_audit {
+    let audits = majority_collection::<Document>(db, AUDITS);
+    if one(
+        &audits,
+        doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
+        Some(doc! {"_id":1}),
+        None,
+        session,
+        snapshot,
+        budget.as_deref_mut(),
+    )
+    .await?
+    .is_some()
+    {
         return Err(SandboxStoreError::Corrupt(
             "Agent log is quarantined by an integrity audit".into(),
         )
         .into());
     }
 
-    let head_doc = match prefetched_head {
-        Some(doc) => doc,
-        None => {
-            let heads = majority_collection(db, HEADS);
-            one(
-                &heads,
-                doc! {"_id":agent.id.as_str()},
-                None,
-                None,
-                session,
-                snapshot,
-                budget.as_deref_mut(),
-            )
-            .await?
-        }
-    };
-    let head = Head::read(head_doc.ok_or_else(corrupt)?)?;
+    let heads = majority_collection(db, HEADS);
+    let head = Head::read(
+        one(
+            &heads,
+            doc! {"_id":agent.id.as_str()},
+            None,
+            None,
+            session,
+            snapshot,
+            budget.as_deref_mut(),
+        )
+        .await?
+        .ok_or_else(corrupt)?,
+    )?;
     if head.agent_id != agent.id.as_str()
         || head.incarnation != incarnation
         || head.revision != revision
@@ -179,67 +86,16 @@ async fn read_head_inner(
     {
         return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
     }
-    let has_unexpected_seal = match prefetched_unexpected_seal {
-        Some(row) => row.is_some(),
-        None if segments_empty && head.active_ordinal == 0 => false,
-        None => {
-            let seals = majority_collection::<Document>(db, SEGMENTS);
-            one(
-                &seals,
-                doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":{"$gte":head.active_ordinal}},
-                Some(doc! {"_id":1}),
-                None,
-                session,
-                snapshot,
-                budget.as_deref_mut(),
-            )
-            .await?
-            .is_some()
-        }
-    };
-    if has_unexpected_seal {
-        return Err(corrupt().into());
-    }
-    if head.active_ordinal == 0 && head.last_seq > 0 {
-        match prefetched_creation {
-            Some(Some(row)) => validate_creation_row(&agent, &row)?,
-            Some(None) => return Err(corrupt().into()),
-            None => {
-                validate_unsealed_creation(db, &agent, session, snapshot, budget.as_deref_mut())
-                    .await?;
-            }
-        }
-    }
-    match store {
-        Some(store) => {
-            super::super::source_keys::prove_for_store(
-                store,
-                &head,
-                session,
-                snapshot,
-                budget,
-                prefetched_outside,
-            )
-            .await?;
-        }
-        None => {
-            super::super::source_keys::prove_budgeted(db, &head, session, snapshot, budget).await?;
-        }
-    }
-    Ok(head)
-}
-
-fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
-    let entry = read_entry(row)?;
-    if entry.agent_id != agent.id
-        || entry.seq != 1
-        || !matches!(&entry.kind,
-        AgentLogKind::Created { workspace_id, worktree_id }
-        if workspace_id == &agent.workspace_id && worktree_id == agent.creation_worktree_id())
+    let seals = majority_collection::<Document>(db, SEGMENTS);
+    if one(&seals, doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":{"$gte":head.active_ordinal}}, Some(doc! {"_id":1}), None, session, snapshot, budget.as_deref_mut()).await?.is_some()
     {
         return Err(corrupt().into());
     }
-    Ok(())
+    if head.active_ordinal == 0 && head.last_seq > 0 {
+        validate_unsealed_creation(db, &agent, session, snapshot, budget.as_deref_mut()).await?;
+    }
+    super::super::source_keys::prove_budgeted(db, &head, session, snapshot, budget).await?;
+    Ok(head)
 }
 
 /// Until creation belongs to an immutable seal, even a page that does not
@@ -275,20 +131,12 @@ pub(super) async fn validate_unsealed_creation(
             .map_err(TransactionLogError::Driver)?
             .ok_or_else(corrupt)?
     };
-    let bytes = validate_unsealed_creation_row(agent, &row)?;
-    read.document(bytes);
-    read.complete();
-    Ok(())
-}
-
-fn validate_unsealed_creation_row(
-    agent: &layer2_core::sandbox::Agent,
-    row: &Document,
-) -> Result<usize> {
-    let bytes = mongodb::bson::serialize_to_vec(row)
-        .map_err(|_| corrupt())?
-        .len();
-    let entry = read_entry(row)?;
+    read.document(
+        mongodb::bson::serialize_to_vec(&row)
+            .map_err(|_| corrupt())?
+            .len(),
+    );
+    let entry = read_entry(&row)?;
     if entry.agent_id != agent.id
         || entry.seq != 1
         || !matches!(&entry.kind,
@@ -297,7 +145,8 @@ fn validate_unsealed_creation_row(
     {
         return Err(corrupt().into());
     }
-    Ok(bytes)
+    read.complete();
+    Ok(())
 }
 
 pub(in crate::store::agent_log_segments) async fn seal_at(
@@ -430,17 +279,7 @@ pub(in crate::store::agent_log_segments) async fn preview_head(
     session: &mut ClientSession,
     budget: &mut PreviewBudget,
 ) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        row,
-        session,
-        true,
-        None,
-        Some(budget),
-        None,
-    )
-    .await
+    read_head_from(&database(store), row, session, true, None, Some(budget)).await
 }
 pub(in crate::store::agent_log_segments) async fn preview_seal_at(
     store: &MongoSandboxStore,

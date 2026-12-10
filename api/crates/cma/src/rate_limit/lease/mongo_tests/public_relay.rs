@@ -1,6 +1,5 @@
 //! Independent Mongo clients and authenticated HTTP routers charge one shared credit.
 use crate::agent_manager::relay::{PublicAccess, Relay};
-use crate::agent_manager::shard_router::preferred_member;
 use crate::{
     rate_limit::{self, RateLimiters},
     store::{request_limits::MongoRequestLimits, MongoSandboxStore},
@@ -185,10 +184,7 @@ async fn prove(count: usize) {
         managers.push((coordinator, address));
     }
     let membership = managers[0].0.store.membership().await.unwrap();
-    let placement = store.fixture_agent_placement(&agent).await;
-    let owner = preferred_member(&placement.sandbox_id, &membership)
-        .unwrap()
-        .unwrap()
+    let owner = candidates(&agent.id, &membership, None).unwrap()[0]
         .instance_id
         .clone();
     let owner_index = managers
@@ -197,7 +193,7 @@ async fn prove(count: usize) {
         .unwrap();
     let authority = managers[owner_index]
         .0
-        .acquire_target(&placement)
+        .acquire(&agent.id)
         .await
         .unwrap()
         .unwrap();

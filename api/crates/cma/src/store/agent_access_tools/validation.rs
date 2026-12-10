@@ -1,7 +1,7 @@
 use super::*;
-use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
+use crate::store::agent_tool_open::valid_fence;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorktreeStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep, Sandbox, WorktreeStatus};
 
 pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
@@ -14,13 +14,19 @@ pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle)
         .creation_provenance(&agent.id)
         .map_err(|_| Error::Refused)?;
     let tree_ready = tree.status == WorktreeStatus::Ready
-        || (tree.status == WorktreeStatus::Creating && live_start_fence(agent).is_some());
+        || (tree.status == WorktreeStatus::Creating
+            && agent.status == AgentStatus::Starting
+            && agent.work.lease.is_some()
+            && matches!(
+                agent.work.step,
+                AgentWorkStep::OpenConversation | AgentWorkStep::PublishReady
+            ));
     if !sandbox.credential.source.is_managed()
-        || !(agent.status.is_live() || agent.status == AgentStatus::Restarting)
+        || !agent.status.is_live()
         || agent.requested_stop_reason.is_some()
         || agent.stopped_at.is_some()
         || agent.deleted_at.is_some()
-        || sandbox.status != SandboxStatus::Active
+        || !parent_may_open(sandbox)
         || workspace.status != layer2_core::sandbox::WorkspaceStatus::Ready
         || !tree_ready
         || tree.agent_id.as_ref() != Some(&agent.id)
@@ -80,7 +86,11 @@ pub(super) fn retained_request(
         .agent
         .as_ref()
         .ok_or(Error::Refused)?;
-    if !valid_fence(agent, request, fence) && !settled_initial_fence(agent, fence) {
+    let completed = fence > 0
+        && agent.work.lease.is_none()
+        && agent.work.step == AgentWorkStep::None
+        && fence.checked_add(1) == Some(agent.work.next_fence);
+    if !valid_fence(agent, request, fence) && !completed {
         return Err(Error::Refused);
     }
     Ok(())
@@ -104,5 +114,31 @@ pub(super) fn new_agent(agent: &Agent) -> bool {
     agent.status == AgentStatus::Starting
         && agent.ready_at.is_none()
         && agent.conversation.conversation_id.is_none()
-        && live_start_fence(agent).is_some()
+        && agent.work.step == AgentWorkStep::OpenConversation
+}
+
+fn parent_may_open(sandbox: &Sandbox) -> bool {
+    use layer2_core::sandbox::{
+        SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase, SandboxStatus,
+    };
+    match (sandbox.status, sandbox.lifecycle.operation.as_ref()) {
+        (SandboxStatus::Active, _) => true,
+        (SandboxStatus::Reviving, Some(SandboxLifecycleOperation::Revive { phase, .. })) => {
+            matches!(
+                phase,
+                SandboxRevivePhase::ConversationReopen
+                    | SandboxRevivePhase::QueuedMessageDelivery
+                    | SandboxRevivePhase::PublishActive
+            )
+        }
+        (SandboxStatus::Rotating, Some(SandboxLifecycleOperation::ImageRotation { phase, .. })) => {
+            matches!(
+                phase,
+                SandboxImageRotationPhase::ConversationReopen
+                    | SandboxImageRotationPhase::QueuedMessageDelivery
+                    | SandboxImageRotationPhase::PublishActive
+            )
+        }
+        _ => false,
+    }
 }

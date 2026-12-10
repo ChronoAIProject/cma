@@ -3,8 +3,10 @@ use std::sync::atomic::AtomicUsize;
 use async_trait::async_trait;
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStore};
+use crate::sandbox::store::{
+    AgentConversationMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
+    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
+};
 use crate::SandboxId;
 
 use super::*;
@@ -38,19 +40,14 @@ impl AgentRuntimeRegistry for ChangingParentRegistry {
             let expected = sandbox.revision;
             match self.change {
                 ParentChange::Checkpoint => {
-                    self.store
-                        .load_historical_capture_for_test(&sandbox.id, expected, LATER)
-                        .unwrap();
+                    begin_capture(&self.store, sandbox).await;
                     return Ok(AgentRuntimeConnection {
                         capabilities: full_capabilities(),
                         input: self.sender.clone(),
                     });
                 }
-                ParentChange::Pause => admit_pause(&mut sandbox),
-                ParentChange::Retire => {
-                    let lease = parent_change_lease(&sandbox, "retire", MajorOpKind::RetireSandbox);
-                    sandbox.begin_retirement(LATER.into(), lease).unwrap();
-                }
+                ParentChange::Pause => sandbox.begin_pause(LATER.into(), None).unwrap(),
+                ParentChange::Retire => sandbox.begin_retirement(LATER.into()).unwrap(),
                 ParentChange::Revision => sandbox.revision += 1,
             }
             self.store.save_sandbox(expected, sandbox).await.unwrap();
@@ -82,9 +79,8 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
         .append_agent_log(
             &ready.id,
             "2026-09-04T23:58:00Z".into(),
-            AgentLogKind::Historical {
-                payload: serde_json::json!({"type": "work_step_completed", "step": "none"}),
-                preparation_failure: None,
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::None,
             },
         )
         .await
@@ -117,46 +113,29 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
     assert_eq!(registry.resolution.load(Ordering::SeqCst), 1);
 }
 
-async fn seed_parent_for_pause(store: &InMemorySandboxStore, agent: &Agent) -> Sandbox {
-    use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox};
-
-    let mut parent = sandbox();
-    parent.id = agent.sandbox_id.clone();
-    parent.revision = 1;
-    let generation = agent.conversation.runtime_generation.unwrap();
-    parent.runtime.as_mut().unwrap().provision_generation = Some(generation);
-    parent.lifecycle.runtime_generation_high_water = generation;
-    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
-    parent.validate().unwrap();
-    store.create_sandbox(parent.clone()).await.unwrap();
-    parent
-}
-
-fn admit_pause(sandbox: &mut Sandbox) {
-    let lease = parent_change_lease(sandbox, "pause", MajorOpKind::PauseSandbox);
-    sandbox
-        .begin_pause(LATER.into(), None, lease.clone())
+async fn begin_capture(store: &InMemorySandboxStore, parent: Sandbox) {
+    let mut next = parent.clone();
+    next.begin_checkpoint_capture(LATER.into()).unwrap();
+    store
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&parent),
+            sandbox: next,
+            agents: vec![],
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: LATER.into(),
+            events: vec![SandboxEventKind::WorkStepCompleted {
+                step: SandboxWorkStep::RunLifecycleOperation,
+            }],
+        })
+        .await
         .unwrap();
-    assert_eq!(sandbox.in_flight_operation(), Some(&lease));
-}
-
-fn parent_change_lease(sandbox: &Sandbox, name: &str, kind: MajorOpKind) -> ActiveOpLease {
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
-    ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        format!("{name}:{}", sandbox.id),
-        kind,
-        "fixture-member".into(),
-        now_ms,
-    )
-    .unwrap()
 }
 
 #[tokio::test]
 async fn parent_pause_between_policy_read_and_commit_queues_without_runtime_dispatch() {
     let store = Arc::new(InMemorySandboxStore::default());
+    seed_active_parent(&store).await;
     let ready = test_agent(AgentStatus::Ready, None);
-    seed_parent_for_pause(&store, &ready).await;
     store.create_agent(ready.clone()).await.unwrap();
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = changing_registry(store.clone(), sender, ParentChange::Pause, 1);
@@ -267,8 +246,8 @@ async fn parent_retirement_between_policy_read_and_commit_rejects_without_input_
 #[tokio::test]
 async fn already_admitted_operation_settlement_and_runtime_output_survive_parent_pause() {
     let store = Arc::new(InMemorySandboxStore::default());
+    seed_active_parent(&store).await;
     let ready = test_agent(AgentStatus::Ready, None);
-    seed_parent_for_pause(&store, &ready).await;
     store.create_agent(ready.clone()).await.unwrap();
     let (sender, inputs) = recording_sender(Ok(()));
     let registry = changing_registry(store.clone(), sender, ParentChange::Pause, 2);
@@ -312,8 +291,8 @@ async fn already_admitted_operation_settlement_and_runtime_output_survive_parent
 #[tokio::test]
 async fn direct_store_admission_requires_exact_parent_even_when_agent_revision_is_unchanged() {
     let store = Arc::new(InMemorySandboxStore::default());
+    let parent = seed_active_parent(&store).await;
     let ready = test_agent(AgentStatus::Ready, None);
-    let parent = seed_parent_for_pause(&store, &ready).await;
     store.create_agent(ready.clone()).await.unwrap();
     let mut queued = ready.clone();
     queued.revision += 1;
@@ -344,7 +323,7 @@ async fn direct_store_admission_requires_exact_parent_even_when_agent_revision_i
     );
     mutation.admission_guard = Some(SandboxMutationGuard::capture(&parent));
     let mut changed = parent.clone();
-    admit_pause(&mut changed);
+    changed.begin_pause(LATER.into(), None).unwrap();
     store
         .save_sandbox(parent.revision, changed.clone())
         .await

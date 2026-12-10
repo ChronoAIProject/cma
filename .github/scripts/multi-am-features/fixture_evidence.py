@@ -6,6 +6,7 @@ import re
 
 from diagnostics import command_outcome
 from setup_evidence import EVENTS, REASONS, known, summarize_pods
+from stage_evidence import WORK_STEPS
 
 ROLES = {'am_a': 'am-a-0', 'am_b': 'am-b-0', 'mongo': 'mongo',
          'identity': 'identity', 'provider': 'provider', 'api_proxy': 'api-proxy',
@@ -32,20 +33,18 @@ def startup_outcomes(raw):
 
 
 CREATION_STATES = {
-    'agent': {'starting', 'ready', 'working', 'waiting_approval', 'paused',
-              'stopping', 'stopped', 'restarting', 'deleting', 'deleted', 'failed'},
-    'sandbox': {'provisioning', 'active', 'pausing', 'paused', 'reviving',
-                'rotating', 'failed', 'retiring', 'retired'},
+    'agent': {'starting', 'ready', 'working', 'waiting_approval', 'paused', 'stopped', 'deleted', 'failed'},
+    'sandbox': {'provisioning', 'installing', 'active', 'pausing', 'paused', 'reviving',
+                'credential_rotating', 'rotating', 'failed', 'retiring', 'retired'},
     'workspace': {'preparing', 'ready', 'failed', 'removing', 'removed'},
     'worktree': {'creating', 'ready', 'failed', 'removing', 'removed'},
 }
-CREATION_OPERATIONS = {
-    'agent': {'start_agent', 'turn', 'stop_agent', 'restart_agent', 'delete_agent'},
-    'sandbox': {'claim_prepared_sandbox', 'provision_sandbox', 'pause_sandbox', 'revive_sandbox',
-                'update_sandbox_image', 'retire_sandbox'},
-    'workspace': {'create_workspace', 'remove_workspace'},
+CREATION_STEPS = {
+    'agent': WORK_STEPS,
+    'sandbox': {'provision_runtime', 'run_install', 'mint_initial_credential', 'deliver_initial_credential',
+                'create_profile_workspace', 'activate', 'none'},
+    'workspace': {'prepare', 'recover_prepare', 'setup', 'remove', 'none'},
 }
-OPERATION_PHASES = {'executing', 'fencing_rollback'}
 SCHEDULING_CAUSES = {
     'cpu': ('insufficient cpu',),
     'memory': ('insufficient memory',),
@@ -63,16 +62,8 @@ def _creation_progress(snapshot):
             result[resource] = None
             continue
         progress = {'status': known(row.get('status'), statuses)}
-        if resource in CREATION_OPERATIONS:
-            lease = row.get('operation')
-            progress['operation'] = None
-            if isinstance(lease, dict):
-                fence = lease.get('fence')
-                progress['operation'] = {
-                    'kind': known(lease.get('kind'), CREATION_OPERATIONS[resource]),
-                    'phase': known(lease.get('phase'), OPERATION_PHASES),
-                    'fence': fence if type(fence) is int and 0 < fence < 2**53 else None,
-                }
+        if resource in CREATION_STEPS:
+            progress['step'] = known(row.get('step'), CREATION_STEPS[resource])
             attempts = row.get('attempts')
             progress['attempts'] = attempts if type(attempts) is int and 0 <= attempts < 2**32 else None
         for name in ('commit_resolved', 'base_bound'):

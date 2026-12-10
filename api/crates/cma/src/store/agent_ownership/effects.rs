@@ -3,108 +3,18 @@ use super::super::sandbox_mongo::MongoSandboxStore;
 use super::*;
 use layer2_core::agent_ownership::execution_owner;
 use layer2_core::sandbox::store::SandboxStoreError;
-use std::collections::BTreeSet;
 
-pub(in crate::store) const WORK_EPOCH: &str = "agent_manager_work_epoch";
-
-pub(in crate::store) enum CapturedFenceError {
-    NeedMembers(Vec<String>),
-    Fence(FenceError),
-}
-
-async fn fence_captured_tokens(
-    ownership: &MongoAgentOwnership,
-    mut tokens: Vec<OwnershipToken>,
-    session: &mut ClientSession,
-) -> Result<(), CapturedFenceError> {
-    tokens.sort_by(|left, right| {
-        left.instance_id
-            .cmp(&right.instance_id)
-            .then_with(|| left.agent_id.cmp(&right.agent_id))
-            .then_with(|| left.epoch.cmp(&right.epoch))
-    });
-    let missing: Vec<String> = tokens
-        .iter()
-        .filter(|token| {
-            ownership.uses_member_admission(&token.instance_id)
-                && !super::super::transaction_terminal::session_is_admitted_for(
-                    session.id(),
-                    &token.instance_id,
-                )
-        })
-        .map(|token| token.instance_id.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if !missing.is_empty() {
-        return Err(CapturedFenceError::NeedMembers(missing));
-    }
-    for token in &tokens {
-        ownership
-            .fence_transaction_typed(token, session)
-            .await
-            .map_err(CapturedFenceError::Fence)?;
-    }
-    Ok(())
-}
+pub(super) const WORK_EPOCH: &str = "agent_manager_work_epoch";
 
 impl MongoSandboxStore {
-    pub(in crate::store) fn reopened_fence_members(
-        &self,
-        mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
-    ) -> Vec<String> {
-        let Some(ownership) = self.agent_ownership.as_deref() else {
-            return Vec::new();
-        };
-        let mut members = BTreeSet::new();
-        for change in mutation.agents.iter().filter(|change| {
-            change.logs.iter().any(|log| {
-                matches!(
-                    log,
-                    layer2_core::sandbox::AgentLogKind::ConversationOpened { .. }
-                )
-            })
-        }) {
-            if let Some(token) = layer2_core::agent_ownership::observed_transport(&change.agent.id)
-                .filter(|token| ownership.uses_member_admission(&token.instance_id))
-            {
-                members.insert(token.instance_id);
-            }
-        }
-        members.into_iter().collect()
-    }
-
-    pub(in crate::store) fn checkpoint_fence_members(
-        &self,
-        mutation: &layer2_core::sandbox::store::SandboxCheckpointMutation,
-    ) -> Vec<String> {
-        let Some(ownership) = self.agent_ownership.as_deref() else {
-            return Vec::new();
-        };
-        if mutation.nonblocking {
-            return Vec::new();
-        }
-        let mut members = BTreeSet::new();
-        for conversation in &mutation.checkpoint.conversations {
-            if let Some(token) =
-                layer2_core::agent_ownership::observed_transport(&conversation.agent_id)
-                    .filter(|token| ownership.uses_member_admission(&token.instance_id))
-            {
-                members.insert(token.instance_id);
-            }
-        }
-        members.into_iter().collect()
-    }
-
     pub(in crate::store) async fn fence_reopened_owners(
         &self,
         mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
         session: &mut ClientSession,
-    ) -> Result<(), CapturedFenceError> {
+    ) -> Result<(), FenceError> {
         let Some(ownership) = &self.agent_ownership else {
             return Ok(());
         };
-        let mut tokens = Vec::new();
         for change in &mutation.agents {
             if change.logs.iter().any(|log| {
                 matches!(
@@ -113,20 +23,18 @@ impl MongoSandboxStore {
                 )
             }) {
                 let token = layer2_core::agent_ownership::observed_transport(&change.agent.id)
-                    .ok_or(CapturedFenceError::Fence(FenceError::Domain(
-                        SandboxStoreError::Conflict,
-                    )))?;
-                tokens.push(token);
+                    .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
+                ownership.fence_transaction_typed(&token, session).await?;
             }
         }
-        fence_captured_tokens(ownership, tokens, session).await
+        Ok(())
     }
 
     pub(in crate::store) async fn fence_checkpoint_owners(
         &self,
         mutation: &layer2_core::sandbox::store::SandboxCheckpointMutation,
         session: &mut ClientSession,
-    ) -> Result<(), CapturedFenceError> {
+    ) -> Result<(), FenceError> {
         let Some(ownership) = &self.agent_ownership else {
             return Ok(());
         };
@@ -134,78 +42,16 @@ impl MongoSandboxStore {
         if mutation.nonblocking {
             return Ok(());
         }
-        let mut tokens = Vec::with_capacity(mutation.checkpoint.conversations.len());
         for conversation in &mutation.checkpoint.conversations {
             let token = layer2_core::agent_ownership::observed_transport(&conversation.agent_id)
-                .ok_or(CapturedFenceError::Fence(FenceError::Domain(
-                    SandboxStoreError::Conflict,
-                )))?;
-            tokens.push(token);
+                .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
+            ownership.fence_transaction_typed(&token, session).await?;
         }
-        fence_captured_tokens(ownership, tokens, session).await
+        Ok(())
     }
 
     pub(crate) fn agent_manager_instance(&self) -> Option<&str> {
         self.agent_manager_instance.as_deref()
-    }
-
-    pub(in crate::store) fn admitted_owner_member(&self, agent_id: &AgentId) -> Option<String> {
-        let ownership = self.agent_ownership.as_deref()?;
-        let owner = execution_owner()?;
-        (owner.agent_id == *agent_id && ownership.uses_member_admission(&owner.instance_id))
-            .then_some(owner.instance_id)
-    }
-
-    pub(in crate::store) fn admitted_current_owner_member(&self) -> Option<String> {
-        let ownership = self.agent_ownership.as_deref()?;
-        let owner = execution_owner()?;
-        ownership
-            .uses_member_admission(&owner.instance_id)
-            .then_some(owner.instance_id)
-    }
-
-    pub(in crate::store) async fn open_admitted_session(
-        &self,
-        member: Option<&str>,
-        deadline: tokio::time::Instant,
-        operation: &'static str,
-    ) -> Result<
-        (
-            ClientSession,
-            Option<crate::store::transaction_terminal::AdmittedTransaction>,
-        ),
-        super::admission::AdmittedOpenError,
-    > {
-        super::admission::admit_session(
-            &self.client,
-            self.agent_ownership.as_deref(),
-            member,
-            deadline,
-            operation,
-        )
-        .await
-    }
-
-    pub(in crate::store) async fn open_admitted_session_for_members(
-        &self,
-        members: &[&str],
-        deadline: tokio::time::Instant,
-        operation: &'static str,
-    ) -> Result<
-        (
-            ClientSession,
-            Option<crate::store::transaction_terminal::AdmittedTransaction>,
-        ),
-        super::admission::AdmittedOpenError,
-    > {
-        super::admission::admit_session_members(
-            &self.client,
-            self.agent_ownership.as_deref(),
-            members,
-            deadline,
-            operation,
-        )
-        .await
     }
 
     #[cfg(test)]
@@ -213,8 +59,6 @@ impl MongoSandboxStore {
         self,
         instance: String,
     ) -> Result<Self, OwnershipError> {
-        MongoAgentOwnership::prepare_schema(&self.client.database(&self.agents.namespace().db))
-            .await?;
         self.enable_agent_ownership_with_admission(instance, false)
             .await
     }
@@ -225,7 +69,7 @@ impl MongoSandboxStore {
         member_write_admission: bool,
     ) -> Result<Self, OwnershipError> {
         let mut ownership =
-            MongoAgentOwnership::open_existing(&self.client, &self.agents.namespace().db)?;
+            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?;
         ownership.startup_document_containment = self.startup_document_containment;
         if member_write_admission {
             ownership.admission = Some(std::sync::Arc::new(
@@ -235,6 +79,18 @@ impl MongoSandboxStore {
         self.agent_ownership = Some(std::sync::Arc::new(ownership));
         self.agent_manager_instance = Some(instance);
         Ok(self)
+    }
+
+    /// Fences an effect for callers that do not run a bounded retry loop; they
+    /// keep the historical error classification.
+    pub(in crate::store) async fn fence_agent_effect(
+        &self,
+        id: &AgentId,
+        session: &mut ClientSession,
+    ) -> Result<(), SandboxStoreError> {
+        self.fence_agent_effect_transaction(id, session)
+            .await
+            .map_err(FenceError::into_store)
     }
 
     pub(in crate::store) async fn fence_agent_effect_transaction(
@@ -263,25 +119,52 @@ impl MongoSandboxStore {
         store.fence_transaction_observed(&token, session).await
     }
 
-    /// Revalidate the task's captured owner epoch inside a snapshot transaction
-    /// without contending on the shared manager member write fence.
-    pub(in crate::store) async fn verify_agent_owner_in_session(
+    /// Control intent can revoke unspent work without acquiring a transport
+    /// token. Serialize the intent with changes to the durable owner row.
+    pub(in crate::store) async fn fence_agent_restart_cancellation(
         &self,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        let Some(authority) = layer2_core::agent_ownership::execution_authority()
-            .filter(|authority| authority.token.agent_id == *id)
+        let Some(store) = &self.agent_ownership else {
+            return Ok(());
+        };
+        let Some(row) = store
+            .owners
+            .find_one(doc! {"_id": id.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?
         else {
+            // A first dispatch still needs to CAS the same Agent row.
             return Ok(());
         };
-        if !authority.is_current() {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
+        let epoch = row.get_i64("epoch").map_err(|_| {
+            FenceError::Domain(SandboxStoreError::Corrupt(
+                "invalid Agent owner epoch".into(),
+            ))
+        })?;
+        let owner = row.get("instance_id").cloned().ok_or_else(|| {
+            FenceError::Domain(SandboxStoreError::Corrupt(
+                "missing Agent owner identity".into(),
+            ))
+        })?;
+        let matched = store
+            .owners
+            .update_one(
+                doc! {"_id": id.as_str(), "epoch": epoch, "instance_id": owner,
+                "protocol": i64::from(PROTOCOL_VERSION)},
+                doc! {"$inc": {"effect_revision": 1_i64}},
+            )
+            .session(session)
+            .await
+            .map_err(FenceError::Driver)?
+            .matched_count;
+        if matched == 1 {
+            Ok(())
+        } else {
+            Err(FenceError::Domain(SandboxStoreError::Conflict))
         }
-        let Some(ownership) = &self.agent_ownership else {
-            return Ok(());
-        };
-        ownership.check_in_session(&authority.token, session).await
     }
 
     pub(in crate::store) fn agent_work_owner_fields(
@@ -331,41 +214,5 @@ fn effect_error(error: OwnershipError) -> SandboxStoreError {
     match error {
         OwnershipError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
         _ => SandboxStoreError::Conflict,
-    }
-}
-
-impl MongoAgentOwnership {
-    pub(super) async fn check_in_session(
-        &self,
-        token: &OwnershipToken,
-        session: &mut ClientSession,
-    ) -> Result<(), FenceError> {
-        let member = self
-            .members
-            .find_one(doc! {
-                "_id": &token.instance_id, "draining": false,
-                "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            })
-            .projection(doc! {"_id": 1})
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if member.is_none() {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
-        }
-        let owner = self
-            .owners
-            .find_one(
-                token_filter(token).map_err(|_| FenceError::Domain(SandboxStoreError::Conflict))?,
-            )
-            .projection(doc! {"_id": 1})
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if owner.is_none() {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
-        }
-        Ok(())
     }
 }

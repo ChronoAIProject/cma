@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 #[path = "reconciliation_recovery_fixtures.rs"]
 mod support;
-pub(super) use support::home;
 use support::{candidate, recovery_setup, Verify};
 
 #[path = "reconciliation_recovery_opportunity_tests.rs"]

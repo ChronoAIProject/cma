@@ -44,7 +44,10 @@ impl ConversationInputGuard for CommandDispatchGuard {
             || agent.requested_stop_reason.is_some()
             || !agent.status.is_live()
             || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.status != SandboxStatus::Active
+            || !matches!(
+                parent.status,
+                SandboxStatus::Active | SandboxStatus::CredentialRotating
+            )
             || !agent
                 .conversation
                 .operation

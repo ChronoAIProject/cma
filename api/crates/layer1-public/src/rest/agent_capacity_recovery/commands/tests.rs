@@ -6,9 +6,9 @@ use axum::{
 };
 use layer2_core::{
     sandbox::{
-        agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryPhase, RecoveryTarget},
+        agent_capacity_recovery::state::{RecoveryPhase, RecoveryTarget},
         agent_capacity_recovery::{commands::RecoveryStatus, CapacityRecoveryDisposition},
-        RuntimeBinding,
+        AgentWorkReceipt, AgentWorkStep, RuntimeBinding,
     },
     Capability,
 };
@@ -46,11 +46,12 @@ fn completed() -> RecoveryWork {
                 bound_at: NOW.into(),
             },
             home_identity: "private-home".into(),
-            original_open: OriginalOpenReceipt::new(
-                "agent:recovery-agent:open:v1".into(),
-                "c".repeat(64),
-                NOW.into(),
-            ),
+            original_open: AgentWorkReceipt {
+                step: AgentWorkStep::OpenConversation,
+                operation_id: "agent:recovery-agent:open:v1".into(),
+                request_sha256: "c".repeat(64),
+                completed_at: NOW.into(),
+            },
             active_turn: None,
             input_sha256: "d".repeat(64),
         },

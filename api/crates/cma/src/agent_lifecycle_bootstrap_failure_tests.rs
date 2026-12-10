@@ -23,7 +23,6 @@ async fn failed_bootstrap_parent_finishes_queued_creation_without_admitting_an_a
                 &profile,
                 &f.workspace_profile,
                 &f.record.id,
-                None,
             )
             .await
             .unwrap();

@@ -1,9 +1,7 @@
 use super::super::lifecycle_failure::LifecycleAttempt;
 use super::super::ownership_retry_hint::AdvisoryDecision;
 use super::ScheduleOutcome;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent};
-#[cfg(test)]
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentWorkStep};
 use std::future::Future;
 use tokio::time::Instant;
 
@@ -18,7 +16,7 @@ pub(super) struct AttemptTiming {
     pub(super) claim_ms: Option<u64>,
     pub(super) execution_ms: Option<u64>,
     pub(super) ownership_finish_ms: Option<u64>,
-    pub(super) operation: Option<MajorOpKind>,
+    pub(super) step: Option<AgentWorkStep>,
     pub(super) outcome: &'static str,
     capture_ms: Option<u64>,
     captured: bool,
@@ -37,7 +35,7 @@ impl AttemptTiming {
             claim_ms: None,
             execution_ms: None,
             ownership_finish_ms: None,
-            operation: None,
+            step: None,
             outcome: "startup_admission",
             capture_ms: None,
             captured: false,
@@ -49,7 +47,6 @@ impl AttemptTiming {
         Instant::now()
     }
 
-    #[cfg(test)]
     pub(super) async fn capture<T>(
         &mut self,
         capture: impl Future<Output = Option<T>>,
@@ -74,7 +71,7 @@ impl AttemptTiming {
             %attempt_id,
             agent_hash,
             continuation_index,
-            operation = ?self.operation,
+            step = ?self.step,
             startup_admission_ms = self.startup_admission_ms,
             preflight_ms = self.preflight_ms,
             preflight = ?self.preflight,

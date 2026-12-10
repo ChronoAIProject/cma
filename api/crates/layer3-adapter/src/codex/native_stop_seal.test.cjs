@@ -9,10 +9,10 @@ const { createInterface } = require("node:readline");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { nativeProcessIdentity } = require("./native_process_identity.cjs");
-const { bridgePath, bridgeCommand } = require("./native_tools_fixture.cjs");
 
 const partial = "One partial model response.";
-const bridge = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+const bridge = process.env.CMA_ACP_TEST_BRIDGE ??
+  "/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js";
 const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
 
 function dispatchKey(conversation, turn) {
@@ -115,8 +115,7 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
       'name="Local fixture"', 'base_url="' + model.origin + '/v1"',
       'wire_api="responses"', 'requires_openai_auth=false',
     ].join("\n"));
-    const [exec, args] = bridgeCommand(bridge);
-    child = spawn(exec, args, {
+    child = spawn(process.execPath, [bridge], {
       cwd: directory, detached: true, stdio: ["pipe", "pipe", "inherit"],
       env: {
         PATH: process.env.PATH, CODEX_HOME: directory, CODEX_PATH: nativeBinary,
@@ -153,18 +152,13 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
     const first = await waitFor(output);
     if (sealed) assertInstalledProducer(child.pid);
 
-    const receipt = "d".repeat(64);
+    const receipt = "d".repeat(32);
     send({ method: "cma/codex/stop-exact-turn", params: {
-      sessionId, dispatchKey: dispatchKey(sessionId, 9), receipt: "e".repeat(64),
+      sessionId, dispatchKey: dispatchKey(sessionId, 9), receipt: "e".repeat(32),
     } });
     send({ method: "cma/codex/stop-exact-turn", params: {
-      sessionId, dispatchKey: dispatch, receipt: receipt.slice(0, 32),
+      sessionId, dispatchKey: dispatch, receipt,
     } });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      send({ method: "cma/codex/stop-exact-turn", params: {
-        sessionId, dispatchKey: dispatch, receipt,
-      } });
-    }
     const markerMethod = "cma/codex/turn-stop-fence";
     if (sealed) {
       const fenceIndex = await waitFor(value => value.method === markerMethod);

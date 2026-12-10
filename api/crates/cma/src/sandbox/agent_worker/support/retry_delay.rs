@@ -1,9 +1,8 @@
-//! Keep retry floors and failure budgets attached to the lifecycle status.
+//! Preserve legacy retry floors while sharing durable failure budgets.
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision, WorkRetryFailure};
-use layer2_core::sandbox::AgentStatus;
 use std::time::Duration;
 
-use super::{Agent, AgentWorker, WorkerFailure};
+use super::{Agent, AgentWorkStep, AgentWorker, WorkerFailure};
 
 impl AgentWorker {
     pub(in crate::sandbox::agent_worker) fn failure_retry_delay(
@@ -15,34 +14,34 @@ impl AgentWorker {
             .delay
     }
 
-    pub(in crate::sandbox) fn retry_decision(
+    pub(in crate::sandbox::agent_worker) fn retry_decision(
         &self,
         agent: &Agent,
         failure: &WorkerFailure,
         base: Duration,
     ) -> WorkRetryDecision {
-        let minimum = if failure.is_runtime_hold() {
+        let legacy = if failure.is_runtime_hold() {
             removal_delay(base.max(Duration::from_secs(30)), agent.work.attempts)
-        } else if agent.status == AgentStatus::Deleting {
+        } else if agent.work.step == AgentWorkStep::RemoveWorktree {
             removal_delay(base, agent.work.attempts)
         } else {
             base
         };
         if !self.config.work_retry_policy_enabled {
             return WorkRetryDecision {
-                delay: minimum,
+                delay: legacy,
                 parked: false,
             };
         }
         let mut decision = work_retry_policy(
-            crate::sandbox::work_retry::agent_class(agent.status),
+            crate::sandbox::work_retry::agent_class(agent.work.step),
             failure.retry_kind,
             agent.work.attempts,
             base,
         );
         // Existing cleanup/runtime hold protection may be slower than an interactive
         // grace period. Enabling this policy must never accelerate those paths.
-        decision.delay = decision.delay.max(minimum);
+        decision.delay = decision.delay.max(legacy);
         decision
     }
 }

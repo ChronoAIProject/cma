@@ -115,22 +115,7 @@ impl ReportingStore {
         )
         .await
     }
-
-    #[cfg(test)]
     pub(crate) async fn connect_with_budgets(
-        uri: &str,
-        database: &str,
-        key: &[u8],
-        budgets: crate::config::sandbox_metrics::MetricsBudgets,
-        pool_size: u32,
-    ) -> Result<Arc<Self>> {
-        let store = Self::open_with_budgets(uri, database, key, budgets, pool_size).await?;
-        Self::prepare_schema(&store.db).await?;
-        Self::seed_controls(&store.db).await.map_err(unavailable)?;
-        Ok(store)
-    }
-
-    pub(crate) async fn open_with_budgets(
         uri: &str,
         database: &str,
         key: &[u8],
@@ -147,7 +132,7 @@ impl ReportingStore {
             max_pool_size = pool_size,
             "reporting MongoDB pool configured"
         );
-        Ok(Arc::new(Self {
+        let store = Arc::new(Self {
             budgets,
             persistence: cma_am_reporting::ReportingStore::new(
                 client,
@@ -158,7 +143,9 @@ impl ReportingStore {
             circuit,
             notifications: Arc::default(),
             view_policy: Arc::default(),
-        }))
+        });
+        store.initialize().await?;
+        Ok(store)
     }
     pub(crate) fn check_circuit(&self, now: u64) -> Result<()> {
         budget::check(&self.circuit, now)

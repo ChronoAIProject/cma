@@ -4,9 +4,7 @@
 //! path supports that lifecycle phase; no owner-subject token fallback exists.
 use super::{CredentialError, CredentialMaterial, SandboxCredentialController};
 use layer2_core::{sandbox::Sandbox, SandboxId};
-use std::sync::Arc;
-#[cfg(test)]
-use std::time::SystemTime;
+use std::{sync::Arc, time::SystemTime};
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialProvenance: Send + Sync {
@@ -33,10 +31,18 @@ impl SandboxCredentialController for LegacySandboxCredentials {
         self.ordinary.uses_retirement_reauthorization(sandbox)
     }
 
+    async fn retire_channel(
+        &self,
+        sandbox: &Sandbox,
+        _agents: &dyn super::worker::LiveAgentStopper,
+        _now: SystemTime,
+    ) -> Result<bool, CredentialError> {
+        self.provenance.require_ordinary(&sandbox.id).await?;
+        Ok(false)
+    }
     async fn require_lifecycle_restore(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(&sandbox.id).await
     }
-    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,
@@ -54,7 +60,13 @@ impl SandboxCredentialController for LegacySandboxCredentials {
         self.provenance.require_ordinary(&sandbox.id).await?;
         self.ordinary.revoke(sandbox, provider_key_id).await
     }
-    #[cfg(test)]
+    async fn retirement_authority_version(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
+        self.provenance.require_ordinary(&sandbox.id).await?;
+        self.ordinary.retirement_authority_version(sandbox).await
+    }
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(&sandbox.id).await?;
         self.ordinary.settle_revocations(sandbox).await
@@ -66,14 +78,12 @@ impl SandboxCredentialController for LegacySandboxCredentials {
     ) -> Result<Option<CredentialMaterial>, CredentialError> {
         self.ordinary.material(sandbox_id, generation).await
     }
-    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialError> {
         self.ordinary.custodied(sandbox_id).await
     }
-    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
         self.provenance.require_ordinary(sandbox_id).await?;
         self.ordinary.forget(sandbox_id, generation).await

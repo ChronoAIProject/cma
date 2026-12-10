@@ -143,7 +143,7 @@ impl BotSetupDependencies for Dependencies {
                 runtime_image: None,
                 cpu_millis: 1000,
                 memory_mib: 2048,
-                service_scopes: vec![],
+                nyxid_services: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -383,7 +383,7 @@ impl Fixture {
         self.dependencies.events.lock().unwrap().insert(
             id.clone(),
             SetupEvent {
-                reference: "channel-event-fixture".into(),
+                reference: "cmaeg1.ev.fixture".into(),
                 actor: self.actor.clone(),
                 event_id: id.clone(),
                 occurred_at: (time::OffsetDateTime::now_utc()

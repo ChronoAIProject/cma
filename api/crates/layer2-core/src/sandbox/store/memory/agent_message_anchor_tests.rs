@@ -1,27 +1,5 @@
 use super::*;
-use crate::sandbox::store::InMemorySandboxStore;
-use crate::SandboxId;
-
-impl InMemorySandboxStore {
-    /// Rehydrate historical capture debt at an admission race boundary.
-    pub(in crate::sandbox) fn load_historical_capture_for_test(
-        &self,
-        id: &SandboxId,
-        expected_revision: u64,
-        at: &str,
-    ) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        let sandbox = state
-            .sandboxes
-            .get_mut(id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.revision != expected_revision {
-            return Err(SandboxStoreError::Conflict);
-        }
-        crate::sandbox::checkpoint_capture::seed_historical_capture(sandbox, at);
-        Ok(())
-    }
-}
+use crate::sandbox::store::AgentConnectionRecoveryCandidate;
 
 async fn publish_legacy_connection(
     store: &super::super::super::InMemorySandboxStore,
@@ -41,25 +19,43 @@ pub(super) async fn publish_connection(
     store: &super::super::super::InMemorySandboxStore,
     id: &AgentId,
 ) {
-    // Seed a persisted history and sidecar pair from the retired publisher.
-    let mut state = store.lock();
-    let next = state.agents.get_mut(id).unwrap();
+    let current = store.get_agent(id).await.unwrap().unwrap();
+    store
+        .schedule_agent_connection_recovery(
+            AgentConnectionRecoveryCandidate::from_agent(&current)
+                .unwrap()
+                .restart_request(NOW.into()),
+        )
+        .await
+        .unwrap();
+    let claimed = store
+        .claim_agent_work(id, "reconnector", NOW.into(), "2999-01-01T00:00:00Z".into())
+        .await
+        .unwrap()
+        .unwrap();
+    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    let mut next = claimed.clone();
+    next.work
+        .advance("reconnector", fence, AgentWorkStep::None, NOW.into())
+        .unwrap();
     next.revision += 1;
     next.conversation.last_seq += 1;
     next.updated_at = NOW.into();
-    let next = next.clone();
-    state.agent_logs.entry(id.clone()).or_default().push(AgentLogEntry {
-        agent_id: id.clone(),
-        seq: next.conversation.last_seq,
-        appended_at: NOW.into(),
-        kind: AgentLogKind::Historical {
-            payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
-            preparation_failure: None,
-        },
-    });
-    if let Some(checkpoint) = state.agent_message_checkpoints.get_mut(id) {
-        *checkpoint = checkpoint.reanchored(&next).unwrap();
-    }
+    store
+        .commit_agent_work(AgentWorkMutation {
+            expected_agent_revision: claimed.revision,
+            holder: "reconnector".into(),
+            fence,
+            agent: next,
+            worktree: None,
+            appended_at: NOW.into(),
+            sandbox_event: None,
+            agent_logs: vec![AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::PublishConnection,
+            }],
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -419,9 +415,8 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
                     }
                 }
                 2 => {
-                    entry.kind = AgentLogKind::Historical {
-                        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_ready"}),
-                        preparation_failure: None,
+                    entry.kind = AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::PublishReady,
                     }
                 }
                 3 => entry.agent_id = AgentId("agt_foreign".into()),

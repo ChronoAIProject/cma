@@ -39,19 +39,18 @@ function Filters({
   );
 }
 
-it('offers each canonical Sandbox transition and names the selected state in the summary', async () => {
+it('offers distinct startup states and names the selected state in the summary', async () => {
   render(<Filters />);
   const user = userEvent.setup();
   await expandNavigationFilters(user);
-  const transitions = ['Provisioning', 'Pausing', 'Resuming', 'Updating runtime'];
-  for (const label of transitions) {
+  for (const label of ['Provisioning', 'Installing', 'Updating runtime', 'Updating access']) {
     const picker = screen.getByRole('button', { name: 'Sandbox status filter' });
     await user.click(picker);
     const menu = within(screen.getByRole('listbox', { name: 'Sandbox status filter' }));
-    for (const transition of transitions)
-      expect(menu.getAllByRole('option', { name: transition })).toHaveLength(1);
-    expect(menu.queryByRole('option', { name: 'Updating access' })).not.toBeInTheDocument();
-    expect(menu.queryByRole('option', { name: 'Installing' })).not.toBeInTheDocument();
+    expect(menu.getAllByRole('option', { name: 'Provisioning' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Installing' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Updating runtime' })).toHaveLength(1);
+    expect(menu.getAllByRole('option', { name: 'Updating access' })).toHaveLength(1);
     expect(menu.queryByRole('option', { name: 'Starting' })).not.toBeInTheDocument();
     await user.click(menu.getByRole('option', { name: label }));
     expect(picker).toHaveTextContent(label);

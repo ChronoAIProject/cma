@@ -1,11 +1,10 @@
 use super::ApplyError;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{
         is_native_retirement_sandbox, AgentControlStoreError, SandboxRuntimeLossAgentMutation,
         SandboxRuntimeLossRequest, SandboxStoreError,
     },
-    Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus,
+    Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -43,14 +42,20 @@ pub(super) async fn prepare_retired_runtime_with_session(
     if !applies(sandbox, current, change) {
         return Ok(None);
     }
-    let row = store
-        .agents
-        .find_one(doc! { "_id": current.id.as_str() })
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    apply(sandbox, current, change, request, &row, filter)
+    let row = if current.work.step == AgentWorkStep::RestartTeardown {
+        Some(
+            store
+                .agents
+                .find_one(doc! { "_id": current.id.as_str() })
+                .session(session)
+                .await
+                .map_err(ApplyError::Driver)?
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
+        )
+    } else {
+        None
+    };
+    apply(sandbox, current, change, request, row.as_ref(), filter)
 }
 
 pub(super) async fn prepare_retired_runtime_scoped(
@@ -65,18 +70,27 @@ pub(super) async fn prepare_retired_runtime_scoped(
     if !applies(sandbox, current, change) {
         return Ok(None);
     }
-    let row = scope
-        .find_one(&store.agents, doc! { "_id": current.id.as_str() })
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    apply(sandbox, current, change, request, &row, filter)
+    let row = if current.work.step == AgentWorkStep::RestartTeardown {
+        Some(
+            scope
+                .find_one(&store.agents, doc! { "_id": current.id.as_str() })
+                .await
+                .map_err(ApplyError::Driver)?
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
+        )
+    } else {
+        None
+    };
+    apply(sandbox, current, change, request, row.as_ref(), filter)
 }
 
 fn applies(sandbox: &Sandbox, current: &Agent, change: &SandboxRuntimeLossAgentMutation) -> bool {
     sandbox.status == SandboxStatus::Retiring
         && change.agent.status == AgentStatus::Stopped
-        && current.status == AgentStatus::Restarting
+        && matches!(
+            current.work.step,
+            AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown
+        )
 }
 
 fn apply(
@@ -84,17 +98,10 @@ fn apply(
     current: &Agent,
     change: &SandboxRuntimeLossAgentMutation,
     request: &SandboxRuntimeLossRequest,
-    row: &Document,
+    row: Option<&Document>,
     filter: &mut Document,
 ) -> Result<Option<RetiredRestartSettlement>, ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let stored_lease = row.get("op_lease").ok_or_else(conflict)?;
-    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(stored_lease.clone())
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if lease.op_kind != MajorOpKind::RestartAgent {
-        return Err(conflict());
-    }
-    filter.insert("op_lease", stored_lease.clone());
     if !request.native_retirement_finality && is_native_retirement_sandbox(sandbox) {
         return Err(conflict());
     }
@@ -113,15 +120,15 @@ fn apply(
         .ok_or_else(conflict)?;
     let mut next = change.agent.clone();
     let mut fields = Document::new();
-    if lease.phase == OpExecPhase::FencingRollback {
+    if current.work.step == AgentWorkStep::RestartTeardown {
+        let row = row.ok_or_else(conflict)?;
         let (teardown, operation) =
             restart_teardown::read(row, current).map_err(ApplyError::Domain)?;
-        let source = teardown.acceptance.source.as_ref().ok_or_else(conflict)?;
-        let pin = source.runtime();
+        let pin = &teardown.acceptance.source.runtime;
         if pin.boot_id != *boot
-            || Some(pin.generation) != binding.provision_generation
-            || pin.sandbox_id != current.sandbox_id
-            || pin.home_identity != home_identity
+            || Some(pin.runtime.generation) != binding.provision_generation
+            || pin.runtime.sandbox_id != current.sandbox_id.as_str()
+            || pin.runtime.home_identity != home_identity
         {
             return Err(conflict());
         }
@@ -142,7 +149,9 @@ fn apply(
         );
         match &operation.request {
             ControlRequest::Delete(_) => {
-                if next.stop_reason != Some(AgentStopReason::Owner) || !next.work.is_settled() {
+                if next.stop_reason != Some(AgentStopReason::Owner)
+                    || next.work.step != AgentWorkStep::None
+                {
                     return Err(conflict());
                 }
                 let source_revision = next.revision;

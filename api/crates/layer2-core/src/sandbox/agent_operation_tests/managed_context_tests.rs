@@ -150,7 +150,9 @@ async fn managed_context_defers_active_approval_queue_first_message_and_lifecycl
                 .conversation
                 .queued_messages
                 .push(QueuedAgentMessage::new(1, "queued".into(), NOW.into()).unwrap()),
-            4 => ready.status = AgentStatus::Restarting,
+            4 => ready
+                .work
+                .schedule(AgentWorkStep::PublishConnection, NOW.into()),
             5 => ready.requested_stop_reason = Some(AgentStopReason::Owner),
             6 => {
                 ready.conversation.operation = Some(operation_record(
@@ -231,6 +233,9 @@ async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
         matches!(input,ConversationInput::RefreshContext{guidance,service_origin:Some(origin),..} if guidance==GUIDANCE && origin=="https://new.example")
     );
     saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    saved
+        .work
+        .schedule(AgentWorkStep::PublishConnection, NOW.into());
     saved.work.next_fence = 3;
     saved.work.lease = Some(AgentWorkLease {
         holder: WORKER.into(),

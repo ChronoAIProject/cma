@@ -114,73 +114,6 @@ pub struct WarmPoolRuntimeVersion {
     pub version: String,
 }
 
-/// How an operator write was answered by the idempotency ledger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AdminWriteStatus {
-    /// A replay of a write whose reconcile already settled.
-    Ok200,
-    /// A newly admitted write, or a replay of one still executing.
-    Accepted202,
-}
-
-impl AdminWriteStatus {
-    pub fn status_code(self) -> StatusCode {
-        match self {
-            Self::Ok200 => StatusCode::OK,
-            Self::Accepted202 => StatusCode::ACCEPTED,
-        }
-    }
-}
-
-/// The pool an operator write produced and how the request was answered.
-#[derive(Clone, Debug)]
-pub struct AdminPoolWriteOutcome {
-    pub status: AdminWriteStatus,
-    pub pool: WarmPoolView,
-}
-
-impl AdminPoolWriteOutcome {
-    pub fn accepted(pool: WarmPoolView) -> Self {
-        Self {
-            status: AdminWriteStatus::Accepted202,
-            pool,
-        }
-    }
-
-    pub fn settled(pool: WarmPoolView) -> Self {
-        Self {
-            status: AdminWriteStatus::Ok200,
-            pool,
-        }
-    }
-}
-
-/// Operator write refusals, including the idempotency ledger's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdminWriteError {
-    Pool(WarmPoolError),
-    /// The Idempotency-Key was already used with a different request.
-    IdempotencyKeyReused,
-    /// The pool was retired and accepts no further writes.
-    Gone,
-}
-
-impl From<WarmPoolError> for AdminWriteError {
-    fn from(error: WarmPoolError) -> Self {
-        Self::Pool(error)
-    }
-}
-
-impl From<AdminWriteError> for CollectionProblem {
-    fn from(error: AdminWriteError) -> Self {
-        match error {
-            AdminWriteError::Pool(error) => error.into(),
-            AdminWriteError::IdempotencyKeyReused => Self::IdempotencyKeyReused,
-            AdminWriteError::Gone => Self::Gone,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarmPoolError {
     Forbidden,
@@ -209,44 +142,27 @@ impl From<WarmPoolError> for CollectionProblem {
 #[async_trait]
 pub trait WarmPoolAdministration: Send + Sync {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError>;
-    /// Answer a create with its replay state.
-    async fn configure_outcome(
+    async fn configure(
         &self,
         caller: &Caller,
         key: &str,
         body: ConfigureWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
-
-    /// Answer a resize, optionally keyed, with its replay state.
-    async fn resize_outcome(
+    ) -> Result<WarmPoolView, WarmPoolError>;
+    async fn resize(
         &self,
         caller: &Caller,
-        key: Option<&str>,
         id: &str,
         body: ResizeWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
-
-    /// Answer a reconcile request, optionally keyed, with its replay state.
-    async fn reconcile_outcome(
+    ) -> Result<WarmPoolView, WarmPoolError>;
+    async fn reconcile(
         &self,
         caller: &Caller,
-        key: Option<&str>,
         id: &str,
         body: ReconcileWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
-}
-
-/// An optional `Idempotency-Key`; present but malformed is invalid.
-fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, CollectionProblem> {
-    let Some(value) = headers.get("Idempotency-Key") else {
-        return Ok(None);
-    };
-    value
-        .to_str()
-        .ok()
-        .filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
-        .map(Some)
-        .ok_or(CollectionProblem::InvalidRequest)
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        let _ = (caller, id, body);
+        Err(WarmPoolError::Unavailable)
+    }
 }
 
 pub(super) fn routes() -> Router<Arc<AdminState>> {
@@ -272,10 +188,7 @@ pub(crate) async fn list(
 
 #[utoipa::path(post, path = "/api/v1/admin/warm-pools", tag = "administration",
     params(("Idempotency-Key" = String, Header)), request_body = ConfigureWarmPoolBody,
-    responses((status = 200, body = WarmPoolView), (status = 202, body = WarmPoolView),
-        (status = 409, body = crate::rest::ProblemDocument),
-        (status = 410, body = crate::rest::ProblemDocument),
-        (status = 422, body = crate::rest::ProblemDocument)))]
+    responses((status = 202, body = WarmPoolView), (status = 409, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn configure(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -283,62 +196,60 @@ pub(crate) async fn configure(
     body: Result<Json<ConfigureWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
     caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?.ok_or(CollectionProblem::InvalidRequest)?;
+    let key = headers
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or(CollectionProblem::InvalidRequest)?;
     let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
     let service = state
         .warm_pools
         .as_ref()
         .ok_or(CollectionProblem::Unavailable)?;
-    let outcome = service.configure_outcome(&caller, key, body).await?;
-    Ok((outcome.status.status_code(), Json(outcome.pool)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(service.configure(&caller, key, body).await?),
+    ))
 }
 
 #[utoipa::path(put, path = "/api/v1/admin/warm-pools/{id}", tag = "administration",
-    params(("id" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
-    request_body = ResizeWarmPoolBody,
-    responses((status = 200, body = WarmPoolView), (status = 202, body = WarmPoolView),
-        (status = 409, body = crate::rest::ProblemDocument),
-        (status = 410, body = crate::rest::ProblemDocument),
-        (status = 422, body = crate::rest::ProblemDocument)))]
+    params(("id" = String, Path)), request_body = ResizeWarmPoolBody,
+    responses((status = 202, body = WarmPoolView), (status = 409, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn resize(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
-    headers: HeaderMap,
     body: Result<Json<ResizeWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
     caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?;
     let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
     let service = state
         .warm_pools
         .as_ref()
         .ok_or(CollectionProblem::Unavailable)?;
-    let outcome = service.resize_outcome(&caller, key, &id, body).await?;
-    Ok((outcome.status.status_code(), Json(outcome.pool)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(service.resize(&caller, &id, body).await?),
+    ))
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/warm-pools/{id}/reconcile", tag = "administration",
-    params(("id" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
-    request_body = ReconcileWarmPoolBody,
-    responses((status = 200, body = WarmPoolView), (status = 202, body = WarmPoolView),
-        (status = 409, body = crate::rest::ProblemDocument),
-        (status = 410, body = crate::rest::ProblemDocument),
-        (status = 422, body = crate::rest::ProblemDocument)))]
+    params(("id" = String, Path)), request_body = ReconcileWarmPoolBody,
+    responses((status = 202, body = WarmPoolView), (status = 409, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn reconcile(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
-    headers: HeaderMap,
     body: Result<Json<ReconcileWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
     caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?;
     let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
     let service = state
         .warm_pools
         .as_ref()
         .ok_or(CollectionProblem::Unavailable)?;
-    let outcome = service.reconcile_outcome(&caller, key, &id, body).await?;
-    Ok((outcome.status.status_code(), Json(outcome.pool)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(service.reconcile(&caller, &id, body).await?),
+    ))
 }

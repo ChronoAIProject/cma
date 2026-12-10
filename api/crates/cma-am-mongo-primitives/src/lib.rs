@@ -1,7 +1,6 @@
 //! MongoDB driver conventions shared by Agent Manager persistence adapters.
 
 mod durability;
-pub mod guarded;
 pub mod topology;
 pub mod transactions;
 

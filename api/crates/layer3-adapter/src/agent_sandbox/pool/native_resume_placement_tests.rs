@@ -7,7 +7,7 @@ const PAUSE: &str = "cma/native-resume-pause-node";
 const PLACEMENT: &str = "cma/native-resume-placement";
 const PREFERRED: &str =
     "/spec/podTemplate/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution";
-const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
+const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 const PV: &str = "/api/v1/persistentvolumes/retained-pv";
 
 fn legacy_preferences() -> Value {
@@ -35,7 +35,7 @@ fn runtime(fixture: &Fixture, enabled: bool) -> AgentSandboxClient {
 
 fn supply_predecessor(fixture: &Fixture, claim: &str) {
     let pod = json!({
-        "metadata": {"name":"warm-member", "namespace":"cma-test", "uid":"pod-uid",
+        "metadata": {"name":"old-pod", "namespace":"cma-test", "uid":"pod-uid",
             "labels": {OWNER_LABEL: "cma-test", pods::TRACKING_LABEL: pods::name_hash("warm-member")},
             "ownerReferences": [{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                 "name":"warm-member", "uid":"member-uid", "controller":true}]},
@@ -43,7 +43,11 @@ fn supply_predecessor(fixture: &Fixture, claim: &str) {
             "name":"home", "persistentVolumeClaim":{"claimName":claim}}]}
     });
     let mut state = fixture.state.lock().unwrap();
-    state.read_replies.push_back((POD.into(), 200, pod));
+    state.read_replies.push_back((
+        PODS.into(),
+        200,
+        json!({"apiVersion":"v1","kind":"PodList","metadata":{},"items":[pod]}),
+    ));
     let pvc = state.rows.get_mut(VOLUME).unwrap();
     pvc["spec"]["volumeName"] = json!("retained-pv");
     pvc["status"]["phase"] = json!("Bound");

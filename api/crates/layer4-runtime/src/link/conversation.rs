@@ -7,9 +7,6 @@ use axum::extract::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::{agent_capacity_recovery::RetainedOutputBoundary, AgentSlot, ConversationId};
-use serde::Serialize;
-use uuid::Uuid;
 
 use super::protocol_failure;
 use crate::bridge::{Bridge, Outbound, MAX_FRAME_BYTES};
@@ -22,27 +19,6 @@ use crate::supervisor::Supervisor;
 pub(super) struct ConversationQuery {
     output_ack: Option<String>,
     capacity_recovery_challenge: Option<String>,
-    boot_id: Option<String>,
-    rt_op_id: Option<String>,
-    conversation_id: Option<ConversationId>,
-    stream_id: Option<Uuid>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ReattachedOutput {
-    boundary: RetainedOutputBoundary,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    acknowledged_payload_sha256: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationReady<'a> {
-    #[serde(flatten)]
-    ready: Ready<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reattached_output: Option<ReattachedOutput>,
 }
 
 pub(super) async fn conversation(
@@ -60,95 +36,15 @@ pub(super) async fn conversation(
         Ok(authority) => authority,
         Err(error) => return super::runtime_failure(error),
     };
-    let requests_ack = query.output_ack.as_deref() == Some("1");
-    let bridge = match supervisor.bridge(&agent_id).await {
-        Some(bridge) => bridge,
-        None => match supervisor.dormant_slot_identity(&agent_id).await {
-            None => return agent_not_found(),
-            Some((dormant_op, dormant_conversation)) => {
-                if !matches_dormant_attachment(
-                    &query,
-                    requests_ack,
-                    supervisor.boot_id(),
-                    &agent_id,
-                    &dormant_op,
-                    &dormant_conversation,
-                    &authority,
-                ) {
-                    return reattachment_failure(
-                        "attachment requires the selected boot, mutation receipt and acknowledged output",
-                    );
-                }
-                if let Err(error) = authority.permit().await {
-                    return super::runtime_failure(error);
-                }
-                match supervisor.ensure_bridge(&agent_id).await {
-                    Ok(Some(bridge)) => bridge,
-                    Ok(None) => return agent_not_found(),
-                    Err(error) => return super::runtime_failure(error),
-                }
-            }
-        },
-    };
-    let reattached_output = match (&query.boot_id, &query.rt_op_id, &query.conversation_id) {
-        (Some(boot), Some(operation), Some(conversation))
-            if boot == supervisor.boot_id()
-                && requests_ack
-                && query.capacity_recovery_challenge.is_none() =>
-        {
-            let slot = AgentSlot::new(agent_id.clone());
-            let Some(launch_operation) = supervisor
-                .slot_attachment_launch_key(&slot, operation)
-                .await
-            else {
-                return reattachment_failure("operation has no confirmed attachment for this slot");
-            };
-            match bridge
-                .reattach_output(
-                    &launch_operation,
-                    &slot,
-                    conversation,
-                    query.stream_id,
-                    &authority,
-                )
-                .await
-            {
-                Ok(evidence)
-                    if query.stream_id.is_none() && evidence.boundary.acknowledged_through > 0 =>
-                {
-                    return reattachment_failure(
-                        "reattachment after an acknowledgement requires the retained stream ID",
-                    );
-                }
-                Ok(evidence) => Some(ReattachedOutput {
-                    boundary: evidence.boundary,
-                    acknowledged_payload_sha256: evidence
-                        .acknowledged_payload_sha256
-                        .map(|digest| crate::command::hex(&digest)),
-                }),
-                Err(error) => return reattachment_failure(error.to_string()),
-            }
-        }
-        // Capacity recovery has its own single-use proof bound to the live bridge.
-        // An unindexed runtime cannot accept a v4 mutation or produce a v4 receipt.
-        (None, None, None)
-            if query.stream_id.is_none()
-                && (query.capacity_recovery_challenge.is_some() && requests_ack
-                    || !supervisor.has_retained_home()) =>
-        {
-            None
-        }
-        _ => {
-            return reattachment_failure(
-                "attachment requires the selected boot, mutation receipt and acknowledged output",
-            );
-        }
+    let Some(bridge) = supervisor.bridge(&agent_id).await else {
+        return protocol_failure(
+            StatusCode::NOT_FOUND,
+            "agent_not_found",
+            "agent process was not found",
+            false,
+        );
     };
     if let Some(challenge) = query.capacity_recovery_challenge.as_deref() {
-        let _permit = match authority.permit().await {
-            Ok(permit) => permit,
-            Err(error) => return super::runtime_failure(error),
-        };
         if !bridge.consume_capacity_recovery(challenge).await {
             return protocol_failure(
                 StatusCode::CONFLICT,
@@ -158,70 +54,24 @@ pub(super) async fn conversation(
             );
         }
     }
-    let acknowledge_output = match bridge.select_output_acknowledgement(requests_ack) {
-        Ok(acknowledge_output) => acknowledge_output,
-        Err(()) => {
-            return protocol_failure(
-                StatusCode::CONFLICT,
-                "output_acknowledgement_required",
-                "this agent conversation requires durable output acknowledgement",
-                false,
-            );
-        }
-    };
+    let acknowledge_output =
+        match bridge.select_output_acknowledgement(query.output_ack.as_deref() == Some("1")) {
+            Ok(acknowledge_output) => acknowledge_output,
+            Err(()) => {
+                return protocol_failure(
+                    StatusCode::CONFLICT,
+                    "output_acknowledgement_required",
+                    "this agent conversation requires durable output acknowledgement",
+                    false,
+                );
+            }
+        };
     ws.max_message_size(MAX_FRAME_BYTES + 1 + lanes::OUTPUT_IDENTITY_BYTES)
         .max_frame_size(MAX_FRAME_BYTES + 1 + lanes::OUTPUT_IDENTITY_BYTES)
         .on_upgrade(move |socket| {
-            relay_conversation(
-                socket,
-                bridge,
-                agent_id,
-                acknowledge_output,
-                authority,
-                reattached_output,
-            )
+            relay_conversation(socket, bridge, agent_id, acknowledge_output, authority)
         })
         .into_response()
-}
-
-fn agent_not_found() -> Response {
-    protocol_failure(
-        StatusCode::NOT_FOUND,
-        "agent_not_found",
-        "agent process was not found",
-        false,
-    )
-}
-
-fn matches_dormant_attachment(
-    query: &ConversationQuery,
-    requests_ack: bool,
-    boot_id: &str,
-    agent_id: &str,
-    dormant_op: &str,
-    dormant_conversation: &ConversationId,
-    authority: &OwnerSession,
-) -> bool {
-    requests_ack
-        && query.capacity_recovery_challenge.is_none()
-        && query.stream_id.is_none()
-        && query.boot_id.as_deref() == Some(boot_id)
-        && query.rt_op_id.as_deref() == Some(dormant_op)
-        && query.conversation_id.as_ref() == Some(dormant_conversation)
-        && authority
-            .owner()
-            .as_ref()
-            .map(|owner| owner.agent_id.as_str())
-            == Some(agent_id)
-}
-
-fn reattachment_failure(detail: impl Into<String>) -> Response {
-    protocol_failure(
-        StatusCode::CONFLICT,
-        "output_reattachment_refused",
-        detail,
-        false,
-    )
 }
 
 async fn relay_conversation(
@@ -230,7 +80,6 @@ async fn relay_conversation(
     agent_id: String,
     acknowledge_output: bool,
     authority: OwnerSession,
-    reattached_output: Option<ReattachedOutput>,
 ) {
     // Subscribe before the first snapshot; cursor filtering makes notifications
     // observed on both sides of a snapshot harmless.
@@ -242,13 +91,7 @@ async fn relay_conversation(
         Ready::agent(&agent_id)
     }
     .with_owner(authority.owner());
-    let acknowledged_through = reattached_output
-        .as_ref()
-        .map_or(0, |evidence| evidence.boundary.acknowledged_through);
-    let ready = match serde_json::to_string(&ConversationReady {
-        ready,
-        reattached_output,
-    }) {
+    let ready = match serde_json::to_string(&ready) {
         Ok(ready) => ready,
         Err(error) => {
             tracing::error!(%error, %agent_id, "conversation ready frame could not be encoded");
@@ -271,15 +114,7 @@ async fn relay_conversation(
     let output_authority = authority.clone();
     let mut output = tokio::spawn(async move {
         if let Some(live) = reliable_live {
-            pump_reliable_output(
-                sink,
-                live,
-                output_bridge,
-                &agent_id,
-                output_authority,
-                acknowledged_through,
-            )
-            .await;
+            pump_reliable_output(sink, live, output_bridge, &agent_id, output_authority).await;
         } else if let Some(mut live) = legacy_live {
             pump_output(sink, &mut live, output_bridge, &agent_id, output_authority).await;
         }
@@ -345,8 +180,8 @@ async fn pump_reliable_output(
     bridge: Arc<Bridge>,
     agent_id: &str,
     authority: OwnerSession,
-    mut sent_cursor: u64,
 ) {
+    let mut sent_cursor = 0;
     loop {
         let snapshot = match bridge.retained_output.snapshot(sent_cursor).await {
             Ok(snapshot) => snapshot,
@@ -458,7 +293,3 @@ fn gap(frames: usize) -> Message {
     let payload = serde_json::json!({ "frames": frames }).to_string();
     Message::Binary(lanes::frame(lanes::CONVERSATION_GAP, payload.as_bytes()).into())
 }
-
-#[cfg(test)]
-#[path = "conversation_tests.rs"]
-pub(super) mod tests;

@@ -1,6 +1,5 @@
 //! Preserve an exact generation image across unresolved dispatches and rollouts.
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::Sandbox;
 
 use super::*;
 use crate::store::sandbox_mongo::MongoSandboxStore;
@@ -48,12 +47,11 @@ pub(in crate::store) fn pin_first_dispatch(
     parent: &Sandbox,
     fields: &mut mongodb::bson::Document,
 ) -> Result<(), SandboxStoreError> {
+    use layer2_core::sandbox::SandboxWorkStep;
+
     if store.released_lanes.is_none()
         || current.contains_key(DISPATCH)
-        || parent.status != SandboxStatus::Provisioning
-        || parent.runtime.is_some()
-        || current.contains_key("op_lease")
-        || parent.operation_lease().is_some()
+        || parent.work.step != SandboxWorkStep::ProvisionRuntime
         || parent.work.next_fence != 1
         || parent.work.attempts != 0
         || parent.profile.content.runtime_image.is_some()
@@ -80,18 +78,22 @@ pub(in crate::store) fn pin_replacement_dispatch(
     next: &Sandbox,
     fields: &mut mongodb::bson::Document,
 ) -> Result<(), SandboxStoreError> {
+    use layer2_core::sandbox::SandboxWorkStep;
+
     let Some(original) = &parent.runtime else {
         return Ok(());
     };
     let generation = next.lifecycle.runtime_generation_high_water;
     if store.released_lanes.is_none()
-        || provisioning_lease(parent).is_none()
-        || provisioning_lease(parent) != provisioning_lease(next)
+        || parent.work.step != SandboxWorkStep::ProvisionRuntime
+        || next.work.step != SandboxWorkStep::ProvisionRuntime
         || next.runtime.is_some()
         || next.profile.content.runtime_image.is_some()
-        || next.lifecycle.home.as_ref().is_some_and(|home| {
-            home.native_pool.is_some() || home.retained_native_claim().is_some()
-        })
+        || next
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.native_pool.is_some())
         || parent
             .lifecycle
             .runtime_generation_high_water
@@ -112,12 +114,6 @@ pub(in crate::store) fn pin_replacement_dispatch(
     Ok(())
 }
 
-fn provisioning_lease(sandbox: &Sandbox) -> Option<&ActiveOpLease> {
-    sandbox.in_flight_operation().filter(|lease| {
-        lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
-    })
-}
-
 impl MongoReleasedRuntimes {
     pub(crate) async fn unresolved_legacy_dispatches(
         &self,
@@ -125,23 +121,14 @@ impl MongoReleasedRuntimes {
     ) -> Result<bool, SandboxStoreError> {
         let sandboxes: Collection<mongodb::bson::Document> =
             majority_collection(&self.database, "sandboxes");
-        // Cutover drains the predecessor writers and converges pending dispatches
-        // before the release controller starts. Numbered custody remains active
-        // through rollback until the worker resolves the dispatched effect.
-        let row = sandboxes
-            .find_one(doc! {
-                "status": "provisioning",
-                "record.profile.content.runtime_image": mongodb::bson::Bson::Null,
-                "record.lifecycle.home.native_pool": mongodb::bson::Bson::Null,
-                "warm_pool_v2_detached_authority": {"$exists": false},
-                "record.runtime": mongodb::bson::Bson::Null,
-                DISPATCH: {"$exists":false},
-                "op_lease.op_kind": "provision_sandbox",
-            })
-            .projection(doc! {"_id": 1})
-            .session(session)
-            .await
-            .map_err(unavailable)?;
+        let row = sandboxes.find_one(doc! {
+            "record.work.step.kind": "provision_runtime",
+            "record.profile.content.runtime_image": mongodb::bson::Bson::Null,
+            "record.lifecycle.home.native_pool": mongodb::bson::Bson::Null,
+            "record.runtime": mongodb::bson::Bson::Null,
+            "$or": [{"record.work.next_fence": {"$gt": 1}}, {"record.work.attempts": {"$gt": 0}}],
+            DISPATCH: {"$exists":false},
+        }).projection(doc! {"_id": 1}).session(session).await.map_err(unavailable)?;
         Ok(row.is_some())
     }
 }

@@ -153,7 +153,7 @@ async fn gate_close_preserves_accepted_work_and_runtime_confirmation_precedes_re
     ));
     let s = store.0.lock().unwrap();
     assert_eq!(s.fixture.agent.status, AgentStatus::Ready);
-    assert!(s.fixture.agent.work.is_settled());
+    assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
     assert_eq!(
         s.fixture.agent.conversation.last_seq,
         request.failure_seq + 1
@@ -312,11 +312,7 @@ async fn retirement_and_owner_delete_supersede_without_reconnect() {
         assert!(runtime.0.lock().unwrap().reconnects.is_empty());
         assert_eq!(
             store.0.lock().unwrap().fixture.agent.status,
-            if retirement {
-                AgentStatus::Failed
-            } else {
-                AgentStatus::Deleting
-            }
+            AgentStatus::Failed
         );
     }
 }
@@ -390,7 +386,7 @@ async fn queued_terminal_and_uncertain_input_facts_are_never_reopened_or_dispatc
             _ => {}
         }
         f.agent.conversation.first_message = Some(first.clone());
-        let receipts = f.agent.work.original_open.clone();
+        let receipts = f.agent.work.receipts.clone();
         let store = Store::new(f);
         let request = store.request();
         let caller = store.caller();
@@ -402,8 +398,8 @@ async fn queued_terminal_and_uncertain_input_facts_are_never_reopened_or_dispatc
             .unwrap();
         let s = store.0.lock().unwrap();
         assert_eq!(s.fixture.agent.conversation.first_message, Some(first));
-        assert_eq!(s.fixture.agent.work.original_open, receipts);
-        assert!(s.fixture.agent.work.is_settled());
+        assert_eq!(s.fixture.agent.work.receipts, receipts);
+        assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
         assert_eq!(s.logs.len(), 2); // Retained failure and real lifecycle completion only.
         assert!(!s.logs.iter().any(|e| matches!(
             e.kind,

@@ -1,6 +1,9 @@
 use super::*;
-use crate::hosted::{AgentSandboxBackend, HostedBackend, HostedControlTransport};
-use crate::wire::{RequestFrame, ResponseFrame};
+use crate::hosted::{
+    AgentSandboxBackend, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
+};
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
+use crate::{AgentLaunch, ConversationChannel, ConversationUpdate};
 
 #[derive(Default)]
 struct Transport(Mutex<Vec<RuntimeHandle>>);
@@ -14,11 +17,14 @@ impl HostedControlTransport for Transport {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no runtime exchange during provisioning");
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         panic!("no Agent admission during provisioning");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
@@ -43,7 +49,7 @@ async fn startup_breaker_preserves_cold_create_delivery_and_read_timing() {
             "cma/spec-sha256".into(),
             crate::hosted::provider_request_fingerprint(&request).unwrap(),
         );
-        let (expected, mut object, mut pod) = pod_read_tests::ready();
+        let (expected, mut object, mut pods) = pod_read_tests::ready();
         let signer = AgentSandboxClient::new(
             kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
                 .unwrap(),
@@ -59,9 +65,9 @@ async fn startup_breaker_preserves_cold_create_delivery_and_read_timing() {
         .unwrap();
         object["metadata"]["annotations"] =
             serde_json::to_value(desired.metadata.annotations).unwrap();
-        pod["status"]["containerStatuses"][0]["containerID"] =
+        pods["items"][0]["status"]["containerStatuses"][0]["containerID"] =
             json!(format!("containerd://{}", "a".repeat(64)));
-        pod["status"]["containerStatuses"][0]["restartCount"] = json!(0);
+        pods["items"][0]["status"]["containerStatuses"][0]["restartCount"] = json!(0);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let observed = calls.clone();
         let mut created = false;
@@ -78,8 +84,8 @@ async fn startup_breaker_preserves_cold_create_delivery_and_read_timing() {
                 (201, object.clone())
             } else {
                 assert_eq!(request.method(), http::Method::GET);
-                if path.contains("/pods/") {
-                    (200, pod.clone())
+                if path.ends_with("/pods") {
+                    (200, pods.clone())
                 } else {
                     assert!(path.contains("/sandboxes/"));
                     if created {

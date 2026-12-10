@@ -29,20 +29,7 @@ pub async fn request_for_bearer(
     auth: &AuthState,
     token: String,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    request_for_bearer_with_profile(auth, token, false).await
-}
-
-pub(super) async fn request_for_bearer_with_profile(
-    auth: &AuthState,
-    token: String,
-    need_profile: bool,
-) -> Result<Option<RequestAuth>, StoreError> {
-    let verification = if need_profile {
-        super::bearer_authorization::verify_request_with_profile(auth, &token).await
-    } else {
-        super::bearer_authorization::verify_request(auth, &token).await
-    };
-    match verification {
+    match super::bearer_authorization::verify_request(auth, &token).await {
         Ok(verified) => match &verified.permissions {
             permissions::PermissionEvidence::Active(permission_names) => Ok(Some(RequestAuth {
                 binding: None,
@@ -108,7 +95,6 @@ pub async fn verify_subject(
         access_token,
         None,
         tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT,
-        true,
     )
     .await
 }
@@ -119,17 +105,9 @@ pub(super) async fn verify_subject_expected(
     access_token: &str,
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
-    need_profile: bool,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
-    let result = verify_subject_once(
-        auth,
-        metadata,
-        access_token,
-        expected_subject,
-        deadline,
-        need_profile,
-    )
-    .await;
+    let result =
+        verify_subject_once(auth, metadata, access_token, expected_subject, deadline).await;
     if result
         .as_ref()
         .err()
@@ -146,7 +124,6 @@ async fn verify_subject_once(
     access_token: &str,
     expected_subject: Option<&str>,
     deadline: tokio::time::Instant,
-    need_profile: bool,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     if super::agent_keys::is_agent_key(access_token) {
         return super::agent_keys::verify(auth, metadata, access_token, deadline).await;
@@ -157,16 +134,6 @@ async fn verify_subject_once(
         return Err(Rejected(
             "credential is restricted to its dedicated channel interface".into(),
         ));
-    }
-    if !need_profile && metadata.introspection_endpoint.is_some() {
-        return verify_subject_introspection_only(
-            auth,
-            metadata,
-            access_token,
-            expected_subject,
-            deadline,
-        )
-        .await;
     }
     // Both requests inspect the same immutable credential. Bind the completed
     // introspection evidence to userinfo only after both have returned; retained
@@ -276,56 +243,6 @@ async fn verify_subject_once(
     })
 }
 
-async fn verify_subject_introspection_only(
-    auth: &AuthState,
-    metadata: &ProviderMetadata,
-    access_token: &str,
-    expected_subject: Option<&str>,
-    deadline: tokio::time::Instant,
-) -> Result<VerifiedSubject, ProviderVerificationError> {
-    let started = std::time::Instant::now();
-    let result = permissions::fetch_introspection(auth, metadata, access_token, deadline)
-        .await
-        .and_then(|response| {
-            let response = response.ok_or_else(|| {
-                ProviderVerificationError::Unavailable(
-                    "identity provider advertises no introspection endpoint".into(),
-                )
-            })?;
-            let subject = response.subject()?;
-            if expected_subject.is_some_and(|expected| expected != subject) {
-                return claims(
-                    Endpoint::Introspection,
-                    Err(ProviderVerificationError::Rejected(
-                        "introspection subject does not match retained owner".into(),
-                    )),
-                );
-            }
-            Ok((response, subject))
-        });
-    tracing::info!(
-        phase = "introspection",
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        success = result.is_ok(),
-        "Identity provider verification phase completed"
-    );
-    let (response, subject) = result?;
-    let evidence = response.verify(
-        &subject,
-        auth.oauth_api_resource.as_deref(),
-        super::oauth_commands::requires_resource(access_token),
-    )?;
-    Ok(VerifiedSubject {
-        verification: None,
-        subject: layer2_core::SubjectId::new(subject),
-        permissions: evidence.permissions,
-        profile: Profile::default(),
-        independent_commands: evidence.api_expires_at.is_some(),
-        api_expires_at: evidence.api_expires_at,
-        token_expires_at: evidence.token_expires_at,
-    })
-}
-
 async fn userinfo(
     auth: &AuthState,
     metadata: &ProviderMetadata,
@@ -340,13 +257,12 @@ async fn userinfo(
             .as_ref()
             .ok_or_else(|| Unavailable("identity provider advertises no userinfo endpoint".into())),
     )?;
-    let transport_url = auth.transport_url(endpoint);
     let body = super::identity_cooldown::json(
         auth,
         access_token,
         endpoint,
         super::verification_diagnostics::Endpoint::Userinfo,
-        auth.http.get(&transport_url).bearer_auth(access_token),
+        auth.http.get(endpoint).bearer_auth(access_token),
         deadline,
     )
     .await?;

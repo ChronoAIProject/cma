@@ -6,12 +6,10 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    WorkspaceWorkStep,
 };
 use layer2_core::{WorkspaceId, WorkspaceProfileId};
 use mongodb::event::command::CommandEvent;
-
-#[path = "workspace/known_abort.rs"]
-mod known_abort;
 
 fn workspace(parent: &Sandbox) -> Workspace {
     Workspace {
@@ -37,7 +35,7 @@ fn workspace(parent: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(MINUTE.into()),
+        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, MINUTE.into()),
         next_worktree_number: 1,
         created_at: MINUTE.into(),
         ready_at: None,
@@ -149,11 +147,7 @@ async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_
     }
     result.expect("one known abort must not consume the original Workspace claim");
     assert!(executed);
-    assert_eq!(stored.operation_kind(), claimed.operation_kind());
-    assert_eq!(
-        stored.is_initial_preparation(),
-        claimed.is_initial_preparation()
-    );
+    assert_eq!(stored.work.step, claimed.work.step);
     assert_eq!(stored.revision, claimed.revision);
     let lease = claimed.work.lease.unwrap();
     assert!(stored.work.owns(&lease.holder, lease.fence));
@@ -330,7 +324,7 @@ async fn workspace_parent_read_and_write_abort_preserve_fresh_transaction_retry_
         detail: "fixture publication".into(),
     };
     let mut failed = claimed.clone();
-    failed.work.reset_schedule(MINUTE.into());
+    failed.work.schedule(WorkspaceWorkStep::None, MINUTE.into());
     failed
         .transition(
             WorkspaceStatus::Failed,

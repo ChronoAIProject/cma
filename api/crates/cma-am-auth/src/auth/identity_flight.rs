@@ -2,10 +2,7 @@
 use ring::{hmac, rand::SystemRandom};
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, Weak,
-    },
+    sync::{Arc, Mutex, Weak},
 };
 
 use super::{
@@ -15,7 +12,6 @@ use super::{
 };
 
 const CAPACITY: usize = 1024;
-const PRUNE_EVERY: usize = 64;
 pub(super) type TokenHash = [u8; 32];
 pub(super) type Epoch = Arc<()>;
 
@@ -36,10 +32,6 @@ pub(super) trait IdentityStore: Send + Sync {
         stamp: &EvidenceStamp,
     ) -> Option<Epoch>;
     fn invalidate_token(&self, token: &str);
-    fn invalidate_key(&self, key: &TokenHash, token: &str) {
-        let _ = key;
-        self.invalidate_token(token);
-    }
     fn clear(&self);
     #[cfg(any(test, feature = "test-support"))]
     fn active_receipts(&self) -> usize;
@@ -53,7 +45,6 @@ struct Entry {
 pub(super) struct MemoryIdentityStore {
     key: hmac::Key,
     capacity: usize,
-    epoch_ops: AtomicUsize,
     epochs: Mutex<HashMap<TokenHash, Entry>>,
 }
 
@@ -69,7 +60,6 @@ impl MemoryIdentityStore {
             key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
                 .expect("operating system randomness is required for identity hashing"),
             capacity,
-            epoch_ops: AtomicUsize::new(0),
             epochs: Mutex::new(HashMap::new()),
         }
     }
@@ -84,20 +74,10 @@ impl IdentityStore for MemoryIdentityStore {
     }
 
     fn token_epoch(&self, key: &TokenHash) -> Option<Epoch> {
-        let periodic_prune = self
-            .epoch_ops
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1)
-            .is_multiple_of(PRUNE_EVERY);
         let mut epochs = self.epochs.lock().expect("identity fence lock");
+        epochs.retain(|_, entry| entry.epoch.strong_count() > 0);
         if let Some(epoch) = epochs.get(key).and_then(|entry| entry.epoch.upgrade()) {
-            if periodic_prune && epochs.len() >= PRUNE_EVERY {
-                epochs.retain(|_, entry| entry.epoch.strong_count() > 0);
-            }
             return Some(epoch);
-        }
-        if epochs.len() >= self.capacity || (periodic_prune && epochs.len() >= PRUNE_EVERY) {
-            epochs.retain(|_, entry| entry.epoch.strong_count() > 0);
         }
         if epochs.len() >= self.capacity {
             return None;
@@ -160,15 +140,10 @@ impl IdentityStore for MemoryIdentityStore {
     }
 
     fn invalidate_token(&self, token: &str) {
-        let key = self.key(token);
         self.epochs
             .lock()
             .expect("identity fence lock")
-            .remove(&key);
-    }
-
-    fn invalidate_key(&self, key: &TokenHash, _token: &str) {
-        self.epochs.lock().expect("identity fence lock").remove(key);
+            .remove(&self.key(token));
     }
 
     fn clear(&self) {

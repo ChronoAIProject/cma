@@ -108,54 +108,95 @@ pub(in crate::store) fn image_digest(image: &str) -> Option<String> {
         .then(|| digest.to_ascii_lowercase())
 }
 
+pub(in crate::store) async fn protects_canary_pool(
+    database: &Database,
+    spec: &layer3_adapter::agent_sandbox::NativePoolSpec,
+) -> Result<bool, StoreError> {
+    const LIMIT: i64 = 10_000;
+    let filter = doc! {
+        "status": {"$nin": ["failed", "succeeded"]},
+        "$or": [
+            {"canary_admission": {"$exists": true}},
+            {"canary_manifest_digest": {"$exists": true}},
+            {"canary_redemption_key": {"$exists": true}},
+        ],
+    };
+    let unavailable = |_| StoreError::Unavailable("read cold pool canary admissions".into());
+    let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)
+        .find(filter)
+        .limit(LIMIT + 1)
+        .await
+        .map_err(unavailable)?;
+    let mut count = 0;
+    while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+        count += 1;
+        if count > LIMIT || row.verify_canary_worker()?.is_none() {
+            return Err(invalid_authority());
+        }
+        let admission = row
+            .canary_admission
+            .as_ref()
+            .ok_or_else(invalid_authority)?;
+        let release = &admission.release;
+        if spec.cold_canary
+            && image_digest(&release.image.uri) == image_digest(&spec.image.uri)
+            && release.capacity.cpu_millis == spec.cpu_millis
+            && release.capacity.memory_mib == spec.memory_mib
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) async fn ensure_admission_indexes(
     operations: &Collection<LifecycleRecord>,
 ) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { SANDBOX_PROFILE_ID: 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_sandbox_profile".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { SANDBOX_PROFILE_ID: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { MANIFEST_DIGEST: 1, "owner": 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_manifest_owner".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { MANIFEST_DIGEST: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { "owner": 1, REQUEST_KEY_DIGEST: 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_owner_request".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { REQUEST_KEY_DIGEST: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
+    operations
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { SANDBOX_PROFILE_ID: 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("agent_lifecycle_canary_sandbox_profile".to_owned())
+                        .unique(true)
+                        .partial_filter_expression(doc! { SANDBOX_PROFILE_ID: {"$exists": true} })
+                        .build(),
+                )
+                .build(),
+        )
+        .await
+        .map_err(driver)?;
+    operations
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { MANIFEST_DIGEST: 1, "owner": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("agent_lifecycle_canary_manifest_owner".to_owned())
+                        .unique(true)
+                        .partial_filter_expression(doc! { MANIFEST_DIGEST: {"$exists": true} })
+                        .build(),
+                )
+                .build(),
+        )
+        .await
+        .map_err(driver)?;
+    operations
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "owner": 1, REQUEST_KEY_DIGEST: 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("agent_lifecycle_canary_owner_request".to_owned())
+                        .unique(true)
+                        .partial_filter_expression(doc! { REQUEST_KEY_DIGEST: {"$exists": true} })
+                        .build(),
+                )
+                .build(),
+        )
+        .await
+        .map_err(driver)?;
     Ok(())
 }
 

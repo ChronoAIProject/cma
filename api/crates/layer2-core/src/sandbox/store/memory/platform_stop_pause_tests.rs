@@ -9,7 +9,7 @@ use crate::profiles::{
 use crate::sandbox::store::{InactivityPauseCause, SandboxSessionStore};
 use crate::sandbox::{
     Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    PLATFORM_SPEND_PAUSE_NOTICE,
+    WorkspaceWorkStep, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 
 fn platform_stop(sandbox_id: &SandboxId) -> SandboxInactivityPauseRequest {
@@ -23,7 +23,7 @@ fn platform_stop(sandbox_id: &SandboxId) -> SandboxInactivityPauseRequest {
     }
 }
 
-fn preparing_workspace(sandbox: &Sandbox, fetched_repository: bool) -> Workspace {
+fn workspace(sandbox: &Sandbox, step: WorkspaceWorkStep) -> Workspace {
     Workspace {
         id: crate::ids::WorkspaceId(format!("wks_{}", sandbox.id.as_str())),
         sandbox_id: sandbox.id.clone(),
@@ -45,12 +45,12 @@ fn preparing_workspace(sandbox: &Sandbox, fetched_repository: bool) -> Workspace
         name: "project".into(),
         path: "/home/cma/project".into(),
         source: WorkspaceSource::Empty,
-        resolved_commit: fetched_repository.then(|| "a".repeat(40)),
-        status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(NOW.into()),
+        resolved_commit: Some("a".repeat(40)),
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(step, NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
-        ready_at: None,
+        ready_at: Some(NOW.into()),
         failed: None,
         removed_at: None,
         revision: 1,
@@ -174,7 +174,7 @@ async fn a_platform_stop_pauses_agentless_sandboxes_unless_a_workspace_or_sessio
 
     let preparing = stored_sandbox("sbx_stop_preparing", "owner-a");
     store.create_sandbox(preparing.clone()).await.unwrap();
-    let pending = preparing_workspace(&preparing, false);
+    let pending = workspace(&preparing, WorkspaceWorkStep::Prepare);
     store.lock().workspaces.insert(pending.id.clone(), pending);
     let watched = stored_sandbox("sbx_stop_session", "owner-a");
     store.create_sandbox(watched.clone()).await.unwrap();
@@ -218,7 +218,7 @@ async fn a_platform_stop_never_pauses_a_sandbox_with_busy_agents() {
         SandboxMaintenanceOutcome::NotEligible
     );
     let idle_workspace = idle_sandbox(&store, "sbx_stop_workspace").await;
-    let pending = preparing_workspace(&idle_workspace, true);
+    let pending = workspace(&idle_workspace, WorkspaceWorkStep::Setup);
     store.lock().workspaces.insert(pending.id.clone(), pending);
     assert_eq!(
         store

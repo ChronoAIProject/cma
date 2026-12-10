@@ -1,359 +1,301 @@
-use super::connection_recovery_cases::RetainedConnectionFixture;
-use super::ledger_hold_tests::{scoped_receiver, ReceiverBackend, ReceiverEffect};
 use super::*;
-use layer2_core::agent_ownership::AgentPlacementTarget;
-use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
-use mongodb::bson::{doc, Document};
+use crate::sandbox::live_agents::{DurableAgentConnectionLossHandler, LiveAgentAttachment};
 
-async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBackend>) {
-    let (scope, receiver) = scoped_receiver().await;
-    let fixture = RetainedConnectionFixture::from_scope(scope);
-    let ready = fixture.ready("staged-publication").await;
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
-    (fixture, ready, receiver)
+struct ObservedConnectionLoss {
+    durable: Arc<DurableAgentConnectionLossHandler>,
+    completed: tokio::sync::Notify,
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
-    use futures_util::FutureExt as _;
-    use layer3_adapter::{ContentBlock, PromptIdentity};
-
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    let runtime_target = AgentRuntimeTarget {
-        agent_id: target.agent_id.clone(),
-        conversation_id: target.conversation_id.clone(),
-        runtime_generation: target.runtime_generation,
-    };
-    let fence = fixture.settled_fence(&ready.id).await;
-    harness.backend.record_receiver_observations();
-    let (entered, release) = receiver.pause_attach_reply();
-    let earlier = fixture.reconcile();
-    tokio::pin!(earlier);
-    tokio::select! {
-        result = &mut earlier => panic!("Attach completed before the provider reply barrier: {result:?}"),
-        reached = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => reached.unwrap(),
+#[async_trait::async_trait]
+impl LiveAgentConnectionLossHandler for ObservedConnectionLoss {
+    async fn connection_lost(&self, attachment: LiveAgentAttachmentIdentity) {
+        self.durable.connection_lost(attachment).await;
+        self.completed.notify_one();
     }
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_attachment(&target).is_none());
-    assert!(
-        harness
-            .registry
-            .lock_verified_attachment(&ready.id)
-            .now_or_never()
-            .is_none(),
-        "verified Attach must retain its lock after the provider installs the transport"
-    );
 
-    let later = fixture.reconcile();
-    tokio::pin!(later);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(250), &mut later)
-            .await
-            .is_err(),
-        "a later same-owner reconciliation must wait for the first publication"
-    );
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    release.notify_one();
-    let (installed, reused) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(&mut earlier, &mut later)
-    })
-    .await
-    .unwrap();
-    assert_eq!(installed.unwrap(), 1);
-    assert_eq!(reused.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    let first = harness
-        .registry
-        .published_attachment(&target)
-        .unwrap()
-        .identity();
-    let first_input = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &runtime_target)
-        .await
-        .unwrap()
-        .input;
-    let prompt = |sequence, text: &str| ConversationInput::RecoverablePrompt {
-        content: vec![ContentBlock::from(text)],
-        prompt_id: PromptIdentity::new(
-            &target.conversation_id,
-            target.runtime_generation,
-            sequence,
-        ),
-    };
-    first_input
-        .send(prompt(1, "fixture input from overlapping Attach"))
-        .await
-        .unwrap();
-    let accepted = harness.backend.prompt_acceptances();
-    let [initial] = accepted.as_slice() else {
-        panic!("expected one prompt accepted by the overlapping Attach");
-    };
-    assert_eq!(initial.handle, harness.runtime);
-    assert_eq!(initial.slot, AgentSlot::new(ready.id.as_str()));
-    assert_eq!(initial.authority_fence, fence);
-    assert_eq!(
-        initial.prompt_id,
-        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 1)
-    );
-    assert!(
-        matches!(initial.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
-    );
-
-    harness.registry.connection_ended(first.clone()).await;
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    let replacement = harness
-        .registry
-        .published_attachment(&target)
-        .unwrap()
-        .identity();
-    assert_eq!(replacement.authority_fence, first.authority_fence);
-    assert_eq!(replacement.runtime_generation, first.runtime_generation);
-    assert_eq!(replacement.conversation_id, first.conversation_id);
-    assert_ne!(replacement.nonce, first.nonce);
-    harness.registry.connection_ended(first).await;
-    assert_eq!(
-        harness
-            .registry
-            .published_attachment(&target)
-            .unwrap()
-            .identity(),
-        replacement
-    );
-
-    assert!(first_input
-        .send(prompt(2, "fixture stale input"))
-        .await
-        .is_err());
-    let current_input = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &runtime_target)
-        .await
-        .unwrap()
-        .input;
-    current_input
-        .send(prompt(3, "fixture input after reattach"))
-        .await
-        .unwrap();
-    let accepted = harness.backend.prompt_acceptances();
-    let [retained, accepted] = accepted.as_slice() else {
-        panic!("expected two accepted prompts")
-    };
-    assert_eq!(retained.handle, initial.handle);
-    assert_eq!(retained.slot, initial.slot);
-    assert_eq!(retained.authority_fence, initial.authority_fence);
-    assert_eq!(retained.conversation_id, initial.conversation_id);
-    assert_eq!(retained.prompt_id, initial.prompt_id);
-    assert!(
-        matches!(retained.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input from overlapping Attach")
-    );
-    assert_eq!(accepted.handle, harness.runtime);
-    assert_eq!(accepted.slot, AgentSlot::new(ready.id.as_str()));
-    assert_eq!(accepted.authority_fence, fence);
-    assert_eq!(
-        accepted.prompt_id,
-        PromptIdentity::new(&target.conversation_id, target.runtime_generation, 3)
-    );
-    assert!(
-        matches!(accepted.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input after reattach")
-    );
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-    assert_eq!(harness.stored(&ready.id).await, ready);
-    assert_eq!(fixture.settled_fence(&ready.id).await, fence);
-    fixture.scope.database.drop().await.unwrap();
+    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity, next_fence: u64) {
+        self.durable.publication_lost(attachment, next_fence).await;
+    }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn eof_before_publication_commit_keeps_recovery_durable() {
-    let (mut scope, receiver) = scoped_receiver().await;
-    let probe = Arc::new(ConnectionLossProbe::default());
-    scope.harness.registry = Arc::new(LiveAgentRegistry::default());
-    assert!(scope
-        .harness
-        .registry
-        .install_connection_loss_handler(probe.clone()));
-    let fixture = RetainedConnectionFixture::from_scope(scope);
-    let ready = fixture.ready("staged-publication").await;
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    let fence = fixture.settled_fence(&ready.id).await;
-    let owner = fixture
-        .scope
-        .coordinator
-        .acquire_target(&AgentPlacementTarget {
-            agent_id: ready.id.clone(),
-            sandbox_id: ready.sandbox_id.clone(),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    let (input, updates, sender) = channels();
-    let staged = owner
-        .run(async {
-            harness
-                .registry
-                .attach(
-                    ready.id.clone(),
-                    target.conversation_id.clone(),
-                    target.runtime_generation,
-                    fence,
-                    ready.capabilities.clone(),
-                    input,
-                    updates,
-                    Arc::new(NoopRecorder),
-                )
-                .unwrap()
-        })
-        .await
-        .unwrap();
-    drop(sender);
-    owner
-        .run(async { harness.registry.publish_and_activate(&staged) })
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(1), async {
-        while probe.seen.lock().unwrap().is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(*probe.seen.lock().unwrap(), [staged.identity()]);
-    assert!(!harness.registry.target_is_attached(&target));
-    assert_eq!(harness.stored(&ready.id).await, ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(fixture.settled_fence(&ready.id).await, fence);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
-    fixture.scope.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    let fence = fixture.settled_fence(&ready.id).await;
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    let old = harness.registry.published_attachment(&target).unwrap();
-    harness.registry.connection_ended(old.identity()).await;
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    let replacement = harness.registry.published_attachment(&target).unwrap();
-    assert_ne!(replacement.identity().nonce, old.identity().nonce);
-    harness.registry.recover_lost_publication(&old).await;
-    harness.registry.connection_ended(old.identity()).await;
-    assert_eq!(
-        harness.registry.published_attachment(&target),
-        Some(replacement)
-    );
-    assert_eq!(harness.stored(&ready.id).await, ready);
-    assert_eq!(fixture.settled_fence(&ready.id).await, fence);
-    assert_eq!(fixture.reconcile().await.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-    fixture.scope.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn publication_after_durable_update_does_not_backdate_or_retry_the_connection() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    let (entered, release) = receiver.pause_attach();
-    let (attached, confirmed) = tokio::join!(fixture.reconcile(), async {
-        tokio::time::timeout(Duration::from_secs(5), entered.notified())
-            .await
-            .unwrap();
-        let title = AgentTitle::new("updated while reconnecting").unwrap();
-        let at = rfc3339_at(SystemTime::now() + Duration::from_secs(5));
-        assert_eq!(
-            harness
-                .store
-                .set_user_agent_title(&ready.id, &title, at.clone())
-                .await
-                .unwrap(),
-            SetAgentTitleOutcome::Set
-        );
-        let changed = harness.stored(&ready.id).await;
-        assert_eq!(changed.title.as_deref(), Some(title.as_str()));
-        assert_eq!(changed.updated_at, at);
-        assert_eq!(changed.revision, ready.revision + 1);
-        release.notify_one();
-        changed
-    });
-    assert_eq!(attached.unwrap(), 1);
-    assert_eq!(harness.stored(&ready.id).await, confirmed);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
-    fixture.scope.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    let original = harness.registry.published_attachment(&target).unwrap();
-    harness.registry.connection_ended(original.identity()).await;
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
-    assert!(harness.registry.published_target_is_attached(&target));
-    assert_eq!(
-        harness.stored(&ready.id).await.conversation,
-        ready.conversation
-    );
-    fixture.scope.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn missing_staged_stream_reconnects_before_publication() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    assert!(!harness.registry.target_is_staged(&target));
-    assert!(!harness.registry.published_target_is_attached(&target));
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    assert!(harness.registry.published_target_is_attached(&target));
-    fixture.scope.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn staged_stream_does_not_bypass_durable_open_receipt() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
-    let target = Harness::target(&ready);
-    let agents = fixture.scope.database.collection::<Document>("agents");
-    let updated = agents
-        .update_one(
-            doc! {"_id": ready.id.as_str(), "runtime_attachment": {"$exists": true}},
-            doc! {"$unset": {"runtime_attachment": ""}},
+async fn publication_with_completed_eof() -> (Harness, Agent, LiveAgentAttachment) {
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let pending = pending_publication(&harness).await;
+    let agent = harness
+        .store
+        .claim_agent_work(
+            &pending.id,
+            "agent-worker",
+            rfc3339_at(harness.now),
+            rfc3339_at(harness.now + Duration::from_secs(30)),
         )
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(updated.modified_count, 1);
-    assert_eq!(fixture.reconcile().await.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
-    assert!(!harness.registry.published_target_is_attached(&target));
-    assert_eq!(harness.stored(&ready.id).await, ready);
-    fixture.scope.database.drop().await.unwrap();
+    let fence = agent.work.lease.as_ref().unwrap().fence;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let observed = Arc::new(ObservedConnectionLoss {
+        durable: DurableAgentConnectionLossHandler::new(harness.store.clone()),
+        completed: tokio::sync::Notify::new(),
+    });
+    assert!(registry.install_connection_loss_handler(observed.clone()));
+    harness.registry = registry.clone();
+    harness.worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), registry.clone()),
+        },
+        AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID),
+    );
+    let target = Harness::target(&agent);
+    let (input, updates, sender) = channels();
+    registry
+        .attach(
+            agent.id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            fence - 1,
+            agent.capabilities.clone(),
+            input,
+            updates,
+            Arc::new(NoopRecorder),
+        )
+        .unwrap();
+    // The stream closes while staged, before its task can observe EOF. Hold the
+    // publication commit until the original durable recovery callback finishes.
+    drop(sender);
+    let promoted = registry.staged_attachment(&target, fence).unwrap().unwrap();
+    registry.publish_and_activate(&promoted).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), observed.completed.notified())
+        .await
+        .expect("EOF recovery must finish before the publication commit");
+    assert!(!registry.target_is_attached(&target));
+    let after_eof = harness.stored(&agent.id).await;
+    assert_eq!(after_eof.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(after_eof.revision, agent.revision);
+    (harness, agent, promoted)
+}
+
+#[tokio::test]
+async fn eof_before_publication_commit_keeps_recovery_durable() {
+    let (harness, agent, attachment) = publication_with_completed_eof().await;
+    harness
+        .worker
+        .finish_connection_publication(agent.clone(), &attachment, None, harness.now)
+        .await
+        .unwrap();
+    let recovering = harness.stored(&agent.id).await;
+    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert!(recovering.work.lease.is_none());
+    assert!(!harness
+        .registry
+        .target_is_attached(&Harness::target(&recovering)));
+    harness.run(&agent.id, SystemTime::now()).await;
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert_eq!(open_count(&harness).await, 2);
+    assert_eq!(
+        ready.conversation.conversation_id,
+        agent.conversation.conversation_id
+    );
+    assert!(harness
+        .registry
+        .published_target_is_attached(&Harness::target(&ready)));
+}
+
+#[tokio::test]
+async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
+    let (harness, agent, old) = publication_with_completed_eof().await;
+    harness
+        .worker
+        .finish_connection_publication(agent.clone(), &old, None, harness.now)
+        .await
+        .unwrap();
+    harness.run(&agent.id, SystemTime::now()).await;
+    let ready = harness.stored(&agent.id).await;
+    let target = Harness::target(&ready);
+    let replacement = harness
+        .registry
+        .attachment(&target, ready.work.next_fence - 1)
+        .unwrap()
+        .unwrap();
+    harness.registry.recover_lost_publication(&old).await;
+    // Also cover a newer claim completing after the local registry check but
+    // before the callback's durable read.
+    DurableAgentConnectionLossHandler::new(harness.store.clone())
+        .publication_lost(old.identity(), old.identity().authority_fence + 1)
+        .await;
+    let unchanged = harness.stored(&agent.id).await;
+    assert_eq!(unchanged.revision, ready.revision);
+    assert_eq!(unchanged.work.step, AgentWorkStep::None);
+    assert_eq!(
+        harness
+            .registry
+            .attachment(&target, ready.work.next_fence - 1)
+            .unwrap()
+            .unwrap(),
+        replacement
+    );
+}
+
+async fn pending_publication(harness: &Harness) -> Agent {
+    let agent = harness.admit("staged-publication", vec![]).await;
+    for _ in 0..4 {
+        harness.run(&agent.id, harness.now).await;
+    }
+    let agent = harness.stored(&agent.id).await;
+    assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
+    agent
+}
+
+#[tokio::test]
+async fn publication_after_durable_update_does_not_backdate_or_retry_the_connection() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let pending = pending_publication(&harness).await;
+    let claimed = harness
+        .store
+        .claim_agent_work(
+            &pending.id,
+            "agent-worker",
+            rfc3339_at(harness.now),
+            rfc3339_at(harness.now + Duration::from_secs(30)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let target = Harness::target(&claimed);
+    let attachment = harness
+        .registry
+        .staged_attachment(&target, claimed.work.lease.as_ref().unwrap().fence)
+        .unwrap()
+        .unwrap();
+    harness.registry.publish_and_activate(&attachment).unwrap();
+    // Metadata or a replay acknowledgement can commit after the original claim.
+    // Publication must retain that state and must not backdate its work record.
+    let mut confirmed = claimed.clone();
+    confirmed.title = Some("updated while reconnecting".into());
+    confirmed.updated_at = rfc3339_at(harness.now + Duration::from_secs(5));
+    confirmed.revision += 1;
+    harness
+        .store
+        .save_agent(claimed.revision, confirmed.clone())
+        .await
+        .unwrap();
+    harness
+        .worker
+        .finish_connection_publication(claimed, &attachment, None, harness.now)
+        .await
+        .unwrap();
+    let published = harness.stored(&pending.id).await;
+    assert_eq!(published.work.step, AgentWorkStep::None);
+    assert!(published.work.lease.is_none());
+    assert!(published.updated_at >= confirmed.updated_at);
+    assert_eq!(published.title, confirmed.title);
+    assert_eq!(
+        published.conversation.settings,
+        confirmed.conversation.settings
+    );
+    assert_eq!(
+        published.conversation.conversation_id,
+        confirmed.conversation.conversation_id
+    );
+    assert_eq!(published.work.receipts, confirmed.work.receipts);
+    assert_eq!(open_count(&harness).await, 1);
+    assert!(harness.registry.published_target_is_attached(&target));
+}
+
+async fn open_count(harness: &Harness) -> usize {
+    harness
+        .backend
+        .requests()
+        .await
+        .iter()
+        .filter(|(_, request)| matches!(request, layer3_adapter::wire::RequestFrame::OpenAgent(_)))
+        .count()
+}
+
+#[tokio::test]
+async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = pending_publication(&harness).await;
+    assert_eq!(open_count(&harness).await, 1);
+    harness.run(&agent.id, harness.now).await;
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert_eq!(open_count(&harness).await, 1);
+    let target = Harness::target(&ready);
+    assert!(harness.registry.published_target_is_attached(&target));
+    let connection = harness
+        .registry
+        .attachment(&target, ready.work.next_fence - 1)
+        .unwrap()
+        .unwrap();
+    harness
+        .registry
+        .connection_ended(connection.identity())
+        .await;
+    assert_eq!(
+        harness.stored(&agent.id).await.work.step,
+        AgentWorkStep::PublishConnection
+    );
+    harness.run(&agent.id, SystemTime::now()).await;
+    assert_eq!(open_count(&harness).await, 2);
+    assert!(harness.registry.published_target_is_attached(&target));
+    assert_eq!(
+        harness.stored(&agent.id).await.conversation.conversation_id,
+        ready.conversation.conversation_id
+    );
+}
+
+#[tokio::test]
+async fn missing_staged_stream_reconnects_before_publication() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = pending_publication(&harness).await;
+    harness.registry.fence(
+        &agent.id,
+        agent.conversation.runtime_generation,
+        agent.work.next_fence - 1,
+    );
+    harness.run(&agent.id, harness.now).await;
+    assert_eq!(open_count(&harness).await, 2);
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.work.step, AgentWorkStep::None);
+    assert!(harness
+        .registry
+        .published_target_is_attached(&Harness::target(&ready)));
+}
+
+#[tokio::test]
+async fn staged_stream_does_not_bypass_durable_open_receipt() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut agent = pending_publication(&harness).await;
+    let revision = agent.revision;
+    agent
+        .work
+        .receipts
+        .iter_mut()
+        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .unwrap()
+        .request_sha256 = "c".repeat(64);
+    agent.revision += 1;
+    harness
+        .store
+        .save_agent(revision, agent.clone())
+        .await
+        .unwrap();
+    harness.run(&agent.id, harness.now).await;
+    assert_eq!(open_count(&harness).await, 1);
+    assert!(!harness
+        .registry
+        .published_target_is_attached(&Harness::target(&agent)));
+    assert_ne!(
+        harness.stored(&agent.id).await.work.step,
+        AgentWorkStep::None
+    );
 }
 
 #[tokio::test]
@@ -411,49 +353,46 @@ async fn promoted_staged_stream_reports_eof_with_its_publication_authority() {
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn target_is_attached_ignores_unpublished_staged_entries_so_reconcile_recovers() {
-    let (fixture, ready, receiver) = ready_fixture().await;
-    let harness = &fixture.scope.harness;
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = harness.admit("staged-only", Vec::new()).await;
+    let ready = harness.drive_ready(&agent.id).await;
     let target = Harness::target(&ready);
-    let fence = fixture.settled_fence(&ready.id).await;
-    let authority = fixture
-        .scope
-        .coordinator
-        .acquire_target(&AgentPlacementTarget {
-            agent_id: ready.id.clone(),
-            sandbox_id: ready.sandbox_id.clone(),
-        })
-        .await
-        .unwrap()
-        .unwrap();
+    // Fence the active published attachment, then stage an unpublished replacement.
+    harness.registry.fence(
+        &ready.id,
+        ready.conversation.runtime_generation,
+        ready.work.next_fence,
+    );
     let (input, updates, _sender) = channels();
-    let staged = authority
-        .run(async {
-            harness
-                .registry
-                .attach(
-                    ready.id.clone(),
-                    target.conversation_id.clone(),
-                    target.runtime_generation,
-                    fence,
-                    ready.capabilities.clone(),
-                    input,
-                    updates,
-                    Arc::new(NoopRecorder),
-                )
-                .unwrap()
-        })
-        .await
+    let staged = harness
+        .registry
+        .attach(
+            ready.id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            ready.work.next_fence + 1,
+            ready.capabilities.clone(),
+            input,
+            updates,
+            Arc::new(NoopRecorder),
+        )
         .unwrap();
     assert!(harness.registry.target_is_staged(&target));
     assert!(!harness.registry.target_is_attached(&target));
     assert!(!harness.registry.has_published_entry(&ready.id));
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
-    let attached = harness.registry.published_attachment(&target).unwrap();
-    assert_ne!(attached.identity().nonce, staged.identity().nonce);
+    assert_eq!(
+        harness
+            .worker
+            .reconcile_connections(harness.now)
+            .await
+            .unwrap(),
+        1
+    );
+    let recovering = harness.stored(&ready.id).await;
+    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+
+    harness.registry.publish_and_activate(&staged).unwrap();
     assert!(harness.registry.target_is_attached(&target));
     assert!(harness.registry.has_published_entry(&ready.id));
-    fixture.scope.database.drop().await.unwrap();
 }

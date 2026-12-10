@@ -117,16 +117,6 @@ impl StreamMonitor {
                 "turn_timeout",
             )));
         }
-        if let Phase::Refused { code } = &state.phase {
-            if state.body.is_none()
-                && matches!(
-                    code.as_str(),
-                    "binding_not_found" | "binding_resources_unavailable"
-                )
-            {
-                return Ok(Some(super::super::expiry::provider_refusal_problem(code)));
-            }
-        }
         let terminal = state.phase.terminal()
             || state.delivery.as_ref().is_some_and(|checkpoint| {
                 checkpoint.terminal

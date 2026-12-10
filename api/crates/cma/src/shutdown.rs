@@ -8,7 +8,7 @@ use tokio::{
     time::{timeout_at, Instant},
 };
 
-const WORKER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+const WORKER_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct ShutdownCoordinator {
     signal: watch::Sender<bool>,

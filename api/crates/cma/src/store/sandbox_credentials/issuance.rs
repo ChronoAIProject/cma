@@ -1,22 +1,16 @@
 //! One unresolved issuance barrier per Sandbox, retained across generation changes.
 use super::issuance_record::{decode, validate};
 use super::*;
-#[cfg(test)]
-use crate::sandbox::IssuanceObservation;
-use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
+use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceObservation, IssuanceState};
 use layer2_core::sandbox::Sandbox;
-#[cfg(test)]
-use mongodb::bson::Bson;
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
-#[cfg(test)]
 use transactions::{IssuanceBody, IssuanceTxError};
 
 pub(in crate::store) const COLLECTION: &str = "sandbox_credential_issuance";
 pub(in crate::store) mod legacy;
 pub(super) mod retirement;
-#[cfg(test)]
 mod transactions;
 
 fn document(intent: &CredentialIssuance) -> Result<Document, CredentialCustodyError> {
@@ -66,7 +60,6 @@ pub(super) async fn read(
     Ok(intent)
 }
 
-#[cfg(test)]
 pub(super) async fn begin(
     store: &MongoSandboxCredentialStore,
     sandbox: &Sandbox,
@@ -158,7 +151,6 @@ pub(super) async fn begin(
     .await
 }
 
-#[cfg(test)]
 pub(super) async fn accept(
     store: &MongoSandboxCredentialStore,
     sandbox: &Sandbox,
@@ -229,7 +221,6 @@ pub(super) async fn accept(
     .await
 }
 
-#[cfg(test)]
 pub(super) async fn observe(
     store: &MongoSandboxCredentialStore,
     sandbox: &Sandbox,

@@ -13,6 +13,7 @@ const saving: SandboxDetail = {
   lifecycle: {
     pause: { allowed: false, reason: 'checkpoint_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
+    checkpoint: { phase: 'capture', startedAt: '2026-09-08T00:00:00Z', epoch: 8 },
   },
 };
 
@@ -21,9 +22,9 @@ const pausing: SandboxDetail = {
   lifecycle: {
     ...sandboxFixture('pausing').lifecycle!,
     operation: {
-      opId: 'pause-operation',
-      opKind: 'pause_sandbox',
-      phase: 'executing',
+      purpose: 'pause',
+      phase: 'capture_and_publish_checkpoint',
+      startedAt: '2026-09-08T00:00:00Z',
     },
   },
 };

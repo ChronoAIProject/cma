@@ -1,28 +1,17 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
-use crate::install::InstallIntent;
-use layer3_adapter::runtime_bootstrap::{
-    validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
-};
-use layer3_adapter::wire::v4::{
-    BootstrapRuntimePayload, BootstrapRuntimeResponse, ControlRequest, ControlResponse,
-    InitializeWorkspacePayload, InitializeWorkspaceResponse, RestoreAndReopenBatchPayload,
-    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, RotateCredentialPayload,
-    BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
-};
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
-
-use super::indexed_tests::fixture::{
-    commands, fenced_v4, receipt, restart_after_ledger_release, retained_config, submit,
-    test_credential, workspace_plan,
+use layer3_adapter::{
+    CredentialFrame, InstallRequest, RestoreBootstrapRequest, RestoreRequest, RuntimeCredential,
+    RuntimeStatus, RuntimeStatusRequest, WorkspaceRequest, WorkspaceSource,
 };
-use super::{RuntimeConfig, Supervisor, SupervisorBoundary};
+
+use super::{Phase, RuntimeConfig, Supervisor, SupervisorBoundary};
 
 #[path = "supervisor_process_generation_tests.rs"]
 mod process_generation;
+pub(super) use process_generation::restart_open;
 #[path = "supervisor_workspace_preparation_tests.rs"]
 mod workspace_preparation;
 #[path = "supervisor_workspace_recovery_tests.rs"]
@@ -35,11 +24,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        let root = std::env::temp_dir().join(format!(
             "cma-persistent-home-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        let config = retained_config(&root);
+        let config = RuntimeConfig {
+            home_identity: Some("a".repeat(43)),
+            ..RuntimeConfig::for_test(root.join("home"))
+        };
+        std::fs::create_dir_all(&config.home).unwrap();
         Self { root, config }
     }
 
@@ -59,17 +52,16 @@ impl Fixture {
         })
     }
 
-    async fn start(&self) -> Arc<Supervisor> {
-        Supervisor::start(self.config.clone(), SupervisorBoundary::default())
-            .await
-            .unwrap()
-    }
-
-    fn tombstone(&self, path: PathBuf, incarnation_id: &str) -> RetainedDirectoryTombstone {
-        RetainedDirectoryTombstone {
-            home_identity: self.config.home_identity.clone().unwrap(),
-            incarnation_id: incarnation_id.into(),
-            path: path.to_str().unwrap().into(),
+    fn archive(&self) -> RestoreRequest {
+        let source = self.root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("changed"), "snapshot version").unwrap();
+        std::fs::write(source.join("deleted"), "snapshot version").unwrap();
+        let sealed =
+            crate::checkpoint_archive::seal(&source, &self.config.checkpoint_root, &[]).unwrap();
+        RestoreRequest {
+            object_reference: sealed.reference,
+            sha256: sealed.sha256,
         }
     }
 }
@@ -78,6 +70,32 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.root).unwrap();
     }
+}
+
+fn credential() -> RequestFrame {
+    RequestFrame::Credential(CredentialFrame {
+        operation_id: "persistent-credential".into(),
+        value: RuntimeCredential::new("opaque-test-credential"),
+        custody_generation: Some(1),
+        github_route: None,
+    })
+}
+
+fn bootstrap(request: RestoreRequest) -> RequestFrame {
+    RequestFrame::BootstrapRestore(RestoreBootstrapRequest::new(
+        "persistent-restore",
+        "sandbox-test",
+        request,
+    ))
+}
+
+fn workspace() -> RequestFrame {
+    RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
+        "workspace:workspace:prepare:v1",
+        "workspace",
+        "project",
+        WorkspaceSource::Init,
+    ))
 }
 
 fn status(response: ResponseFrame) -> RuntimeStatus {
@@ -94,115 +112,57 @@ fn failure(response: ResponseFrame) -> String {
     }
 }
 
-fn effect_id(sequence: u64) -> String {
-    format!("{sequence:064x}")
-}
-
-async fn bootstrap_home(
-    supervisor: &Arc<Supervisor>,
-    install_commands: Vec<String>,
-) -> BootstrapRuntimeResponse {
-    let mut install = commands();
-    install.commands = install_commands;
-    let request = fenced_v4(
-        supervisor,
-        1,
-        1,
-        None,
-        BootstrapRuntimePayload {
-            rt_op_id: effect_id(1),
-            credential: test_credential(),
-            install,
-            default_workspace: workspace_plan("default-workspace", "default-project"),
-        },
-    );
-    let response = receipt(submit(supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
-    validate_bootstrap_receipt_for_home(&request, &response, &supervisor.config.home).unwrap();
-    response
-}
-
-async fn rotate(
-    supervisor: &Arc<Supervisor>,
-    fence: u64,
-) -> (axum::http::StatusCode, serde_json::Value) {
-    let request = ControlRequest::RotateCredential(fenced_v4(
-        supervisor,
-        fence,
-        fence,
-        None,
-        RotateCredentialPayload {
-            rt_op_id: effect_id(fence),
-            credential: test_credential(),
-        },
-    ));
-    submit(supervisor, "/runtime/control", &request).await
-}
-
-async fn initialize(
-    supervisor: &Arc<Supervisor>,
-    fence: u64,
-) -> (axum::http::StatusCode, serde_json::Value) {
-    let request = fenced_v4(
-        supervisor,
-        fence,
-        fence,
-        None,
-        InitializeWorkspacePayload {
-            rt_op_id: effect_id(fence + 100),
-            workspace: workspace_plan("workspace", "project"),
-            setup: commands(),
-        },
-    );
-    submit(supervisor, INITIALIZE_WORKSPACE_PATH, &request).await
-}
-
-fn reopen_payload(
-    sequence: u64,
-    tombstones: Vec<RetainedDirectoryTombstone>,
-) -> RestoreAndReopenBatchPayload {
-    RestoreAndReopenBatchPayload {
-        rt_op_id: effect_id(sequence),
-        credential: test_credential(),
-        pending_dir_tombstones: tombstones,
-        agents: Vec::new(),
-    }
-}
-
 #[tokio::test]
 async fn persistent_restart_preserves_installation_and_files_but_requires_new_credentials() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
+    let supervisor = fixture.supervisor();
     let initial = status(supervisor.dispatch(fixture.status()).await);
     assert!(!initial.installation_ready && !initial.credential_ready);
-
-    let install = vec!["printf 'installed\n' >> install-count".into()];
-    let bootstrapped = bootstrap_home(&supervisor, install.clone()).await;
-    assert_eq!(bootstrap_home(&supervisor, install).await, bootstrapped);
+    let install = RequestFrame::Install(InstallRequest::new(
+        "install-once",
+        vec!["printf 'installed\n' >> install-count".into()],
+    ));
+    assert!(matches!(
+        supervisor.dispatch(install.clone()).await,
+        ResponseFrame::Install(_)
+    ));
+    assert!(matches!(
+        supervisor.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
     assert!(status(supervisor.dispatch(fixture.status()).await).credential_ready);
     std::fs::write(
         fixture.config.home.join("latest-work"),
         "after installation",
     )
     .unwrap();
+    drop(supervisor);
 
-    let restarted = restart_after_ledger_release(supervisor).await;
+    let restarted = fixture.supervisor();
     let observed = status(restarted.dispatch(fixture.status()).await);
     assert_ne!(observed.boot_id, initial.boot_id);
     assert!(observed.installation_ready && !observed.credential_ready && !observed.restore_pending);
     assert_eq!(observed.agent_processes, 0);
-    let rejected = initialize(&restarted, 1).await;
-    assert_ne!(rejected.0, axum::http::StatusCode::OK);
-    assert_eq!(rejected.1["code"], "credential_not_installed");
-
-    let ControlResponse::RotateCredential(rotated) = receipt(rotate(&restarted, 2).await) else {
-        panic!("expected credential rotation receipt");
-    };
-    assert!(rotated.receipt.installed);
-    let _: InitializeWorkspaceResponse = receipt(initialize(&restarted, 2).await);
+    assert_eq!(
+        failure(restarted.dispatch(workspace()).await),
+        "credential_not_installed"
+    );
+    assert!(matches!(
+        restarted.dispatch(install).await,
+        ResponseFrame::Install(_)
+    ));
     assert_eq!(
         std::fs::read_to_string(fixture.config.home.join("install-count")).unwrap(),
         "installed\n"
     );
+    assert!(matches!(
+        restarted.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
+    assert!(matches!(
+        restarted.dispatch(workspace()).await,
+        ResponseFrame::PrepareWorkspace(_)
+    ));
     assert_eq!(
         std::fs::read_to_string(fixture.config.home.join("latest-work")).unwrap(),
         "after installation"
@@ -210,26 +170,30 @@ async fn persistent_restart_preserves_installation_and_files_but_requires_new_cr
 }
 
 #[tokio::test]
-async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
+async fn completed_persistent_restore_replay_preserves_subsequent_edits_deletions_and_creations() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
-    bootstrap_home(&supervisor, Vec::new()).await;
-    std::fs::write(fixture.config.home.join("changed"), "prior user work").unwrap();
-    std::fs::write(fixture.config.home.join("deleted"), "prior user work").unwrap();
-
-    let restarted = restart_after_ledger_release(supervisor).await;
-    let observed = status(restarted.dispatch(fixture.status()).await);
-    assert!(observed.installation_ready && !observed.restore_pending && !observed.credential_ready);
-
-    let payload = reopen_payload(2, Vec::new());
-    let request = fenced_v4(&restarted, 2, 2, None, payload.clone());
-    let original: RestoreAndReopenBatchResponse =
-        receipt(submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await);
-    validate_reopen_batch_receipt(&request, &original).unwrap();
-    assert_eq!(original.receipt.rt_op_id, effect_id(2));
-    assert!(original.receipt.agents.is_empty());
-    assert!(status(restarted.dispatch(fixture.status()).await).credential_ready);
-
+    let supervisor = fixture.supervisor();
+    let restore = fixture.archive();
+    let archive = std::fs::read(
+        fixture
+            .config
+            .checkpoint_root
+            .join(&restore.object_reference),
+    )
+    .unwrap();
+    let receipt = supervisor.dispatch(bootstrap(restore.clone())).await;
+    assert!(matches!(receipt, ResponseFrame::BootstrapRestore(_)));
+    assert!(status(supervisor.dispatch(fixture.status()).await).restore_pending);
+    assert!(matches!(
+        supervisor.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
+    assert!(matches!(
+        supervisor
+            .dispatch(RequestFrame::Restore(restore.clone()))
+            .await,
+        ResponseFrame::Restore(_)
+    ));
     std::fs::write(fixture.config.home.join("changed"), "newer user work").unwrap();
     std::fs::remove_file(fixture.config.home.join("deleted")).unwrap();
     std::fs::create_dir(fixture.config.home.join("new-workspace")).unwrap();
@@ -238,10 +202,38 @@ async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
         "new file",
     )
     .unwrap();
+    drop(supervisor);
+
+    let restarted = fixture.supervisor();
+    let observed = status(restarted.dispatch(fixture.status()).await);
+    assert!(observed.installation_ready && !observed.restore_pending && !observed.credential_ready);
+    assert_eq!(
+        restarted.dispatch(bootstrap(restore.clone())).await,
+        receipt
+    );
+    assert_eq!(restarted.phase().await, Phase::Installed);
+    assert!(matches!(
+        restarted.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
+    // The hosted transport may reimport a duplicate before replaying its control frame.
+    let (path, expected) = restarted
+        .checkpoint_store()
+        .upload_path(&restore.object_reference)
+        .unwrap();
+    std::fs::write(&path, archive).unwrap();
+    restarted
+        .checkpoint_store()
+        .commit_upload(path, restore.object_reference.clone(), expected)
+        .await
+        .unwrap();
     for _ in 0..2 {
-        let replay: RestoreAndReopenBatchResponse =
-            receipt(submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await);
-        assert_eq!(replay, original);
+        assert!(matches!(
+            restarted
+                .dispatch(RequestFrame::Restore(restore.clone()))
+                .await,
+            ResponseFrame::Restore(_)
+        ));
     }
     assert_eq!(
         std::fs::read_to_string(fixture.config.home.join("changed")).unwrap(),
@@ -252,63 +244,69 @@ async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
         std::fs::read_to_string(fixture.config.home.join("new-workspace/new-file")).unwrap(),
         "new file"
     );
-    let _: InitializeWorkspaceResponse = receipt(initialize(&restarted, 1).await);
-    let mut changed = payload;
-    changed.pending_dir_tombstones.push(fixture.tombstone(
-        fixture.config.home.join("new-workspace"),
-        "retired-workspace",
+    assert!(!fixture
+        .config
+        .checkpoint_root
+        .join(&restore.object_reference)
+        .exists());
+    assert!(matches!(
+        restarted.dispatch(workspace()).await,
+        ResponseFrame::PrepareWorkspace(_)
     ));
-    let request = fenced_v4(&restarted, 2, 2, None, changed);
-    let rejected = submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
-    assert_eq!(rejected.1["code"], "runtime_mutation_replay_mismatch");
-    assert!(fixture.config.home.join("new-workspace/new-file").is_file());
+    let changed = RestoreRequest {
+        object_reference: format!("home-{}.cma", "b".repeat(64)),
+        sha256: "b".repeat(64),
+    };
+    assert_eq!(
+        failure(restarted.dispatch(RequestFrame::Restore(changed)).await),
+        "restore_bootstrap_conflict"
+    );
 }
 
 #[tokio::test]
-async fn invalid_reopen_request_cannot_publish_credential_or_touch_foreign_files() {
+async fn interrupted_restore_is_never_native_ready_and_retries_the_exact_archive() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
-    bootstrap_home(&supervisor, Vec::new()).await;
-    let outside = fixture.root.join("foreign-home");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::write(outside.join("file"), b"foreign data").unwrap();
-
-    let restarted = restart_after_ledger_release(supervisor).await;
-    let before = status(restarted.dispatch(fixture.status()).await);
-    assert!(before.installation_ready);
-    assert!(!before.credential_ready);
-    let invalid = reopen_payload(
-        2,
-        vec![fixture.tombstone(outside.clone(), "foreign-workspace")],
-    );
-    let refused = submit(
-        &restarted,
-        RESTORE_AND_REOPEN_BATCH_PATH,
-        &fenced_v4(&restarted, 2, 2, None, invalid),
+    let supervisor = fixture.supervisor();
+    let restore = fixture.archive();
+    assert!(matches!(
+        supervisor.dispatch(bootstrap(restore.clone())).await,
+        ResponseFrame::BootstrapRestore(_)
+    ));
+    assert!(!crate::persistent_home::begin_restore(&fixture.config, &restore).unwrap());
+    std::fs::write(
+        fixture.config.home.join("incomplete-home"),
+        "partial extraction",
     )
-    .await;
-    assert_ne!(refused.0, axum::http::StatusCode::OK);
-    assert!(!status(restarted.dispatch(fixture.status()).await).credential_ready);
+    .unwrap();
+    drop(supervisor);
+    let restarted = fixture.supervisor();
+    let observed = status(restarted.dispatch(fixture.status()).await);
+    assert!(!observed.installation_ready && observed.restore_pending);
+    assert!(matches!(
+        restarted.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
     assert_eq!(
-        std::fs::read(outside.join("file")).unwrap(),
-        b"foreign data"
+        failure(restarted.dispatch(workspace()).await),
+        "restore_not_completed"
     );
-
-    let valid = reopen_payload(3, Vec::new());
-    let request = fenced_v4(&restarted, 3, 3, None, valid);
-    let result: RestoreAndReopenBatchResponse =
-        receipt(submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await);
-    validate_reopen_batch_receipt(&request, &result).unwrap();
-    assert_eq!(result.receipt.rt_op_id, effect_id(3));
-    let after = status(restarted.dispatch(fixture.status()).await);
-    assert!(after.installation_ready && after.credential_ready);
+    assert!(matches!(
+        restarted.dispatch(RequestFrame::Restore(restore)).await,
+        ResponseFrame::Restore(_)
+    ));
+    assert!(!fixture.config.home.join("incomplete-home").exists());
+    assert_eq!(
+        std::fs::read_to_string(fixture.config.home.join("changed")).unwrap(),
+        "snapshot version"
+    );
+    assert!(status(restarted.dispatch(fixture.status()).await).installation_ready);
 }
 
 #[tokio::test]
 async fn observation_does_not_wait_for_operation_gate_or_recover_journals() {
     let fixture = Fixture::new();
     let supervisor = fixture.supervisor();
-    let install = InstallIntent::new("interrupted-install", vec![]);
+    let install = InstallRequest::new("interrupted-install", vec![]);
     let record = crate::install_state::InstallRecord::started(&fixture.config, &install);
     assert!(crate::install_state::write_initial(&fixture.config, &record).unwrap());
     let workspace_journal = fixture.config.state_root.join("workspace-operations");
@@ -316,7 +314,7 @@ async fn observation_does_not_wait_for_operation_gate_or_recover_journals() {
     let corrupt = workspace_journal.join(format!("{}.json", "0".repeat(64)));
     std::fs::write(&corrupt, "{broken").unwrap();
     let marker_before = std::fs::read(fixture.marker()).unwrap();
-    let guard = supervisor.operation_gate.write().await;
+    let guard = supervisor.operation_gate.lock().await;
     let observed = status(
         tokio::time::timeout(
             Duration::from_millis(500),
@@ -338,8 +336,16 @@ async fn observation_does_not_wait_for_operation_gate_or_recover_journals() {
 #[tokio::test]
 async fn missing_or_foreign_persistent_identity_refuses_credentials_and_never_rebinds() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
-    bootstrap_home(&supervisor, Vec::new()).await;
+    let supervisor = fixture.supervisor();
+    assert!(matches!(
+        supervisor
+            .dispatch(RequestFrame::Install(InstallRequest::new(
+                "install",
+                vec![]
+            )))
+            .await,
+        ResponseFrame::Install(_)
+    ));
     let original = std::fs::read(fixture.marker()).unwrap();
     let mut foreign = fixture.config.clone();
     foreign.home_identity = Some("b".repeat(43));
@@ -355,9 +361,10 @@ async fn missing_or_foreign_persistent_identity_refuses_credentials_and_never_re
         "runtime_status_identity_invalid"
     );
     std::fs::remove_file(fixture.marker()).unwrap();
-    let refused = rotate(&supervisor, 2).await;
-    assert_ne!(refused.0, axum::http::StatusCode::OK);
-    assert_eq!(refused.1["code"], "persistent_home_invalid");
+    assert_eq!(
+        failure(supervisor.dispatch(credential()).await),
+        "persistent_home_invalid"
+    );
     assert!(Supervisor::new(fixture.config.clone(), SupervisorBoundary::default()).is_err());
     assert!(!fixture.marker().exists());
 }
@@ -371,29 +378,35 @@ fn missing_mounted_home_is_never_recreated_as_an_empty_directory() {
 }
 
 #[tokio::test]
-async fn durable_installation_recovers_while_credential_authority_remains_boot_local() {
+async fn published_restore_completion_recovers_when_the_in_memory_update_was_lost() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
-    let install = InstallIntent::new(
-        "published-install",
-        vec!["printf 'installed\n' >> install-count".into()],
-    );
-    crate::install::run(&fixture.config, &install)
+    let supervisor = fixture.supervisor();
+    let restore = fixture.archive();
+    assert!(matches!(
+        supervisor.dispatch(bootstrap(restore.clone())).await,
+        ResponseFrame::BootstrapRestore(_)
+    ));
+    assert!(matches!(
+        supervisor.dispatch(credential()).await,
+        ResponseFrame::Credential(_)
+    ));
+    crate::persistent_home::begin_restore(&fixture.config, &restore).unwrap();
+    supervisor.checkpoint.restore(&restore).await.unwrap();
+    supervisor
+        .checkpoint
+        .discard(&restore.object_reference)
         .await
         .unwrap();
-    let restarted = restart_after_ledger_release(supervisor).await;
-    let before = status(restarted.dispatch(fixture.status()).await);
-    assert!(before.installation_ready);
-    assert!(!before.credential_ready);
-    let ControlResponse::RotateCredential(result) = receipt(rotate(&restarted, 2).await) else {
-        panic!("expected credential rotation receipt");
-    };
-    assert!(result.receipt.installed);
-    let _: InitializeWorkspaceResponse = receipt(initialize(&restarted, 1).await);
-    assert_eq!(
-        std::fs::read_to_string(fixture.config.home.join("install-count")).unwrap(),
-        "installed\n"
+    crate::persistent_home::complete_restore(&fixture.config, &restore).unwrap();
+    assert_eq!(supervisor.phase().await, Phase::RestoreCredentialed);
+    // Only the durable completion exists, as when publication succeeded but
+    // the response/phase update did not. Ordinary recovery must promote it.
+    let response = supervisor.dispatch(workspace()).await;
+    assert!(
+        matches!(response, ResponseFrame::PrepareWorkspace(_)),
+        "{response:?}"
     );
+    assert_eq!(supervisor.phase().await, Phase::Credentialed);
 }
 
 #[test]
@@ -417,7 +430,7 @@ fn unpublished_partial_binding_writes_are_discarded_without_becoming_authority()
 #[tokio::test]
 async fn symlinked_or_corrupt_binding_cannot_authorize_home_use() {
     let fixture = Fixture::new();
-    let supervisor = fixture.start().await;
+    let supervisor = fixture.supervisor();
     let original = std::fs::read(fixture.marker()).unwrap();
     let outside = fixture.root.join("outside-binding");
     std::fs::rename(fixture.marker(), &outside).unwrap();
@@ -431,9 +444,10 @@ async fn symlinked_or_corrupt_binding_cannot_authorize_home_use() {
     std::fs::remove_file(fixture.marker()).unwrap();
     for bytes in [b"{broken".to_vec(), vec![b' '; 4097]] {
         std::fs::write(fixture.marker(), bytes).unwrap();
-        let refused = rotate(&supervisor, 2).await;
-        assert_ne!(refused.0, axum::http::StatusCode::OK);
-        assert_eq!(refused.1["code"], "persistent_home_invalid");
+        assert!(matches!(
+            supervisor.dispatch(credential()).await,
+            ResponseFrame::Failure(_)
+        ));
         assert!(Supervisor::new(fixture.config.clone(), SupervisorBoundary::default()).is_err());
     }
 }

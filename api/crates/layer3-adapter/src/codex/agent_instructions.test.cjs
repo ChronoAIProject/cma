@@ -6,7 +6,11 @@ const { createServer } = require("node:http");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { agentInstructions, method, recording } = require("./agent_instructions.cjs");
+const { method: steeringMethod, route: steeringRoute } = require("./turn_steering.cjs");
+const { processRpc } = require("./native_tools_fixture.cjs");
+const { withoutOpenCompletion } = require("./open_completion.cjs");
 async function modelFixture() {
   const calls = [];
   let mcpInitializations = 0;
@@ -79,18 +83,50 @@ function config(directory, provider, origin) {
 }
 
 
-test(
-  "pinned native instructions change at idle without replacing the thread, process, files or history",
+function legacyInstructions(installed) {
+    const oldMethod = method.replace(`    const mcpServers = session.cmaInstructionMcpServers;
+    if (!Array.isArray(mcpServers))
+      throw RequestError.invalidRequest("Reload the Agent session before updating instructions");
+`, "").replace("additionalDirectories: session.additionalDirectories, mcpServers\n",
+      "additionalDirectories: session.additionalDirectories, mcpServers: session.sessionMcpServers\n");
+    const oldRecording = recording.replace(`    // ACP's sessionMcpServers contains names for display, not resume definitions.
+    sessionState.cmaInstructionMcpServers = structuredClone(requestedMcpServers);
+`, "");
+    // Reconstruct the exact deployed legacy bytes, including removal of later
+    // steering support. Retain the original hash as the recovery authority.
+    const source = withoutOpenCompletion(installed).replace(steeringMethod, "").replace(steeringRoute, "")
+      .replace(method, oldMethod).replaceAll(recording, oldRecording);
+    assert.equal(createHash("sha256").update(source).digest("hex"),
+      "113762e08aaa46cbea8ec3710e334024d13f1cc026a1c264130d5e642e0748c4",
+      "Recovery regression must use the exact previously deployed bridge bytes");
+    return source;
+}
+
+test("instruction patch refuses unreviewed source", () => {
+  assert.throws(() => agentInstructions("unknown"), /Unexpected ACP source/);
+  assert.throws(() => legacyInstructions("unknown"), /exact previously deployed bridge bytes/);
+});
+
+for (const legacy of [false, true]) test(
+  legacy ? "legacy instruction failure recovers through exact session load without close or new conversation"
+    : "pinned native instructions change at idle without replacing the thread, process, files or history",
   { timeout: 120000 }, async () => {
   const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
   assert.match(execFileSync(binary, ["--version"], { encoding: "utf8" }).trim(), /^codex-cli 0\.(147|165)\.0$/);
-  const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+  let program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
+  // Validate before opening the HTTP fixture so a source-pin assertion cannot
+  // leave a listening server that holds the whole image build open.
+  const source = legacy ? legacyInstructions(readFileSync(program, "utf8")) : null;
   const directory = mkdtempSync(join(tmpdir(), "cma-agent-instructions-test-"));
   const home = join(directory, "agent-home");
   const fixture = await modelFixture();
   config(home, "cma_test", fixture.origin);
   writeFileSync(join(directory, "dirty-work.txt"), "preserved user work");
   writeFileSync(join(home,"AGENTS.md"), "OLD_OWNER_INSTRUCTION_MARKER: be precise.");
+  if (legacy) {
+    program = join(directory, "legacy-bridge.mjs");
+    writeFileSync(program, source);
+  }
   const bridge = processRpc(process.execPath, [program], {
     cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
   });
@@ -109,8 +145,26 @@ test(
     assert(before.includes("OLD_OWNER_INSTRUCTION_MARKER"));
     assert(before.includes("instructions_probe"), "initial MCP definition is usable");
     assert.deepEqual(await bridge.call("cma/agent-instructions",{action:"support"}), {supported:true,version:1});
-    const apply = async systemPrompt =>
-      bridge.call("cma/agent-instructions", { action: "apply", sessionId: session.sessionId, systemPrompt });
+    const apply = async systemPrompt => {
+      const request = { action:"apply", sessionId:session.sessionId, systemPrompt };
+      try { return await bridge.call("cma/agent-instructions", request); }
+      catch (error) {
+        if (!legacy || error.actual?.code !== -32603 ||
+            error.actual?.data?.details !== "Cannot read properties of undefined (reading 'replace')") throw error;
+        assert.equal(readFileSync(join(home,"AGENTS.md"), "utf8"), systemPrompt);
+        // Existing pending operations reconnect to an already-failed bridge.
+        // A repeated original apply must still reach the same narrow recovery.
+        await assert.rejects(bridge.call("cma/agent-instructions", request), retry =>
+          retry.actual?.code === -32603 &&
+          retry.actual?.data?.details === "Cannot read properties of undefined (reading 'replace')");
+        const inventory = await bridge.call("session/list", {});
+        const native = inventory.sessions.find(value => value.sessionId === session.sessionId);
+        assert(native);
+        await bridge.call("session/load", {sessionId:session.sessionId,cwd:native.cwd,
+          ...(native.additionalDirectories ? {additionalDirectories:native.additionalDirectories} : {}), mcpServers});
+        return await bridge.call("cma/agent-instructions", request);
+      }
+    };
     const updated = "NEW_OWNER_INSTRUCTION_MARKER: be concise.";
     assert.equal((await apply(updated)).sessionId, session.sessionId);
     const after = await prompt();

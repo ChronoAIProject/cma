@@ -2,14 +2,10 @@ use std::sync::Arc;
 
 use crate::rest::{agents::agent_router, agents_tests};
 use layer2_core::{
-    sandbox::{
-        store::{
-            AgentRestartAcceptance, AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt,
-        },
-        AgentRestartControl, AgentServiceError,
-    },
-    AgentId, Authorization, Caller, Capability, SandboxId, WorkspaceId, WorktreeId,
+    sandbox::{store::AgentRestartAcceptance, AgentRestartControl, AgentServiceError},
+    AgentId, Authorization, Caller, Capability,
 };
+use serde_json::json;
 
 struct Restart {
     refusal: Option<AgentServiceError>,
@@ -34,35 +30,31 @@ impl AgentRestartControl for Restart {
             return Err(refusal.clone());
         }
         let at = "2026-09-05T00:00:00Z";
-        Ok(AgentRestartAcceptance {
-            operation_id: "restart-fixture".into(),
-            agent_id: id.clone(),
-            worktree_id: WorktreeId("wkt_restart_contract".into()),
-            revision: 8,
-            accepted_at: at.into(),
-            next_incarnation: 2,
-            predecessor_stop_operation: "stop-fixture".into(),
-            source: Some(AgentRestartSource {
-                qualified_runtime: None,
-                conversation_id: "retained-conversation".into(),
-                stop: AgentStopReceipt {
-                    agent_id: id.clone(),
-                    workspace_id: WorkspaceId("wks_route".into()),
-                    runtime: AgentRuntimeLineage {
-                        sandbox_id: SandboxId("sbx_route".into()),
-                        generation: 1,
-                        home_identity: "c".repeat(43),
-                        boot_id: "d".repeat(32),
-                    },
-                    operation_id: "stop-fixture".into(),
-                    originating_fence: 1,
-                    completed_at: at.into(),
+        Ok(serde_json::from_value(json!({
+            "operation_id": "restart-fixture",
+            "agent_id": id,
+            "worktree_id": "wkt_restart_contract",
+            "revision": 8,
+            "accepted_at": at,
+            "next_incarnation": 2,
+            "predecessor_stop_operation": "stop-fixture",
+            "source": {
+                "conversation_id": "retained-conversation",
+                "predecessor_open": {
+                    "step": "open_conversation", "operation_id": "open-fixture",
+                    "request_sha256": "a".repeat(64), "completed_at": at
                 },
-                worktree_revision: 1,
-                workspace_revision: 1,
-                sandbox_revision: 1,
-            }),
-        })
+                "predecessor_close": {
+                    "step": "close_process", "operation_id": "close-fixture",
+                    "request_sha256": "b".repeat(64), "completed_at": at
+                },
+                "runtime": {
+                    "runtime": {"sandbox_id": "sbx_route", "generation": 1, "home_identity": "c".repeat(43)},
+                    "boot_id": "d".repeat(32)
+                },
+                "worktree_revision": 1, "workspace_revision": 1, "sandbox_revision": 1
+            }
+        })).unwrap())
     }
 }
 

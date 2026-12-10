@@ -9,7 +9,7 @@ import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 import '../test/connectedAccounts';
 
-it.each(['active', 'publication', 'previous'] as const)(
+it.each(['active', 'delivery', 'previous'] as const)(
   'opens model discovery from %s evidence before initial Agent success without remounting the composer',
   async (evidence) => {
     const models = vi.fn(async () => [
@@ -28,7 +28,7 @@ it.each(['active', 'publication', 'previous'] as const)(
       ...AGENT_DETAIL,
       status: 'starting' as const,
       readyAt: undefined,
-      sandbox: { ...AGENT_DETAIL.sandbox, status: 'provisioning' as const },
+      sandbox: { ...AGENT_DETAIL.sandbox, status: 'installing' as const },
     };
     const draw = (credentialDelivered: boolean) => {
       const detail =
@@ -36,13 +36,13 @@ it.each(['active', 'publication', 'previous'] as const)(
           ? { ...starting, status: 'failed' as const, readyAt: AGENT_DETAIL.readyAt }
           : starting;
       const sandboxEvents =
-        credentialDelivered && evidence === 'publication'
+        credentialDelivered && evidence === 'delivery'
           ? [
               {
                 sandboxId: starting.sandbox.id,
                 seq: 1,
                 appendedAt: '2026-11-03T00:00:00Z',
-                kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
+                kind: { type: 'work_step_completed', step: { kind: 'deliver_initial_credential' } },
               },
             ]
           : [];
@@ -65,8 +65,7 @@ it.each(['active', 'publication', 'previous'] as const)(
                   sandbox: {
                     ...sandboxFixture(),
                     id: starting.sandbox.id,
-                    status:
-                      credentialDelivered && evidence === 'active' ? 'active' : 'provisioning',
+                    status: credentialDelivered && evidence === 'active' ? 'active' : 'installing',
                   },
                 },
               },

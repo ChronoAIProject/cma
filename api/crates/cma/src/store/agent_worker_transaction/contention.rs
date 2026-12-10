@@ -21,8 +21,7 @@ pub(super) fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure
         target: "agent_scheduler_failure",
         phase = "publication",
         failure,
-        agent_status = mutation.agent.status.name(),
-        operation_kind = ?mutation.agent.operation_lease().map(|lease| lease.op_kind),
+        next_step = mutation.agent.work.step.operation_name(),
         agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
         "Agent publication boundary"
     );
@@ -122,9 +121,7 @@ pub(super) fn phase(
 ) -> ApplyError {
     if matches!(&error, ApplyError::Driver(driver) if driver_code(driver) == Some(112)) {
         tracing::warn!(agent_id = %mutation.agent.id, authority_fence = mutation.fence, phase,
-            agent_status = mutation.agent.status.name(),
-            operation_kind = ?mutation.agent.operation_lease().map(|lease| lease.op_kind),
-            driver_code = 112,
+            work_step = ?mutation.agent.work.step, driver_code = 112,
             "Agent work publication write conflict");
     }
     error
@@ -166,8 +163,7 @@ impl Drop for PublicationTiming<'_> {
         if elapsed_ms >= 100 || self.attempts > 1 {
             tracing::info!(
                 agent_id = %self.mutation.agent.id,
-                agent_status = self.mutation.agent.status.name(),
-                operation_kind = ?self.mutation.agent.operation_lease().map(|lease| lease.op_kind),
+                step = ?self.mutation.agent.work.step,
                 authority_fence = self.mutation.fence,
                 queue_ms = self.queue_ms,
                 transaction_attempts = self.attempts,

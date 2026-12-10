@@ -1,20 +1,14 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::Read as _;
-#[cfg(test)]
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Record, Status, Subject, MAX_JOURNAL_BYTES};
-use crate::failure::Result;
-#[cfg(test)]
-use crate::failure::RuntimeError;
+use super::{corrupt, io_error, Record, Status, MAX_JOURNAL_BYTES};
+use crate::failure::{Result, RuntimeError};
 
-#[cfg(test)]
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const TEMP_PREFIX: &str = ".mutation-journal-";
 const TEMP_SUFFIX: &str = ".tmp";
@@ -23,15 +17,6 @@ const TEMP_SUFFIX: &str = ".tmp";
 enum FileKind {
     Canonical,
     Temporary,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReadMode {
-    #[cfg(test)]
-    Inventory,
-    #[cfg(test)]
-    Recover,
-    PublishedProcesses,
 }
 
 pub(super) struct JournalFile {
@@ -64,7 +49,7 @@ pub(super) fn scan(
             .map_err(|_| corrupt("runtime mutation journal filename is not UTF-8"))?;
         let kind = classify_name(&name)?;
         let path = entry.path();
-        let record = read_record(&path)?
+        let record = read_budgeted(&path, Some(budget))?
             .ok_or_else(|| corrupt("runtime mutation journal entry disappeared"))?;
         files.push(JournalFile { path, record, kind });
     }
@@ -72,7 +57,7 @@ pub(super) fn scan(
     Ok(files)
 }
 
-pub(super) fn reconcile(files: Vec<JournalFile>, mode: ReadMode) -> Result<Vec<JournalFile>> {
+pub(super) fn reconcile(files: Vec<JournalFile>, apply: bool) -> Result<Vec<JournalFile>> {
     let mut canonical = BTreeMap::<PathBuf, JournalFile>::new();
     let mut temporary = BTreeMap::<PathBuf, Vec<JournalFile>>::new();
     for file in files {
@@ -121,32 +106,6 @@ pub(super) fn reconcile(files: Vec<JournalFile>, mode: ReadMode) -> Result<Vec<J
             ));
         }
     }
-    match mode {
-        ReadMode::PublishedProcesses => {
-            // A pending replacement cannot prove that a historical writer stopped.
-            for current in canonical.values() {
-                if matches!(
-                    current.record.subject,
-                    Subject::OpenAgent { .. } | Subject::CloseAgent { .. }
-                ) {
-                    sync_terminal(&current.path, &current.record)?;
-                }
-            }
-        }
-        #[cfg(test)]
-        ReadMode::Inventory | ReadMode::Recover => {
-            finish_reconciliation(&mut canonical, temporary, mode == ReadMode::Recover)?;
-        }
-    }
-    Ok(canonical.into_values().collect())
-}
-
-#[cfg(test)]
-fn finish_reconciliation(
-    canonical: &mut BTreeMap<PathBuf, JournalFile>,
-    temporary: BTreeMap<PathBuf, Vec<JournalFile>>,
-    apply: bool,
-) -> Result<()> {
     if apply {
         for current in canonical.values() {
             sync_terminal(&current.path, &current.record)?;
@@ -178,7 +137,7 @@ fn finish_reconciliation(
             }
         }
     }
-    Ok(())
+    Ok(canonical.into_values().collect())
 }
 
 fn same_operation(left: &Record, right: &Record) -> bool {
@@ -200,7 +159,6 @@ pub(super) fn validate_replacement(current: &Record, candidate: &Record) -> Resu
     Ok(())
 }
 
-#[cfg(test)]
 pub(super) fn has_replacements(state_root: &Path, count: &mut usize, limit: usize) -> Result<bool> {
     let directory = journal_directory(state_root);
     match std::fs::symlink_metadata(&directory) {
@@ -229,6 +187,13 @@ pub(super) fn has_replacements(state_root: &Path, count: &mut usize, limit: usiz
 }
 
 pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
+    read_budgeted(path, None)
+}
+
+fn read_budgeted(
+    path: &Path,
+    budget: Option<&mut crate::mutation_recovery::ScanBudget>,
+) -> Result<Option<Record>> {
     let mut file = match open_no_follow(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -241,6 +206,9 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
         return Err(corrupt(
             "runtime mutation journal entry is unsafe or oversized",
         ));
+    }
+    if let Some(budget) = budget {
+        budget.bytes(metadata.len())?;
     }
     let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     (&mut file)
@@ -257,7 +225,6 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
         .map_err(|error| corrupt(&format!("decode runtime mutation journal: {error}")))
 }
 
-#[cfg(test)]
 pub(super) fn persist_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = prepare_parent(path)?;
     let mut file = match OpenOptions::new().create_new(true).write(true).open(path) {
@@ -279,7 +246,6 @@ pub(super) fn persist_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("sync runtime mutation journal directory", error))
 }
 
-#[cfg(test)]
 pub(super) fn persist_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let _parent = prepare_parent(path)?;
     let temporary = temporary_path(path)?;
@@ -298,7 +264,6 @@ pub(super) fn persist_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("commit runtime mutation journal", error))
 }
 
-#[cfg(test)]
 fn prepare_parent(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()
@@ -315,7 +280,6 @@ fn prepare_parent(path: &Path) -> Result<PathBuf> {
     Ok(parent.to_path_buf())
 }
 
-#[cfg(test)]
 fn durable_write(file: &mut File, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)
         .map_err(|error| io_error("write runtime mutation journal", error))?;
@@ -354,7 +318,6 @@ fn classify_name(name: &str) -> Result<FileKind> {
     }
 }
 
-#[cfg(test)]
 fn temporary_path(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()
@@ -370,7 +333,6 @@ fn temporary_path(path: &Path) -> Result<PathBuf> {
     )))
 }
 
-#[cfg(test)]
 fn remove_temporary(path: &Path) -> Result<()> {
     RecoveryIo::Remove(path)
         .run()
@@ -403,10 +365,8 @@ fn sync_parent(path: &Path) -> Result<()> {
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecoveryIo<'a> {
     SyncFile(&'a Path),
-    #[cfg(test)]
     Rename(&'a Path, &'a Path),
     SyncDirectory(&'a Path),
-    #[cfg(test)]
     Remove(&'a Path),
 }
 
@@ -418,10 +378,8 @@ impl RecoveryIo<'_> {
             Self::SyncFile(path) => crate::fs_durability::sync_file(path),
             // Recovery only promotes within the validated journal directory.
             // Keep rename and its barrier separate so a failed barrier is retryable.
-            #[cfg(test)]
             Self::Rename(source, target) => std::fs::rename(source, target),
             Self::SyncDirectory(path) => crate::fs_durability::sync_directory(path),
-            #[cfg(test)]
             Self::Remove(path) => crate::fs_durability::remove_file(path),
         }?;
         #[cfg(test)]

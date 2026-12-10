@@ -16,19 +16,6 @@ mod store;
 use fixture::ProbeFixture;
 use store::ProbeStore;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn live_skill_install_replays_pinned_material_after_lost_response() {
-    super::exercise_live_skill_install_replays_pinned_material_after_lost_response().await;
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn prepared_native_session_reaches_ready_through_owned_home_intent() {
-    super::super::warm_handoff_tests::prepared_native_session_reaches_ready_through_owned_home_intent()
-        .await;
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Case {
     KnownAbort,
@@ -59,48 +46,56 @@ async fn run(case: Case, segmented: bool) {
     let ProbeFixture {
         mut h,
         skills,
-        pending,
+        claimed,
         admin,
         app,
         database,
         observation,
-        faults,
-        owner,
-        startup,
-        scoped,
     } = fixture::create(case, segmented).await;
     let ownership = if matches!(case, Case::Owner) {
         let store = Arc::new(MongoAgentOwnership::open(&admin, &database).await.unwrap());
+        let manager = OwnershipCoordinator::register(
+            store.clone(),
+            Member {
+                instance_id: "skill-fence-owner".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://owner.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 8,
+            },
+        )
+        .await
+        .unwrap();
+        let authority = manager.acquire(&claimed.id).await.unwrap().unwrap();
         h.store = Arc::new(
             (*h.store)
                 .clone()
-                .enable_agent_ownership(fixture::STARTUP_MEMBER.into())
+                .enable_agent_ownership("skill-fence-owner".into())
                 .await
                 .unwrap(),
         );
-        Some(store)
+        Some((store, manager, authority))
     } else {
         None
     };
     let store = Arc::new(ProbeStore {
         inner: h.store.clone(),
-        cleanup_worker: startup,
+        cleanup_worker: h.worker.clone(),
         admin: admin.clone(),
         app,
         case,
         attempts: AtomicUsize::new(0),
         observation: observation.clone(),
-        ownership,
-        claimed: Mutex::new(None),
+        ownership: ownership.as_ref().map(|(s, _, _)| s.clone()),
         proposed: Mutex::new(None),
         before: Mutex::new(None),
     });
-    // Skill work runs only under the receiver that holds the Agent; its claim
-    // holder is that member.
-    let mut config =
-        AgentWorkerConfig::new(fixture::STARTUP_MEMBER, DEPLOYMENT_ID).with_ownership(Some(owner));
+    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
     config.lease_duration = Duration::from_secs(30);
     config.open_timeout = Duration::from_secs(2);
+    config.ownership = ownership.as_ref().map(|(_, m, _)| m.clone());
     h.worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -112,34 +107,33 @@ async fn run(case: Case, segmented: bool) {
         },
         config,
     );
-    h.worker
-        .install_scoped_operations(
-            crate::sandbox::agent_worker::support::effects::ScopedAgentOperations {
-                controls: h.worker.mongo_controls(scoped.clone()),
-                connections: h.worker.scoped_connections(scoped.clone()),
-            },
-            scoped.scoped_agent_startup_writes().unwrap(),
-            layer3_adapter::codex::CodexConfig::default(),
-        )
-        .unwrap();
-    let result = h
-        .worker
-        .execute_claimed_for_test(pending.clone(), h.now)
-        .await;
-    let claimed = store
-        .claimed
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("the scoped worker claims the pending skill");
+    let result = if let Some((_, _, authority)) = &ownership {
+        match authority
+            .run(h.worker.execute_claimed_for_test(claimed.clone(), h.now))
+            .await
+        {
+            Ok(result) => result,
+            Err(layer2_core::agent_ownership::OwnershipError::Stale) => {
+                eprintln!("SKILL_FENCE_OWNER_ENVELOPE correctly refused stale execution authority");
+                Err(SandboxStoreError::Conflict)
+            }
+            Err(error) => panic!("unexpected authority error: {error:?}"),
+        }
+    } else {
+        h.worker
+            .execute_claimed_for_test(claimed.clone(), h.now)
+            .await
+    };
     fixture::clear(&admin).await;
     // The injected commit error can precede the applied commit's visibility.
     crate::store::test_visibility::majority_barrier(&admin, &database).await;
     let saved = h.stored(&claimed.id).await;
     let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-    let mut requests = h.backend.install_skill_requests();
-    requests.extend(faults.refused_skills.lock().unwrap().iter().cloned());
-    let installs = requests.len();
+    let requests = h.backend.requests().await;
+    let installs = requests
+        .iter()
+        .filter(|(_, r)| r.operation() == WireOperation::InstallAgentSkill)
+        .count();
     let terminals = logs
         .iter()
         .filter(|e| {
@@ -161,26 +155,36 @@ async fn run(case: Case, segmented: bool) {
     // Cleanup precedes assertions so a reproduced product failure leaves no database.
     admin.database(&database).drop().await.unwrap();
     assert_eq!(installs, 1, "{case:?}: native installation count");
-    let (runtime, installed) = &requests[0];
-    assert_eq!(runtime, &h.runtime);
+    let installed = requests
+        .iter()
+        .find_map(|(_, request)| match request {
+            layer3_adapter::wire::RequestFrame::InstallAgentSkill(request) => Some(request),
+            _ => None,
+        })
+        .unwrap();
     assert_eq!(
         installed.authority_fence,
         claimed.work.lease.as_ref().unwrap().fence
     );
     assert_eq!(
-        installed.request.install,
+        installed.request,
         layer3_adapter::AgentSkillInstallRequest::new(
             layer3_adapter::AgentSlot::new(claimed.id.as_str()),
             super::runtime_skill("7.0", 'a', "archive"),
         ),
         "the original operation ID, digest and material must reach the runtime"
     );
-    assert_eq!(
-        installed.request.rt_op_id,
-        super::skill_material_tests::install_skill_key(&claimed).as_str()
-    );
     assert_eq!(saved.profile, claimed.profile);
-    assert_eq!(saved.work.original_open, claimed.work.original_open);
+    if matches!(case, Case::Delete) {
+        assert!(saved.work.receipts.starts_with(&claimed.work.receipts));
+        assert!(saved
+            .work
+            .receipts
+            .iter()
+            .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
+    } else {
+        assert_eq!(saved.work.receipts, claimed.work.receipts);
+    }
     assert_eq!(
         saved.conversation.conversation_id,
         claimed.conversation.conversation_id

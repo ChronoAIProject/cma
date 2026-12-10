@@ -433,7 +433,6 @@ dependencies = [
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
- "cma-service-migrations",
  "cmaeg",
  "cmaeg-core",
  "flate2",
@@ -543,18 +542,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cma-codex-acp"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "cma-effective-config"
 version = "0.1.0"
 dependencies = [
@@ -572,9 +559,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "cma-qualification",
  "cmaeg-core",
- "futures-util",
  "html5ever",
  "reqwest",
  "ring",
@@ -2484,7 +2469,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "cma-runtime-policy",
- "crc32fast",
  "csv",
  "futures-util",
  "jiff",

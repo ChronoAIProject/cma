@@ -1,21 +1,18 @@
 //! Real executable fixture, addressed through the production hosted transport.
 use super::*;
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::hosted::{
-    HostedAgentOpenSettings, HostedControlTransport, HostedMutation, HostedMutationReceipt,
-    ProviderHostedControlTransport,
+    HostedAgentOpenSettings, HostedControlTransport, ProviderHostedControlTransport,
 };
-use layer3_adapter::wire::{v4, FencedRequest, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentSlot, HomeFile, RuntimeCredential, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest,
-    WorkspaceSource,
+    AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, HomeFile, InstallRequest,
+    RuntimeCredential, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest, WorkspaceRequest,
+    WorkspaceSource, WorktreeRequest,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
-
-const FENCE: u64 = 1;
-const WORKSPACE: &str = "workspace_proof";
 
 pub(super) struct Native {
     child: tokio::process::Child,
@@ -26,8 +23,6 @@ pub(super) struct Native {
     pub updates: tokio::sync::mpsc::Receiver<layer3_adapter::ConversationUpdate>,
     pub cwd: PathBuf,
     pub agent_home: PathBuf,
-    runtime: v4::RuntimeIdentity,
-    slot: AgentSlot,
 }
 
 impl Native {
@@ -79,81 +74,87 @@ impl Native {
         )
         .unwrap();
         let handle = RuntimeHandle::new("runtime-proof");
-        let runtime: v4::RuntimeIdentity =
-            serde_json::from_value(manifest["runtime_identity"].clone()).expect("runtime identity");
         transport
-            .bind_runtime(&handle, &runtime.sandbox_id)
+            .bind_runtime(&handle, "sbx_commands")
             .await
             .unwrap();
-        let bootstrap = HostedMutation::Bootstrap(FencedRequest::new_v4(
-            FENCE,
-            v4::BootstrapRuntimePayload {
-                rt_op_id: operation_key(&runtime.sandbox_id, "bootstrap_runtime"),
-                credential: v4::CredentialPlan {
-                    value: RuntimeCredential::new("loopback-supervision-credential"),
-                    custody_generation: Some(1),
-                    github_route: None,
-                },
-                install: v4::CommandPlan {
-                    commands: vec![],
-                    timeout_seconds: 5,
-                    total_timeout_seconds: 5,
-                    output_limit_bytes: 4096,
-                },
-                default_workspace: v4::WorkspacePlan {
-                    workspace_id: WORKSPACE.into(),
-                    name: "project".into(),
-                    source: WorkspaceSource::Init,
-                    clone_depth: 1,
-                    repository_connection_id: None,
-                },
-            },
-            provenance(&runtime, None),
+        let exchange = |request| transport.exchange(&handle, request);
+        assert!(matches!(
+            exchange(RequestFrame::Install(InstallRequest::new(
+                "proof-install",
+                vec![]
+            )))
+            .await
+            .unwrap(),
+            ResponseFrame::Install(_)
         ));
-        let receipt = transport
-            .exchange_mutation(&handle, &bootstrap)
+        assert!(matches!(
+            exchange(RequestFrame::Credential(CredentialFrame {
+                operation_id: "proof-install".into(),
+                value: RuntimeCredential::new(format!("local-proof-{}", uuid::Uuid::new_v4())),
+                custody_generation: Some(1),
+                github_route: None,
+            }))
             .await
-            .unwrap();
-        let HostedMutationReceipt::Bootstrap(bootstrap) = receipt else {
-            panic!("{receipt:?}")
+            .unwrap(),
+            ResponseFrame::Credential(_)
+        ));
+        let prepared = exchange(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
+            "workspace:workspace_proof:prepare:v1",
+            "workspace_proof",
+            "project",
+            WorkspaceSource::Init,
+        )))
+        .await
+        .unwrap();
+        assert!(
+            matches!(prepared, ResponseFrame::PrepareWorkspace(_)),
+            "{prepared:?}"
+        );
+        let tree = exchange(RequestFrame::AddWorktree(FencedRequest::new(
+            1,
+            WorktreeRequest::new("worktree:project:main:add:v1", "project", "main", "HEAD"),
+        )))
+        .await
+        .unwrap();
+        let ResponseFrame::AddWorktree(tree) = tree else {
+            panic!("{tree:?}")
         };
+        let cwd = PathBuf::from(&tree.receipt.path);
+        let home =
+            PathBuf::from(manifest["home"].as_str().unwrap()).join(".cma/agents/agt_commands/home");
         let config = format!("model = \"gpt-6\"\nmodel_provider = \"cma_test\"\nweb_search = \"disabled\"\napproval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n[model_providers.cma_test]\nname = \"Supervision proof\"\nbase_url = \"{}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n", manifest["origin"].as_str().unwrap());
-        let slot = AgentSlot::new("agt_commands");
-        let home = Path::new(manifest["home"].as_str().unwrap())
-            .join(".cma/agents")
-            .join(slot.as_str())
-            .join("home");
-        let open = HostedMutation::OpenComplete(FencedRequest::new_v4(
-            FENCE,
-            v4::OpenAgentCompletePayload {
-                rt_op_id: operation_key(slot.as_str(), "open_agent_complete"),
-                resources: v4::AgentResourcePlan {
-                    agent_id: slot.clone(),
-                    worktree: v4::WorktreeTarget {
-                        workspace: bootstrap.receipt.default_workspace.name,
-                        name: "main".into(),
-                    },
-                    base: bootstrap.receipt.default_workspace.resolved_commit,
-                    files: vec![HomeFile {
-                        path: "config.toml".into(),
-                        bytes: config.into_bytes(),
-                    }],
-                    symlinks: vec![],
-                    skills: vec![],
-                },
-                launch: v4::AgentProcessPlan {
-                    program: manifest["node"].as_str().unwrap().into(),
-                    args: vec![manifest["bridge"].as_str().unwrap().into()],
-                    env: [("CODEX_HOME".into(), home.to_str().unwrap().into())].into(),
-                },
-            },
-            provenance(&runtime, Some(WORKSPACE)),
-        ));
-        let receipt = transport.exchange_mutation(&handle, &open).await.unwrap();
-        let HostedMutationReceipt::OpenComplete(opened) = receipt else {
-            panic!("{receipt:?}")
+        let mut plan = AgentHomePlan {
+            operation_id: "agent:agt_commands:home:create:v1".into(),
+            request_sha256: String::new(),
+            agent_id: AgentSlot::new("agt_commands"),
+            files: vec![HomeFile {
+                path: "config.toml".into(),
+                bytes: config.into_bytes(),
+            }],
+            symlinks: vec![],
+            skills: vec![],
         };
-        assert_eq!(Path::new(&opened.receipt.resources.home), home);
+        plan.request_sha256 = plan.payload_sha256();
+        assert!(matches!(
+            exchange(RequestFrame::MaterializeAgentHome(FencedRequest::new(
+                1, plan
+            )))
+            .await
+            .unwrap(),
+            ResponseFrame::MaterializeAgentHome(_)
+        ));
+        let mut launch = AgentLaunch {
+            operation_id: "agent:agt_commands:open:v1".into(),
+            request_sha256: String::new(),
+            agent_id: AgentSlot::new("agt_commands"),
+            cwd: cwd.to_str().unwrap().into(),
+            home: home.to_str().unwrap().into(),
+            program: manifest["node"].as_str().unwrap().into(),
+            args: vec![manifest["bridge"].as_str().unwrap().into()],
+            env: BTreeMap::from([("CODEX_HOME".into(), home.to_str().unwrap().into())]),
+        };
+        launch.request_sha256 = launch.payload_sha256();
         let settings = HostedAgentOpenSettings {
             coordinated_ingress: false,
             retained_json: false,
@@ -176,13 +177,11 @@ impl Native {
             recovered_context_sequence: None,
         };
         let (sender, updates) = tokio::sync::mpsc::channel(256);
-        let channel = transport
-            .attach_agent(
+        let (channel, _) = transport
+            .open_agent(
                 &handle,
-                &opened.receipt.resources.agent_id,
-                opened.authority_fence,
-                opened.receipt.conversation_id.0.as_ref(),
-                &opened.receipt.resources.worktree_path,
+                FencedRequest::new(1, launch),
+                None,
                 settings,
                 sender,
             )
@@ -195,10 +194,8 @@ impl Native {
             handle,
             channel,
             updates,
-            cwd: opened.receipt.resources.worktree_path.into(),
-            agent_home: opened.receipt.resources.home.into(),
-            runtime,
-            slot,
+            cwd,
+            agent_home: home,
         }
     }
 
@@ -245,9 +242,9 @@ impl Native {
             .exchange(
                 &self.handle,
                 RequestFrame::RuntimeStatus(RuntimeStatusRequest {
-                    sandbox_id: self.runtime.sandbox_id.clone(),
-                    generation: self.runtime.generation,
-                    home_identity: self.runtime.home_identity.clone(),
+                    sandbox_id: "sbx_commands".into(),
+                    generation: 1,
+                    home_identity: "a".repeat(43),
                 }),
             )
             .await
@@ -259,17 +256,18 @@ impl Native {
     }
 
     pub async fn close(mut self) {
-        let stop = HostedMutation::Stop(FencedRequest::new_v4(
-            FENCE,
-            v4::StopAgentPayload {
-                rt_op_id: operation_key(self.slot.as_str(), "stop_agent"),
-                slot: self.slot.clone(),
-            },
-            provenance(&self.runtime, Some(WORKSPACE)),
-        ));
         let closed = tokio::time::timeout(
             Duration::from_secs(5),
-            self.transport.exchange_mutation(&self.handle, &stop),
+            self.transport.exchange(
+                &self.handle,
+                RequestFrame::CloseAgent(FencedRequest::new(
+                    1,
+                    layer3_adapter::AgentCloseRequest::new(
+                        "agent:agt_commands:close:v1",
+                        AgentSlot::new("agt_commands"),
+                    ),
+                )),
+            ),
         )
         .await;
         let _ = reqwest::Client::builder()
@@ -284,26 +282,12 @@ impl Native {
             .await;
         self.child.stdin.take();
         let exited = tokio::time::timeout(Duration::from_secs(10), self.child.wait()).await;
-        let Ok(Ok(HostedMutationReceipt::Stop(stopped))) = closed else {
-            panic!("stop agent: {closed:?}")
-        };
-        assert_eq!(stopped.receipt.live_processes, 0);
+        assert!(
+            matches!(closed, Ok(Ok(ResponseFrame::CloseAgent(_)))),
+            "close agent: {closed:?}"
+        );
         assert!(exited.unwrap().unwrap().success());
     }
-}
-
-fn provenance(runtime: &v4::RuntimeIdentity, workspace_id: Option<&str>) -> v4::MutationProvenance {
-    v4::MutationProvenance {
-        originating_fence: FENCE,
-        runtime: runtime.clone(),
-        workspace_id: workspace_id.map(str::to_owned),
-    }
-}
-
-fn operation_key(resource_id: &str, action: &str) -> String {
-    DeterministicKeyTree::new(resource_id, "supervision-proof", FENCE)
-        .supervisor_operation_key(action)
-        .to_string()
 }
 
 impl Drop for Native {

@@ -53,7 +53,7 @@ impl Fixture {
         .unwrap()
     }
     async fn source(&self, create: bool) -> Ledger {
-        Ledger::open_historical_fixture(
+        Ledger::open(
             self.root.join("active"),
             self.config.clone(),
             create,
@@ -71,7 +71,11 @@ impl Fixture {
             .finish(
                 entry
                     .record
-                    .completed(&historical_home_removal(&operation, name))
+                    .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
+                        operation_id: operation.operation_id.clone(),
+                        request_sha256: operation.request_sha256.clone(),
+                        agent_id: AgentSlot::new(name),
+                    })
                     .unwrap(),
             )
             .await

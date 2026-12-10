@@ -1,7 +1,8 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
 use crate::ingress_budget::{ClassBounds, IngressBudget, OwnedWork};
-use crate::RuntimeObservation;
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest};
+use crate::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -60,6 +61,8 @@ impl HostedBackend for Source {
                     agent_skill_install: false,
                     agent_skill_upgrade: false,
                     agent_model_catalog: false,
+                    agent_resource_preparation: false,
+                    agent_process_restart: false,
                     exact_github_credential_route: false,
                     github_repository_scope: false,
                     sandbox_id: identity.sandbox_id.clone(),
@@ -70,7 +73,6 @@ impl HostedBackend for Source {
                     credential_ready: self.fault != 2,
                     restore_pending: false,
                     agent_processes: 1,
-                    owner_watermark: None,
                 }))
             },
         )
@@ -89,6 +91,16 @@ impl HostedBackend for Source {
         unreachable!()
     }
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
+        unreachable!()
+    }
+    async fn open_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: crate::hosted::HostedAgentOpenSettings,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         unreachable!()
     }
 }

@@ -14,7 +14,6 @@ enum FirstWrite {
 struct AdmissionStore {
     store: Arc<InMemorySandboxStore>,
     first: Mutex<Option<FirstWrite>>,
-    reservation_attempts: AtomicUsize,
 }
 
 impl AdmissionStore {
@@ -22,7 +21,6 @@ impl AdmissionStore {
         Arc::new(Self {
             store,
             first: Mutex::new(Some(first)),
-            reservation_attempts: AtomicUsize::new(0),
         })
     }
 }
@@ -33,7 +31,6 @@ impl AgentCommandStore for AdmissionStore {
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.reservation_attempts.fetch_add(1, Ordering::SeqCst);
         let first = self.first.lock().unwrap().take();
         match first {
             Some(FirstWrite::ConflictBeforeCommit) => return Err(CommandLedgerError::Conflict),
@@ -89,7 +86,6 @@ async fn terminal_authority_refusal_replays_despite_reservation_conflict() {
     let command_store = Arc::new(AdmissionStore {
         store: store.clone(),
         first: Mutex::new(None),
-        reservation_attempts: AtomicUsize::new(0),
     });
     let commands = AgentCommandService::new(command_store.clone(), Arc::new(access), authority);
     let caller = context("owner");
@@ -156,10 +152,13 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
     let payer = payer(credential(CredentialSource::Managed));
     ledger.lock().unwrap().add(&payer, 5);
     let funding = AgentTurnFunding::new(ledger.clone(), gateway(false));
-    let command_store = AdmissionStore::new(store.clone(), FirstWrite::LoseCommittedReply);
-    let commands = AgentCommandService::new(command_store.clone(), Arc::new(access), authority)
-        .with_model_credit_required(true)
-        .with_model_funding(Some(funding.clone()));
+    let commands = AgentCommandService::new(
+        AdmissionStore::new(store.clone(), FirstWrite::LoseCommittedReply),
+        Arc::new(access),
+        authority,
+    )
+    .with_model_credit_required(true)
+    .with_model_funding(Some(funding.clone()));
     let caller = context("owner");
     let admit = || {
         commands.admit(
@@ -169,30 +168,17 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
             submission("unknown-admission"),
         )
     };
-    let admitted = admit().await.unwrap();
-    assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
-    let page = PageRequest::default();
+    let accepted = admit().await.unwrap();
+    let page = PageRequest::new(1, None).unwrap();
     assert_eq!(
         funding.pending_commands(&page).await.unwrap().items,
-        vec![admitted.receipt.command_id.clone()]
+        vec![accepted.receipt.command_id.clone()]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
-    let replay = admit().await.unwrap();
-    assert_eq!(replay, admitted);
-    assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
-
-    let persisted = store.command_work_page(&page).await.unwrap().items;
-    assert_eq!(persisted.len(), 1);
-    let original = &persisted[0];
-    assert_eq!(
-        admitted.receipt.command_id,
-        original.receipt.envelope.command_id
-    );
-    assert_eq!(admitted.receipt.response_id, original.receipt.response_id);
-    assert!(original.work.dispatch.is_none());
+    assert_eq!(admit().await.unwrap().receipt, accepted.receipt);
     assert_eq!(
         funding.pending_commands(&page).await.unwrap().items,
-        vec![admitted.receipt.command_id]
+        vec![accepted.receipt.command_id]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 }

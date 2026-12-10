@@ -54,7 +54,9 @@ async fn execution_pins_survive_reopen_and_reject_cas_or_transaction_replacement
                     expected_revision: pinned.revision,
                     sandbox: Box::new(next),
                     event_at: NOW.into(),
-                    event: SandboxEventKind::CredentialChanged { key_generation: 1 }
+                    event: SandboxEventKind::WorkStepCompleted {
+                        step: SandboxWorkStep::RunInstall
+                    }
                 })
                 .await,
             Err(SandboxStoreError::Conflict)

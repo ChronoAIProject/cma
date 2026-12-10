@@ -5,8 +5,9 @@ use layer2_core::profiles::{
     SandboxProfileContent, SandboxProfileSnapshot, ThinkingEffort,
 };
 use layer2_core::sandbox::{
-    AgentOrigin, AgentWorkState, ConversationState, FirstMessageDelivery, FirstMessageRecord,
-    SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxWorkState,
+    AgentOrigin, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageDelivery,
+    FirstMessageRecord, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
+    SandboxWorkState, SandboxWorkStep,
 };
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SandboxProfileId, SubjectId,
@@ -31,7 +32,7 @@ fn active_sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                service_scopes: Vec::new(),
+                nyxid_services: Vec::new(),
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -56,7 +57,7 @@ fn active_sandbox() -> Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::settled(NOW.into()),
+        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 8,
@@ -109,7 +110,7 @@ fn ready_agent(sandbox: &Sandbox) -> Agent {
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -224,48 +225,4 @@ fn inspect_target_defers_ordinary_appends_while_first_message_is_unsettled() {
     agent.conversation.first_message.as_mut().unwrap().state = FirstMessageDelivery::Queued;
     sandbox.status = SandboxStatus::Paused;
     assert_eq!(inspect_lineage_target(&agent, &sandbox, &append), Ok(()));
-
-    // Retirement supersedes the same admitted append, including a retry that
-    // previously qualified for revival.
-    sandbox.status = SandboxStatus::Retiring;
-    assert_eq!(
-        inspect_lineage_target(&agent, &sandbox, &append),
-        Err(CommandReadiness::Reject(
-            CommandFailureCode::AgentUnavailable
-        ))
-    );
-}
-
-#[test]
-fn inspect_target_short_circuits_paused_message_directly_to_preparation() {
-    let mut sandbox = active_sandbox();
-    sandbox.status = SandboxStatus::Paused;
-    let mut agent = ready_agent(&sandbox);
-    agent.status = AgentStatus::Paused;
-    let message = admitted(&agent, AgentCommand::message("wake up"), None);
-    assert_eq!(
-        inspect_lineage_target(&agent, &sandbox, &message),
-        Err(CommandReadiness::NeedsPreparation)
-    );
-
-    let mut startup = message.clone();
-    startup.receipt.envelope.authorization.authority_id =
-        format!("agent-startup:{}", "a".repeat(64));
-    assert_eq!(inspect_lineage_target(&agent, &sandbox, &startup), Ok(()));
-
-    let interrupt = admitted(&agent, AgentCommand::Interrupt, Some(1));
-    assert_eq!(
-        inspect_lineage_target(&agent, &sandbox, &interrupt),
-        Err(CommandReadiness::Reject(
-            CommandFailureCode::TargetTurnChanged
-        ))
-    );
-
-    sandbox.status = SandboxStatus::Retiring;
-    assert_eq!(
-        inspect_lineage_target(&agent, &sandbox, &message),
-        Err(CommandReadiness::Reject(
-            CommandFailureCode::AgentUnavailable
-        ))
-    );
 }

@@ -122,28 +122,13 @@ async fn edited_reply_keeps_exact_body_owner_and_identity_in_public_history() {
                 } else {
                     changed_scope["answer_context"] = altered;
                 }
-                let refusal = read_receipt("owner-a", changed_scope).await.unwrap();
-                // AGUI message receipt lookup shares the 422 input contract.
-                // Responses receipt lookup retains its 409 contract.
                 assert_eq!(
-                    refusal.status(),
-                    if protocol == "agui" {
-                        StatusCode::UNPROCESSABLE_ENTITY
-                    } else {
-                        StatusCode::CONFLICT
-                    }
-                );
-                let problem: Value = serde_json::from_slice(
-                    &axum::body::to_bytes(refusal.into_body(), 4096)
+                    read_receipt("owner-a", changed_scope)
                         .await
-                        .unwrap(),
-                )
-                .unwrap();
-                if protocol == "agui" {
-                    assert_eq!(problem["code"], "idempotency_key_reused");
-                } else {
-                    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
-                }
+                        .unwrap()
+                        .status(),
+                    StatusCode::CONFLICT
+                );
             }
             let recovered = router
                 .clone()
@@ -175,19 +160,7 @@ async fn edited_reply_keeps_exact_body_owner_and_identity_in_public_history() {
                 ))
                 .await
                 .unwrap();
-            // A reused message key with different intent returns 422 (#4945).
-            assert_eq!(overwritten.status(), StatusCode::UNPROCESSABLE_ENTITY);
-            let problem: Value = serde_json::from_slice(
-                &axum::body::to_bytes(overwritten.into_body(), 4096)
-                    .await
-                    .unwrap(),
-            )
-            .unwrap();
-            if protocol == "agui" {
-                assert_eq!(problem["code"], "idempotency_key_reused");
-            } else {
-                assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
-            }
+            assert_eq!(overwritten.status(), StatusCode::CONFLICT);
             let history_path = "/api/v1/agui/events?thread_id=agt_edited&follow=false";
             let (status, history) = response(
                 &router,
