@@ -451,6 +451,8 @@ test('Omarchy profile uses the same native producer and its distinct image probe
         for (const name of probeModules) assert.ok(args.some(value => value.endsWith(`/.github/scripts/${name},target=/opt/${name},readonly`)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_CONTROL_TOKEN=[a-f0-9]{64}$/.test(value)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_HOME_IDENTITY=[A-Za-z0-9_-]{43}$/.test(value)));
+        // A home identity obliges the provider to supply the writable transfer root and name it.
+        assert.ok(args.includes('TMPDIR=/var/lib/cma-transfer') && args.includes('/var/lib/cma-transfer:rw,nosuid,nodev,size=536870912,uid=10001,gid=10001,mode=700'));
         return 'a'.repeat(64);
       }
       if (args[0] === 'start') return name;
