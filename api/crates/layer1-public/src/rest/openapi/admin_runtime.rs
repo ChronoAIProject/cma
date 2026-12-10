@@ -17,6 +17,7 @@ use utoipa::OpenApi;
         warm_pools::WarmPoolList,
         warm_pools::WarmPoolView,
         warm_pools::ConfigureWarmPoolBody,
+        warm_pools::WarmPoolRuntime,
         warm_pools::ResizeWarmPoolBody,
         warm_pools::ReconcileWarmPoolBody,
     ))

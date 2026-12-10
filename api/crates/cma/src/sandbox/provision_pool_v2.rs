@@ -54,7 +54,6 @@ pub(crate) struct ProvisionPoolV2Deps {
     pub cold_ready_wait_budget: Duration,
     pub max_reroute_attempts: usize,
     pub default_isolation_profile_sha256: String,
-    pub default_capacity: SandboxCapacity,
     pub cold_pools: Option<Arc<ColdPools>>,
     pub release_source: Option<Arc<dyn ReleaseDesiredSource>>,
 }
@@ -77,7 +76,6 @@ impl ProvisionPoolV2Deps {
             cold_ready_wait_budget: DEFAULT_COLD_WAIT_BUDGET,
             max_reroute_attempts: DEFAULT_MAX_REROUTE_ATTEMPTS,
             default_isolation_profile_sha256: unrestricted_isolation_profile_sha256(),
-            default_capacity: SandboxCapacity::default(),
             cold_pools: None,
             release_source: None,
         }
@@ -87,11 +85,9 @@ impl ProvisionPoolV2Deps {
         mut self,
         cold_pools: Arc<ColdPools>,
         isolation_profile_sha256: String,
-        capacity: SandboxCapacity,
     ) -> Self {
         self.cold_pools = Some(cold_pools);
         self.default_isolation_profile_sha256 = isolation_profile_sha256;
-        self.default_capacity = capacity;
         self
     }
 
@@ -108,6 +104,7 @@ pub(crate) struct ProvisionPoolV2Request {
     pub owner_id: SubjectId,
     pub lane: WarmPoolLane,
     pub image: String,
+    pub capacity: SandboxCapacity,
     pub isolation_profile_sha256: String,
     pub home_volume_request: HomeVolumeRequest,
     pub custom_pool_id: Option<String>,
@@ -122,7 +119,6 @@ impl ProvisionPoolV2Request {
         mut self,
         deps: &ProvisionPoolV2Deps,
         adapter: &dyn SandboxAdapter,
-        capacity: SandboxCapacity,
     ) -> Result<Option<ProvisionPoolV2Outcome>, ProvisionPoolV2Error> {
         if !self.home_volume_request.policy.is_native_vct() {
             return Ok(None);
@@ -138,8 +134,8 @@ impl ProvisionPoolV2Request {
                 cold_canary: false,
                 generation: 0,
                 image: layer3_adapter::released_image(self.image.clone()),
-                cpu_millis: capacity.cpu_millis,
-                memory_mib: capacity.memory_mib,
+                cpu_millis: self.capacity.cpu_millis,
+                memory_mib: self.capacity.memory_mib,
                 home: self.home_volume_request.policy.clone(),
             })
             .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
@@ -172,7 +168,15 @@ impl ProvisionPoolV2Request {
                 "warm pool generation for requested shape is draining/removing".into(),
             )),
             WritablePoolShape::Absent { next_generation } => {
-                if let Some(source) = &deps.release_source {
+                // Only a never-configured lane may wait for CD bootstrap. A disabled
+                // selection or an earlier immutable Agent shape provisions cold.
+                let bootstrap = deps
+                    .store
+                    .get_lane_release(self.lane)
+                    .await
+                    .map_err(|e| ProvisionPoolV2Error::Retryable(e.to_string()))?
+                    .is_none_or(|doc| doc.release.active_default_pool_id.is_none());
+                if let Some(source) = deps.release_source.as_ref().filter(|_| bootstrap) {
                     match source.desired_for_lane(self.lane).await {
                         Ok(Some(desired))
                             if plan.spec.same_logical_shape(&desired.configuration.spec)
@@ -209,7 +213,7 @@ impl ProvisionPoolV2Request {
                     deps.adapter.as_ref(),
                     pool_control,
                     &self.image,
-                    capacity,
+                    self.capacity,
                     &self.home_volume_request.policy,
                 )
                 .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;

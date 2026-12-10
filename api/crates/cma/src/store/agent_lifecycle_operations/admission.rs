@@ -202,7 +202,11 @@ impl MongoAgentLifecycleStore {
     ) -> Result<CreateResult, LifecycleCreateError> {
         use layer1_public::rest::creation_outcomes::is_covered_key;
 
-        let LifecycleAdmission { input, parent } = input.into();
+        let LifecycleAdmission {
+            input,
+            parent,
+            selection,
+        } = input.into();
         if canary_key::is_reserved(key) {
             return Err(StoreError::Malformed("reserved lifecycle key".into()).into());
         }
@@ -235,16 +239,30 @@ impl MongoAgentLifecycleStore {
         }
         record.creation_wire = creation_wire;
         record.creation_fence = creation_fence;
-        self.finish_create(record, release).await
+        self.finish_selected_create(record, release, selection)
+            .await
     }
 
+    #[cfg(test)]
     pub(super) async fn finish_create(
+        &self,
+        record: LifecycleRecord,
+        release: Option<(
+            &layer3_adapter::ReleasedRuntime,
+            layer2_core::released_runtime::ReleasedLane,
+        )>,
+    ) -> Result<CreateResult, LifecycleCreateError> {
+        self.finish_selected_create(record, release, None).await
+    }
+
+    async fn finish_selected_create(
         &self,
         mut record: LifecycleRecord,
         release: Option<(
             &layer3_adapter::ReleasedRuntime,
             layer2_core::released_runtime::ReleasedLane,
         )>,
+        selection: Option<crate::store::warm_pools_v2::selection::SelectedPool>,
     ) -> Result<CreateResult, LifecycleCreateError> {
         let owner = SubjectId::new(&record.owner);
         let request = &record.input.request;
@@ -305,64 +323,94 @@ impl MongoAgentLifecycleStore {
             record.released_lane = Some(lane);
         }
 
+        if let Some(pool) = &selection {
+            if record.input.capacity != Some(pool.capacity)
+                || record.input.resolved_image.as_deref() != Some(pool.image.as_str())
+                || record.input.request.image.is_some()
+                || record.input.request.sandbox_id.is_some()
+                || record.input.request.workspace_id.is_some()
+                || record.input.request.machine_included != pool.lane.is_machine()
+            {
+                return Err(StoreError::Malformed(
+                    "lifecycle input differs from the selected pool".into(),
+                )
+                .into());
+            }
+            record.released_lane = Some(if pool.lane.is_machine() {
+                layer2_core::released_runtime::ReleasedLane::Machine
+            } else {
+                layer2_core::released_runtime::ReleasedLane::Agent
+            });
+        }
         if self.fresh_machine_image_origin_enabled && record.admitted_machine_image().is_some() {
             record.fresh_machine_origin =
                 Some(crate::store::fresh_machine_origin::Admission::Admitted);
         }
-        let inserted = if release.is_some() || record.creation_fence.is_some() {
-            use crate::store::sandbox_mongo as transaction;
+        let inserted =
+            if selection.is_some() || release.is_some() || record.creation_fence.is_some() {
+                use crate::store::sandbox_mongo as transaction;
 
-            let database = self
-                .operations
-                .client()
-                .database(&self.operations.namespace().db);
-            let mut session = database.client().start_session().await.map_err(driver)?;
-            transaction::start_transaction(&mut session)
-                .await
-                .map_err(driver)?;
-            if let Some((store, (snapshot, lane))) = release {
-                match store.fence_snapshot(snapshot, lane, &mut session).await {
-                    Ok(()) => {}
-                    Err(SandboxStoreError::Conflict) => {
+                let database = self
+                    .operations
+                    .client()
+                    .database(&self.operations.namespace().db);
+                let mut session = database.client().start_session().await.map_err(driver)?;
+                transaction::start_transaction(&mut session)
+                    .await
+                    .map_err(driver)?;
+                if let Some(pool) = &selection {
+                    if !pool
+                        .current_in(&database, &mut session)
+                        .await
+                        .map_err(driver)?
+                    {
+                        session.abort_guarded().await.map_err(driver)?;
                         return Err(LifecycleCreateError::StaleReleasedRuntime);
                     }
-                    Err(error) => return Err(StoreError::Unavailable(error.to_string()).into()),
                 }
-            }
-            if let Some(fence) = &record.creation_fence {
-                let linked = super::super::creation_outcomes::link_operation(
-                    &database,
-                    &record.owner,
-                    fence,
-                    &record.id,
-                    &mut session,
-                )
-                .await
-                .map_err(driver)?;
-                if !linked {
-                    session.abort_guarded().await.map_err(driver)?;
-                    return self.read_winner(&record).await;
-                }
-            }
-            match self
-                .operations
-                .insert_one(&record)
-                .session(&mut session)
-                .await
-            {
-                Ok(_) => match transaction::commit_transaction(&mut session).await {
-                    transaction::CommitOutcome::Committed => Ok(()),
-                    transaction::CommitOutcome::Unknown(_) => {
-                        return self.read_winner(&record).await
+                if let Some((store, (snapshot, lane))) = release {
+                    match store.fence_snapshot(snapshot, lane, &mut session).await {
+                        Ok(()) => {}
+                        Err(SandboxStoreError::Conflict) => {
+                            return Err(LifecycleCreateError::StaleReleasedRuntime);
+                        }
+                        Err(error) => return Err(StoreError::Unavailable(error.to_string()).into()),
                     }
-                    transaction::CommitOutcome::Retry(error)
-                    | transaction::CommitOutcome::Failed(error) => Err(error),
-                },
-                Err(error) => Err(error),
-            }
-        } else {
-            self.operations.insert_one(&record).await.map(|_| ())
-        };
+                }
+                if let Some(fence) = &record.creation_fence {
+                    let linked = super::super::creation_outcomes::link_operation(
+                        &database,
+                        &record.owner,
+                        fence,
+                        &record.id,
+                        &mut session,
+                    )
+                    .await
+                    .map_err(driver)?;
+                    if !linked {
+                        session.abort_guarded().await.map_err(driver)?;
+                        return self.read_winner(&record).await;
+                    }
+                }
+                match self
+                    .operations
+                    .insert_one(&record)
+                    .session(&mut session)
+                    .await
+                {
+                    Ok(_) => match transaction::commit_transaction(&mut session).await {
+                        transaction::CommitOutcome::Committed => Ok(()),
+                        transaction::CommitOutcome::Unknown(_) => {
+                            return self.read_winner(&record).await
+                        }
+                        transaction::CommitOutcome::Retry(error)
+                        | transaction::CommitOutcome::Failed(error) => Err(error),
+                    },
+                    Err(error) => Err(error),
+                }
+            } else {
+                self.operations.insert_one(&record).await.map(|_| ())
+            };
         match inserted {
             Ok(_) => Ok(CreateResult::Created(record.id)),
             Err(error)
@@ -372,7 +420,8 @@ impl MongoAgentLifecycleStore {
                 self.read_winner(&record).await
             }
             Err(error)
-                if release.is_some() && error.contains_label("TransientTransactionError") =>
+                if (selection.is_some() || release.is_some())
+                    && error.contains_label("TransientTransactionError") =>
             {
                 Err(LifecycleCreateError::StaleReleasedRuntime)
             }

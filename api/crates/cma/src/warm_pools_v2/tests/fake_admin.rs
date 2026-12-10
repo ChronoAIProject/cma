@@ -65,9 +65,7 @@ pub(super) fn admit(
                     pool_id: write.pool_id.clone(),
                     shard_id: pool_shard_id(&write.pool_id),
                     lane_machine: write.lane.is_machine(),
-                    mode: write
-                        .mode
-                        .unwrap_or(layer2_core::warm_pool::WarmPoolMode::OperatorCustom),
+                    mode: layer2_core::warm_pool::WarmPoolMode::LaneDefault,
                     status: WarmPoolStatus::Preparing,
                     isolation_profile_sha256: write.isolation_profile_sha256.clone(),
                     target_replicas: replicas,
@@ -88,6 +86,14 @@ pub(super) fn admit(
             record
         }
     };
+    if write.configuration.is_some() {
+        if let Some(lane) = state.lanes.get_mut(&write.lane) {
+            lane.active_default_pool_id = Some(write.pool_id.clone());
+            lane.active_image = Some(record.configuration.spec.image.uri.clone());
+            lane.active_operator_replicas = write.target_replicas;
+            lane.release_seq += 1;
+        }
+    }
     state.targets.insert(write.pool_id.clone(), record.clone());
     if let Some(key) = ledger_key {
         state

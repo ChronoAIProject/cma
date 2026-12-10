@@ -11,7 +11,6 @@ use layer2_core::warm_pool::{
     LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind, PoolOpLease, WarmPoolLane,
 };
 use layer3_adapter::agent_sandbox::NativePoolBinding;
-use layer3_adapter::{HomeVolumePolicy, SandboxCapacity};
 
 use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
 use super::commit_events;
@@ -37,8 +36,6 @@ pub(crate) struct WarmPoolV2StoreBridge {
     store: Arc<dyn WarmPoolV2Store>,
     permits: Arc<dyn MutationPermitStore>,
     planner: Arc<dyn PoolPlanner>,
-    default_home: HomeVolumePolicy,
-    default_capacity: SandboxCapacity,
     next_op: AtomicU64,
 }
 
@@ -47,15 +44,11 @@ impl WarmPoolV2StoreBridge {
         store: Arc<dyn WarmPoolV2Store>,
         permits: Arc<dyn MutationPermitStore>,
         planner: Arc<dyn PoolPlanner>,
-        default_home: HomeVolumePolicy,
-        default_capacity: SandboxCapacity,
     ) -> Self {
         Self {
             store,
             permits,
             planner,
-            default_home,
-            default_capacity,
             next_op: AtomicU64::new(0),
         }
     }
@@ -434,7 +427,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
                 let config = write.configuration.as_ref().ok_or_else(|| {
                     WarmPoolV2Error::Plan("missing warm pool configuration".into())
                 })?;
-                AdminPoolWriteKind::CreateOrUpdate {
+                AdminPoolWriteKind::Create {
                     image: config.spec.image.uri.clone(),
                     lane: write.lane,
                     target_replicas: write.target_replicas.unwrap_or(0),
@@ -461,7 +454,6 @@ impl PoolStore for WarmPoolV2StoreBridge {
             kind,
             expected_revision: write.expected_revision,
             configuration: write.configuration.clone(),
-            mode_override: write.mode,
             now_ms: write.now_ms,
         };
         let admit = self.store.tx_admin_admit_pool_op(&req);
@@ -477,6 +469,8 @@ impl PoolStore for WarmPoolV2StoreBridge {
                 tracing::debug!(pool_id = %outcome.pool_id, status_code = outcome.status_code, status = %outcome.status, target_replicas = outcome.target_replicas, settled_at_ms = outcome.settled_at_ms, "warm pool v2 admin write settled replay");
                 Ok(AdminAdmission::Settled(self.project_target(target)?))
             }
+            AdminAdmitOutcome::Active => Ok(AdminAdmission::Active),
+            AdminAdmitOutcome::Ambiguous => Ok(AdminAdmission::Ambiguous),
             AdminAdmitOutcome::PayloadMismatch => Ok(AdminAdmission::PayloadMismatch),
             AdminAdmitOutcome::RevisionConflict => Ok(AdminAdmission::RevisionConflict),
             AdminAdmitOutcome::NotFound => Ok(AdminAdmission::NotFound),

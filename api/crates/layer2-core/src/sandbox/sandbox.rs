@@ -74,6 +74,16 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    pub fn runtime_capacity(&self) -> layer3_adapter::SandboxCapacity {
+        self.lifecycle.trigger_pool.as_ref().map_or_else(
+            || layer3_adapter::SandboxCapacity {
+                cpu_millis: self.profile.content.cpu_millis,
+                memory_mib: self.profile.content.memory_mib,
+            },
+            |allocation| allocation.capacity,
+        )
+    }
+
     /// Read the stored operation identity and fence, including after settlement.
     pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
         self.lifecycle.op_lease.as_ref()

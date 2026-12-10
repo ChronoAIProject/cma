@@ -13,11 +13,22 @@ use super::{
 const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
 const MAX_PAUSED_NOTICE_BYTES: usize = 512;
 
+/// Runtime allocation chosen at admission for a Trigger with an implicit size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerPoolAllocation {
+    pub profile: crate::profiles::SandboxProfileRef,
+    pub capacity: layer3_adapter::SandboxCapacity,
+    pub managed_image: Option<String>,
+}
+
 /// All durable lifecycle data that is not part of runtime or credential authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxLifecycleMetadata {
     pub next_authority: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_pool: Option<TriggerPoolAllocation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retirement_archive: Option<super::retirement_archive::RetirementArchiveRequirement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +108,7 @@ impl Default for SandboxLifecycleMetadata {
         Self {
             next_authority: 1,
             retirement_archive: None,
+            trigger_pool: None,
             interruption: None,
             home: None,
             home_recovery: None,

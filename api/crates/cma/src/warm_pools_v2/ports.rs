@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use layer2_core::warm_pool::{
     LaneCandidateRelease, LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind,
-    PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
+    PoolOpLease, WarmPoolLane, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
 };
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolConfiguration, NativePoolSpec, PoolReconcileTrace,
@@ -115,7 +115,7 @@ pub(crate) struct AdminPoolWrite {
     pub(crate) payload_digest: String,
     pub(crate) pool_id: String,
     pub(crate) lane: WarmPoolLane,
-    pub(crate) mode: Option<WarmPoolMode>,
+
     pub(crate) configuration: Option<NativePoolConfiguration>,
     pub(crate) isolation_profile_sha256: String,
     pub(crate) target_replicas: Option<u32>,
@@ -128,6 +128,8 @@ pub(crate) struct AdminPoolWrite {
 /// The ledger's answer to an operator write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AdminAdmission {
+    Active,
+    Ambiguous,
     /// Newly admitted, or a replay of a write still executing.
     Accepted(PoolTargetRecord),
     /// A replay of a write whose reconcile already settled.

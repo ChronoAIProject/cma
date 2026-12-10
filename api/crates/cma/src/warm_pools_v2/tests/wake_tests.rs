@@ -250,6 +250,7 @@ async fn a_released_pointer_move_during_a_lane_pass_stages_without_the_safety_ti
         },
         None,
         changed.clone(),
+        None,
     ));
     assert!(Arc::ptr_eq(&source.changed(), &changed));
     let controller = Arc::new(LaneReleaseController::new(

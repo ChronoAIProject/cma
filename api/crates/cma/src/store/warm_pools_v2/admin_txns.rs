@@ -6,8 +6,8 @@
 
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
 use layer2_core::warm_pool::{
-    admit, pool_shard_id, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
-    WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, WarmPoolTarget, MAX_TARGET_REPLICAS,
+    admit, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest, WarmPoolAdmissionState,
+    WarmPoolMode, WarmPoolStatus,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -19,7 +19,7 @@ use super::{
         admin_payload_digest, hex_to_32_bytes, insert_admin_claim_in_session, operation_claim_id,
     },
     documents::{
-        decode_lane_release, decode_target, encode_serde, encode_target, AdminSettledOutcome,
+        decode_lane_release, decode_target, encode_serde, AdminSettledOutcome,
         PendingAdminSettlement,
     },
     lease_ops::clear_pool_lease_and_advance_fence,
@@ -73,7 +73,7 @@ impl MongoWarmPoolV2Store {
                         }
                         let target_raw = self
                             .targets
-                            .find_one(doc! { "_id": &req.pool_id })
+                            .find_one(doc! { "_id": existing.get_str("pool_id").map_err(|_| WarmPoolV2StoreError::Invalid("admin receipt pool_id"))? })
                             .session(&mut *tx)
                             .await?
                             .ok_or(WarmPoolV2StoreError::NotFound)?;
@@ -107,88 +107,10 @@ impl MongoWarmPoolV2Store {
 
                 // 2. Apply domain mutation under revision CAS + 5-state concurrency matrix.
                 let (target, immediate_settled) = match &req.kind {
-                    AdminPoolWriteKind::CreateOrUpdate {
-                        image,
-                        lane,
-                        target_replicas,
-                        isolation_profile_sha256,
-                    } => {
-                        if image.trim().is_empty() || *target_replicas > MAX_TARGET_REPLICAS {
-                            return Err(WarmPoolV2StoreError::Invalid("admin_create_or_update"));
-                        }
-                        match self
-                            .targets
-                            .find_one(doc! { "_id": &req.pool_id })
-                            .session(&mut *tx)
-                            .await?
-                        {
-                            None => {
-                                if req.expected_revision.is_some() {
-                                    return Ok(AdminAdmitOutcome::NotFound);
-                                }
-                                let row = WarmPoolTargetDoc {
-                                    target: WarmPoolTarget {
-                                        pool_id: req.pool_id.clone(),
-                                        shard_id: pool_shard_id(&req.pool_id),
-                                        lane_machine: lane.is_machine(),
-                                        mode: req
-                                            .mode_override
-                                            .unwrap_or(WarmPoolMode::OperatorCustom),
-                                        status: WarmPoolStatus::Preparing,
-                                        isolation_profile_sha256: isolation_profile_sha256.clone(),
-                                        target_replicas: *target_replicas,
-                                        operator_replicas: Some(*target_replicas),
-                                        active_claims: 0,
-                                        release_seq: 0,
-                                        retire_eligible_after_ms: None,
-                                        last_detached_at_ms: req.now_ms,
-                                        idle_ttl_ms: None,
-                                        op_lease: None,
-                                    },
-                                    image: image.clone(),
-                                    configuration: req.configuration.clone(),
-                                    binding: None,
-                                    revision: 1,
-                                    last_op_fence: 0,
-                                    reconcile_requested: true,
-                                    pending_admin_settlement: pending_settlement.clone(),
-                                    observed_ready_replicas: 0,
-                                    observed_spec_replicas: 0,
-                                    last_reconciled_at_ms: None,
-                                    last_error: None,
-                                    created_at_ms: req.now_ms,
-                                    updated_at_ms: req.now_ms,
-                                };
-                                let encoded = encode_target(&row)?;
-                                self.targets.insert_one(encoded).session(&mut *tx).await?;
-                                (row, None)
-                            }
-                            Some(raw) => {
-                                let current = decode_target(&raw)?;
-                                if req
-                                    .expected_revision
-                                    .is_some_and(|rev| current.revision != rev)
-                                {
-                                    return Ok(AdminAdmitOutcome::RevisionConflict);
-                                }
-                                let Some(updated) = self
-                                    .apply_resize_in_session(
-                                        tx,
-                                        req,
-                                        &current,
-                                        *target_replicas,
-                                        pending_settlement.as_ref(),
-                                    )
-                                    .await?
-                                else {
-                                    return Ok(AdminAdmitOutcome::PoolNotWritable {
-                                        status: current.target.status,
-                                    });
-                                };
-                                (updated, None)
-                            }
-                        }
-                    }
+                    AdminPoolWriteKind::Create {..} => match self.create_selected(tx,req,pending_settlement.as_ref()).await? {
+                        Ok(row) => (row,None),
+                        Err(refusal) => return Ok(refusal),
+                    },
                     AdminPoolWriteKind::Resize { .. } | AdminPoolWriteKind::Reconcile => {
                         let override_replicas = match &req.kind {
                             AdminPoolWriteKind::Resize { target_replicas } => {
@@ -326,7 +248,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    async fn apply_resize_in_session(
+    pub(super) async fn apply_resize_in_session(
         &self,
         tx: &mut ClientSession,
         req: &AdminPoolWriteRequest,
@@ -363,26 +285,6 @@ impl MongoWarmPoolV2Store {
             PreemptionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
             PreemptionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
         };
-
-        // Propagate operator replica override to lane_releases when resizing the active lane default.
-        if current.target.mode == WarmPoolMode::LaneDefault {
-            let _ = self
-                .lane_releases
-                .update_one(
-                    doc! {
-                        "_id": current.target.lane().as_str(),
-                        "active_default_pool_id": &req.pool_id,
-                    },
-                    doc! {
-                        "$set": {
-                            "active_operator_replicas": i64::from(target_replicas),
-                            "updated_at_ms": req.now_ms,
-                        }
-                    },
-                )
-                .session(&mut *tx)
-                .await?;
-        }
 
         let mut updated = current.clone();
         updated.target.target_replicas = target_replicas;
@@ -432,12 +334,45 @@ impl MongoWarmPoolV2Store {
             return Ok(ExistingResizeOutcome::RevisionConflict);
         }
         let replicas = override_replicas.unwrap_or(current.target.target_replicas);
+        let resize_state = WarmPoolAdmissionState::new(current.target.status, current.target.mode);
+        if admit(
+            resize_state,
+            WarmPoolAdmissionRequest::Resize {
+                target_replicas: replicas,
+            },
+        ) != WarmPoolAdmissionDecision::Admit
+        {
+            return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
+        }
+        if override_replicas.is_some()
+            && matches!(
+                current.target.status,
+                WarmPoolStatus::Preparing | WarmPoolStatus::Active
+            )
+        {
+            let lane = self.admin_lane(tx, current.target.lane()).await?;
+            if lane.active_default_pool_id.as_deref() == Some(req.pool_id.as_str()) {
+                if current.target.operator_replicas != Some(replicas) {
+                    self.write_selection(
+                        tx,
+                        &lane,
+                        &req.pool_id,
+                        &current.image,
+                        replicas,
+                        req.now_ms,
+                    )
+                    .await?;
+                }
+            } else if replicas > 0 || current.target.mode != WarmPoolMode::OperatorCustom {
+                return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
+            }
+        }
         match self
             .apply_resize_in_session(tx, req, &current, replicas, pending)
             .await?
         {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),
-            None => Ok(ExistingResizeOutcome::NotWritable(current.target.status)),
+            None => Err(WarmPoolV2StoreError::Superseded),
         }
     }
 

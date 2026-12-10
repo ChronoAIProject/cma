@@ -32,6 +32,9 @@ use crate::sandbox::native_prepared::{
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
+#[path = "prepared_plan.rs"]
+mod prepared_plan;
+
 /// Durable prepared-buffer adapter reading and updating `native_prepared_sandboxes`.
 pub(crate) struct MongoPreparedBufferPort {
     native_prepared: Collection<Document>,
@@ -85,56 +88,6 @@ impl MongoPreparedBufferPort {
             return Err("prepared lane release changed".into());
         }
         Ok((release, lane))
-    }
-
-    async fn sync_plan(
-        &self,
-        lane: WarmPoolLane,
-        image: &str,
-        target: usize,
-    ) -> Result<(), String> {
-        let target = i32::try_from(target).map_err(|error| error.to_string())?;
-        let plan = self.plans.for_release(lane, image)?;
-        if target > 0 && plan.is_none() {
-            return Err("prepared lane target lacks a plan".into());
-        }
-        let value = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
-        let id = target_document_id(lane);
-        let spec = doc! {"kind":"target", "target":target, "plan":value,
-        "document_schema_version":crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION};
-        if self
-            .native_prepared
-            .find_one({
-                let mut matched = spec.clone();
-                matched.insert("_id", id);
-                matched
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .is_some()
-        {
-            return Ok(());
-        }
-        let (release, released_lane) = self.current_release(lane, image)?;
-        self.pools
-            .run_snapshot_tx(|session, _| {
-                let spec = &spec;
-                let release = &release;
-                Box::pin(async move {
-                    self.reservations
-                        .fence_released_admission(release, released_lane, &mut *session)
-                        .await
-                        .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
-                    self.native_prepared
-                        .update_one(doc! {"_id":id}, doc! {"$inc":{"fence":1_i64}, "$set":spec})
-                        .upsert(true)
-                        .session(session)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .await
-            .map_err(|error| error.to_string())
     }
 }
 
@@ -300,10 +253,8 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         image: &str,
         sandbox: &SandboxId,
     ) -> Result<HomeVolumeRequest, String> {
-        let plan = self
-            .plans
-            .for_release(lane, image)?
-            .ok_or_else(|| "prepared refill has no lane plan".to_owned())?;
+        let (_, plan) = self.selected_plan(lane, image).await?;
+        let plan = plan.ok_or_else(|| "prepared refill has no lane plan".to_owned())?;
         self.worker
             .reserve_home_request(sandbox, &plan)
             .await
@@ -315,10 +266,11 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         _: &dyn WarmPoolV2Store,
         slot: PreparedSlotAdoption<'_>,
     ) -> Result<Option<String>, String> {
-        let plan = self
-            .plans
-            .for_release(slot.lane, slot.image)?
-            .ok_or_else(|| "prepared refill has no lane plan".to_owned())?;
+        let (selected, plan) = self.selected_plan(slot.lane, slot.image).await?;
+        let selected = selected
+            .filter(|s| s.replicas > 0 && s.id == slot.claim.pool_id)
+            .ok_or("prepared selection changed")?;
+        let plan = plan.ok_or_else(|| "prepared refill has no lane plan".to_owned())?;
         let row = plan
             .adopted_slot_document(slot.sandbox_id, slot.authority, &now_rfc3339())
             .map_err(|error| error.to_string())?;
@@ -344,6 +296,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         self.pools
             .run_snapshot_tx(|session, _| {
                 let row = &row;
+                let selected = &selected;
                 let lease = &lease;
                 let live = &live;
                 let plan = &plan;
@@ -353,6 +306,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                         .fence_released_admission(release, released_lane, &mut *session)
                         .await
                         .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
+                    self.fence_selected(selected, session).await?;
                     let held = self
                         .pools
                         .claim_leases

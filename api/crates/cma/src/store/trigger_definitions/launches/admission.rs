@@ -278,6 +278,29 @@ async fn admit_once(
     )
     .await
     .map_err(AttemptError::from)?;
+    let mut captured = launch.clone();
+    let target = &trigger.revision.content.target;
+    captured.pool_allocation = if let Some(inline) = &target.inline {
+        use crate::store::warm_pools_v2::{selection, WarmPoolV2StoreError};
+        selection::read_in(
+            &database,
+            layer2_core::warm_pool::WarmPoolLane::Agent,
+            Some(&mut *session),
+        )
+        .await
+        .map_err(|error| match error {
+            WarmPoolV2StoreError::Mongo(error) => AttemptError::Driver(error),
+            error => AttemptError::Domain(unavailable(error)),
+        })?
+        .map(|pool| layer2_core::sandbox::TriggerPoolAllocation {
+            profile: target.sandbox_profile.clone(),
+            capacity: pool.capacity,
+            managed_image: inline.image.is_none().then_some(pool.image),
+        })
+    } else {
+        None
+    };
+    let launch = &captured;
     let trigger =
         counters::record_admission(store, trigger, launch.state == LaunchState::Ready, session)
             .await

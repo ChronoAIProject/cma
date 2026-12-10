@@ -56,6 +56,9 @@ pub(super) fn launch_document(
     if home_capacity_admission {
         document.insert("home_capacity_admission", true);
     }
+    if let Some(allocation) = &launch.pool_allocation {
+        document.insert("pool_allocation", encode(allocation)?);
+    }
     if let Some(initiation) = &launch.initiation {
         document.insert("launch_initiation", encode(initiation)?);
     }
@@ -71,6 +74,11 @@ pub(super) fn launch_document(
 pub(super) fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError> {
     require_version(document).map_err(corrupt)?;
     let mut launch: Launch = read_record(document).map_err(corrupt)?;
+    launch.pool_allocation = document
+        .get("pool_allocation")
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+        .transpose()
+        .map_err(|error| corrupt(error.to_string()))?;
     launch.initiation = document
         .get("launch_initiation")
         .map(|value| {

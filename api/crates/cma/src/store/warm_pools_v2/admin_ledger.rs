@@ -108,7 +108,7 @@ pub(super) fn admin_payload_digest(
     req: &AdminPoolWriteRequest,
 ) -> Result<String, WarmPoolV2StoreError> {
     let canonical = match &req.kind {
-        AdminPoolWriteKind::CreateOrUpdate {
+        AdminPoolWriteKind::Create {
             image,
             lane,
             target_replicas,

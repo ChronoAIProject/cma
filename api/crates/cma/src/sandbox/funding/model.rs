@@ -221,8 +221,8 @@ pub(super) fn generation(sandbox: &Sandbox) -> u64 {
 pub(super) fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     Allocation {
         running: true,
-        cpu_millis: sandbox.profile.content.cpu_millis,
-        memory_mib: sandbox.profile.content.memory_mib,
+        cpu_millis: sandbox.runtime_capacity().cpu_millis,
+        memory_mib: sandbox.runtime_capacity().memory_mib,
         disk_gib: sandbox
             .lifecycle
             .home

@@ -307,7 +307,22 @@ impl NativePreparedWorkerV2 {
         if !self.can_mutate_lane(lane) {
             return Ok(());
         }
-        let desired = self.targets.for_lane(lane);
+        let configured = self.targets.for_lane(lane);
+        let enabled = match (
+            rel.active_default_pool_id.as_ref(),
+            rel.active_operator_replicas,
+        ) {
+            (None, _) => false,
+            (Some(_), Some(replicas)) => replicas > 0,
+            (Some(id), None) if configured > 0 => self
+                .store
+                .get_target(id)
+                .await
+                .map_err(|e| e.to_string())?
+                .is_some_and(|row| row.target.target_replicas > 0),
+            _ => false,
+        };
+        let desired = if enabled { configured } else { 0 };
         let Some(img) = rel.active_image.as_deref() else {
             return Ok(());
         };
@@ -406,12 +421,7 @@ impl NativePreparedWorkerV2 {
         }
         let deficit = (desired - counts.matching_live).min(self.max_refills_per_pass);
         // Defer refill on cache miss when the lane pins active_default_pool_id.
-        let pool = if pid.is_some() {
-            cached
-        } else {
-            self.adapter.select_cached(img, Some(lane))
-        };
-        let Some(pool) = pool else {
+        let Some(pool) = cached else {
             summary.skipped_no_pool += deficit;
             return Ok(());
         };

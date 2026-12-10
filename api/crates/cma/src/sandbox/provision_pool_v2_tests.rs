@@ -410,6 +410,7 @@ fn test_request(image: &str) -> ProvisionPoolV2Request {
     )
     .unwrap();
     ProvisionPoolV2Request {
+        capacity: Default::default(),
         ctx: OperationContext {
             sandbox_id: sandbox_id.clone(),
             resource: OperationResource::Sandbox,
