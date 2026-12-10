@@ -2,7 +2,7 @@ use super::*;
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
     SandboxOwnerWatermark, SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_PATH,
-    SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
+    SANDBOX_OWNER_CHALLENGE_TTL_MS, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_WATERMARK_PATH,
 };
 
 impl ProviderHostedControlTransport {
@@ -28,7 +28,7 @@ impl ProviderHostedControlTransport {
             .sandbox_owner_exchange(handle, SANDBOX_OWNER_CHALLENGE_PATH, owner)
             .await?;
         if &reply.owner != owner
-            || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
+            || reply.nonce_valid_for_ms != SANDBOX_OWNER_CHALLENGE_TTL_MS
             || uuid::Uuid::parse_str(&reply.nonce).is_err()
         {
             return Err(rejected());
@@ -118,9 +118,21 @@ impl ProviderHostedControlTransport {
                     return Err(AdapterError::AccessRevoked);
                 }
             }
-            serde_json::from_slice(&bytes).map_err(|_| rejected())
+            serde_json::from_slice(&bytes).map_err(|_| {
+                if path == SANDBOX_OWNER_CHALLENGE_PATH
+                    && serde_json::from_slice::<serde_json::Value>(&bytes)
+                        .is_ok_and(|reply| reply.get("valid_for_ms").is_some())
+                {
+                    AdapterError::Rejected(
+                        "sandbox_receiver_contract_mismatch: expected an epoch receiver challenge"
+                            .into(),
+                    )
+                } else {
+                    rejected()
+                }
+            })
         };
-        tokio::time::timeout(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS), exchange)
+        tokio::time::timeout(Duration::from_secs(1), exchange)
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox ownership exchange timed out".into()))?
     }
@@ -148,7 +160,7 @@ mod tests {
 
     #[tokio::test]
     async fn sandbox_owner_confirms_through_exact_authenticated_handle() {
-        for replaced in [false, true] {
+        for (replaced, legacy) in [(false, false), (true, false), (false, true)] {
             let listener = listener().await;
             let address = listener.local_addr().unwrap();
             let transport = ProviderHostedControlTransport::for_retained_provider(
@@ -179,6 +191,7 @@ mod tests {
                     "discover",
                 ]
                 .into_iter()
+                .take(if legacy { 3 } else { 6 })
                 .enumerate()
                 {
                     let (mut stream, _) = listener.accept().await.unwrap();
@@ -203,7 +216,11 @@ mod tests {
                             serde_json::from_str::<SandboxTransportOwner>(body).unwrap(),
                             expected
                         );
-                        serde_json::json!({"owner": expected, "nonce": nonce, "valid_for_ms": SANDBOX_RECEIVER_LEASE_MS})
+                        if legacy {
+                            serde_json::json!({"owner": expected, "nonce": nonce, "valid_for_ms": 1_000})
+                        } else {
+                            serde_json::json!({"owner": expected, "nonce": nonce, "nonce_valid_for_ms": SANDBOX_OWNER_CHALLENGE_TTL_MS})
+                        }
                     } else {
                         assert!(
                             request.starts_with("POST /proxy/runtime/manager-ownership/confirm ")
@@ -217,10 +234,15 @@ mod tests {
                 }
             });
             let handle = RuntimeHandle("runtime-fixture".into());
-            let challenge = transport
-                .challenge_sandbox_owner(&handle, &owner)
-                .await
-                .unwrap();
+            let challenge = transport.challenge_sandbox_owner(&handle, &owner).await;
+            if legacy {
+                assert!(
+                    matches!(challenge, Err(AdapterError::Rejected(detail)) if detail.contains("sandbox_receiver_contract_mismatch"))
+                );
+                server.await.unwrap();
+                continue;
+            }
+            let challenge = challenge.unwrap();
             let result = transport
                 .confirm_sandbox_owner(
                     &handle,

@@ -239,8 +239,8 @@ async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
         epoch: 9,
     };
     let expired = registry.challenge_sandbox(owner.clone()).await.unwrap();
-    assert_eq!(expired.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
-    tokio::time::advance(Duration::from_millis(expired.valid_for_ms)).await;
+    assert_eq!(expired.nonce_valid_for_ms, SANDBOX_OWNER_CHALLENGE_TTL_MS);
+    tokio::time::advance(Duration::from_millis(expired.nonce_valid_for_ms)).await;
     assert!(registry
         .confirm_sandbox(SandboxOwnerConfirmation {
             owner: owner.clone(),
@@ -286,36 +286,64 @@ async fn confirmed_sandbox_survives_delay_but_never_reuses_unconfirmed_custody()
     };
     async fn bind(registry: &ManagerOwnership, owner: &SandboxTransportOwner) -> Result<()> {
         let challenge = registry.challenge_sandbox(owner.clone()).await?;
-        registry.confirm_sandbox(SandboxOwnerConfirmation {
-            owner: owner.clone(),
-            nonce: challenge.nonce,
-        }).await?;
+        registry
+            .confirm_sandbox(SandboxOwnerConfirmation {
+                owner: owner.clone(),
+                nonce: challenge.nonce,
+            })
+            .await?;
         Ok(())
     }
     bind(&registry, &owner).await.unwrap();
-    let old = registry.sandbox_session("sandbox", Some(owner.clone())).await.unwrap();
+    let old = registry
+        .sandbox_session("sandbox", Some(owner.clone()))
+        .await
+        .unwrap();
     let permit = old.permit().await.unwrap();
     tokio::time::advance(Duration::from_secs(31)).await;
-    old.check_current().await.expect("delayed result is still owned");
+    old.check_current()
+        .await
+        .expect("delayed result is still owned");
     drop(permit);
-    old.permit().await.expect("same receiver still admits queued work");
+    old.permit()
+        .await
+        .expect("same receiver still admits queued work");
 
-    let next = SandboxTransportOwner { epoch: 2, instance_id: "successor".into(), ..owner.clone() };
+    let next = SandboxTransportOwner {
+        epoch: 2,
+        instance_id: "successor".into(),
+        ..owner.clone()
+    };
     let staging_path = fixture.0.join("sandbox.json.staging");
     std::fs::create_dir(&staging_path).unwrap();
-    assert_eq!(bind(&registry, &next).await.unwrap_err().code, "manager_ownership_record_invalid");
+    assert_eq!(
+        bind(&registry, &next).await.unwrap_err().code,
+        "manager_ownership_record_invalid"
+    );
     assert!(old.permit().await.is_err());
-    assert!(registry.sandbox_session("sandbox", Some(next.clone())).await.is_err());
+    assert!(registry
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
     std::fs::remove_dir(staging_path).unwrap();
     bind(&registry, &next).await.unwrap();
-    assert!(registry.sandbox_session("sandbox", Some(next.clone())).await.is_ok());
+    assert!(registry
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_ok());
     assert!(old.permit().await.is_err());
     let restarted = fixture.registry();
-    assert!(restarted.sandbox_session("sandbox", Some(next.clone())).await.is_err());
+    assert!(restarted
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
     assert!(restarted.sandbox_session("sandbox", None).await.is_err());
     bind(&restarted, &next).await.unwrap();
     restarted.revoke_sandbox(next.clone()).await.unwrap();
-    assert!(restarted.sandbox_session("sandbox", Some(next.clone())).await.is_err());
+    assert!(restarted
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
     assert!(restarted.challenge_sandbox(next).await.is_err());
 }
 

@@ -9,7 +9,7 @@ use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_RECEIVER_LEASE_MS,
+    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_TTL_MS,
 };
 use crate::provider::SandboxClient;
 use crate::wire::{v4::RuntimeIdentity, RequestFrame, ResponseFrame};
@@ -65,7 +65,7 @@ impl HostedControlTransport for Transport {
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: self.nonce.into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: SANDBOX_OWNER_CHALLENGE_TTL_MS,
         })
     }
 
@@ -147,7 +147,7 @@ async fn sandbox_owner_challenge_reaches_each_configured_provider_transport() {
             .unwrap_or_else(|error| panic!("challenge for {}: {error}", transport.handle.0));
         assert_eq!(challenge.owner, transport.owner);
         assert_eq!(challenge.nonce, transport.nonce);
-        assert_eq!(challenge.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
+        assert_eq!(challenge.nonce_valid_for_ms, SANDBOX_OWNER_CHALLENGE_TTL_MS);
         assert_eq!(*transport.calls.lock().unwrap(), ["challenge"]);
     }
 }

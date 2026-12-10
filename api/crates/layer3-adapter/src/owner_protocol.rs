@@ -357,7 +357,8 @@ pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/chall
 pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
 pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/watermark";
 pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
-pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
+/// Maximum age of an unused Sandbox ownership challenge.
+pub const SANDBOX_OWNER_CHALLENGE_TTL_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,7 +425,7 @@ impl SandboxTransportOwner {
 pub struct SandboxOwnerChallenge {
     pub owner: SandboxTransportOwner,
     pub nonce: String,
-    pub valid_for_ms: u64,
+    pub nonce_valid_for_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
