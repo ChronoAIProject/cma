@@ -1,0 +1,71 @@
+name: Diagnose runtime canary stage
+
+# Throwaway diagnosis: Staging CD's runtime canary fails without naming its
+# stage. This runs the same contract campaign against the manual images built
+# from this branch's parent and shows only the campaign's public-safe stage line.
+on:
+  push:
+    branches: [diag/runtime-canary-stage-1210]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cma-runtime
+            profile: default
+          - name: cma-runtime-omarchy
+            profile: omarchy
+    env:
+      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - name: Pull the manual image
+        run: docker pull "$IMAGE"
+      - name: Show the image identity and labels
+        run: |
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" | jq -S .
+      - name: Run the runtime image contract campaign
+        run: |
+          reference="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
+          if [[ ! "$reference" =~ ^ghcr\.io/chronoaiproject/cma-runtime(-omarchy)?@sha256:[0-9a-f]{64}$ ]]; then
+            echo "DIAG image reference is not a repository digest"
+            exit 1
+          fi
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "DIAG image carries no usable revision label"
+            exit 1
+          fi
+          # The default lane leaves the profile unset, exactly as Staging CD does.
+          if [[ "$PROFILE" == omarchy ]]; then
+            export CMA_RUNTIME_EVIDENCE_PROFILE=omarchy
+          fi
+          evidence="$RUNNER_TEMP/evidence.json"
+          started="$(date +%s)"
+          status=0
+          node .github/scripts/runtime-image-evidence.mjs run "$reference" "$revision" "$evidence" || status=$?
+          echo "DIAG campaign exit=$status seconds=$(( $(date +%s) - started ))"
+          if [[ -f "$evidence" ]]; then
+            jq -c '{result, cleanup}' "$evidence"
+          else
+            echo "DIAG evidence file absent"
+          fi
+          exit "$status"
