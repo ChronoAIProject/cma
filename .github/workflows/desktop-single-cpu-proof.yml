@@ -13,18 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Resolve the published desktop payload for the parent revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          rev=$(git rev-parse HEAD^)
+          rev=$(git log -1 --format=%H -- api/crates/layer4-runtime/Dockerfile)
           job=$(gh run list --commit "$rev" --workflow manual-runtime-images.yml --status success --json databaseId --jq '.[0].databaseId')
           test -n "$job"
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$job/jobs" --jq '.jobs[]|select(.name|contains("supervised-omarchy"))|.id')
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/image-build.log"
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/image-build.log"
           ref=$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); rows=re.findall(r"Z MANUAL IMAGE (ghcr\.io/[\w-]+/cma-runtime-omarchy):[^ @]+@(sha256:[0-9a-f]{64})",s); assert len(rows)==1; print("@".join(rows[0]))' "$RUNNER_TEMP/image-build.log")
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker pull "$ref"
