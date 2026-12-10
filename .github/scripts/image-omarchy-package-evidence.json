@@ -7017,14 +7017,14 @@
           "candidate_sha256": "fbbb0e0379f291c26d972f0b535f833ce54d89bd0fe4d87d2e8327a5aaa0ad9b",
           "explanation": "public-noncredential-constant",
           "line": null,
-          "proof_sha256": null,
+          "proof_sha256": "940e5490a166a117fb558941e41af47f6507f7e0c1886fda1e257a2788ec53a9",
           "rule": "gitleaks.generic-api-key"
         },
         {
           "candidate_sha256": "a64264b43ba005f6628875ffa672c043f8ba1778190b811907d2a746b1257f70",
           "explanation": "public-noncredential-constant",
           "line": null,
-          "proof_sha256": null,
+          "proof_sha256": "940e5490a166a117fb558941e41af47f6507f7e0c1886fda1e257a2788ec53a9",
           "rule": "gitleaks.generic-api-key"
         }
       ],
@@ -7060,7 +7060,7 @@
           "candidate_sha256": "a64264b43ba005f6628875ffa672c043f8ba1778190b811907d2a746b1257f70",
           "explanation": "public-noncredential-constant",
           "line": null,
-          "proof_sha256": null,
+          "proof_sha256": "940e5490a166a117fb558941e41af47f6507f7e0c1886fda1e257a2788ec53a9",
           "rule": "gitleaks.generic-api-key"
         }
       ],
