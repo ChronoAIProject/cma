@@ -44,14 +44,19 @@ async fn reselect_during_drain(mode: WarmPoolMode) {
             return;
         };
         let cmd = &e.command;
-        if cmd.get_str("find") != Ok(WARM_POOL_TARGETS_V2)
-            || cmd.get_bool("startTransaction") != Ok(true)
+        if cmd.get_str("find").ok() != Some(WARM_POOL_TARGETS_V2)
+            || cmd.get_bool("startTransaction").ok() != Some(true)
         {
             return;
         }
         let mut id = armed.lock().unwrap();
         let Some(target) = id.as_deref() else { return };
-        if cmd.get_document("filter").and_then(|f| f.get_str("_id")) != Ok(target) {
+        if cmd
+            .get_document("filter")
+            .and_then(|f| f.get_str("_id"))
+            .ok()
+            != Some(target)
+        {
             return;
         }
         id.take();
