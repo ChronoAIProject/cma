@@ -12,7 +12,8 @@ it.each([
   { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: true },
   { status: 'retired', title: 'Sandbox deleted', dismiss: 'Done', remaining: false },
   { status: 'retiring', title: 'Sandbox deletion stopped', dismiss: 'Close', remaining: true },
-] as const)('returns focus to deletion status when dismissing $title', async (receipt) => {
+  { status: 'retiring', title: 'Sandbox deletion stopped', dismiss: 'Close', remaining: false },
+] as const)('keeps status and focus for $title (mixed: $remaining)', async (receipt) => {
   const actor = userEvent.setup();
   const sandbox = sandboxFixture(receipt.status);
   const viewer = `receipt-${receipt.dismiss}-${receipt.remaining}`;
@@ -47,7 +48,12 @@ it.each([
   render(
     <CmaClientProvider client={client}>
       <Console
-        user={{ id: viewer, handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        user={{
+          id: viewer,
+          handle: 'Owner',
+          visitor: false,
+          capabilities: ['use_own_sandboxes'],
+        }}
         route={{ kind: 'home' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
@@ -64,9 +70,25 @@ it.each([
   const dismiss = within(dialog).getByText(receipt.dismiss, { selector: 'button' });
   dismiss.focus();
   await actor.keyboard('{Enter}');
+  const stopped = receipt.status === 'retiring';
   await waitFor(() =>
-    expect(receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
+    expect(stopped || receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
   );
+  if (!stopped) return;
+
+  await actor.click(screen.getByRole('button', { name: 'Environments' }));
+  const notice = screen.getByRole('region', { name: 'Deletion request' });
+  expect(within(notice).getByRole('status')).toHaveTextContent(
+    receipt.remaining ? 'Deleting 1 environment · 1 needs attention' : /^1 needs attention$/,
+  );
+  await actor.click(within(notice).getByRole('button', { name: 'View status' }));
+  const reopened = screen.getByRole('dialog', { name: 'Deletion progress' });
+  const row = within(reopened)
+    .getAllByRole('listitem')
+    .find((item) => within(item).getByRole('code').textContent === sandbox.id)!;
+  expect(row).toHaveTextContent('Sandbox deletion stopped.');
+  await actor.click(within(row).getByRole('button'));
+  expect(await screen.findByRole('dialog', { name: receipt.title })).toBeVisible();
 });
 
 it('remembers dismissal across navigation and reload while all progress remains reachable', async () => {
