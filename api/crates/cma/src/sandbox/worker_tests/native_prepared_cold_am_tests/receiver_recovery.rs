@@ -259,6 +259,19 @@ async fn exercise(manual: bool) {
     assert_eq!(cleanup.unwrap(), Some(Settlement::Released));
     let next = owner.coordinator.acquire(&agent.id).await.unwrap().unwrap();
     assert!(next.token.epoch > authority.token.epoch);
+    if let [first_command, second_command] = commands.as_slice() {
+        assert_eq!(
+            second_command.receipt.agent_order,
+            first_command.receipt.agent_order + 1
+        );
+        let second_id = &second_command.receipt.envelope.command_id;
+        worker.run_scheduled(second_id).await.unwrap();
+        assert_eq!(
+            owner.store.get_command(second_id).await.unwrap().unwrap(),
+            *second_command
+        );
+        assert_eq!(sends.load(Ordering::SeqCst), 0);
+    }
     let mut last_turn = None;
     for (index, command) in commands.iter().enumerate() {
         let id = &command.receipt.envelope.command_id;
