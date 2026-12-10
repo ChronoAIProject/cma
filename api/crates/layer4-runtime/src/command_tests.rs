@@ -207,7 +207,10 @@ async fn live_setup_completes_with_a_preexisting_install_service() {
     let root = root("preexisting-service");
     let config = crate::config::RuntimeConfig::for_test(root.clone());
     let operation = "c".repeat(64);
-    let cwd = root.join(".cma/staging").join(&operation).join("checkout/project");
+    let cwd = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
     std::fs::create_dir_all(&cwd).unwrap();
     let mut service = tokio::process::Command::new("/bin/sleep")
         .arg("60")
@@ -245,6 +248,7 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
         .join("checkout/project");
     std::fs::create_dir_all(&cwd).unwrap();
     let (mut sibling, identity) = setup_sibling();
+    let (mut service, _) = setup_sibling();
     let plan = CommandPlan {
         commands: vec![
             "printf 'once\\n' >> runs; sleep 30 & child=$!; printf '%s %s' \"$$\" \"$child\" > writers; wait \"$child\"".into(),
@@ -295,6 +299,8 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     }
     assert!(sibling.try_wait().unwrap().is_none());
     assert_eq!(std::fs::read(cwd.join("runs")).unwrap(), b"once\n");
+    assert!(service.try_wait().unwrap().is_none());
+    service.kill().await.unwrap();
     sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

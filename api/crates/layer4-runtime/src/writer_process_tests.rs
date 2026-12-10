@@ -199,6 +199,19 @@ fn session_fallback_exempts_a_verified_nonwriting_relay() {
 }
 
 #[test]
+fn setup_baseline_exempts_only_the_original_live_identity() {
+    let mut table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (42, live_record(42, 1, 42, 100)),
+    ]);
+    let baseline = BTreeMap::from([(42, 100)]);
+    assert!(verify_remaining_processes(&table, 1, &[], &baseline, |_| Ok(false)).is_ok());
+    assert!(verify_fallback_absence(&table, 1, &[], |_| Ok(false)).is_err());
+    table.insert(42, live_record(42, 1, 42, 101));
+    assert!(verify_remaining_processes(&table, 1, &[], &baseline, |_| Ok(false)).is_err());
+}
+
+#[test]
 fn session_fallback_refuses_unattributed_writers_beside_the_relay() {
     let (mut live, siblings) = with_exec_relay();
     let relay = |pid: i32| -> Result<bool, String> { Ok(pid == RELAY) };

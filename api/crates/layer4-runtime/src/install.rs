@@ -197,10 +197,10 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::future::Future;
     use std::path::{Path, PathBuf};
-    use std::sync::{LazyLock, Mutex, MutexGuard};
+    use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
     use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
     use tokio::sync::watch;
@@ -214,6 +214,7 @@ mod workspace_setup {
         cancel: watch::Sender<bool>,
         joined: watch::Receiver<Option<Result<()>>>,
         has_commands: bool,
+        prelaunch: Arc<BTreeMap<i32, u64>>,
     }
 
     type Setups = HashMap<PathBuf, Setup>;
@@ -268,6 +269,23 @@ mod workspace_setup {
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
         let has_commands = !plan.commands.is_empty();
+        #[cfg(target_os = "linux")]
+        let prelaunch = if has_commands {
+            crate::writer_process::process_table()
+                .map_err(|error| {
+                    tracing::warn!(%error, "could not read processes before workspace setup");
+                    command_join_error()
+                })?
+                .into_iter()
+                .filter(|(_, record)| !matches!(record.state, 'Z' | 'X'))
+                .map(|(pid, record)| (pid, record.started))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let prelaunch = BTreeMap::new();
+        let prelaunch = Arc::new(prelaunch);
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
@@ -279,6 +297,7 @@ mod workspace_setup {
                     cancel,
                     joined,
                     has_commands,
+                    prelaunch: Arc::clone(&prelaunch),
                 },
             );
         }
@@ -308,7 +327,9 @@ mod workspace_setup {
             return result;
         }
         let finality = match &result {
-            Ok(_) if has_commands && cfg!(target_os = "linux") => verify_siblings(siblings).await,
+            Ok(_) if has_commands && cfg!(target_os = "linux") => {
+                verify_setup_absence(siblings, &prelaunch).await
+            }
             _ => Ok(()),
         };
         setups()?.remove(cwd);
@@ -345,7 +366,7 @@ mod workspace_setup {
                 .ok_or_else(command_join_error)?;
             outcome?;
             if active.has_commands {
-                verify_siblings(siblings).await?;
+                verify_setup_absence(siblings, &active.prelaunch).await?;
             }
             setups()?.remove(cwd);
             return Ok(());
@@ -385,10 +406,17 @@ mod workspace_setup {
     }
 
     async fn verify_siblings(siblings: impl Future<Output = Vec<(i32, u64)>>) -> Result<()> {
+        verify_setup_absence(siblings, &BTreeMap::new()).await
+    }
+
+    async fn verify_setup_absence(
+        siblings: impl Future<Output = Vec<(i32, u64)>>,
+        prelaunch: &BTreeMap<i32, u64>,
+    ) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
             let siblings = siblings.await;
-            crate::writer_process::verify_slot_namespace_absence(&siblings)
+            crate::writer_process::verify_namespace_absence(&siblings, prelaunch)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "could not establish workspace setup writer finality");
@@ -398,6 +426,7 @@ mod workspace_setup {
         #[cfg(not(target_os = "linux"))]
         {
             drop(siblings);
+            let _ = prelaunch;
             Err(command_join_error())
         }
     }
