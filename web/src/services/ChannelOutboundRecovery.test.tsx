@@ -196,6 +196,31 @@ it('isolates previous receipts across owners and channel records and keeps reads
   ).toBe(true);
 });
 
+it.each([
+  ['cancelled', null, false],
+  ['prepared', null, false],
+  ['committed', { outcome: 'unknown' }, true],
+] as const)(
+  'keeps a %s outbound receipt out of consumer inspectors',
+  (status, delivery, uncertain) => {
+    storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+      draft: intent.draft,
+      receipt: { delivery_id: 'delivery', route_id: 'route', status, delivery },
+      uncertain,
+    });
+    const inspector = (selection: ChannelSelection) => (
+      <SendPanel owner="alice" channel={channel} selection={selection} denied={vi.fn()} />
+    );
+    const composer = () => screen.queryByRole('region', { name: 'Send to saved destination' });
+    const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+    expect(composer()).toBeVisible();
+    rerender(inspector({ kind: 'consumer', id: 'reviewer' }));
+    expect(composer()).toBeNull();
+    rerender(inspector({ kind: 'channel' }));
+    expect(composer()).toBeVisible();
+  },
+);
+
 it('shows a retained receipt on its producer and keeps channel recovery when the producer is removed', () => {
   const onOpenProducer = vi.fn();
   storeOutboundIntent(outboundStorageKey('alice', 'record'), {
