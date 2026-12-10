@@ -16,6 +16,7 @@ import { DeletionProgressList } from './DeletionProgressList';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
+import type { DeletionRequest } from '../deletion';
 import type { AppRoute } from '../routing/routes';
 import type { ResourceViewsClient } from '../resources/client';
 import {
@@ -103,6 +104,7 @@ function ViewerNavigation({
   pending,
   busySandboxIds,
   deletingSandboxIds,
+  settledDeletions,
   onScope,
   onViewDeletion,
   deletionNotice,
@@ -133,6 +135,7 @@ function ViewerNavigation({
   readonly pending: boolean;
   readonly busySandboxIds: ReadonlySet<string>;
   readonly deletingSandboxIds: ReadonlySet<string>;
+  readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
   readonly deletionNotice?: ReactNode;
@@ -274,6 +277,12 @@ function ViewerNavigation({
       if (!deletions.has(id)) deletions.set(id, { id, name: 'Environment', unknown: true });
     if (navigation.status === 'ready')
       for (const { sandbox } of navigation.items) {
+        if (
+          settledDeletions?.some(
+            ({ action }) => action.kind === 'delete_sandbox' && action.sandboxId === sandbox.id,
+          )
+        )
+          continue;
         if (sandbox.status === 'retiring' || deletions.has(sandbox.id))
           deletions.set(sandbox.id, {
             ...deletions.get(sandbox.id),

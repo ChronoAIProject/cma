@@ -367,7 +367,7 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     ).toContainText('paused fixture');
     await expect(page.getByText('retired fixture', { exact: true })).toHaveCount(0);
     await page
-      .getByText('Cleaning up 1 sandboxes', { exact: true })
+      .getByText('Cleaning up 1 sandbox', { exact: true })
       .filter({ visible: true })
       .click();
     await expect(

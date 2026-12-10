@@ -105,7 +105,7 @@ export function ConsoleContent({
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
   const navigation = useNavigation(client);
   const refreshNavigation = navigation.refresh;
-  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation]);
+  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
   const refresh = useCallback(() => {
     refreshNavigation();
     setRevision((value) => value + 1);
@@ -150,6 +150,7 @@ export function ConsoleContent({
     permissions,
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
+    authEpoch,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -421,6 +422,7 @@ export function ConsoleContent({
                 route={route}
                 viewerId={user.id}
                 navigation={navigation}
+                settledDeletions={settlements?.requests}
                 currentAgent={ready?.detail}
                 currentActivity={ready?.activityStatus}
                 currentTurnId={historyIncomplete ? undefined : ready?.conversation.latestTurnId}

@@ -158,7 +158,7 @@ it.each([
       rowStatus,
     );
     const tree = within(group.closest<HTMLElement>('.manager-navigation')!);
-    const footer = tree.getByText('Cleaning up 1 sandboxes');
+    const footer = tree.getByText('Cleaning up 1 sandbox');
     expect(footer.closest('.manager-navigation__list')).toBeNull();
     await user.click(footer);
     expect(tree.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
