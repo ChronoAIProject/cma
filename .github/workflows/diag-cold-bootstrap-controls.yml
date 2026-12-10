@@ -12,7 +12,10 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      RUST_MIN_STACK: 33554432
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: "256"
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
     defaults:
       run:
         shell: "bash"
@@ -59,7 +62,7 @@ jobs:
           source = script.read_text()
           start = source.index("test_started=$SECONDS")
           source = source[:start] + """cd "$repo_root/api"
-          cargo nextest run --locked -p cma --bin cma --run-ignored only --retries 0 --test-threads 1 --no-fail-fast -E 'test(~base_creation::bootstrap_agent::) or test(~b2_mongo_contracts::phase_c_identity::)' --success-output final
+          RUST_MIN_STACK=33554432 cargo nextest run --locked -p cma --bin cma --run-ignored only --retries 0 --test-threads 1 --no-fail-fast -E 'test(~base_creation::bootstrap_agent::) or test(~b2_mongo_contracts::phase_c_identity::)' --success-output final
           """
           script.with_name("cold-bootstrap-proof.sh").write_text(source)
           PYTHON
