@@ -71,8 +71,10 @@ it.each([false, true])(
     expect(edit).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(recover).not.toHaveBeenCalled();
-    await user.click(row.getByRole('button', { name: 'Recover request' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Still uncertain');
+    await user.click(row.getByRole('button', { name: 'Retry edit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "We couldn't confirm that this message was edited.",
+    );
     expect(recover).toHaveBeenCalledExactlyOnceWith(pending);
     expect(field).toHaveValue(text);
     expect(screen.getByRole('textbox', { name: 'Queued message' })).toHaveValue('Neighbor draft');
@@ -102,7 +104,7 @@ it('keeps an unapplied edit copyable without locking the current queue row', asy
   const draft = within(screen.getByRole('region', { name: 'Unapplied queued edits' }));
   expect(draft.getByRole('textbox', { name: 'Unapplied edit' })).toHaveValue(text);
   expect(draft.getByText('The queued message changed', { exact: false })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Recover request' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry edit' })).toBeNull();
   await user.click(draft.getByRole('button', { name: 'Copy edit' }));
   expect(copy).toHaveBeenCalledExactlyOnceWith(text);
   await user.click(screen.getByRole('button', { name: 'Edit queued message content' }));
