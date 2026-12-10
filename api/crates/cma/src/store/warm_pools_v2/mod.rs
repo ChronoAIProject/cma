@@ -54,6 +54,8 @@ pub(crate) use types::{
     StageLaneCandidateInput, WarmPoolV2StoreError,
 };
 
+const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
+
 /// MongoDB-backed implementation of `WarmPoolV2Store`.
 #[derive(Clone)]
 pub(crate) struct MongoWarmPoolV2Store {
@@ -247,11 +249,9 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         pool_id: &str,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError>;
 
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError>;
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError>;
 
     async fn resolve_writable_pool_for_shape(
         &self,
@@ -473,13 +473,10 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         self.get_target_impl(pool_id).await
     }
 
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        self.list_targets_for_admin_impl(lane, include_retired)
-            .await
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError> {
+        self.admin_inventory_impl().await
     }
 
     async fn resolve_writable_pool_for_shape(

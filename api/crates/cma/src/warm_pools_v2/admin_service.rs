@@ -220,15 +220,11 @@ pub(crate) fn lifecycle_refusal(
 impl WarmPoolAdministration for WarmPoolV2Administration {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError> {
         authorize(caller)?;
-        let (records, lanes) = tokio::try_join!(
-            async {
-                self.store
-                    .admin_pool_targets()
-                    .await
-                    .map_err(|_| WarmPoolError::Unavailable)
-            },
-            self.lanes(),
-        )?;
+        let (records, lanes) = self
+            .store
+            .admin_inventory()
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
         let agent = self.desired(WarmPoolLane::Agent).await?;
         let machine = self.desired(WarmPoolLane::Machine).await?;
         let (default_capacity_pool_id, default_claimable) =
@@ -334,10 +330,6 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             WarmPoolRuntime::Standard => WarmPoolLane::Agent,
             WarmPoolRuntime::Machine => WarmPoolLane::Machine,
         };
-        let desired = self
-            .desired(lane)
-            .await?
-            .ok_or(WarmPoolError::Unavailable)?;
         let release = self
             .lanes()
             .await?
@@ -355,14 +347,21 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             None => None,
         };
         // During an image release the operator edits the serving lane, including its home policy.
-        let base = current
-            .as_ref()
-            .map_or(&desired.configuration.spec, |r| &r.configuration.spec);
+        let base = match &current {
+            Some(record) => record.configuration.spec.clone(),
+            None => {
+                self.desired(lane)
+                    .await?
+                    .ok_or(WarmPoolError::Unavailable)?
+                    .configuration
+                    .spec
+            }
+        };
         let spec = NativePoolSpec {
             cpu_millis: body.cpu_millis,
             memory_mib: body.memory_mib,
             generation: 0,
-            ..base.clone()
+            ..base
         };
         let mut planned = self
             .planner

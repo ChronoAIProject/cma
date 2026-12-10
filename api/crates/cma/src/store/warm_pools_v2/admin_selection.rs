@@ -270,4 +270,30 @@ impl MongoWarmPoolV2Store {
             PreemptionOutcome::Superseded => Err(WarmPoolV2StoreError::Superseded),
         }
     }
+    pub(super) async fn admin_inventory_impl(
+        &self,
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<super::LaneReleaseDoc>), WarmPoolV2StoreError> {
+        // The list must never pair a pre-selection lane pointer with post-selection target rows.
+        let mut session = self.client.start_session().snapshot(true).await?;
+        let mut lanes = Vec::new();
+        let mut cursor = self
+            .lane_releases
+            .find(doc! {"_id":{"$in":["agent","machine"]}})
+            .session(&mut session)
+            .await?;
+        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
+            lanes.push(super::documents::decode_lane_release(&raw)?);
+        }
+        let mut rows = Vec::new();
+        let mut cursor = self
+            .targets
+            .find(doc! {"status": {"$in":super::NON_RETIRED_STATUSES}})
+            .sort(doc! {"lane_machine":1,"release_seq":-1,"_id":1})
+            .session(&mut session)
+            .await?;
+        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
+            rows.push(decode_target(&raw)?);
+        }
+        Ok((rows, lanes))
+    }
 }

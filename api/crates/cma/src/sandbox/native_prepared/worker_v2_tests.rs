@@ -256,11 +256,9 @@ impl WarmPoolV2Store for MockStore {
     async fn get_target(&self, _: &str) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
-    async fn list_targets_for_admin(
+    async fn admin_inventory(
         &self,
-        _: Option<WarmPoolLane>,
-        _: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+    ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<LaneReleaseDoc>), WarmPoolV2StoreError> {
         unreachable!()
     }
 }

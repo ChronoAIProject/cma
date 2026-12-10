@@ -344,9 +344,17 @@ impl PoolStore for FakeStore {
         Ok(state.targets.get(pool_id).cloned())
     }
 
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
-        let shards: Vec<u16> = (0..layer2_core::warm_pool::SHARD_BUCKET_COUNT).collect();
-        self.pool_targets(&shards).await
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error> {
+        let state = self.state();
+        let rows = state
+            .targets
+            .values()
+            .filter(|r| r.target.status != WarmPoolStatus::Retired)
+            .cloned()
+            .collect();
+        Ok((rows, state.lanes.values().cloned().collect()))
     }
 
     async fn ensure_cold_target(

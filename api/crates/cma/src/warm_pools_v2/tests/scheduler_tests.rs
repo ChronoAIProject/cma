@@ -332,8 +332,10 @@ impl PoolStore for HoldAfterTakeStore {
         self.inner.pool_target(pool_id).await
     }
 
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
-        self.inner.admin_pool_targets().await
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error> {
+        self.inner.admin_inventory().await
     }
 
     async fn ensure_cold_target(

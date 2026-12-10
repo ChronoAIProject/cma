@@ -186,7 +186,9 @@ pub(crate) trait PoolStore: Send + Sync {
     async fn pool_targets(&self, shards: &[u16]) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error>;
     async fn pool_target(&self, pool_id: &str)
         -> Result<Option<PoolTargetRecord>, WarmPoolV2Error>;
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error>;
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error>;
     async fn ensure_cold_target(
         &self,
         request: &ColdTargetRequest<'_>,

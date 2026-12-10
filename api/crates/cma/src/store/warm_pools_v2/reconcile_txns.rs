@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
-    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
+    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolMode,
     WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use mongodb::bson::{doc, Bson, Document};
@@ -20,7 +20,7 @@ use super::{
     ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 
-const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
+use super::NON_RETIRED_STATUSES;
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_ensure_on_demand_cold_target_impl(
@@ -471,29 +471,5 @@ impl MongoWarmPoolV2Store {
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         let raw = self.targets.find_one(doc! { "_id": pool_id }).await?;
         raw.as_ref().map(decode_target).transpose()
-    }
-
-    pub(super) async fn list_targets_for_admin_impl(
-        &self,
-        lane: Option<WarmPoolLane>,
-        include_retired: bool,
-    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        let mut filter = Document::new();
-        if let Some(lane) = lane {
-            filter.insert("lane_machine", lane.is_machine());
-        }
-        if !include_retired {
-            filter.insert("status", doc! { "$in": NON_RETIRED_STATUSES });
-        }
-        let mut cursor = self
-            .targets
-            .find(filter)
-            .sort(doc! { "lane_machine": 1, "release_seq": -1, "_id": 1 })
-            .await?;
-        let mut rows = Vec::new();
-        while let Some(doc) = cursor.try_next().await? {
-            rows.push(decode_target(&doc)?);
-        }
-        Ok(rows)
     }
 }

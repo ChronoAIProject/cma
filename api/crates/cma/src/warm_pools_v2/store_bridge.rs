@@ -235,15 +235,15 @@ impl PoolStore for WarmPoolV2StoreBridge {
             .transpose()
     }
 
-    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
-        let docs = self
-            .store
-            .list_targets_for_admin(None, false)
-            .await
-            .map_err(map_store_err)?;
-        docs.into_iter()
+    async fn admin_inventory(
+        &self,
+    ) -> Result<(Vec<PoolTargetRecord>, Vec<LaneRelease>), WarmPoolV2Error> {
+        let (targets, lanes) = self.store.admin_inventory().await.map_err(map_store_err)?;
+        let targets = targets
+            .into_iter()
             .map(|doc| self.project_target(doc))
-            .collect()
+            .collect::<Result<_, _>>()?;
+        Ok((targets, lanes.into_iter().map(|doc| doc.release).collect()))
     }
 
     async fn ensure_cold_target(
