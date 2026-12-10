@@ -12,10 +12,10 @@ const entries = {
 // The image probe loads this one only for the Codex version whose campaign mounts it.
 const conditional = ['omarchy-codex-aliases.mjs'];
 
-// Sibling modules a file imports, statically or through import().
+// Sibling modules a file imports: from './x', import './x' or import('./x').
 function imports(name) {
   const source = readFileSync(new URL(name, import.meta.url), 'utf8');
-  return [...source.matchAll(/(?:\bfrom|\bimport\()\s*'\.\/([^']+)'/g)].map((match) => match[1]);
+  return [...source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]\.\/([^'"]+)['"]/g)].map((match) => match[1]);
 }
 
 test('probe modules import in one direction and the campaign mounts every one of them', () => {
