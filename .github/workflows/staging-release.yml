@@ -251,6 +251,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.checkpoint.outputs.artifact }}
+          overwrite: true
           path: ${{ runner.temp }}/cma-build-cache/interrupted
           retention-days: 2
           compression-level: 0
