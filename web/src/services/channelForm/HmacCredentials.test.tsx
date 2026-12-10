@@ -13,7 +13,7 @@ const group = (name: string) => within(screen.getByRole('group', { name }));
 const enter = (label: string, value: string, scope: ReturnType<typeof within> = screen) =>
   fireEvent.change(scope.getByLabelText(label), { target: { value } });
 const choose = (label: string, option: string, scope: ReturnType<typeof within> = screen) => {
-  fireEvent.click(scope.getByRole('button', { name: label }));
+  fireEvent.click(scope.getByLabelText(label, { selector: 'button' }));
   const listbox = within(screen.getByRole('listbox', { name: label }));
   fireEvent.click(listbox.getByRole('option', { name: option }));
 };

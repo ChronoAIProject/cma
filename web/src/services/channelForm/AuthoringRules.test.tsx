@@ -107,7 +107,7 @@ it('explains why a retained synchronous reply does not serve Telegram', () => {
   expect(
     screen.getAllByText(/Synchronous response requires a Custom event producer/).length,
   ).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 1 type', { selector: 'button' }));
   expect(screen.getByRole('option', { name: /Synchronous response/ })).toHaveAttribute(
     'aria-disabled',
     'true',
@@ -283,10 +283,10 @@ it('offers each single-use reply destination once', () => {
   newChannel();
   connectCustom();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  expect(screen.getByRole('button', { name: 'Destination 2 type' })).toHaveTextContent(
+  expect(screen.getByLabelText('Destination 2 type', { selector: 'button' })).toHaveTextContent(
     'Synchronous response',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 2 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 2 type', { selector: 'button' }));
   const original = screen.getByRole('option', { name: /Original conversation/ });
   expect(original).toHaveAttribute('aria-disabled', 'true');
   expect(original).toHaveTextContent('Already used by destination 1.');
@@ -461,7 +461,7 @@ it('requires an explicit destination again after removing the default chat reply
   ).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  expect(screen.getByRole('button', { name: 'Destination 1 type' })).toHaveTextContent(
+  expect(screen.getByLabelText('Destination 1 type', { selector: 'button' })).toHaveTextContent(
     'Original conversation',
   );
   nextStudioStep();

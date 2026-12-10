@@ -19,7 +19,7 @@ const withDiscovery = (value: RelayDiscovery) => (
   <RelayCapabilitiesContext value={value}>{editor}</RelayCapabilitiesContext>
 );
 const choose = (label: string, name: string) => {
-  fireEvent.click(screen.getByRole('button', { name: label }));
+  fireEvent.click(screen.getByLabelText(label, { selector: 'button' }));
   fireEvent.click(screen.getByRole('option', { name }));
 };
 const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back' }));
