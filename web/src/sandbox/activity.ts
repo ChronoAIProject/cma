@@ -1,6 +1,5 @@
 import type { AgentEvent, SandboxEvent } from '../api/types';
-import { environmentStatusWord } from '../vocabulary/sandboxProgress';
-import { eventLabel, statusLabel } from '../vocabulary/status';
+import { environmentStatusWord, eventLabel, statusLabel } from '../vocabulary/status';
 
 export const activityLimit = 100;
 

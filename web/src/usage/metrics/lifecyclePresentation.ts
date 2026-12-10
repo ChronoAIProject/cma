@@ -1,10 +1,6 @@
 import type { UsageMetricLifecycle, UsageMetricRow, UsageMetricStatus } from '@cma/client';
 import { sandboxStatusPresentation } from '../../sandbox/presentation';
-import {
-  environmentOperationWord,
-  environmentStatusWord,
-  sandboxProgressCopy,
-} from '../../vocabulary/sandboxProgress';
+import { environmentOperationWord, sandboxProgressCopy } from '../../vocabulary/sandboxProgress';
 import type { StatusTone } from '../../vocabulary/status';
 
 const TRANSITIONAL_STATUSES: ReadonlySet<UsageMetricStatus> = new Set([
@@ -101,7 +97,7 @@ export function usageRowStatusPresentation(
       label:
         purpose !== undefined && base.group === 'changing'
           ? environmentOperationWord(operationStatus[purpose][1])
-          : environmentStatusWord(status),
+          : base.label,
       available: true,
       stale: false,
     };
@@ -109,7 +105,6 @@ export function usageRowStatusPresentation(
   if (TRANSITIONAL_STATUSES.has(row.status)) return unavailablePresentation();
   return {
     ...sandboxStatusPresentation({ status: row.status }),
-    label: environmentStatusWord(row.status),
     available: true,
     stale: false,
   };

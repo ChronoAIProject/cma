@@ -38,7 +38,7 @@ it('replaces parked revival recovery animation with static attention and observe
     'data-state',
     'failed',
   );
-  expect(screen.getByText('Runtime update needs attention')).toBeVisible();
+  expect(screen.getByText('Update needs attention')).toBeVisible();
   expect(screen.getByText(/Last confirmed stage/)).toBeVisible();
   view.rerender(
     <SandboxRecoveryNotice
@@ -122,7 +122,7 @@ it('renders the authorized sidebar observation without a revival animation or ta
     />,
   );
   await act(async () => {});
-  expect(screen.getAllByText('Runtime update needs attention').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Update needs attention').length).toBeGreaterThan(0);
   expect(view.container.querySelector('[data-reviving="true"]')).toBeNull();
   expect(screen.queryByText('Resuming')).not.toBeInTheDocument();
 });

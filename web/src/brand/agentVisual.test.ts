@@ -118,11 +118,11 @@ it('uses the current observations when a newer turn follows an earlier accepted 
 });
 
 it.each([
-  ['provisioning', 'preparing', 'Provisioning', true],
+  ['provisioning', 'preparing', 'Starting', true],
   ['pausing', 'rest', 'Pausing', false],
   ['paused', 'rest', 'Paused', false],
   ['reviving', 'preparing', 'Resuming', true],
-  ['rotating', 'preparing', 'Updating runtime', true],
+  ['rotating', 'preparing', 'Updating environment', true],
   ['retiring', 'rest', 'Deleting', false],
   ['retired', 'rest', 'Deleted', false],
   ['failed', 'failed', 'Needs attention', false],
@@ -173,11 +173,7 @@ function parentVisual(sandbox: SandboxSummary) {
 // task presentation; a Paused parked parent governs its child and reports itself.
 it.each([
   ['active', { action: 'question', label: 'Needs attention', canAnimate: false }, 'question'],
-  [
-    'paused',
-    { action: 'failed', label: 'Runtime update needs attention', canAnimate: false },
-    'failed',
-  ],
+  ['paused', { action: 'failed', label: 'Update needs attention', canAnimate: false }, 'failed'],
 ] as const)(
   'shows a working Agent under a settled %s parked update as static attention',
   (status, expected, action) => {

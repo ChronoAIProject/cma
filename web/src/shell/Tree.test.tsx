@@ -154,7 +154,7 @@ describe('Sandbox navigation tree', () => {
     );
   });
 
-  it('keeps Live during reported saving and disables Pause without restricting child creation', async () => {
+  it('keeps Running during reported saving and disables Pause without restricting child creation', async () => {
     const onAction = vi.fn();
     const actor = userEvent.setup({ delay: null });
     const items = navigationFixture().map((item) => ({
@@ -168,7 +168,9 @@ describe('Sandbox navigation tree', () => {
       },
     }));
     renderTree({ items, onAction, groupDirectories: true });
-    expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
+    expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent(
+      'Running',
+    );
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     const sandboxMenu = withinActions('Atlas');
     const pause = sandboxMenu.getByRole('menuitem', { name: /^Pause/ });

@@ -65,7 +65,7 @@ it.each(['active', 'paused'] as const)(
     expect(sandboxStatusPresentation(sandbox)).toMatchObject({
       status: sandbox.status,
       group: 'needs_attention',
-      label: 'Runtime update needs attention',
+      label: 'Update needs attention',
       tone: 'error',
     });
     expect(sandboxChildrenAvailable(sandbox)).toBe(status === 'active');

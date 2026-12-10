@@ -162,7 +162,7 @@ it.each([true, false])(
         '.tree-row__state',
       );
     await userEvent.click(await screen.findByRole('button', { name: `Expand ${sandbox.name}` }));
-    expect(await rowStatus(sandbox.name)).toHaveTextContent('Updating runtime');
+    expect(await rowStatus(sandbox.name)).toHaveTextContent('Updating environment');
     expect(await rowStatus('ready conversation')).toHaveTextContent('Updating runtime');
     expect(await rowStatus('stopped conversation')).toHaveTextContent('Stopped');
 
@@ -230,7 +230,7 @@ it.each([true, false])(
     await waitFor(() => expect(live).not.toHaveAttribute('aria-busy'));
     const liveNames = within(live)
       .getAllByRole('treeitem')
-      .filter((item) => item.querySelector('.tree-row__state')?.textContent === 'Live')
+      .filter((item) => item.querySelector('.tree-row__state')?.textContent === 'Running')
       .map((item) => item.textContent);
     expect(liveNames).toHaveLength(shared ? 2 : 1);
     view.rerender(<SandboxTree {...props} statusFilter="active" />);
@@ -240,7 +240,7 @@ it.each([true, false])(
     const candidates = within(group).getAllByRole('treeitem');
     expect(candidates).toHaveLength(shared ? 1 : 2);
     expect(group.querySelector('.resource-tree__count')).toHaveTextContent(shared ? '1' : '2');
-    for (const item of candidates) expect(item).toHaveTextContent('Updating runtime');
+    for (const item of candidates) expect(item).toHaveTextContent('Updating environment');
     expect(group).not.toHaveTextContent('Paused parent');
     view.rerender(<SandboxTree {...props} statusFilter="paused" />);
     expect(screen.getByRole('treeitem')).toHaveTextContent('Paused');

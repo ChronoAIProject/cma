@@ -211,7 +211,7 @@ it('uses the current rotation for the label and filter while preserving exact st
   expect(updating.querySelector('.resource-tree__count')).toHaveTextContent('2');
   expect(within(updating).getAllByRole('treeitem')).toHaveLength(2);
   for (const item of within(updating).getAllByRole('treeitem')) {
-    expect(item).toHaveTextContent('Updating runtime');
+    expect(item).toHaveTextContent('Updating environment');
   }
   expect(screen.getByText('Cleaning up 2 sandboxes')).toBeVisible();
   view.rerender(<Tree {...input} statusFilter="paused" />);

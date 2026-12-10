@@ -96,7 +96,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await page.goto('/agent-manager');
     await environments(page);
     const row = resourceRow(page, 'sandbox', boundary.sandbox.id);
-    await expect(row).toContainText('Runtime update needs attention');
+    await expect(row).toContainText('Update needs attention');
     await expect(
       row.locator('xpath=ancestor::*[contains(@class,"resource-tree__section")]').first(),
     ).toContainText('Needs attention');
@@ -107,7 +107,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     await page.reload();
     await environments(page);
     await expect(resourceRow(page, 'sandbox', boundary.sandbox.id)).toContainText(
-      'Runtime update needs attention',
+      'Update needs attention',
     );
     allowDetails = true;
     await page.getByRole('button', { name: 'Tasks', exact: true }).click();

@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
-import { environmentActivityLabel, environmentStatusWord } from './sandboxProgress';
+import { environmentActivityLabel } from './sandboxProgress';
+import { environmentStatusWord } from './status';
+import { sandboxStatusPresentation } from '../sandbox/presentation';
 
 it.each([
   ['claim_prepared_sandbox', 'Starting environment'],
@@ -48,5 +50,13 @@ it.each(['active', 'paused'] as const)(
     expect(environmentActivityLabel(parkedRuntimeResultFixture(status))).toBe(
       'Update needs attention',
     );
+  },
+);
+
+it.each(['active', 'provisioning', 'rotating'] as const)(
+  'uses the same %s label on Environment rows and pages',
+  (status) => {
+    const sandbox = sandboxFixture(status);
+    expect(sandboxStatusPresentation(sandbox).label).toBe(environmentActivityLabel(sandbox));
   },
 );

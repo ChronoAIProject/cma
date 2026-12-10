@@ -112,7 +112,9 @@ test('LOCAL distinct lifecycle states preserve filters through Tasks, reload and
     await expect(group.locator('.resource-tree__count')).toHaveText('1');
     await expect(group.getByRole('treeitem')).toHaveCount(1);
     await expect(group.getByRole('treeitem')).toContainText(`${status.toLowerCase()} fixture`);
-    await expect(group.locator('.tree-row__state')).toHaveText(status);
+    await expect(group.locator('.tree-row__state')).toHaveText(
+      status === 'Provisioning' ? 'Starting' : status,
+    );
     await expect(
       page.getByRole('button', { name: 'Filter', exact: true }),
     ).toHaveAccessibleDescription(status);
@@ -197,7 +199,6 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
     fixture.expectNoEffects();
   });
 }
-
 test('LOCAL corrupt or unavailable storage keeps safe, usable filters', async ({
   page,
   baseURL,
@@ -357,10 +358,9 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     await expect(updating.locator('.resource-tree__count')).toHaveText('2');
     await expect(updating.getByText('runtime update before status publish')).toBeVisible();
     await expect(updating.getByText('rotating fixture', { exact: true })).toBeVisible();
-    await expect(updating.locator('.tree-row__state')).toHaveText([
-      'Updating runtime',
-      'Updating runtime',
-    ]);
+    await expect(updating.locator('.tree-row__state')).toHaveText(
+      Array(2).fill('Updating environment'),
+    );
     await choose(page, 'Sandbox status filter', 'Paused');
     await expect(
       page.getByRole('tree', { name: 'Paused sandboxes' }).getByRole('treeitem'),
@@ -440,7 +440,7 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
   await expect(
     page.getByRole('tree', { name: 'Active sandboxes' }).getByText('Moving fixture'),
   ).toBeVisible();
-  await expect(row).toContainText('Updating runtime');
+  await expect(row).toContainText('Updating environment');
   await expect(row).toHaveCount(1);
   await expect(row).toBeFocused();
   fixture.sandboxes[index] = moving;

@@ -1,5 +1,6 @@
 import { sandboxStatusPresentation } from '../sandbox/presentation';
-import type { SandboxStatus, SandboxLifecycle, SandboxDetail } from '../api/types';
+import type { SandboxLifecycle, SandboxDetail } from '../api/types';
+import { environmentParkedWord } from './status';
 
 type OperationPhase = NonNullable<SandboxLifecycle['operation']>['phase'];
 
@@ -21,24 +22,12 @@ export const sandboxProgressCopy = {
   checking: 'Checking sandbox progress',
   background: 'This continues if you leave this page.',
   savedHome: 'Files and installed software are saved with this environment.',
-  parkedStage: 'Update needs attention',
+  parkedStage: environmentParkedWord,
   parked: 'The update stopped. Review the update before retrying.',
   elapsed: 'Elapsed',
   checked: 'Last checked',
   started: 'Started',
 } as const;
-
-const environmentStatusWords = {
-  provisioning: 'Starting',
-  active: 'Running',
-  pausing: 'Pausing',
-  paused: 'Paused',
-  reviving: 'Resuming',
-  rotating: 'Updating environment',
-  failed: 'Needs attention',
-  retiring: 'Deleting',
-  retired: 'Deleted',
-} as const satisfies Record<SandboxStatus, string>;
 
 const operationWords = {
   claim_prepared_sandbox: 'Starting environment',
@@ -49,12 +38,6 @@ const operationWords = {
   retire_sandbox: 'Deleting environment',
 } as const satisfies Record<NonNullable<SandboxLifecycle['operation']>['opKind'], string>;
 
-export function environmentStatusWord(status: unknown): string {
-  return typeof status === 'string' && Object.hasOwn(environmentStatusWords, status)
-    ? environmentStatusWords[status as SandboxStatus]
-    : 'Status unavailable';
-}
-
 export function environmentOperationWord(kind: unknown): string {
   return typeof kind === 'string' && Object.hasOwn(operationWords, kind)
     ? operationWords[kind as keyof typeof operationWords]
@@ -64,8 +47,8 @@ export function environmentOperationWord(kind: unknown): string {
 export function environmentActivityLabel(
   sandbox: Pick<SandboxDetail, 'status' | 'lifecycle' | 'runtimeUpdate'>,
 ): string {
-  const { status, group } = sandboxStatusPresentation(sandbox);
-  if (group === 'needs_attention' && status !== 'failed') return sandboxProgressCopy.parkedStage;
+  const { status, group, label } = sandboxStatusPresentation(sandbox);
+  if (group === 'needs_attention') return label;
   const operation = sandbox.lifecycle?.operation;
   if (
     operation === undefined ||
@@ -73,7 +56,7 @@ export function environmentActivityLabel(
     status === 'retired' ||
     (status === 'retiring' && operation.opKind !== 'retire_sandbox')
   )
-    return environmentStatusWord(status);
+    return label;
   const executing = environmentOperationWord(operation.opKind);
   if (operation.phase === 'fencing_rollback' && executing !== 'Status unavailable')
     return lifecycleStageCopy.fencing_rollback.label;

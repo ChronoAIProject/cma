@@ -1,6 +1,24 @@
 import type { AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus } from '../api/types';
 import { defineVocabulary } from './catalog';
 
+const environmentStatusWords = {
+  provisioning: 'Starting',
+  active: 'Running',
+  pausing: 'Pausing',
+  paused: 'Paused',
+  reviving: 'Resuming',
+  rotating: 'Updating environment',
+  failed: 'Needs attention',
+  retiring: 'Deleting',
+  retired: 'Deleted',
+} as const satisfies Record<SandboxStatus, string>;
+
+export const environmentStatusWord = defineVocabulary(
+  environmentStatusWords,
+  'Status unavailable',
+).fromWire;
+export const environmentParkedWord = 'Update needs attention';
+
 export const resourceStatusWords = {
   provisioning: 'Provisioning',
 
