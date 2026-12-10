@@ -119,7 +119,6 @@ function AgentChoices({
                       choice.name.trim() || 'Untitled Agent',
                     );
                   onChange(agent);
-                  setOpen(false);
                 }}
               />
               {page.data.items.length === 0 && <p>No Agents in this Sandbox.</p>}
