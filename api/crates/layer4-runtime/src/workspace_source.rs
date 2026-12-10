@@ -71,7 +71,7 @@ pub(crate) fn verified_discard_checkout(
 ) -> Result<trash::OwnedPath> {
     let verified = checked_checkout(checkout, workspace_id)
         .map_err(|error| discard_unconfirmed(error.detail))?;
-    if checkpoint.is_some_and(|expected| expected != (verified.dev(), verified.ino())) {
+    if checkpoint.is_some_and(|expected| expected.1 != verified.ino()) {
         return Err(discard_unconfirmed(
             "workspace checkout differs from its checkpoint",
         ));
@@ -83,7 +83,11 @@ pub(crate) fn verified_discard_checkout(
             "workspace checkout changed before isolation",
         ));
     }
-    Ok(owned)
+    // A resumed discard must address the name admitted by the original writer.
+    match checkpoint {
+        Some(identity) => trash::OwnedPath::expected(home, checkout, identity),
+        None => Ok(owned),
+    }
 }
 
 pub(crate) fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {

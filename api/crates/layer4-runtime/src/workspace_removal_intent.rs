@@ -389,7 +389,7 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     let checkpoint =
         cleanup_checkpoint(&directory, payload, &intent)?.map(|stage| stage.identity());
     let recorded = discarded.as_ref().and_then(DiscardRecord::identity);
-    if matches!((recorded, checkpoint), (Some(left), Some(right)) if left != right) {
+    if matches!((recorded, checkpoint), (Some(left), Some(right)) if left.1 != right.1) {
         return Err(discard_unconfirmed(
             "discard does not match the checkpoint identity",
         ));
