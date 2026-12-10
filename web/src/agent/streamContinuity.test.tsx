@@ -55,15 +55,17 @@ function live(
   };
 }
 
-function gap(): Extract<V2AgentStreamFrame, { type: 'cma.agent.live_gap' }> {
+function gap(
+  reason: 'lagged' | 'reconnected' = 'lagged',
+): Extract<V2AgentStreamFrame, { type: 'cma.agent.live_gap' }> {
   return {
     type: 'cma.agent.live_gap' as const,
     data: {
       agent_id: agent,
       incarnation,
       turn_sequence: 1,
-      frames: 1,
-      reason: 'lagged' as const,
+      frames: reason === 'lagged' ? 1 : null,
+      reason,
     },
   };
 }
@@ -143,25 +145,63 @@ it('keeps visible streaming text monotonic and ignores every post-gap fragment',
   expect(current.messages[0]?.content).not.toBe('');
 });
 
-it('replaces a live reply with its durable message without remounting the article', () => {
-  const initial = state();
-  const liveState = foldV2Frame(
-    foldV2Item(initial, durable(1, { type: 'turn_started', turn_sequence: 1 }).data),
-    live('partial'),
-    agent,
-  );
-  const view = render(<MessageStream conversation={liveState} onApproval={vi.fn()} />);
-  const node = view.container.querySelector('[data-message-key]');
-  expect(node).not.toBeNull();
-  let completed = foldV2Item(
-    liveState,
-    durable(2, { type: 'message', role: 'assistant', content: 'complete answer' }).data,
-  );
-  completed = foldV2Item(completed, durable(3, { type: 'turn_completed', turn_sequence: 1 }).data);
-  act(() => view.rerender(<MessageStream conversation={completed} onApproval={vi.fn()} />));
-  expect(view.container.querySelector('[data-message-key]')).toBe(node);
-  expect(view.container.querySelector('[data-message-key]')!).toHaveTextContent('complete answer');
-});
+it.each(['lagged', 'reconnected'] as const)(
+  'settles a %s reply on durable replacement while the turn is active',
+  (reason) => {
+    const initial = state();
+    let current = foldV2Frame(
+      foldV2Item(initial, durable(1, { type: 'turn_started', turn_sequence: 1 }).data),
+      live('partial'),
+      agent,
+    );
+    const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    const row = view.getByRole('article', { name: 'Chrono Agent' });
+    current = foldV2Frame(current, gap(reason), agent);
+    current = foldV2Item(
+      current,
+      durable(2, { type: 'status_changed', from: 'ready', to: 'working' }).data,
+    );
+    const suffix = live('suffix-with-a-hole');
+    current = foldV2Frame(
+      current,
+      { ...suffix, data: { ...suffix.data, after_sequence: 2 } },
+      agent,
+    );
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(current.liveGapRuns).toEqual(new Set(['1']));
+    expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+    expect(row.querySelector('.agent-content')?.textContent).toBe('partial');
+    expect(view.container.querySelector('.message-stream__live-recovery-slot')).toHaveTextContent(
+      'Live reply may be incomplete. Waiting for recorded output.',
+    );
+    current = foldV2Item(
+      current,
+      durable(3, { type: 'message', role: 'assistant', content: 'Authoritative recorded answer' })
+        .data,
+    );
+    current = foldV2Frame(
+      current,
+      { ...suffix, data: { ...suffix.data, after_sequence: 2 } },
+      agent,
+    );
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(current.activeRunId).toBe('1');
+    expect(current.turnOutcomes?.['1']).toBeUndefined();
+    expect(current.liveGapRuns?.has('1')).not.toBe(true);
+    expect(current.messages).toHaveLength(1);
+    expect(current.messages.some((message) => message.liveOnly)).toBe(false);
+    expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+    expect(row).toHaveTextContent('Authoritative recorded answer');
+    expect(
+      view.container.querySelector('.message-stream__live-recovery-slot'),
+    ).toBeEmptyDOMElement();
+    const next = live('Next live reply', 'live-next');
+    current = foldV2Frame(current, { ...next, data: { ...next.data, after_sequence: 3 } }, agent);
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    expect(view.getAllByRole('article', { name: 'Chrono Agent' })[0]).toBe(row);
+    expect(view.getByText('Next live reply')).toBeVisible();
+  },
+);
 
 it('keeps multiple assistant messages unique and stable across durable replacement', () => {
   let current = foldV2Item(state(), durable(1, { type: 'turn_started', turn_sequence: 1 }).data);
@@ -211,7 +251,7 @@ it('clears the fixed live recovery slot when durable completion is recorded', ()
   current = foldV2Frame(current, gap(), agent);
   const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toHaveTextContent(
-    'Refreshing live updates…',
+    'Live reply may be incomplete. Waiting for recorded output.',
   );
   current = foldV2Item(
     current,
@@ -238,13 +278,30 @@ it('does not unfreeze the second message when a snapshot contains the first mess
     snapshot,
     durable(2, { type: 'message', role: 'assistant', content: 'first durable' }).data,
   );
-  const merged = mergeTranscriptSnapshot(current, snapshot);
+  const stale = snapshot;
+  snapshot = foldV2Item(
+    snapshot,
+    durable(3, { type: 'status_changed', from: 'ready', to: 'working' }).data,
+  );
+  const before = current.messages[1];
+  let merged = mergeTranscriptSnapshot(current, snapshot);
+  merged = mergeTranscriptSnapshot(merged, snapshot);
+  merged = mergeTranscriptSnapshot(merged, stale);
+  expect(merged.cursor).toBe(3);
+  expect(merged.activeRunId).toBe('1');
+  expect(merged.turnOutcomes?.['1']).toBeUndefined();
+  expect(merged.messages[1]).toMatchObject({ id: before?.id, renderKey: before?.renderKey });
   expect(merged.messages.map((message) => message.content)).toEqual([
     'first durable',
     'second partial',
   ]);
   expect(merged.liveGapRuns?.has('1')).toBe(true);
-  expect(merged.recovery.some((notice) => notice.clearsOn !== undefined)).toBe(true);
+  expect(merged.recovery.filter((notice) => notice.clearsOn !== undefined)).toEqual([
+    expect.objectContaining({
+      runId: '1',
+      title: 'Live reply may be incomplete. Waiting for recorded output.',
+    }),
+  ]);
 });
 
 it('keeps the same reply DOM node through snapshot replacement and repeated snapshots', () => {
@@ -288,14 +345,20 @@ it('replaces a frozen second reply with authoritative snapshot text even when it
     snapshot,
     durable(3, { type: 'message', role: 'assistant', content: 'authoritative second answer' }).data,
   );
-  current = mergeTranscriptSnapshot(current, snapshot);
-  view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
-  const replies = [...view.container.querySelectorAll('[data-message-key]')];
-  expect(replies).toHaveLength(2);
-  expect(replies[0]).toBe(nodes[0]);
-  expect(replies[1]).toBe(nodes[1]);
-  expect(replies[1]).toHaveTextContent('authoritative second answer');
-  expect(view.container).not.toHaveTextContent('second partial');
-  expect(current.liveGapRuns?.has('1')).not.toBe(true);
-  expect(current.recovery.some((notice) => notice.clearsOn !== undefined)).toBe(false);
+  for (let pass = 0; pass < 2; pass += 1) {
+    current = mergeTranscriptSnapshot(current, snapshot);
+    view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
+    const replies = [...view.container.querySelectorAll('[data-message-key]')];
+    expect(replies).toHaveLength(2);
+    expect(replies[0]).toBe(nodes[0]);
+    expect(replies[1]).toBe(nodes[1]);
+    expect(replies[1]).toHaveTextContent('authoritative second answer');
+    expect(current.activeRunId).toBe('1');
+    expect(current.turnOutcomes?.['1']).toBeUndefined();
+    expect(current.messages.some((message) => message.liveOnly)).toBe(false);
+    expect(current.liveGapRuns?.has('1')).not.toBe(true);
+    expect(
+      view.container.querySelector('.message-stream__live-recovery-slot'),
+    ).toBeEmptyDOMElement();
+  }
 });

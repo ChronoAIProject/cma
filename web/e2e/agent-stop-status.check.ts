@@ -346,7 +346,11 @@ for (const failed of [false, true]) {
       await expect(stopButton(page)).toBeEnabled();
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.gap(1);
-      await expect(page.getByText('Refreshing live updates…', { exact: true })).toBeVisible();
+      await expect(
+        page.getByText('Live reply may be incomplete. Waiting for recorded output.', {
+          exact: true,
+        }),
+      ).toBeVisible();
       await stopButton(page).click();
       await expect.poll(() => submitted).toBe(true);
       const stopping = page.getByRole('status').filter({ hasText: /^Stopping…$/ });
