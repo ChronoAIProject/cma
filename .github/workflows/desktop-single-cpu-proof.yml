@@ -1,0 +1,74 @@
+name: Single CPU desktop startup observation
+on:
+  push:
+    branches: [diag/desktop-single-cpu]
+permissions:
+  contents: read
+  actions: read
+  packages: read
+jobs:
+  observe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Resolve the published desktop payload for the parent revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rev=$(git rev-parse HEAD^)
+          job=$(gh run list --commit "$rev" --workflow manual-runtime-images.yml --status success --json databaseId --jq '.[0].databaseId')
+          test -n "$job"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$job/jobs" --jq '.jobs[]|select(.name|contains("supervised-omarchy"))|.id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/image-build.log"
+          ref=$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); rows=re.findall(r"Z MANUAL IMAGE (ghcr\.io/[\w-]+/cma-runtime-omarchy):[^ @]+@(sha256:[0-9a-f]{64})",s); assert len(rows)==1; print("@".join(rows[0]))' "$RUNNER_TEMP/image-build.log")
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ref"
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ref")" = "$rev"
+          echo "IMAGE=$ref" >> "$GITHUB_ENV"
+      - name: Observe idle and contended first starts with one visible CPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PROFILE="$RUNNER_TEMP/seccomp.json"
+          node --input-type=module -e 'import {desktopSeccomp} from "./.github/scripts/desktop-seccomp.mjs"; await desktopSeccomp(process.env.PROFILE)'
+          cpu=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          for load in 0 1; do
+            name="desktop-fixture-$load"
+            token=$(openssl rand -hex 32)
+            echo "::add-mask::$token"
+            docker volume create "$name" >/dev/null
+            docker run -d --name "$name" --network none --cpuset-cpus "$cpu" --cpus 1 --memory 4g \
+              --read-only --pids-limit 768 --cap-drop ALL --security-opt no-new-privileges=true \
+              --security-opt "seccomp=$PROFILE" --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
+              --tmpfs /var/lib/cma-runtime:rw,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=700 \
+              --mount "type=volume,source=$name,target=/home/cma" -e CHRONO_SANDBOX_ID="$name" \
+              -e CMA_MACHINE_INCLUDED=1 -e CHRONO_RUNTIME_CONTROL_TOKEN="$token" "$IMAGE"
+            if [[ "$load" == 1 ]]; then
+              docker exec -d "$name" python3 -c 'import time; stop=time.monotonic()+30; exec("while time.monotonic()<stop: pass")'
+            fi
+            test "$(docker exec "$name" nproc)" = 1
+            docker exec -i "$name" python3 - "$load" <<'PY'
+          import json, sys, time, urllib.request
+          start = time.monotonic()
+          state = None
+          while time.monotonic() - start < 108:
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:9090/readyz", timeout=2) as r:
+                      state = json.load(r).get("desktop")
+              except OSError:
+                  pass
+              if state in ("ready", "failed"):
+                  break
+              time.sleep(.5)
+          print("desktop observation", "load="+sys.argv[1], "state="+str(state), "elapsed=%.3f"%(time.monotonic()-start))
+          PY
+            docker logs "$name" 2>&1 | grep -E 'omarchy desktop startup|desktop generation|initial desktop' || true
+            docker exec "$name" sh -c 'grep -E "desktop browser readiness timed out|desktop browser ready" /tmp/cma-chromium.log; grep -E "set class to chromium|Newly mapped window|Map request dispatched" /tmp/cma-hyprland.log' || true
+            docker rm -f "$name" >/dev/null
+            docker volume rm "$name" >/dev/null
+          done
