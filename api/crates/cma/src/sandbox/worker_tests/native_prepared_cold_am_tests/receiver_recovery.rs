@@ -7,7 +7,7 @@ use layer2_core::{
         DEFAULT_LEASE_MS, PROTOCOL_VERSION,
     },
     sandbox::{
-        agent_io::{AgentCommandStore, AgentResponseStatus},
+        agent_io::{AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus},
         store::{AgentStore, SandboxLifecycleCommand, SandboxLifecycleCommandStore},
         AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder, Sandbox,
         SandboxReviveCause, SandboxStatus,
