@@ -30,6 +30,11 @@ async fn admit() -> (FencedNativeFixture, Sandbox, Agent, String) {
     crate::store::agent_log_segments::startup_failure::tests::configure_funding(&db, &parent.owner)
         .await;
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "cold_bootstrap");
+    input.capabilities = layer2_core::RuntimeCapabilities::new([
+        layer2_core::RuntimeCapability::Conversation,
+        layer2_core::RuntimeCapability::Usage,
+        layer2_core::RuntimeCapability::Interrupt,
+    ]);
     input.origin = AgentOrigin::Lifecycle {
         operation_id: operation.into(),
     };
@@ -111,12 +116,47 @@ async fn child_state(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn failed_cold_parent_settles_its_existing_child_and_first_input() {
+    let (fixture, parent, agent, hold) = Box::pin(admit()).await;
+    let db = fixture.database();
+    let now = fixture
+        .store
+        .sandbox_phases("provisioning")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let expired = db.collection::<Document>("sandboxes").update_one(
+        doc! {"_id": parent.id.as_str(), "op_lease.op_id": &parent.operation_lease().unwrap().op_id},
+        doc! {"$set": {"op_lease.deadline_at_ms": now - 1}},
+    ).await.unwrap();
+    assert_eq!(expired.matched_count, 1);
+    let failed =
+        Box::pin(fixture.drive(&parent.id, SandboxStatus::Failed, NATIVE_POOL_FIXTURE_IMAGE)).await;
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "sandbox_create_timeout"
+    );
+    assert_eq!(
+        child_state(&db, &agent, &hold).await,
+        ("failed".into(), "failed".into(), "failed".into(), true)
+    );
+    assert_eq!(
+        row(&db, "workspaces", agent.workspace_id.as_str())
+            .await
+            .get_str("status")
+            .unwrap(),
+        "failed"
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn slow_cold_parent_gives_its_reserved_agent_the_ready_workspace_start_budget() {
     let (fixture, parent, agent, hold) = Box::pin(admit()).await;
     let before = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
     tokio::time::sleep(Duration::from_secs(75)).await;
-    let active =
-        Box::pin(fixture.drive(&parent.id, SandboxStatus::Active, NATIVE_POOL_FIXTURE_IMAGE)).await;
+    Box::pin(fixture.drive(&parent.id, SandboxStatus::Active, NATIVE_POOL_FIXTURE_IMAGE)).await;
     let workspace = fixture
         .store
         .get_workspace(&agent.workspace_id)

@@ -45,7 +45,8 @@ impl MongoSandboxStore {
         if let Some(row) = existing {
             self.finish_cold_workspace_reservation(session, &row, workspace)
                 .await?;
-            if let Some(filter) = Self::cold_bootstrap_agent_filter(parent, &workspace.id) {
+            if let Some(mut filter) = Self::cold_bootstrap_agent_filter(parent) {
+                filter.insert("workspace_id", workspace.id.as_str());
                 // The reservation is visible during Bootstrap. Start its execution
                 // budget when this transaction publishes the Workspace Ready.
                 let at = workspace.ready_at.as_deref().ok_or_else(conflict)?;
@@ -81,22 +82,49 @@ impl MongoSandboxStore {
         Ok(events)
     }
 
-    pub(in crate::store) fn cold_bootstrap_agent_filter(
-        parent: &Sandbox,
-        workspace: &layer2_core::WorkspaceId,
-    ) -> Option<Document> {
+    pub(in crate::store) fn cold_bootstrap_agent_filter(parent: &Sandbox) -> Option<Document> {
         let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
             return None;
         };
         Some(doc! {
             "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
-            "workspace_id": workspace.as_str(), "status": "starting",
+            "status": "starting",
             "record.origin.type": "lifecycle", "record.origin.operation_id": operation_id,
             "record.requested_stop_reason": Bson::Null, "work_lease_holder": Bson::Null,
             "op_lease.op_id": operation_id, "op_lease.op_kind": "start_agent",
             "op_lease.op_fence": 1_i64, "op_lease.phase": "executing",
             "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
         })
+    }
+
+    /// In the parent's terminal transaction, find only the original unclaimed
+    /// lifecycle child under the Workspace pinned by cold admission.
+    pub(in crate::store) async fn cold_rollback_startup(
+        &self,
+        session: &mut ClientSession,
+        stored: &Document,
+        parent: &Sandbox,
+    ) -> Result<Option<crate::sandbox::worker::native_create::CreateStartup>, ApplyError> {
+        let Some(filter) = Self::cold_bootstrap_agent_filter(parent) else {
+            return Ok(None);
+        };
+        let Some(row) = self
+            .agents
+            .find_one(filter)
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+        else {
+            return Ok(None);
+        };
+        let agent = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
+        let seed = super::AdmittedColdWorkspace::read(stored).map_err(ApplyError::Domain)?;
+        if agent.workspace_id != seed.id {
+            return Err(conflict());
+        }
+        self.rollback_startup_from_row(session, &row, agent)
+            .await
+            .map(Some)
     }
 
     async fn finish_cold_workspace_reservation(
