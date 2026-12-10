@@ -7,7 +7,7 @@ import { useThinkingPlacement } from './thinkingPlacement';
 import { useMemo } from 'react';
 import { thinkingProgressKey, recordedTurnActivity, useTurnClock } from './ThinkingProgress';
 import { RESPONSE_STOP_COMMAND_NOTICE } from './stopAgentCopy';
-import { turnStatus, type TurnStatus } from './turnPresentation';
+import { turnShowsStop, turnStatus, type TurnStatus } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
 
 export function ActiveThinking({
@@ -57,10 +57,7 @@ export function ActiveThinking({
               key={runId}
               status={status}
               stopPresentation={
-                status === 'stopping' ||
-                (stopPresentation && !('onCheckStatus' in stopPresentation))
-                  ? stopPresentation
-                  : undefined
+                turnShowsStop(status, stopPresentation) ? stopPresentation : undefined
               }
               {...clock}
               startedAt={conversation.activeRunStartedAt}
