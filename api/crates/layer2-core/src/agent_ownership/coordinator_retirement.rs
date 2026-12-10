@@ -9,6 +9,47 @@ const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);
 const STAGE_BUDGET: Duration = Duration::from_secs(2);
 
 impl OwnershipCoordinator {
+    /// A queued command may recheck a fenced native receiver without repeating a live
+    /// revoke or waiting for background retry pacing. Acquire still decides placement.
+    pub(crate) async fn acquire_for_command(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        let result = self.acquire(id).await;
+        if matches!(result, Ok(Some(_))) || !self.contains_failures() || !self.is_ready() {
+            return result;
+        }
+        let retained = self
+            .owned
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|slot| slot.authority.clone());
+        let (Some(old), Some(pauses)) = (retained, self.pause_lookup()) else {
+            return result;
+        };
+        if !old.retirement_pending()
+            || !old.can_recheck_committed_stops()
+            || !old
+                .cleanup
+                .try_lock()
+                .is_ok_and(|state| state.local_quiescent)
+        {
+            return result;
+        }
+        let Ok(_slot) = self.cleanup_slots.try_acquire() else {
+            return result;
+        };
+        let until = Instant::now() + ATTEMPT_BUDGET;
+        match self
+            .settle_retirement(&old, old.settle_committed_stops(pauses), until)
+            .await
+        {
+            Ok(_) => self.acquire(id).await,
+            Err(error) => Err(old.retain_settlement_error(error)),
+        }
+    }
+
     pub(super) async fn settle_retirement<F>(
         &self,
         authority: &Arc<Authority>,
