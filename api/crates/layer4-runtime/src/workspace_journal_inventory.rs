@@ -91,7 +91,8 @@ fn reclaim_entry(
     let mut fields = ready_name.rsplitn(4, '-');
     let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
     let inode = number(fields.next()).ok_or_else(unsafe_path)?;
-    let device = number(fields.next()).ok_or_else(unsafe_path)?;
+    let name_device = number(fields.next()).ok_or_else(unsafe_path)?;
+    let device = fs::symlink_metadata(home).map_err(io_error)?.dev();
     let digest = fields.next().ok_or_else(unsafe_path)?;
     let operation = fields.next().ok_or_else(unsafe_path)?;
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -105,7 +106,7 @@ fn reclaim_entry(
             &path,
             operation,
             digest,
-            (device, inode),
+            (name_device, inode),
         )?;
         let Some(parent) = parent else {
             return Ok(false);
@@ -130,12 +131,12 @@ fn reclaim_entry(
         }
     } else {
         if !predecessor_held {
-            authorize_trash_entry(legacy, &path, operation, digest, (device, inode))?;
+            authorize_trash_entry(legacy, &path, operation, digest, (name_device, inode))?;
         }
         if !resuming {
             fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
             require_isolated_identity(&isolated, (device, inode), mount)?;
-            authorize_trash_entry(legacy, &isolated, operation, digest, (device, inode))?;
+            authorize_trash_entry(legacy, &isolated, operation, digest, (name_device, inode))?;
         }
         save_cleanup(&permit, &isolated_name)?;
     }
@@ -308,6 +309,44 @@ pub(crate) async fn run_sweeper(
 mod tests {
     use super::*;
     use crate::workspace_source::trash::OwnedPath;
+
+    #[test]
+    fn retained_directory_identity_resumes_legacy_shared_trash_move() {
+        use crate::workspace_journal::{recover_shared_move, SharedMove};
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let source = home.join("checkout");
+        let trash = home.join(".trash");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir(&trash).unwrap();
+        fs::write(source.join("original"), "owned").unwrap();
+        let metadata = fs::metadata(&source).unwrap();
+        let movement = SharedMove {
+            relative: "checkout".into(),
+            workspace: None,
+            operation: "fixture".into(),
+            identity: (metadata.dev() ^ 1, metadata.ino()),
+        };
+        movement.persist(&trash).unwrap();
+        let intent = fs::read_dir(&trash)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::rename(&source, movement.private(&trash).unwrap()).unwrap();
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("replacement"), "keep").unwrap();
+        recover_shared_move(&home, &trash, &intent).unwrap();
+        assert_eq!(
+            fs::read(movement.ready(&trash).unwrap().join("original")).unwrap(),
+            b"owned"
+        );
+        assert!(!intent.exists());
+        assert_eq!(fs::read(source.join("replacement")).unwrap(), b"keep");
+        assert_eq!(SweepCursor::default().sweep(&home, 1).unwrap(), 1);
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 0);
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

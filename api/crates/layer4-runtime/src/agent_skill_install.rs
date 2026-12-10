@@ -115,13 +115,18 @@ fn recover(
     let Some((receipt, target)) = recover_open(&parent, request)? else {
         return Ok(None);
     };
-    verify_replay(&Stage::evidence(config, request), &parent, &target)?;
+    verify_replay(
+        &config.home,
+        &Stage::evidence(config, request),
+        &parent,
+        &target,
+    )?;
     require_live_target(&path, &parent, &request.skill.id, &target)?;
     Ok(Some(receipt))
 }
 
-fn verify_replay(evidence: &Path, parent: &File, target: &File) -> Result<()> {
-    let (published, _) = Stage::verify_publication(evidence, parent, target)?;
+fn verify_replay(home: &Path, evidence: &Path, parent: &File, target: &File) -> Result<()> {
+    let (published, _) = Stage::verify_publication(home, evidence, parent, target)?;
     if !published && Stage::has_preparation(evidence)? {
         return Err(rejected(
             "prepared skill lacks verified publication evidence",
@@ -188,7 +193,7 @@ pub(crate) async fn install_guarded(
     let prefix = format!(".cma-skill-{}", request.request_sha256);
     let evidence = Stage::evidence(config, request);
     if let Some((receipt, target)) = recover_open(&installed, request)? {
-        verify_replay(&evidence, &installed, &target)?;
+        verify_replay(&config.home, &evidence, &installed, &target)?;
         if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
             if let Err(error) = stage.clean(&evidence) {
                 tracing::warn!(code = %error.code, "published skill staging cleanup pending");

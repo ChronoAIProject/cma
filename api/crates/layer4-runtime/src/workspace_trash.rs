@@ -24,7 +24,9 @@ use crate::{fs_durability, paths};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OwnedPath {
     relative: PathBuf,
-    device: u64,
+    // Retain the original spelling of destinations and publication journals.
+    pub(super) name_device: u64,
+    home_device: u64,
     inode: u64,
     workspace: Option<String>,
 }
@@ -89,7 +91,8 @@ impl OwnedPath {
         };
         Ok(Self {
             relative,
-            device: metadata.dev(),
+            name_device: metadata.dev(),
+            home_device: metadata.dev(),
             inode: metadata.ino(),
             workspace,
         })
@@ -98,14 +101,15 @@ impl OwnedPath {
     pub(crate) fn expected(home: &Path, path: &Path, (device, inode): (u64, u64)) -> Result<Self> {
         Ok(Self {
             relative: Self::relative(home, path)?,
-            device,
+            name_device: device,
+            home_device: fs::symlink_metadata(home).map_err(io_error)?.dev(),
             inode,
             workspace: None,
         })
     }
 
     pub(crate) fn identity(&self) -> (u64, u64) {
-        (self.device, self.inode)
+        (self.name_device, self.inode)
     }
 
     fn relative(home: &Path, path: &Path) -> Result<PathBuf> {
@@ -119,7 +123,7 @@ impl OwnedPath {
     }
 
     pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
-        metadata.is_dir() && metadata.dev() == self.device && metadata.ino() == self.inode
+        metadata.is_dir() && metadata.dev() == self.home_device && metadata.ino() == self.inode
     }
 
     fn matches_workspace(&self, path: &Path, metadata: &fs::Metadata, id: &str) -> bool {
@@ -341,7 +345,7 @@ fn move_verified(
             tracing::debug!(
                 event = "trash_transition",
                 operation_id,
-                device = target.device,
+                device = target.home_device,
                 inode = target.inode,
                 outcome = "replay"
             );
@@ -368,7 +372,7 @@ fn move_verified(
             tracing::debug!(
                 event = "trash_transition",
                 operation_id,
-                device = target.device,
+                device = target.home_device,
                 inode = target.inode,
                 elapsed_ms,
                 outcome = "isolated"
@@ -453,7 +457,7 @@ mod tests {
         target.inode = target.inode.wrapping_add(1);
         assert!(hold_in_trash(&home, &target, "operation", "original").is_err());
         target = original;
-        target.device = target.device.wrapping_add(1);
+        target.home_device = target.home_device.wrapping_add(1);
         assert!(hold_in_trash(&home, &target, "operation", "original").is_err());
         std::os::unix::fs::symlink(&live, home.join("alias")).unwrap();
         assert!(OwnedPath::capture(&home, &home.join("alias")).is_err());
