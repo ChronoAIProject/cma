@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 43f49c555ea359523639ec5cba5c6b292b028875
+          ref: ca7e790f406b018bfa1fcf80b8091c61e0ab912e
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -22,18 +22,21 @@ jobs:
       - run: npm ci
       - name: Operator and section navigation unit tests
         run: npx vitest run src/operator src/ui/SectionNavigation.test.tsx src/App.operationsIdentity.test.tsx
+      - name: Public runtime switch contract
+        if: always() && !cancelled()
+        run: npx vitest run src/api-client/tests/public-contract.test.ts -t 'runtime-switch|runtime-switches|has a typed replay for each inventoried SDK operation'
       - name: Type check
         if: always() && !cancelled()
         run: npm run typecheck
       - name: Lint page and client
         if: always() && !cancelled()
-        run: npx eslint src/operator/PlatformSettingsPage.tsx src/operator/settingsSections.ts src/ui/SectionNavigation.test.tsx src/ui/SectionNavigation.tsx e2e/agent-startup-fixtures.ts e2e/artifacts-settings-focus.check.ts e2e/migration/s3f-07.check.ts e2e/operations-effective-config.check.ts e2e/operations-refresh-a11y-copy.check.ts e2e/operations-settings-recovery.check.ts e2e/operator-small-fixes.check.ts e2e/usage-settings.check.ts src/App.operationsIdentity.test.tsx src/operator/EffectiveConfig.test.tsx src/operator/EffectiveConfig.tsx src/operator/Operations.navigation.test.tsx src/operator/Operations.test.tsx src/operator/Operations.tsx src/operator/PlatformSettings.tsx src/operator/SettingCard.tsx src/operator/SettingsDraftGuard.tsx src/operator/WarmPools.test.tsx src/operator/capabilities.ts src/operator/testFixtures.ts src/operator/useOperationsTab.test.ts src/operator/useOperationsTab.ts --max-warnings=0
+        run: npx eslint src/api-client/admin/runtime-switches.ts src/api-client/admin/index.ts src/api-client/tests/public-contract.test.ts src/api-client/tests/public-contract/operator.ts src/operator/RuntimeSwitches.tsx src/operator/RuntimeSwitches.test.tsx src/operator/PlatformSettingsPage.tsx src/operator/settingsSections.ts src/ui/SectionNavigation.test.tsx src/ui/SectionNavigation.tsx e2e/agent-startup-fixtures.ts e2e/artifacts-settings-focus.check.ts e2e/migration/s3f-07.check.ts e2e/operations-effective-config.check.ts e2e/operations-refresh-a11y-copy.check.ts e2e/operations-settings-recovery.check.ts e2e/operator-small-fixes.check.ts e2e/usage-settings.check.ts src/App.operationsIdentity.test.tsx src/operator/EffectiveConfig.test.tsx src/operator/EffectiveConfig.tsx src/operator/Operations.navigation.test.tsx src/operator/Operations.test.tsx src/operator/Operations.tsx src/operator/PlatformSettings.tsx src/operator/SettingCard.tsx src/operator/SettingsDraftGuard.tsx src/operator/WarmPools.test.tsx src/operator/capabilities.ts src/operator/testFixtures.ts src/operator/useOperationsTab.test.ts src/operator/useOperationsTab.ts --max-warnings=0
       - name: Production build
         id: build
         if: always() && !cancelled()
         env:
-          CHRONO_BUILD: git-43f49c555ea3
-          CHRONO_BUILD_SHA: 43f49c555ea359523639ec5cba5c6b292b028875
+          CHRONO_BUILD: git-ca7e790f406b
+          CHRONO_BUILD_SHA: ca7e790f406b018bfa1fcf80b8091c61e0ab912e
           CHRONO_BUILD_ARTIFACT: promotable
         run: npm run build
       - name: Install pinned browser
