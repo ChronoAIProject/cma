@@ -178,78 +178,77 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   const retentionInput = retentionCard.getByLabel('Agent log retention (days)');
   await retentionInput.fill('42');
 
-  // Open all three scalar editors simultaneously.
+  const limits = page.getByRole('link', { name: 'Sandbox limits' });
+  const switches = page.getByRole('link', { name: 'Feature switches' });
+  const service = page.getByRole('link', { name: 'Service configuration and spend' });
+  await limits.press('Enter');
   await autoPauseCard.getByRole('button', { name: 'Edit Automatic pause' }).click();
   await idleCard.getByRole('button', { name: 'Edit Idle threshold' }).click();
-  await measuredCard.getByRole('button', { name: 'Edit Measured usage' }).click();
-
   const cancelAutoPause = autoPauseCard.getByRole('button', { name: 'Cancel Automatic pause' });
   const cancelIdle = idleCard.getByRole('button', { name: 'Cancel Idle threshold' });
-  const cancelMeasured = measuredCard.getByRole('button', { name: 'Cancel Measured usage' });
-  for (const button of [cancelAutoPause, cancelIdle, cancelMeasured]) {
-    await expect(button).toBeVisible();
-    await expect(button).toHaveText('Cancel');
+  for (const control of [cancelAutoPause, cancelIdle]) {
+    await expect(control).toBeVisible();
+    await expect(control).toHaveText('Cancel');
   }
-
   if (info.project.use.browserName === 'chromium') {
-    const axButtons = await buttonNamesInAXTree(page);
-    expect(axButtons).toContain('Cancel Automatic pause');
-    expect(axButtons).toContain('Cancel Idle threshold');
-    expect(axButtons).toContain('Cancel Measured usage');
-    expect(axButtons).not.toContain('Cancel');
+    const buttons = await buttonNamesInAXTree(page);
+    expect(buttons).toContain('Cancel Automatic pause');
+    expect(buttons).toContain('Cancel Idle threshold');
+    expect(buttons).not.toContain('Cancel');
   }
-
   await cancelIdle.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('scalar-editors.png') });
+  const minutes = idleCard.getByLabel('Pause after minutes');
+  await minutes.fill('30');
 
-  // Edit drafts in all three cards simultaneously.
-  const minutesInput = idleCard.getByLabel('Pause after minutes');
-  await minutesInput.fill('30');
-  const measuredCheckbox = measuredCard.getByRole('checkbox', { name: 'Show measured usage' });
-  await measuredCheckbox.click();
-  await expect(measuredCheckbox).toBeChecked();
+  await switches.press('Enter');
+  const editMeasured = measuredCard.getByRole('button', { name: 'Edit Measured usage' });
+  await editMeasured.click();
+  const cancelMeasured = measuredCard.getByRole('button', { name: 'Cancel Measured usage' });
+  await expect(cancelMeasured).toHaveText('Cancel');
+  if (info.project.use.browserName === 'chromium') {
+    const buttons = await buttonNamesInAXTree(page);
+    expect(buttons).toContain('Cancel Measured usage');
+    expect(buttons).not.toContain('Cancel');
+  }
+  const measured = measuredCard.getByRole('checkbox', { name: 'Show measured usage' });
+  await measured.click();
+  await expect(measured).toBeChecked();
 
-  // Escape inside Idle threshold cancels ONLY Idle threshold and focuses Edit Idle threshold.
-  await minutesInput.focus();
-  await page.keyboard.press('Escape');
+  await limits.press('Enter');
+  await expect(minutes).toHaveValue('30');
+  await minutes.press('Escape');
   const editIdle = idleCard.getByRole('button', { name: 'Edit Idle threshold' });
   await expectFocusedControl(editIdle);
-  await expect(idleCard.getByLabel('Pause after minutes')).toHaveCount(0);
-  await expect(measuredCheckbox).toBeChecked();
-  await expect(autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' })).toBeChecked();
-  await expect(retentionInput).toHaveValue('42');
-
-  // Reopen Idle threshold to confirm persisted value (15 min) was restored, then cancel with button.
+  await expect(minutes).toHaveCount(0);
   await editIdle.click();
-  await expect(idleCard.getByLabel('Pause after minutes')).toHaveValue('15');
+  await expect(minutes).toHaveValue('15');
   await cancelIdle.click();
   await expectFocusedControl(editIdle);
-
-  // Cancel Measured usage via button: ONLY Measured usage closes and focuses Edit Measured usage.
-  await cancelMeasured.click();
-  const editMeasured = measuredCard.getByRole('button', { name: 'Edit Measured usage' });
-  await expectFocusedControl(editMeasured);
-  await expect(measuredCard.getByRole('checkbox', { name: 'Show measured usage' })).toHaveCount(0);
-  await expect(autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' })).toBeChecked();
-  await expect(retentionInput).toHaveValue('42');
-
-  // Edit Automatic pause, cancel via Escape from the checkbox: restores Edit Automatic pause + focus.
-  const autoPauseCheckbox = autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' });
-  await autoPauseCheckbox.click();
-  await expect(autoPauseCheckbox).not.toBeChecked();
-  await page.keyboard.press('Escape');
+  const autoPause = autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' });
+  await expect(autoPause).toBeChecked();
+  await autoPause.click();
+  await expect(autoPause).not.toBeChecked();
+  await autoPause.press('Escape');
   const editAutoPause = autoPauseCard.getByRole('button', { name: 'Edit Automatic pause' });
   await expectFocusedControl(editAutoPause);
-  await expect(autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' })).toHaveCount(0);
-  await expect(retentionInput).toHaveValue('42');
-
+  await expect(autoPause).toHaveCount(0);
   await editAutoPause.press('Enter');
-  await autoPauseCard.getByRole('button', { name: 'Cancel Automatic pause' }).click();
+  await expect(autoPause).toBeChecked();
+  await cancelAutoPause.click();
   await expectFocusedControl(editAutoPause);
-  await editMeasured.press('Enter');
-  await expect(measuredCheckbox).not.toBeChecked();
-  await measuredCheckbox.press('Escape');
+
+  await switches.press('Enter');
+  await expect(measured).toBeChecked();
+  await cancelMeasured.click();
   await expectFocusedControl(editMeasured);
+  await expect(measured).toHaveCount(0);
+  await editMeasured.press('Enter');
+  await expect(measured).not.toBeChecked();
+  await measured.press('Escape');
+  await expectFocusedControl(editMeasured);
+
+  await service.press('Enter');
   await expect(retentionInput).toHaveValue('42');
 
   // Zero writes happened during cancellations; saving commits ONLY the unrelated retention draft.
@@ -287,6 +286,8 @@ test('LOCAL #3408 Numeric settings expose validity, a live description and keybo
     ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
     ['Visitor launches per day', 'Visitor launches per day', 4294967295],
   ] as const) {
+    if (title === 'Sandboxes per user')
+      await page.getByRole('link', { name: 'Sandbox limits' }).press('Enter');
     const card = page.getByRole('region', { name: title, exact: true });
     const edit = card.getByRole('button', { name: `Edit ${title}` });
     await edit.press('Enter');

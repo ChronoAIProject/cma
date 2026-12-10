@@ -320,3 +320,21 @@
     min-width: 44px;
   }
 }
+
+.operator-settings-layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) minmax(0, 4fr);
+  align-items: start;
+  gap: var(--space-6);
+}
+.operator-settings-content {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-6);
+}
+@media (max-width: 48rem) {
+  .operator-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+}

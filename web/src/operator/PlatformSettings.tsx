@@ -32,6 +32,7 @@ import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
+import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
 import { SettingsDraftGuard } from './SettingsDraftGuard';
@@ -51,10 +52,13 @@ const settingsResolver = structuredResolver(
 export function PlatformSettings({
   client,
   canReadAudit = false,
+  section,
 }: {
   readonly client: OperatorClient;
   readonly canReadAudit?: boolean;
+  readonly section?: SettingsSection;
 }) {
+  const title = settingsSections.find((item) => item.id === section)?.label ?? 'Platform settings';
   const read = usePlatformSettings(client);
   const stored = read.editorBasis;
   const failure = read.isFetching || read.error === null ? undefined : operatorFailure(read.error);
@@ -66,14 +70,9 @@ export function PlatformSettings({
     fallbackRef: heading,
   });
   return (
-    <section
-      ref={rootRef}
-      tabIndex={-1}
-      className="operator-settings"
-      aria-label="Platform settings"
-    >
+    <section ref={rootRef} tabIndex={-1} className="operator-settings" aria-label={title}>
       <h2 ref={heading} tabIndex={-1}>
-        Platform settings
+        {title}
       </h2>
       <FailureNotice failure={failure} />
       {failure === undefined ? null : (
@@ -98,6 +97,7 @@ export function PlatformSettings({
           client={client}
           initial={stored}
           observation={read}
+          section={section}
           canReadAudit={canReadAudit}
         />
       )}
@@ -131,9 +131,11 @@ function SettingsEditor({
   initial,
   observation,
   canReadAudit,
+  section,
 }: {
   readonly client: OperatorClient;
   readonly initial: StoredPlatformSettings;
+  readonly section?: SettingsSection;
   readonly observation: Pick<
     ReturnType<typeof usePlatformSettings>,
     'data' | 'error' | 'errorUpdateCount' | 'isFetching'
@@ -291,6 +293,7 @@ function SettingsEditor({
     (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
+  const visible = (id: string) => !section || storedSettingSection(id) === section;
   const acceptCurrent = (latest: StoredPlatformSettings, retainDraft: boolean) => {
     const reviewed = retainDraft ? reviewSettingsDraft(base, draft, latest.settings) : undefined;
     form.reset({ settings: latest.settings });
@@ -347,6 +350,13 @@ function SettingsEditor({
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
     hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
+  const invalidSections = settingsSections.filter(
+    (item) =>
+      item.id !== section &&
+      Object.entries(SETTING_FIELD_PATHS).some(
+        ([id, path]) => storedSettingSection(id) === item.id && numericErrors[path],
+      ),
+  );
   const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
   const editor = (
     <Form
@@ -357,7 +367,8 @@ function SettingsEditor({
       }}
     >
       <p className="operator-notice">Revision {displayed.revision}</p>
-      <SettingsOverview inventory={inventory} />
+      {section && <p className="operator-notice">Source: stored platform settings</p>}
+      <SettingsOverview inventory={inventory.filter((item) => visible(item.id))} />
       <FailureNotice failure={failure} />
       {formErrors.root?.validation?.message ? (
         <p role="alert" className="operator-failure">
@@ -421,6 +432,7 @@ function SettingsEditor({
           return (
             <SettingCard
               key={setting.id}
+              hidden={!visible(setting.id)}
               setting={{ ...setting, readOnly: setting.readOnly ?? editor?.readOnly }}
               change={displayed.setting_changes?.[setting.id]}
               canReadAudit={canReadAudit}
@@ -447,11 +459,24 @@ function SettingsEditor({
           ) : null}
         </div>
       ) : null}
-      <SpendStatus client={client} disabled={disabled} />
-      <section className="operator-settings-tools" aria-label="Idle Sandbox operations">
-        <h3>Idle Sandbox operations</h3>
-        <AutoPauseControls client={client} disabled={disabled} key={revision} />
-      </section>
+      {(!section || section === 'service-configuration') && (
+        <SpendStatus client={client} disabled={disabled} />
+      )}
+      {(!section || section === 'sandbox-limits') && (
+        <section className="operator-settings-tools" aria-label="Idle Sandbox operations">
+          <h3>Idle Sandbox operations</h3>
+          <AutoPauseControls client={client} disabled={disabled} key={revision} />
+        </section>
+      )}
+      {section && invalidSections.length > 0 && (
+        <p role="alert" className="operator-failure">
+          Correct the numeric fields in {invalidSections.map((item) => item.label).join(', ')}{' '}
+          before saving.
+        </p>
+      )}
+      {section && section !== 'service-configuration' && hasSpendErrors && (
+        <p role="alert">Review Service configuration and spend before saving.</p>
+      )}
       {hasSpendFieldAlert ? (
         <p role="alert" className="operator-failure">
           Review the highlighted spend settings fields before saving.

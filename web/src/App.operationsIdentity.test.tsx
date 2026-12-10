@@ -173,7 +173,8 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   const activity = await screen.findByRole('tab', { name: 'Activity' }, { timeout: 5000 });
   const operationsTabs = () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & usage' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Warm pools' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Platform settings' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Warm pools' }));
     fireEvent.click(activity);
   };
   await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]));

@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import { metricsClient } from '../usage/metrics/testFixtures';
 import type {
   ActivitySummary,
@@ -171,7 +172,9 @@ export function operatorClient() {
     retireProfile: vi
       .fn<OperatorClient['admin']['retireProfile']>()
       .mockResolvedValue({ ...profileRow, retired_at: now }),
-    readEffectiveConfig: vi.fn<OperatorClient['admin']['readEffectiveConfig']>(),
+    readEffectiveConfig: vi
+      .fn<OperatorClient['admin']['readEffectiveConfig']>()
+      .mockRejectedValue(new ApiError(404, 'Unavailable')),
     readSettings: vi.fn<OperatorClient['admin']['readSettings']>().mockResolvedValue(stored),
     readSpend: vi
       .fn<OperatorClient['admin']['readSpend']>()

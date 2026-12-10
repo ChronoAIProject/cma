@@ -53,7 +53,7 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
     process.env.CMA_E2E_USAGE_SURFACE === 'account' ? '/usage' : '/operations?tab=sandboxes';
   for (const enabled of [true, false]) {
     await page.goto('/operations?tab=settings');
-    await page.getByRole('tab', { name: 'Platform settings' }).click();
+    await page.getByRole('link', { name: 'Feature switches' }).click();
     const card = page.getByRole('region', { name: 'Measured usage', exact: true });
     await card.getByRole('button', { name: 'Edit Measured usage' }).click();
     const toggle = card.getByRole('checkbox', { name: 'Show measured usage' });

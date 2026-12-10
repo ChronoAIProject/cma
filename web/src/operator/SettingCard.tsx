@@ -44,9 +44,11 @@ export function SettingCard({
   disabled,
   onCancel,
   showCancel = false,
+  hidden = false,
   children,
 }: {
   readonly setting: Setting;
+  readonly hidden?: boolean;
   readonly change?: Change;
   readonly canReadAudit: boolean;
   readonly disabled: boolean;
@@ -74,7 +76,7 @@ export function SettingCard({
     setEditing(false);
   };
   return (
-    <section className="operator-setting-card" aria-labelledby={heading}>
+    <section hidden={hidden} className="operator-setting-card" aria-labelledby={heading}>
       <header>
         <div>
           <h3 id={heading} tabIndex={-1}>

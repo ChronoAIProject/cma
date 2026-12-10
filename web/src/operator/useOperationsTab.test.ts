@@ -17,7 +17,9 @@ it('normalizes the legacy Usage hint without discarding filters or adding histor
 it('restores an Operations tab from browser navigation', () => {
   window.history.replaceState(null, '', '/operations?tab=warm_pools');
   const { result } = renderHook(() => useOperationsTab());
-  expect(result.current[0]).toBe('warm_pools');
+  expect(result.current[0]).toBe('settings');
+  expect(result.current[2]).toBe('warm-pools');
+  expect(window.location.search).toBe('?tab=settings&section=warm-pools');
   act(() => {
     window.history.replaceState(null, '', '/operations?tab=settings');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -25,7 +27,7 @@ it('restores an Operations tab from browser navigation', () => {
   expect(result.current[0]).toBe('settings');
 });
 
-it.each(['warm_pools', 'activity', 'effective_config', 'sandboxes'])(
+it.each(['activity', 'sandboxes'])(
   'clears settings anchors when selecting %s without adding history or losing route state',
   (tab) => {
     const state = { route: 'operations' };

@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { configSnapshot } from '../src/api-client/tests/effective-config.fixture';
+import { initialStoredSettings } from './operations-a11y-copy.fixture';
 import { LocalStartup } from './agent-startup-fixtures';
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -112,4 +113,53 @@ test('hides effective configuration from operators without settings capability',
   await expect(page.getByRole('tab', { name: 'Effective configuration' })).toHaveCount(0);
   await expect(page.getByText('No records to show in the retained history.')).toBeVisible();
   expect(snapshotRequests).toBe(0);
+});
+
+test('section links expose the current page, preserve history and separate deployment values from controls', async ({
+  page,
+  baseURL,
+}, info) => {
+  await new LocalStartup().route(page, baseURL!);
+  await new LocalUsageMetrics().session(page, ['configure_platform']);
+  await page.route('**/api/v1/admin/effective-config', (route) =>
+    route.fulfill({ json: configSnapshot('agent-manager') }),
+  );
+  await page.route('**/api/v1/admin/settings', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: initialStoredSettings() });
+  });
+  await page.route('**/api/v1/admin/spend', (route) =>
+    route.fulfill({
+      json: { metering_enabled: false, settings_revision: 1 },
+    }),
+  );
+  await page.goto('/operations?tab=settings#setting-visitor_launches');
+  const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
+  const limits = nav.getByRole('link', { name: 'Sandbox limits' });
+  const switches = nav.getByRole('link', { name: 'Feature switches' });
+  await expect(limits).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
+  await limits.focus();
+  await page.keyboard.press('Tab');
+  await expect(switches).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(switches).toBeFocused();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { current: 'page' })).toHaveCount(1);
+  await expect(page).toHaveURL(/tab=settings&section=feature-switches$/);
+  const flag = page.getByRole('row', { name: 'EXAMPLE_FLAG false Default' });
+  await expect(flag).toBeVisible();
+  await expect(flag.getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('rowheader', { name: 'EXAMPLE_TOKEN' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Measured usage', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(limits).toHaveAttribute('aria-current', 'page');
+  await page.goForward();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await page.screenshot({
+    path: info.outputPath('platform-settings-sections.png'),
+    fullPage: true,
+  });
 });

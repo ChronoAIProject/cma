@@ -75,6 +75,8 @@ for (const [theme, width] of [
       ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
       ['Visitor launches per day', 'Visitor launches per day', 4294967295],
     ] as const) {
+      if (card === 'Sandboxes per user')
+        await page.getByRole('link', { name: 'Sandbox limits' }).click();
       await page.getByRole('button', { name: `Edit ${card}`, exact: true }).click();
       const input = page.getByRole('spinbutton', { name: label, exact: true });
       const original = await input.inputValue();
@@ -92,7 +94,7 @@ for (const [theme, width] of [
     await page.getByRole('button', { name: 'Refresh settings availability' }).click();
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled();
     await expect(page.getByText(/Your draft is retained/)).toHaveCount(0);
-    await page.getByRole('tab', { name: 'Warm pools' }).click();
+    await page.getByRole('link', { name: 'Warm pools' }).click();
     await expect(page.getByText('Configure a warm pool', { exact: true })).toHaveCount(0);
     const poolRow = page
       .getByRole('table', { name: 'Current runtime pools' })
