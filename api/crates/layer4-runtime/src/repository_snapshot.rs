@@ -172,8 +172,7 @@ async fn prepare_source(
         )
         .await?
     };
-    let extraction_path = path.clone();
-    tokio::task::spawn_blocking(move || extract(&bytes, &extraction_path))
+    workspace_source::staging::spawn_checkout_writer(&path, move |path| extract(&bytes, path))?
         .await
         .map_err(|_| invalid("repository extraction stopped"))??;
     let git = GitRunner::new(false);

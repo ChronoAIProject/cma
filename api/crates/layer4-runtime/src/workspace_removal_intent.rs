@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::paths::path_is_directory;
-use crate::workspace_source::staging::{ensure_directory, exists, Checkpoint};
+use crate::workspace_source::staging::{clear_unrecorded, ensure_directory, exists, Checkpoint};
 use crate::workspace_source::{
     discard_unconfirmed, read_staging_json, require_unpublished_workspace, staging_digest, trash,
     validate_staging_request, verified_discard_checkout,
@@ -317,8 +317,10 @@ fn verify_discard_evidence(
         return Ok(false);
     }
     let setup_started = read_cleanup::<StagingIntent>(&directory.join("setup-started.json"))?;
+    // No setup command starts before its checkpoint is saved.
+    let setup_unstarted = intent.tracks_setup || payload.setup.commands.is_empty();
     Ok(setup_started.is_none()
-        && checkpoint.is_some_and(|stage| {
+        && checkpoint.map_or(setup_unstarted, |stage| {
             stage.operation.stage == InitializeWorkspaceStage::Cloned
                 && !stage.setup_running
                 && verified_discard_checkout(
@@ -395,6 +397,15 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
         ));
     }
     let checkout = checkout_root.join(&payload.workspace.name);
+    // No setup command starts before its checkpoint is saved.
+    if discarded.is_none()
+        && checkpoint.is_none()
+        && !exists(&directory.join("setup-started.json"))?
+        && (intent.tracks_setup || payload.setup.commands.is_empty())
+    {
+        clear_unrecorded(&config.home, &checkout, &payload.rt_op_id)
+            .map_err(|error| discard_unconfirmed(error.detail))?;
+    }
     let has_checkout = exists(&checkout)?;
     if recorded.is_none() && !has_checkout {
         let absent_record = discarded.as_ref().is_some_and(DiscardRecord::finished);

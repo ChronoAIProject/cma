@@ -1,8 +1,10 @@
 //! Contract-4 workspace preparation. The bound operation owns the staging
 //! checkpoint and only its admitted publisher can expose the finished checkout.
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
@@ -157,12 +159,7 @@ pub(super) async fn prepare_checkpoint(
                 return Err(setup_indeterminate());
             }
             require_absent(&published)?;
-            // Without a checkpoint nothing was set up, published or reported:
-            // an existing checkout is this operation's own unfinished
-            // preparation, so it is removed and prepared again from scratch.
-            if exists(&checkout)? {
-                fs_durability::remove_dir_all(&checkout).map_err(io_error)?;
-            }
+            clear_unrecorded(&config.home, &checkout, &payload.rt_op_id)?;
             let request = WorkspaceRequest::with_clone_depth(
                 &payload.rt_op_id,
                 &plan.workspace_id,
@@ -219,6 +216,59 @@ fn setup_indeterminate() -> RuntimeError {
         "workspace_setup_indeterminate",
         "workspace setup completion is unproved",
     )
+}
+
+/// Staged checkouts that a detached blocking writer may still change after the
+/// attempt that started it was dropped.
+static WRITERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn writers() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    WRITERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct CheckoutWriter(PathBuf);
+
+impl Drop for CheckoutWriter {
+    fn drop(&mut self) {
+        writers().remove(&self.0);
+    }
+}
+
+/// Runs `write` on the blocking pool with `checkout` registered until `write`
+/// returns, which can be after its caller stopped waiting.
+pub(crate) fn spawn_checkout_writer<T: Send + 'static>(
+    checkout: &Path,
+    write: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Result<tokio::task::JoinHandle<T>> {
+    if !writers().insert(checkout.to_path_buf()) {
+        return Err(writer_active());
+    }
+    let writer = CheckoutWriter(checkout.to_path_buf());
+    // The task owns the registration, so it ends only when `write` returns.
+    Ok(tokio::task::spawn_blocking(move || write(&writer.0)))
+}
+
+/// Sets aside the checkout of an operation that recorded nothing about it. No
+/// setup starts before the checkpoint is saved, so without a checkpoint, setup
+/// evidence or discard record nothing was set up, published or reported.
+pub(crate) fn clear_unrecorded(home: &Path, checkout: &Path, operation: &str) -> Result<()> {
+    if writers().contains(checkout) {
+        return Err(writer_active());
+    }
+    match fs::symlink_metadata(checkout) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(error)),
+        // Only the entry itself goes: a link never leads the removal elsewhere.
+        Ok(entry) if !entry.is_dir() => fs_durability::remove_file(checkout).map_err(io_error),
+        Ok(_) => {
+            let owned = super::trash::OwnedPath::capture(home, checkout)?;
+            super::trash::atomic_move_to_trash(home, &owned, operation)
+        }
+    }
+}
+
+fn writer_active() -> RuntimeError {
+    discard_unconfirmed("a dropped preparation may still write the staged checkout")
 }
 
 impl Stage {
