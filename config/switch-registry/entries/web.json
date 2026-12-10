@@ -106,6 +106,27 @@
       "status": "active"
     },
     {
+      "id": "web:VITE_HTML_PREVIEW_ENABLED",
+      "key": "VITE_HTML_PREVIEW_ENABLED",
+      "service": "web",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "web/src/preview/HtmlPreview.tsx", "symbol": "htmlPreviewEnabled"},
+      "read_sites": [{"path": "web/src/preview/HtmlPreview.tsx", "symbol": "htmlPreviewEnabled"}],
+      "owner_role": "web",
+      "lifecycle": "build",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "web_rebuild",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [6240],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "vite", "default_sources": ["web"], "boundary": "build"},
+      "status": "active"
+    },
+    {
       "id": "web:VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED",
       "key": "VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED",
       "service": "web",

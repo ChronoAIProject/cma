@@ -273,6 +273,31 @@
 .agent-files-panel .agent-files__preview[data-file-selected='false'] {
   display: none;
 }
+.agent-files-panel .agent-files__layout:has([data-html-preview]) {
+  flex: 1 1 0;
+  min-height: min-content;
+}
+.agent-files-panel .agent-files__layout:has([data-html-preview]) .agent-files__rail {
+  /* Long file lists scroll inside the rail instead of sizing the preview layout. */
+  contain: size;
+  flex: 0 1 8rem;
+  min-height: 44px;
+}
+.agent-files-panel .agent-files__preview:has([data-html-preview]) {
+  flex: 1 0 min-content;
+}
+.agent-files__preview:has([data-html-preview]) .agent-files__file-header code {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agent-files-panel
+  .agent-files__preview:has([data-html-preview])
+  .agent-files__selected-path
+  > .agent-files__path {
+  flex: 1;
+}
 .agent-files-panel .agent-files__row {
   height: 40px;
 }

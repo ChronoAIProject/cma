@@ -250,7 +250,8 @@ export function useModalFocus(
         const original = opener?.deref();
         const target = explicit?.() ?? (original instanceof HTMLElement ? original : null);
         const remaining = topPlate();
-        if (remaining?.layer === 'modal') return;
+        if (remaining?.layer === 'modal' && (!explicit || !remaining.panel.contains(target)))
+          return;
         if (target?.isConnected && (!remaining || remaining.panel.contains(target))) {
           if (recoverFocus(target, { preventScroll: true })) return;
           if (retry) {
