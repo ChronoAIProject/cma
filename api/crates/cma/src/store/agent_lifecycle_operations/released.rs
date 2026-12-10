@@ -12,6 +12,51 @@ use mongodb::Database;
 use super::{doc, majority_collection, schema, LifecycleBehavior, LifecycleRecord, COLLECTION};
 use crate::store::released_runtimes::MongoReleasedRuntimes;
 
+impl LifecycleRecord {
+    pub(super) fn capture_selected_pool(
+        &mut self,
+        pool: &crate::store::warm_pools_v2::selection::SelectedPool,
+    ) -> Result<(), layer2_core::StoreError> {
+        if self.input.capacity != Some(pool.capacity)
+            || self.input.resolved_image.as_deref() != Some(pool.image.as_str())
+            || self.input.request.image.is_some()
+            || self.input.request.sandbox_id.is_some()
+            || self.input.request.workspace_id.is_some()
+            || self.input.request.machine_included != pool.lane.is_machine()
+        {
+            return Err(layer2_core::StoreError::Malformed(
+                "lifecycle input differs from the selected pool".into(),
+            ));
+        }
+        self.released_lane = Some(if pool.lane.is_machine() {
+            layer2_core::released_runtime::ReleasedLane::Machine
+        } else {
+            layer2_core::released_runtime::ReleasedLane::Agent
+        });
+        Ok(())
+    }
+
+    /// The release selected by the ordinary creation of a new Machine Sandbox.
+    pub(in crate::store) fn admitted_machine_image(&self) -> Option<&str> {
+        let request = &self.input.request;
+        if self.document_schema_version != schema::DOCUMENT_SCHEMA_VERSION
+            || self.canary_admission.is_some()
+            || super::canary_key::is_reserved(&self.key)
+            || !self.input.behavior.uses_repository_profile()
+            || !request.machine_included
+            || request.image.is_some()
+            || request.workspace_id.is_some()
+            || request.sandbox_id.is_some()
+        {
+            return None;
+        }
+        self.input
+            .resolved_image
+            .as_deref()
+            .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
+    }
+}
+
 pub(crate) fn managed_lifecycle_release_lane(
     request: &AgentLifecycleCreateRequest,
     behavior: LifecycleBehavior,

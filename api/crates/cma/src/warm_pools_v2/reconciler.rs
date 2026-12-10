@@ -20,6 +20,7 @@ use super::ports::{
 };
 
 mod dispatch;
+mod legacy;
 
 /// What one target evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,29 +146,7 @@ impl PoolTargetReconciler {
                 WarmPoolStatus::Preparing | WarmPoolStatus::Active
             )
         {
-            let lane = lanes.iter().find(|lane| lane.lane == record.target.lane());
-            let authoritative = match lane.and_then(|lane| lane.active_default_pool_id.as_deref()) {
-                Some(id) => self.store.pool_target(id).await?,
-                None => None,
-            };
-            if record.target.target_replicas == 0
-                || authoritative.is_some_and(|selected| {
-                    selected.target.target_replicas > 0
-                        || selected.configuration.spec.image.uri
-                            != record.configuration.spec.image.uri
-                })
-            {
-                return self
-                    .advance(
-                        record,
-                        WarmPoolStatus::Draining,
-                        Some(now_ms),
-                        now_ms,
-                        PoolStep::Draining,
-                    )
-                    .await;
-            }
-            return Ok(PoolStep::Steady);
+            return self.reconcile_legacy(record, lanes, now_ms).await;
         }
         let step = match record.target.status {
             WarmPoolStatus::Preparing => {
