@@ -67,7 +67,7 @@ jobs:
           source = script.read_text()
           start = source.index("test_started=$SECONDS")
           source = source[:start] + """cd "$repo_root/api"
-          RUST_MIN_STACK=33554432 cargo nextest run --locked -p cma --bin cma --run-ignored only --retries 0 --test-threads 1 --no-fail-fast -E 'test(~slow_bootstrap_reply_publishes_) | test(~slow_workspace_checkout_on_active_parent_) | test(~active_claim_race_has_one_)' --success-output final
+          RUST_MIN_STACK=33554432 cargo nextest run --locked -p cma --bin cma --run-ignored only --retries 0 --test-threads 1 --no-fail-fast -E 'test(~bootstrap_takeover_releases_) | test(~slow_bootstrap_reply_publishes_) | test(~slow_workspace_checkout_on_active_parent_) | test(~active_claim_race_has_one_) | test(~sandbox_takeover_continues_the_budget_) | test(~successor_reconciles_cold_allocation_on_either_side_) | test(~elapsed_never_commits_before_exact_pod_absence) | test(~late_running_request_cannot_recreate_after_fence)' --success-output final
           """
           script.with_name("cold-bootstrap-proof.sh").write_text(source)
           PYTHON
