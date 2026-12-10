@@ -73,13 +73,17 @@ async fn just_renewed_loss_waits_for_expiry_then_allows_one_successor() {
         .filter(|instance| instance.instance_id != old.token.instance_id)
         .cloned()
         .collect();
+    // The crashed member renewed its Agent lease at t=0 for DEFAULT_LEASE_MS.
+    // Survivors heartbeat every HEARTBEAT_INTERVAL_MS until that lease expires.
+    assert_eq!(DEFAULT_LEASE_MS % HEARTBEAT_INTERVAL_MS, 0);
+    let expiry_ticks = DEFAULT_LEASE_MS / HEARTBEAT_INTERVAL_MS;
     let started = tokio::time::Instant::now();
-    for tick in 1..=5 {
+    for tick in 1..=expiry_ticks {
         tokio::time::advance(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
         for survivor in &survivors {
             survivor.maintain().await.unwrap();
         }
-        if tick < 5 {
+        if tick < expiry_ticks {
             for survivor in &survivors {
                 assert!(survivor.acquire(&id).await.unwrap().is_none());
             }
