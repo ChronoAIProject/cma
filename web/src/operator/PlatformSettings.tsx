@@ -27,12 +27,13 @@ import {
   reviewSettingsDraft,
   validateSettingsNumericFields,
 } from './settingsDraft';
-import { spendEditors, type CancelableSpendSection } from './SpendControls';
+import { spendEditors } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
-import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
+import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
+import { clearSpendSectionErrors, SettingsSectionAlerts } from './settingsSectionAlerts';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
 import { SettingsDraftGuard } from './SettingsDraftGuard';
@@ -103,27 +104,6 @@ export function PlatformSettings({
       )}
     </section>
   );
-}
-
-function clearSpendSectionErrors(
-  previous: SpendErrors,
-  section: CancelableSpendSection,
-  nextBudget: SpendBudget,
-  ownerDayTimezones?: readonly string[],
-): SpendErrors {
-  const entries = Object.entries(previous).filter(([key]) => {
-    if (section === 'spend_controls') return key !== 'enabled';
-    if (section === 'platform_period') return !key.startsWith('platform.');
-    if (section === 'owner_overrides') return key !== 'owners' && !key.startsWith('owners.');
-    return key !== 'request_models' && !key.startsWith('request_models.');
-  });
-  const next = Object.fromEntries(entries);
-  if (section === 'owner_overrides' && next.enabled) {
-    const enabledError = validateSpendBudget(nextBudget, ownerDayTimezones).enabled;
-    if (enabledError === undefined) delete next.enabled;
-    else next.enabled = enabledError;
-  }
-  return next;
 }
 
 function SettingsEditor({
@@ -348,15 +328,6 @@ function SettingsEditor({
     },
   });
   const hasSpendErrors = Object.keys(spendErrors).length > 0;
-  const hasSpendFieldAlert =
-    hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
-  const invalidSections = settingsSections.filter(
-    (item) =>
-      item.id !== section &&
-      Object.entries(SETTING_FIELD_PATHS).some(
-        ([id, path]) => storedSettingSection(id) === item.id && numericErrors[path],
-      ),
-  );
   const hasUnconfirmedSave = (busy && !refreshing) || needsReview === 'write';
   const editor = (
     <Form
@@ -472,20 +443,11 @@ function SettingsEditor({
           <AutoPauseControls client={client} disabled={disabled} key={revision} />
         </section>
       )}
-      {section && invalidSections.length > 0 && (
-        <p role="alert" className="operator-failure">
-          Correct the numeric fields in {invalidSections.map((item) => item.label).join(', ')}{' '}
-          before saving.
-        </p>
-      )}
-      {section && section !== 'service-configuration' && hasSpendErrors && (
-        <p role="alert">Review Service configuration and spend before saving.</p>
-      )}
-      {hasSpendFieldAlert ? (
-        <p role="alert" className="operator-failure">
-          Review the highlighted spend settings fields before saving.
-        </p>
-      ) : null}
+      <SettingsSectionAlerts
+        section={section}
+        numericErrors={numericErrors}
+        spendErrors={spendErrors}
+      />
       <div className="operator-actions">
         <Button
           type="submit"
