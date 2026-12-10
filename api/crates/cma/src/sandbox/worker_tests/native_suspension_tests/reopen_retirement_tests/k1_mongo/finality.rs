@@ -128,7 +128,7 @@ pub(super) async fn fenced_retirement_finality(
     else {
         panic!("the applied delete's lost reply must leave this debt pending");
     };
-    let failed_at = mongodb::bson::DateTime::now().timestamp_millis();
+    let failed_at = outbox.server_time_ms().await.unwrap();
     let retry_at = failed_at + 1;
     assert_eq!(
         outbox
@@ -174,6 +174,7 @@ pub(super) async fn fenced_retirement_finality(
             "the Claim DELETE must precede the Member DELETE at the lost-response boundary"
         );
     }
+    let retry_at = crate::sandbox::worker_tests::wait_for_outbox_due(&outbox, retry_at).await;
     let candidate = next_home(retry_at).await;
     assert_eq!(candidate.debt_key, home_debt.debt_key);
     assert_eq!(candidate.payload, home_debt.payload);

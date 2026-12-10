@@ -25,7 +25,7 @@ use layer2_core::{
     sandbox::{RetirementAuthorityVersion, SandboxCredentialAuthority},
     sandbox_shard_id, CompensationDebtKind, OutboxStatus, SubjectId,
 };
-use mongodb::bson::{doc, DateTime, Document};
+use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
 const MINT: &str = "mint_00000000-0000-4000-8000-000000000001";
@@ -103,10 +103,6 @@ pub(super) struct ReauthorizationFixture {
     server: tokio::task::JoinHandle<()>,
 }
 
-fn now_ms() -> i64 {
-    DateTime::now().timestamp_millis()
-}
-
 impl ReauthorizationFixture {
     pub(super) async fn open(id: &str, original: Option<RetirementAuthorityVersion>) -> Self {
         let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
@@ -174,16 +170,20 @@ impl ReauthorizationFixture {
                 owner: &seed.owner,
                 op_id: "fixture-reauthorization-retire",
                 member: "fixture-sealer",
-                now_ms: now_ms(),
+                now_ms: store.outbox_debts().server_time_ms().await.unwrap(),
             })
             .await
             .unwrap()
         else {
             panic!("the original retirement must seal");
         };
-        let due = store
-            .outbox_debts()
-            .due_in(&[sandbox_shard_id(id)], now_ms(), 8)
+        let outbox = store.outbox_debts();
+        let due = outbox
+            .due_in(
+                &[sandbox_shard_id(id)],
+                outbox.server_time_ms().await.unwrap(),
+                8,
+            )
             .await
             .unwrap();
         let credential = due
@@ -207,7 +207,7 @@ impl ReauthorizationFixture {
 
     pub(super) async fn claim(&self, member: &str) -> (DebtCandidate, ClaimToken) {
         let store = self.store.outbox_debts();
-        let now = now_ms();
+        let now = store.server_time_ms().await.unwrap();
         let row = store
             .due_in(&[self.shard()], now, 8)
             .await
@@ -255,11 +255,9 @@ impl ReauthorizationFixture {
         claim: &ClaimToken,
         result: AttemptResult,
     ) -> WriteDisposition {
-        self.store
-            .outbox_debts()
-            .finish_claim(claim, result, now_ms())
-            .await
-            .unwrap()
+        let outbox = self.store.outbox_debts();
+        let now = outbox.server_time_ms().await.unwrap();
+        outbox.finish_claim(claim, result, now).await.unwrap()
     }
 
     pub(super) async fn park(&self) -> Document {
@@ -270,7 +268,7 @@ impl ReauthorizationFixture {
                 AttemptError::ReauthorizationRequired
             ))
         );
-        let due = now_ms() + 100;
+        let due = self.store.outbox_debts().server_time_ms().await.unwrap() + 100;
         assert_eq!(
             self.finish_claim(
                 &claim,
@@ -282,7 +280,7 @@ impl ReauthorizationFixture {
             .await,
             WriteDisposition::Applied(OutboxStatus::Pending)
         );
-        tokio::time::sleep(Duration::from_millis(110)).await;
+        wait_for_outbox_due(&self.store.outbox_debts(), due).await;
         self.row().await
     }
 
@@ -400,7 +398,7 @@ async fn disabling_reauthorization_restores_stopped_retirement() {
     fixture.assert_slot_released().await;
 
     let store = fixture.store.outbox_debts();
-    let later = now_ms() + 60_000;
+    let later = store.server_time_ms().await.unwrap() + 60_000;
     assert!(store
         .due_in(&[fixture.shard()], later, 8)
         .await
@@ -411,16 +409,17 @@ async fn disabling_reauthorization_restores_stopped_retirement() {
     assert!(fixture.calls().is_empty());
 
     let operator = SubjectId::new("fixture-operator");
+    let resumed_at = store.server_time_ms().await.unwrap();
     assert_eq!(
         store
-            .resume_held(&fixture.key, claim.revision - 1, &operator, now_ms())
+            .resume_held(&fixture.key, claim.revision - 1, &operator, resumed_at)
             .await
             .unwrap(),
         WriteDisposition::Superseded
     );
     assert_eq!(
         store
-            .resume_held(&fixture.key, claim.revision, &operator, now_ms())
+            .resume_held(&fixture.key, claim.revision, &operator, resumed_at)
             .await
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Pending)

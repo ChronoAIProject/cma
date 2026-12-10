@@ -313,6 +313,11 @@ async fn full_archive_reconstructs_home_conversations_and_ledgers_before_gate_re
         .retain_restore(&request, &bytes, &restore)
         .await
         .unwrap();
+    let verification_bytes = custody.read(&restore).await.unwrap();
+    store
+        .retain_verification_evidence(&request, &bytes, &verification_bytes)
+        .await
+        .unwrap();
     let receipt = RetirementArchiveReceipt {
         manifest_sha256: manifest.sha256,
         custody_sha256: verification.custody_sha256,
