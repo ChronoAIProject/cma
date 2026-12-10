@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
 use crate::sandbox::worker::fenced_timeout::{PhaseBError, RollbackCause, TimeoutPersistence as _};
-use crate::sandbox::worker::native_create::create_issuance_refusal;
+use crate::sandbox::worker::native_create::{create_issuance_refusal, settle_create_credential};
 use crate::store::LostIssuance;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 
@@ -87,9 +87,28 @@ async fn same_holder_dispatch_without_a_result_ends_the_create_at_once() {
         Err(CredentialError::Uncertain)
     ));
     assert_eq!(phase(&fixture).await, OpExecPhase::Executing);
+    // An attempt that lost custody beside the dispatch rules on nothing.
     assert!(matches!(
-        create_issuance_refusal(&fixture.store, &operation, CredentialError::Uncertain).await,
-        PhaseBError::Fatal
+        settle_create_credential(
+            &fixture.store,
+            &operation,
+            Err::<(), _>(PhaseBError::CustodyLost),
+            Ok(Err(CredentialError::Uncertain)),
+        )
+        .await,
+        Err(PhaseBError::CustodyLost)
+    ));
+    assert_eq!(phase(&fixture).await, OpExecPhase::Executing);
+    // With custody the ruling ends the Create, whatever else that step reports.
+    assert!(matches!(
+        settle_create_credential(
+            &fixture.store,
+            &operation,
+            Err::<(), _>(PhaseBError::RetryAfter(std::time::Duration::ZERO)),
+            Ok(Err(CredentialError::Uncertain)),
+        )
+        .await,
+        Err(PhaseBError::Fatal)
     ));
     assert_eq!(phase(&fixture).await, OpExecPhase::FencingRollback);
     // The worker's own marker write reads the same decision back.
