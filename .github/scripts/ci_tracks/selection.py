@@ -99,7 +99,8 @@ def analyze_summaries(paths, summaries, *, read_runtime_recipes=None):
     select(paths, force_all=True)
     if any(inputs is None for _, inputs, _ in summaries):
         return conservative(NAMES, 'input-analysis-uncertain', summaries[-1][0], len(paths))
-    if unknown_paths(paths, [graph for graph, _, _ in summaries]):
+    image_files = [files for _, inputs, _ in summaries for files in inputs.values()]
+    if unknown_paths(paths, [graph for graph, _, _ in summaries], image_files):
         return conservative(NAMES, 'unknown-input-path', summaries[-1][0], len(paths))
     results = [select(paths, graph) for graph, _, _ in summaries]
     result = results[-1]
