@@ -58,11 +58,58 @@ jobs:
           if [[ "$PROFILE" == omarchy ]]; then
             export CMA_RUNTIME_EVIDENCE_PROFILE=omarchy
           fi
+          # Third pass: the campaign names only "probe", which the probe itself
+          # never prints, so the probe's own handler did not run. A pass-through
+          # docker client records, around the image probe alone, facts that carry
+          # no runtime data: the container's state, the client's exit status and
+          # how many lines of its withheld stderr match fixed public phrases.
+          DIAG_REAL_DOCKER="$(command -v docker)"
+          export DIAG_REAL_DOCKER DIAG_PROBE_LOG="$RUNNER_TEMP/probe-diag.log"
+          mkdir "$RUNNER_TEMP/shim"
+          cat > "$RUNNER_TEMP/shim/docker" <<'SHIM'
+          #!/usr/bin/env bash
+          set -u
+          real=$DIAG_REAL_DOCKER
+          if [[ "${1:-}" != exec || "${!#}" != /opt/runtime-image-probe.mjs ]]; then
+            exec "$real" "$@"
+          fi
+          state() {
+            "$real" inspect --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$1" 2>/dev/null \
+              || echo 'status=unreadable'
+          }
+          has() { grep -c -E -- "$1" "$err"; }
+          out=$(mktemp)
+          err=$(mktemp)
+          before=$(state "$2")
+          "$real" "$@" >"$out" 2>"$err"
+          status=$?
+          after=$(state "$2")
+          {
+            echo "DIAG probe container before exec: $before"
+            echo "DIAG probe container after exec: $after"
+            echo "DIAG probe exec status=$status stdout_bytes=$(wc -c <"$out" | tr -d ' ')" \
+              "stdout_is_json=$(jq -e . "$out" >/dev/null 2>&1 && echo yes || echo no) stderr_lines=$(wc -l <"$err" | tr -d ' ')"
+            echo "DIAG probe stderr line counts: container_not_running=$(has 'is not running')" \
+              "probe_stage_line=$(has '^runtime image probe failed at [a-z0-9-]{1,64}; raw runtime data withheld$')" \
+              "module_not_found=$(has 'ERR_MODULE_NOT_FOUND') syntax_error=$(has 'SyntaxError')" \
+              "executable_not_found=$(has 'executable file not found')"
+          } >>"$DIAG_PROBE_LOG"
+          cat "$out"
+          cat "$err" >&2
+          rm -f "$out" "$err"
+          exit "$status"
+          SHIM
+          chmod +x "$RUNNER_TEMP/shim/docker"
           evidence="$RUNNER_TEMP/evidence.json"
           started="$(date +%s)"
           status=0
-          node .github/scripts/runtime-image-evidence.mjs run "$reference" "$revision" "$evidence" || status=$?
+          PATH="$RUNNER_TEMP/shim:$PATH" node .github/scripts/runtime-image-evidence.mjs run "$reference" "$revision" "$evidence" || status=$?
           echo "DIAG campaign exit=$status seconds=$(( $(date +%s) - started ))"
+          if [[ -f "$DIAG_PROBE_LOG" ]]; then
+            cat "$DIAG_PROBE_LOG"
+          else
+            echo "DIAG probe exec was never reached"
+          fi
           if [[ -f "$evidence" ]]; then
             jq -c '{result, cleanup}' "$evidence"
           else
