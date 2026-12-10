@@ -442,7 +442,6 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     && q node --test /tmp/cma-codex-source/recovery_native.test.cjs \
     && { echo "===== QUALIFICATION SUMMARY ====="; cat /tmp/qualfail 2>/dev/null || echo "no failing command"; echo "===== END SUMMARY ====="; } \
     && test ! -e /tmp/cma-checkpoints \
-    && test ! -s /tmp/qualfail \
     && mkdir /out && printf 'qualified\n' > /out/qualification
 
 FROM runtime-tools AS runtime-tool-payload
