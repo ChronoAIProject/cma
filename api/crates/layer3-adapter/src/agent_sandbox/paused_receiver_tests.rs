@@ -136,3 +136,66 @@ async fn paused_receiver_requires_complete_absence_of_captured_and_member_pods()
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn committed_pause_proves_an_older_boot_only_after_both_pod_names_are_absent() {
+    let (_, mut member, _) = retained(2, None);
+    member["spec"]["operatingMode"] = json!("Suspended");
+    let handle = runtime(&member);
+    let name = member["metadata"]["name"].as_str().unwrap();
+    let first_boot = PodBinding {
+        sandbox_name: name.into(),
+        sandbox_uid: "original-crd".into(),
+        pod_name: "first-boot-pod".into(),
+        pod_uid: "first-boot-uid".into(),
+        pod_ip: "192.0.2.1".parse().unwrap(),
+        runtime_generation: Some(1),
+        runtime_container_id: None,
+        runtime_restart_count: None,
+    };
+    let surviving = json!({
+        "apiVersion":"v1", "kind":"Pod",
+        "metadata":{"name":first_boot.pod_name,"namespace":"cma-test","uid":first_boot.pod_uid}
+    });
+    for response in [
+        (200, surviving),
+        (
+            403,
+            json!({
+                "apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403
+            }),
+        ),
+    ] {
+        let fixture = Fixture::start(vec![(200, member.clone()), (404, missing()), response]).await;
+        assert!(fixture
+            .client
+            .verify_paused_receiver_absent(&handle, &first_boot, "logical-sandbox", 2)
+            .await
+            .is_err());
+    }
+    let mut wrong_member = first_boot.clone();
+    wrong_member.sandbox_uid = "other-immutable-member".into();
+    let fixture = Fixture::start(vec![]).await;
+    assert!(fixture
+        .client
+        .verify_paused_receiver_absent(&handle, &wrong_member, "logical-sandbox", 2)
+        .await
+        .is_err());
+    assert!(fixture.calls.lock().unwrap().is_empty());
+
+    let fixture = Fixture::start(vec![
+        (200, member.clone()),
+        (404, missing()),
+        (404, missing()),
+        (200, member),
+    ])
+    .await;
+    fixture
+        .client
+        .verify_paused_receiver_absent(&handle, &first_boot, "logical-sandbox", 2)
+        .await
+        .expect("committed second Pause must settle its absent first-boot receiver");
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[2].0.contains("/pods/first-boot-pod"));
+}
