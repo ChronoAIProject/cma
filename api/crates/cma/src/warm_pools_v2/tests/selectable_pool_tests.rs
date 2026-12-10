@@ -394,3 +394,68 @@ async fn a_bound_legacy_definition_keeps_its_identity_across_replacement() {
     assert_eq!(restored["disabled_pool"]["id"], next);
     f.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
+    use mongodb::{
+        bson::Document,
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    use std::sync::{Arc, Mutex};
+    let commands = Arc::new(Mutex::new(Vec::<Document>::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(e) = event {
+            if matches!(
+                e.command.get_str("find").ok(),
+                Some(LANE_RELEASES | WARM_POOL_TARGETS_V2)
+            ) {
+                observed.lock().unwrap().push(e.command);
+            }
+        }
+    }));
+    let f = Fixture::with_client(mongodb::Client::with_options(options).unwrap()).await;
+    f.seed_serving().await;
+    let selected = created(&f, 2000, "second").await;
+    commands.lock().unwrap().clear();
+    let (status, list) = fixture::send(
+        &f.admin,
+        axum::http::Method::GET,
+        fixture::POOLS,
+        "list",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["default_selectable_pool_id"], selected);
+    let reads = std::mem::take(&mut *commands.lock().unwrap());
+    assert_eq!(reads.len(), 2);
+    assert!(reads[0].contains_key("lsid"));
+    assert_eq!(
+        reads[0].get("lsid"),
+        reads[1].get("lsid"),
+        "the pointer and targets must share a snapshot session"
+    );
+    for read in &reads {
+        assert_eq!(
+            read.get_document("readConcern")
+                .unwrap()
+                .get_str("level")
+                .unwrap(),
+            "snapshot"
+        );
+    }
+    assert!(
+        reads[1]
+            .get_document("readConcern")
+            .unwrap()
+            .get_timestamp("atClusterTime")
+            .is_ok(),
+        "the second read must use the snapshot established by the first"
+    );
+    f.db.drop().await.unwrap();
+}

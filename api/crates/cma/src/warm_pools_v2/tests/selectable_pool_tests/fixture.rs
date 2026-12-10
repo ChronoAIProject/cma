@@ -58,6 +58,10 @@ impl Fixture {
     pub async fn start() -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        Self::with_client(client).await
+    }
+
+    pub async fn with_client(client: mongodb::Client) -> Self {
         let db = client.database(&format!(
             "selectable_pool_{}",
             uuid::Uuid::new_v4().simple()
