@@ -58,6 +58,7 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
     let fixture = Fixture::start(vec![
         (200, member.clone()),
         (200, pod(&first_boot.pod_uid, true)),
+        (200, member.clone()),
     ])
     .await;
     assert!(fixture
