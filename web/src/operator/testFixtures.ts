@@ -124,6 +124,7 @@ export function operatorClient() {
       .mockResolvedValue([]),
     listWarmPools: vi.fn<OperatorClient['admin']['listWarmPools']>().mockResolvedValue({
       items: [warmPool],
+      default_selectable_pool_id: warmPool.id,
       default_cpu_millis: 1000,
       default_memory_mib: 1024,
       default_config_sha256: 'd'.repeat(64),

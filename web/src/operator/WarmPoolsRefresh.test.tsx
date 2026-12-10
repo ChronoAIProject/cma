@@ -18,6 +18,7 @@ function poolList(overrides: Partial<WarmPoolList> = {}): WarmPoolList {
         current_runtime: false,
       },
     ],
+    default_selectable_pool_id: warmPool.id,
     default_cpu_millis: warmPool.cpu_millis,
     default_memory_mib: warmPool.memory_mib,
     default_config_sha256: warmPool.config_sha256,
@@ -78,7 +79,7 @@ it('keeps focus on Refresh pools and announces loading and settled counts in a p
   );
 
   expect(screen.getByRole('status')).toBe(liveRegion);
-  expect(liveRegion).toHaveTextContent('Warm pools updated (2 active, 1 previous).');
+  expect(liveRegion).toHaveTextContent('Warm pools updated (1 active, 2 previous).');
   expect(refreshButton).not.toHaveAttribute('aria-disabled');
   expect(refreshButton).not.toHaveAttribute('aria-busy');
   expect(refreshButton).toHaveFocus();

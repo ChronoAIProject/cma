@@ -171,6 +171,9 @@ export const warmPoolList: WarmPoolList = {
   default_cpu_millis: 1000,
   default_memory_mib: 4096,
   default_config_sha256: 'a'.repeat(64),
+  default_selectable_pool_id: warmPoolItems[0]!.id,
+  machine_selectable_pool_id: warmPoolItems.find((pool) => pool.machine && pool.current_runtime)!
+    .id,
   default_claim_pool_id: warmPoolItems[0]!.id,
   default_capacity_pool_id: warmPoolItems[0]!.id,
   machine_image: currentDesktopImage,
