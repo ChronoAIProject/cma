@@ -157,6 +157,12 @@ pub(super) async fn prepare_checkpoint(
                 return Err(setup_indeterminate());
             }
             require_absent(&published)?;
+            // Without a checkpoint nothing was set up, published or reported:
+            // an existing checkout is this operation's own unfinished
+            // preparation, so it is removed and prepared again from scratch.
+            if exists(&checkout)? {
+                fs_durability::remove_dir_all(&checkout).map_err(io_error)?;
+            }
             let request = WorkspaceRequest::with_clone_depth(
                 &payload.rt_op_id,
                 &plan.workspace_id,
@@ -165,11 +171,7 @@ pub(super) async fn prepare_checkpoint(
                 plan.clone_depth,
             )
             .with_repository_connection(plan.repository_connection_id.clone());
-            let receipt = if exists(&checkout)? {
-                workspace_source::inspect_prepared(&checkout_root, config.allow_local_git, &request)
-                    .await?
-                    .ok_or_else(|| invalid("workspace clone completion is unproved"))?
-            } else if matches!(
+            let receipt = if matches!(
                 plan.source,
                 WorkspaceSource::RepositorySnapshot { .. }
                     | WorkspaceSource::PublicRepositorySnapshot { .. }
