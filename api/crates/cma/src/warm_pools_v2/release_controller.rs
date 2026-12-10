@@ -352,7 +352,11 @@ impl LaneReleaseController {
             if generation > 0 {
                 let Some(next) = self
                     .source
-                    .desired_for_lane_generation(lane.lane, generation)
+                    .desired_for_lane_generation(
+                        lane.lane,
+                        generation,
+                        super::release_source::ReleaseCapacity::Current,
+                    )
                     .await?
                 else {
                     return Ok(LaneStep::Unconfigured);

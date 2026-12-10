@@ -411,7 +411,10 @@ async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(e) = event {
             if matches!(
-                e.command.get_str("find").ok(),
+                e.command
+                    .get_str("find")
+                    .or_else(|_| e.command.get_str("aggregate"))
+                    .ok(),
                 Some(LANE_RELEASES | WARM_POOL_TARGETS_V2)
             ) {
                 observed.lock().unwrap().push(e.command);
@@ -432,6 +435,9 @@ async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
     .await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["default_selectable_pool_id"], selected);
+    assert_eq!(list["default_cpu_millis"], 2000);
+    assert_eq!(list["default_memory_mib"], 4096);
+    assert_eq!(list["default_config_sha256"], selected);
     let reads = std::mem::take(&mut *commands.lock().unwrap());
     assert_eq!(reads.len(), 2);
     assert!(reads[0].contains_key("lsid"));

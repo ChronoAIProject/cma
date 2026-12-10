@@ -25,7 +25,7 @@ use super::ports::{
     now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord,
     PoolWake,
 };
-use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
+use super::release_source::{DesiredLaneRelease, ReleaseCapacity, ReleaseDesiredSource};
 
 pub(crate) const CONFIGURE_ROUTE: &str = "admin.warm_pools.configure";
 pub(crate) const RESIZE_ROUTE: &str = "admin.warm_pools.resize";
@@ -225,13 +225,11 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             .admin_inventory()
             .await
             .map_err(|_| WarmPoolError::Unavailable)?;
-        let agent = self.desired(WarmPoolLane::Agent).await?;
-        let machine = self.desired(WarmPoolLane::Machine).await?;
         let (default_capacity_pool_id, default_claimable) =
             self.lane_capacity(&lanes, WarmPoolLane::Agent);
         let (machine_capacity_pool_id, machine_claimable) =
             self.lane_capacity(&lanes, WarmPoolLane::Machine);
-        let selectable = |lane| -> Result<Option<String>, WarmPoolError> {
+        let lane_view = |lane| {
             let release = lanes
                 .iter()
                 .find(|state| state.lane == lane)
@@ -256,8 +254,12 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
                         .ok_or(WarmPoolError::Unavailable)
                 })
                 .transpose()?;
+            let capacity = selected.map(|row| layer3_adapter::SandboxCapacity {
+                cpu_millis: row.configuration.spec.cpu_millis,
+                memory_mib: row.configuration.spec.memory_mib,
+            });
             if let Some(enabled) = selected.filter(|r| r.target.target_replicas > 0) {
-                return Ok(Some(enabled.target.pool_id.clone()));
+                return Ok((Some(enabled.target.pool_id.clone()), capacity));
             }
             if records.iter().any(|r| {
                 r.target.lane() == lane
@@ -274,10 +276,19 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             }) {
                 return Err(WarmPoolError::Ambiguous);
             }
-            Ok(None)
+            Ok((None, capacity))
         };
-        let default_selectable_pool_id = selectable(WarmPoolLane::Agent)?;
-        let machine_selectable_pool_id = selectable(WarmPoolLane::Machine)?;
+        let (default_selectable_pool_id, agent_size) = lane_view(WarmPoolLane::Agent)?;
+        let (machine_selectable_pool_id, machine_size) = lane_view(WarmPoolLane::Machine)?;
+        let desired = |lane, size| {
+            self.source
+                .desired_for_lane_generation(lane, 0, ReleaseCapacity::Inventory(size))
+        };
+        let (agent, machine) = tokio::try_join!(
+            desired(WarmPoolLane::Agent, agent_size),
+            desired(WarmPoolLane::Machine, machine_size),
+        )
+        .map_err(|_| WarmPoolError::Unavailable)?;
         let default_claimable = default_claimable && default_selectable_pool_id.is_some();
         let machine_claimable = machine_claimable && machine_selectable_pool_id.is_some();
         Ok(WarmPoolList {
