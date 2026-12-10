@@ -242,6 +242,7 @@ async fn confirm_fixture_operation(
     };
     Ok(Some(SandboxOperationAuthority::Receiver(
         ConfirmedSandboxReceiver {
+            refused: Default::default(),
             handle,
             acknowledgement: SandboxOwnerAcknowledgement {
                 owner: SandboxTransportOwner {

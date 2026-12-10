@@ -76,6 +76,7 @@ impl WorkspaceReceiverCustody for ParentCustody {
             }
         };
         Ok(Some(ConfirmedSandboxReceiver {
+            refused: Default::default(),
             handle,
             acknowledgement: SandboxOwnerAcknowledgement {
                 owner: acknowledged_owner(sandbox, scope.member_instance_id),

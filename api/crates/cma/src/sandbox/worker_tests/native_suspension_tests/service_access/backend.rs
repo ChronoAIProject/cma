@@ -331,6 +331,7 @@ impl SandboxReceiverCustody for Receiver {
         };
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&expected.0),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {
@@ -392,6 +393,7 @@ impl SandboxReceiverCustody for Receiver {
             runtime: runtime.clone(),
             owner_epoch,
             receiver: ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {

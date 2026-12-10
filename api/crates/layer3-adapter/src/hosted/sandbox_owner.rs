@@ -1,4 +1,8 @@
 use std::future::Future;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxTransportOwner, SANDBOX_OWNER_HEADER,
@@ -9,6 +13,7 @@ use crate::{AdapterError, RuntimeHandle};
 struct AcknowledgedSandboxOwner {
     handle: RuntimeHandle,
     acknowledgement: SandboxOwnerAcknowledgement,
+    refused: Arc<AtomicBool>,
 }
 
 tokio::task_local! {
@@ -21,15 +26,30 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
     acknowledgement: &SandboxOwnerAcknowledgement,
     effect: F,
 ) -> F::Output {
+    with_tracked_sandbox_owner(handle, acknowledgement, Arc::default(), effect).await
+}
+
+/// Share a receiver refusal with every sender using this installation.
+pub async fn with_tracked_sandbox_owner<F: Future>(
+    handle: &RuntimeHandle,
+    acknowledgement: &SandboxOwnerAcknowledgement,
+    refused: Arc<AtomicBool>,
+    effect: F,
+) -> F::Output {
     SANDBOX_OWNER
         .scope(
             AcknowledgedSandboxOwner {
                 handle: handle.clone(),
                 acknowledgement: acknowledgement.clone(),
+                refused,
             },
             effect,
         )
         .await
+}
+
+pub(super) fn record_sandbox_owner_refusal() {
+    let _ = SANDBOX_OWNER.try_with(|scope| scope.refused.store(true, Ordering::Release));
 }
 
 /// The acknowledged Sandbox owner for this exact handle and runtime, if scoped.
@@ -87,6 +107,26 @@ mod tests {
                 epoch: 3,
             },
         };
+        let refused = Arc::new(AtomicBool::new(false));
+        with_tracked_sandbox_owner(&handle, &acknowledgement, refused.clone(), async {
+            for (code, expected) in [
+                ("mutation_authority_conflict", false),
+                ("manager_ownership_stale", true),
+            ] {
+                let bytes = serde_json::to_vec(&serde_json::json!({
+                    "t":"failure", "code": code, "detail":"fixture", "retryable":false
+                }))
+                .unwrap();
+                super::super::provider_http::decode_mutation_failure(
+                    http::StatusCode::BAD_REQUEST,
+                    &bytes,
+                    false,
+                    None,
+                );
+                assert_eq!(refused.load(Ordering::Acquire), expected);
+            }
+        })
+        .await;
         with_acknowledged_sandbox_owner(&handle, &acknowledgement, async {
             assert_eq!(
                 matching_sandbox_owner(&handle, &runtime).unwrap().as_ref(),

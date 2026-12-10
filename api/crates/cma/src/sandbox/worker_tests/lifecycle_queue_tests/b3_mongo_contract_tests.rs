@@ -407,6 +407,7 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
         }
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {

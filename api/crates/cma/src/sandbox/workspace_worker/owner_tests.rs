@@ -51,6 +51,7 @@ impl WorkspaceReceiverCustody for FixtureCustody {
             return Err(SandboxStoreError::Unavailable("fixture custody".into()));
         }
         Ok(Some(ConfirmedSandboxReceiver {
+            refused: Default::default(),
             handle: self.handle.clone(),
             acknowledgement: self.acknowledgement.clone(),
         }))

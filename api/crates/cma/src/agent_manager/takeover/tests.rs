@@ -24,6 +24,7 @@ struct Fixture {
     replacement_boot: Option<&'static str>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
+    fail_active_epoch_read: bool,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
@@ -33,12 +34,28 @@ struct Fixture {
 impl ReceiverGrantStore for Fixture {
     async fn committed_grant(
         &self,
-        _: &WorkScope<'_>,
+        scope: &WorkScope<'_>,
         request: CustodyRequest<'_>,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("committed");
-        let CustodyRequest::Operation(ctx) = request else {
-            panic!("expected an operation")
+        let ctx = match request {
+            CustodyRequest::Active {
+                sandbox,
+                observed_epoch,
+                ..
+            } => {
+                return Ok(ReceiverTarget::active(
+                    sandbox,
+                    scope.member_instance_id,
+                    observed_epoch,
+                )
+                .map(|target| ReceiverGrant {
+                    target,
+                    write_fence: 1,
+                    until: Instant::now() + Duration::from_secs(4),
+                }));
+            }
+            CustodyRequest::Operation(ctx) => ctx,
         };
         let target = self.parent.as_ref().and_then(|parent| {
             if let Some(original) = &self.image_update_original {
@@ -66,7 +83,11 @@ impl ReceiverGrantStore for Fixture {
     }
 
     async fn active_receiver_epoch(&self, _: &Sandbox) -> Result<u64, SandboxStoreError> {
-        panic!("operation custody fixture does not read active receiver epochs")
+        self.calls.lock().unwrap().push("active_epoch");
+        if self.fail_active_epoch_read {
+            return Err(SandboxStoreError::Unavailable("epoch read failed".into()));
+        }
+        Ok(2)
     }
 
     async fn admitted_operation(
@@ -629,4 +650,103 @@ async fn same_boot_and_member_reuse_the_installed_epoch_after_a_slow_effect() {
             "committed"
         ]
     );
+}
+
+#[tokio::test]
+async fn active_epoch_read_failure_stops_before_reservation_and_readback_loss_keeps_ack_uninstalled(
+) {
+    let (ctx, mut parent) = prepared();
+    parent.status = SandboxStatus::Active;
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let port = Arc::new(Fixture {
+        fail_active_epoch_read: true,
+        ..Default::default()
+    });
+    let custody = DurableSandboxReceiverCustody::new(port.clone(), port.clone());
+    assert!(
+        matches!(custody.confirm_workspace_receiver(&scope, &parent).await,
+        Err(SandboxStoreError::Unavailable(message)) if message == "epoch read failed")
+    );
+    assert_eq!(*port.calls.lock().unwrap(), ["active_epoch"]);
+
+    let port = Arc::new(Fixture {
+        replace_after_ack: true,
+        ..Default::default()
+    });
+    let custody = DurableSandboxReceiverCustody::new(port.clone(), port.clone());
+    assert!(custody
+        .confirm_workspace_receiver(&scope, &parent)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "active_epoch",
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+    assert!(custody
+        .installed
+        .get(&ctx.sandbox_id)
+        .unwrap()
+        .lock()
+        .await
+        .is_none());
+}
+
+#[tokio::test]
+async fn refused_installation_suppresses_dispatch_and_requires_a_fresh_challenge() {
+    let (ctx, parent) = prepared();
+    let port = Arc::new(Fixture {
+        parent: Some(parent),
+        ..Default::default()
+    });
+    let custody = DurableSandboxReceiverCustody::new(port.clone(), port.clone());
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let Some(SandboxOperationAuthority::Receiver(old)) =
+        custody.confirm_operation(&scope, &ctx).await.unwrap()
+    else {
+        panic!("expected installed receiver")
+    };
+    old.refused
+        .store(true, std::sync::atomic::Ordering::Release);
+    let result: Option<()> = old
+        .send(&old.handle, async {
+            panic!("refused send emitted a dispatch witness")
+        })
+        .await;
+    assert_eq!(result, None);
+    port.calls.lock().unwrap().clear();
+    let Some(SandboxOperationAuthority::Receiver(new)) =
+        custody.confirm_operation(&scope, &ctx).await.unwrap()
+    else {
+        panic!("expected fresh confirmation")
+    };
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+    assert_eq!(old.acknowledgement, new.acknowledgement);
+    assert_eq!(new.send(&new.handle, async { 1 }).await, Some(1));
 }

@@ -239,6 +239,7 @@ pub(in crate::sandbox) fn acknowledged_receiver(
         SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
     };
     ConfirmedSandboxReceiver {
+        refused: Default::default(),
         handle: fixture.handle.clone(),
         acknowledgement: SandboxOwnerAcknowledgement {
             owner: SandboxTransportOwner {

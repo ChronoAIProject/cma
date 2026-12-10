@@ -14,7 +14,7 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
-    hosted::with_acknowledged_sandbox_owner,
+    hosted::with_tracked_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
         SandboxTransportOwner,
@@ -176,6 +176,7 @@ pub(crate) trait SandboxEpochReceiver: Send + Sync {
 /// Acknowledgement of the owner installed on this exact runtime boot.
 #[derive(Clone)]
 pub(crate) struct ConfirmedSandboxReceiver {
+    pub(crate) refused: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) handle: RuntimeHandle,
     pub(crate) acknowledgement: SandboxOwnerAcknowledgement,
 }
@@ -186,10 +187,13 @@ impl ConfirmedSandboxReceiver {
         handle: &RuntimeHandle,
         effect: F,
     ) -> Option<F::Output> {
-        if self.handle != *handle {
+        if self.handle != *handle || self.refused.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
-        Some(with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect).await)
+        Some(
+            with_tracked_sandbox_owner(handle, &self.acknowledgement, self.refused.clone(), effect)
+                .await,
+        )
     }
 }
 
@@ -296,6 +300,7 @@ impl DurableSandboxReceiverCustody {
             if Instant::now() >= grant.until {
                 return Ok(None);
             }
+            installed.take_if(|known| known.refused.load(std::sync::atomic::Ordering::Acquire));
             let owner = grant.target.owner();
             if let Some(known) = installed.as_ref().filter(|known| {
                 known.handle == grant.target.handle && known.acknowledgement.owner == owner
@@ -339,6 +344,7 @@ impl DurableSandboxReceiverCustody {
                 return Ok(None);
             }
             let receiver = ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: grant.target.handle,
                 acknowledgement,
             };

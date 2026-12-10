@@ -78,6 +78,7 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
         }
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: grant.target.handle,
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {

@@ -91,6 +91,9 @@ pub(super) fn decode_mutation_failure(
     {
         return None;
     }
+    if !failure.retryable && failure.code == "manager_ownership_stale" {
+        super::sandbox_owner::record_sandbox_owner_refusal();
+    }
     if !failure.retryable
         && checkout_refusal_code == Some(failure.code)
         && !failure.detail.is_empty()

@@ -245,8 +245,12 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     if !scope.accepts_placement() {
         return Ok(None);
     }
-    scope.custody.dispatch_confirmed(&committed);
-    Ok(receiver.send(handle, effect).await)
+    Ok(receiver
+        .send(handle, async {
+            scope.custody.dispatch_confirmed(&committed);
+            effect.await
+        })
+        .await)
 }
 
 impl SandboxDispatchAuthority {

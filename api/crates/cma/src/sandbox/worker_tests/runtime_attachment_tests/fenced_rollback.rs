@@ -183,6 +183,7 @@ fn fixture_receiver(claim: &OperationContext) -> SandboxOperationAuthority {
     use layer3_adapter::{wire::v4::RuntimeIdentity, RuntimeHandle};
 
     SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+        refused: Default::default(),
         handle: RuntimeHandle::new("fixture-revive-handle"),
         acknowledgement: SandboxOwnerAcknowledgement {
             owner: SandboxTransportOwner {
