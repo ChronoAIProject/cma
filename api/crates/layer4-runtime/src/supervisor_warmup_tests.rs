@@ -411,44 +411,88 @@ done
     async fn retained_directory_identity_survives_device_renumbering() {
         use std::os::unix::fs::MetadataExt;
 
-        let (fixture, supervisor, request) = retained_batch().await;
-        let right_home = fixture.config.agent_home("right");
-        let transcript = right_home.join("sessions/retained.jsonl");
-        let git_file = std::path::Path::new(&request.request.agents[2].cwd).join(".git");
-        let git_bytes = std::fs::read(&git_file).unwrap();
-        let registration = git_file
-            .parent()
-            .unwrap()
-            .join(
-                std::str::from_utf8(&git_bytes)
-                    .unwrap()
-                    .trim()
-                    .strip_prefix("gitdir: ")
-                    .unwrap(),
-            )
-            .join("gitdir");
-        let registration_bytes = std::fs::read(&registration).unwrap();
-        let history = std::fs::read(&transcript).unwrap();
+        use layer3_adapter::ConversationId;
+        use serde_json::json;
+        let mut fixture = Fixture::new();
+        let original = fixture.start_before_sweeper().await;
+        let install = fixture.request(&original, 1, bootstrap(11, vec![]));
+        let initialized: BootstrapRuntimeResponse =
+            receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
+        let workspace = initialized.receipt.default_workspace;
+        let repository = fixture.config.home.join(&workspace.name);
+        let mut agents = Vec::new();
         for name in ["left", "right"] {
             let home = fixture.config.agent_home(name);
-            let path = home.parent().unwrap().join("slot.json");
-            let mut record: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            let old_device = std::fs::metadata(&home).unwrap().dev() ^ 1;
-            for field in ["home_identity", "worktree_identity"] {
-                record[field]["device"] = old_device.into();
-            }
-            if name == "right" {
-                let inode = std::fs::metadata(&home).unwrap().ino();
-                record["home_identity"]["inode"] = (inode ^ 1).into();
-            }
-            std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+            std::fs::create_dir_all(home.join("sessions")).unwrap();
+            std::fs::write(
+                home.join("sessions/retained.jsonl"),
+                format!("{{\"payload\":{{\"id\":\"{name}\"}}}}\n"),
+            )
+            .unwrap();
+            let cwd = crate::worktree::expected_path(&fixture.config.home, &workspace.name, name);
+            let operation = format!("{:064x}", agents.len() + 20);
+            let branch = crate::worktree::slot_branch(name, &operation);
+            let status = std::process::Command::new("git")
+                .current_dir(&repository)
+                .args(["worktree", "add", "-b", &branch])
+                .arg(&cwd)
+                .arg(&workspace.resolved_commit)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let registered = repository.join(".git/worktrees").join(name);
+            let identity = |path: &std::path::Path, changed: bool| {
+                let stat = std::fs::metadata(path).unwrap();
+                json!({"device": stat.dev() ^ 1, "inode": stat.ino() ^ u64::from(changed)})
+            };
+            // The prior runtime has already stopped these slots and released their writers.
+            let record = json!({
+                "slot": name, "workspace": workspace.workspace_id,
+                "worktree": {"workspace":workspace.name,"name":name}, "operation":operation,
+                "resources": {"agent_id":name,"worktree_path":cwd,"branch":branch,
+                    "base_commit":workspace.resolved_commit,"home":home},
+                "home_identity":identity(&home, name=="right"), "worktree_identity":identity(&cwd, false),
+                "registration":[registered,identity(&registered, false)], "conversation":name, "writer":null
+            });
+            std::fs::write(
+                home.parent().unwrap().join("slot.json"),
+                serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+            agents.push(ReopenAgent {
+                agent_id: AgentSlot::new(name),
+                conversation_id: ConversationId::new(name),
+                home: home.to_str().unwrap().into(),
+                cwd: cwd.to_str().unwrap().into(),
+                launch: launch(&fixture, name),
+            });
         }
-
+        drop(original);
+        fixture.config.generation += 1;
+        let supervisor = fixture.restart_before_sweeper().await;
+        let request = fixture.request(
+            &supervisor,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: format!("{:064x}", 40),
+                credential: credential(),
+                pending_dir_tombstones: vec![],
+                agents,
+            },
+        );
+        let transcript = fixture
+            .config
+            .agent_home("right")
+            .join("sessions/retained.jsonl");
+        let git_file = std::path::Path::new(&request.request.agents[1].cwd).join(".git");
+        let git_bytes = std::fs::read(&git_file).unwrap();
+        let registration = repository.join(".git/worktrees/right/gitdir");
+        let registration_bytes = std::fs::read(&registration).unwrap();
+        let history = std::fs::read(&transcript).unwrap();
         let response: RestoreAndReopenBatchResponse =
             receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
         validate_reopen_batch_receipt(&request, &response).unwrap();
-        let [AgentReopenOutcome::Reopened(left), _, AgentReopenOutcome::AgentFault(right)] =
+        let [AgentReopenOutcome::Reopened(left), AgentReopenOutcome::AgentFault(right)] =
             response.receipt.agents.as_slice()
         else {
             panic!("expected retained conversation after device renumbering and refusal for changed inode: {:?}", response.receipt.agents);
