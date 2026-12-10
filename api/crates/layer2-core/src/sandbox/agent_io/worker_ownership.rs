@@ -94,7 +94,7 @@ impl AgentCommandWorker {
         let envelope = &command.receipt.envelope;
         let (result, refusal) = capture_acquisition_refusal(tokio::time::timeout(
             IO_BOUND,
-            ownership.acquire(&envelope.agent_id),
+            ownership.acquire_for_command(&envelope.agent_id),
         ))
         .await;
         let reason = match result {

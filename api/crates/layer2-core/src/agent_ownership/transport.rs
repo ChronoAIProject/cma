@@ -250,7 +250,23 @@ impl TransportAuthority for Authority {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ReceiverSettlementMode {
+    Live,
+    AfterDrain,
+    CommittedStopsOnly,
+}
+
 impl Authority {
+    pub(super) fn can_recheck_committed_stops(&self) -> bool {
+        let receivers = self.receivers.lock().unwrap();
+        // The previous attempt may have been cancelled between the last proof and release.
+        receivers.is_empty()
+            || receivers.values().any(|r| {
+                r.settlement_watch.terminal().is_some() && r.revocation.sandbox_id().is_some()
+            })
+    }
+
     pub(super) fn receiver_settlement_failure(
         &self,
     ) -> Option<(String, ReceiverSettlementFailure)> {
@@ -295,36 +311,49 @@ impl Authority {
     /// Retain every contacted receiver until all revocations succeed. A cancelled
     /// or ambiguous confirmation may have installed authority at the runtime.
     pub async fn revoke_transports(&self) -> Result<(), super::OwnershipError> {
-        self.settle_transports(false, None).await
+        self.settle_transports(ReceiverSettlementMode::Live, None)
+            .await
     }
 
     pub async fn revoke_transports_with_pauses(
         &self,
         pauses: Option<&dyn ReceiverPauseLookup>,
     ) -> Result<(), super::OwnershipError> {
-        self.settle_transports(false, pauses).await
+        self.settle_transports(ReceiverSettlementMode::Live, pauses)
+            .await
     }
 
     /// Run after closing local admission, joining owned work, and detaching
     /// owner sessions. A negative receiver proof does not provide quiescence.
     pub async fn revoke_transports_after_local_drain(&self) -> Result<(), super::OwnershipError> {
-        self.settle_transports(true, None).await
+        self.settle_transports(ReceiverSettlementMode::AfterDrain, None)
+            .await
     }
 
     pub async fn settle_transports_for_shutdown(
         &self,
         pauses: Option<&dyn ReceiverPauseLookup>,
     ) -> Result<(), super::OwnershipError> {
-        self.settle_transports(true, pauses).await
+        self.settle_transports(ReceiverSettlementMode::AfterDrain, pauses)
+            .await
+    }
+
+    pub(super) async fn settle_committed_stops(
+        &self,
+        pauses: &dyn ReceiverPauseLookup,
+    ) -> Result<(), OwnershipError> {
+        self.settle_transports(ReceiverSettlementMode::CommittedStopsOnly, Some(pauses))
+            .await
     }
 
     async fn settle_transports(
         &self,
-        after_local_drain: bool,
+        mode: ReceiverSettlementMode,
         pauses: Option<&dyn ReceiverPauseLookup>,
     ) -> Result<(), super::OwnershipError> {
         // Close confirmation admission before taking the same mutex used to
         // record a possible send. A racing send is either captured or refused.
+        let after_local_drain = mode != ReceiverSettlementMode::Live;
         self.revoke();
         if after_local_drain {
             self.join_local_work().await?;
@@ -343,6 +372,7 @@ impl Authority {
                 None => Ok(None),
             };
             let result = match stopped {
+                Ok(None) if mode == ReceiverSettlementMode::CommittedStopsOnly => Err(unsettled()),
                 Ok(None) => {
                     self.settle_live_transport(&receiver, after_local_drain)
                         .await
