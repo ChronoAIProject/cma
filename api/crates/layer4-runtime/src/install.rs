@@ -318,8 +318,9 @@ mod workspace_setup {
             }
             _ => Ok(()),
         };
-        setups()?.remove(cwd);
+        // A refused proof keeps the record so that the join reuses its snapshot.
         finality?;
+        setups()?.remove(cwd);
         result
     }
 
