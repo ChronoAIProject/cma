@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { conversationFromTranscript } from './conversation';
 import { AgentSidePanel } from './AgentSidePanel';
 import { coalesceDetailReads } from '../api/detailReads';
@@ -54,7 +53,6 @@ it('keeps a healthy desktop through detail/environment refresh and preserves a r
     );
   const client = agentClient({ resourceViews: sdk, files: { environment } as never });
   const conversation = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
-  const scope = new ArtifactPublicationScope();
   const draw = (loading = false) => (
     <CmaClientProvider client={client}>
       <AgentSidePanel
@@ -67,7 +65,6 @@ it('keeps a healthy desktop through detail/environment refresh and preserves a r
         historyLoading={loading}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={scope}
       />
     </CmaClientProvider>
   );
@@ -114,7 +111,6 @@ it('consumes the owner creation socket through a scoped read wrapper without ope
         detail={{ ...AGENT_DETAIL, desktop: true }}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>,
   );
@@ -133,7 +129,6 @@ it('retains desktop takeover through history loading and revokes it when the con
   });
   const client = agentClient({ resourceViews: sdk });
   const conversation = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
-  const scope = new ArtifactPublicationScope();
   const draw = (controlReady = true, loading = true) => (
     <CmaClientProvider client={client}>
       <AgentSidePanel
@@ -147,7 +142,6 @@ it('retains desktop takeover through history loading and revokes it when the con
         historyLoading={loading}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={scope}
       />
     </CmaClientProvider>
   );
@@ -189,7 +183,6 @@ it('restarts the exhausted embedded desktop only on explicit Reconnect and retur
         conversation={conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] })}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>,
   );

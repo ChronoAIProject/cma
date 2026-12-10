@@ -47,8 +47,7 @@ function openFirstReply(purpose: 'setup' | 'task' = 'task', desktop = false) {
           agentId={agentId}
           viewerId="alice"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => undefined}
+
           onNavigate={() => undefined}
         />
       </CmaClientProvider>

@@ -587,7 +587,7 @@ test('LOCAL unbound response never advertises Stop; focus outside the composer c
     ).toBeVisible();
     await field.press('Escape');
     await expect(page.getByText('Esc to stop', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show Agent details', exact: true }).focus();
+    await page.getByRole('button', { name: 'More Agent actions', exact: true }).focus();
     await page.keyboard.press('Escape');
     expect(fixture.writes).toEqual([]);
     await page.reload();

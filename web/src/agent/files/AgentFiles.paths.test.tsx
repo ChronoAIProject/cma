@@ -3,9 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileExplorer } from './FileExplorer';
 import { FileNavigationMemory } from './useFileNavigation';
-import { AgentFiles } from './AgentFiles';
-import { CmaClientProvider } from '../../api/context';
-import { unavailableClient } from '../../api/client';
+import { homeFilePath } from '../fileChanges';
 import {
   AgentFileError,
   fileBase64,
@@ -175,12 +173,15 @@ it.each([undefined, '', '/outside', '/home/../outside'])(
   async (workingDirectory) => {
     const files = filesFixture();
     render(
-      <CmaClientProvider client={{ ...unavailableClient, files }}>
-        <AgentFiles agentId="agent-one" active workingDirectory={workingDirectory} />
-      </CmaClientProvider>,
+      <FileExplorer
+        client={files}
+        agentId="agent-one"
+        initialDirectory={homeFilePath(workingDirectory ?? '')}
+        readOnly={false}
+        onClose={vi.fn()}
+      />,
     );
     expect(screen.getByLabelText('Working directory')).toHaveTextContent('Unknown');
-    await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
     await waitFor(() =>
       expect(files.list).toHaveBeenCalledWith('agent-one', '', expect.any(Object)),
     );
@@ -227,12 +228,15 @@ it('ignores a late old-Agent listing when switching to another working directory
     });
   });
   const view = (agentId: string, workingDirectory: string) => (
-    <CmaClientProvider client={{ ...unavailableClient, files }}>
-      <AgentFiles agentId={agentId} active workingDirectory={workingDirectory} />
-    </CmaClientProvider>
+    <FileExplorer
+      client={files}
+      agentId={agentId}
+      initialDirectory={homeFilePath(workingDirectory)}
+      readOnly={false}
+      onClose={vi.fn()}
+    />
   );
   const { rerender } = render(view('agent-one', `/home/${directory}`));
-  await userEvent.click(screen.getByRole('button', { name: 'Browse files' }));
   await waitFor(() => expect(files.list).toHaveBeenCalledOnce());
   rerender(view('agent-two', '/home/cma/second'));
   await waitFor(() =>

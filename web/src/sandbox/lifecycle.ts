@@ -141,7 +141,7 @@ export function sandboxTone(sandbox: SandboxSummary) {
   return sandboxStatusPresentation(sandbox).tone;
 }
 
-export function sandboxCheckpointCaptureHeld(sandbox: SandboxSummary): boolean {
+export function sandboxCheckpointCaptureHeld(sandbox: Pick<SandboxSummary, 'lifecycle'>): boolean {
   return sandbox.lifecycle?.pause.reason === 'checkpoint_in_progress';
 }
 

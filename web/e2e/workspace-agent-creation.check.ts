@@ -71,7 +71,7 @@ for (const width of [390, 1600]) {
         await expect(parent.getByText(cwd, { exact: true })).toHaveCount(0);
 
         await page.goto(sandboxUrl);
-        await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+        await page.getByRole('tab', { name: 'Machine', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'New task', exact: true });
         for (const workspace of [first, second]) {
           const launch = page.getByRole('button', {
@@ -141,7 +141,7 @@ for (const width of [390, 1600]) {
           return route.fulfill({ status: 201, json: { ...fixture.workspace, name } });
         });
         await page.goto(`/sandboxes/${fixture.sandbox.id}`);
-        await page.getByRole('tab', { name: 'Workspaces' }).click();
+        await page.getByRole('tab', { name: 'Machine' }).click();
         const open = page.getByRole('button', { name: 'New workspace', exact: true });
         await open.click();
         const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });

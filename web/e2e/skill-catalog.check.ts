@@ -138,7 +138,7 @@ test('LOCAL explicit recovery preserves failed pages and install keys across ret
   expect(boundary.installs[0]?.body).toEqual({ id: 'review', version: '1.2' });
   boundary.installState = 'installed';
   await expect(details.getByText('1.2 · Installed', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Close Agent details' }).click();
+  await details.getByRole('button', { name: 'Close', exact: true }).click();
   await openSkills(page);
   await expect(details.getByText('1.2 · Installed', { exact: true })).toBeVisible();
   await page.reload();

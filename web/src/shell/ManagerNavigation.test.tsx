@@ -72,7 +72,11 @@ it('starts with all personal Agents, retains each status filter and the Sandbox 
   // Each view has its own status, so the Sandbox view is back at its defaults.
   expect(document.querySelector('.navigation-filters__summary')).toBeNull();
   expect(filter.querySelector('.navigation-filters__dot')).toBeNull();
-  expect(screen.getByRole('tree', { name: 'Live sandboxes' })).toHaveTextContent('chrono-bot');
+  expect(screen.getByRole('tree', { name: 'Active sandboxes' })).not.toHaveTextContent(
+    'chrono-bot',
+  );
+  await user.click(screen.getByRole('button', { name: 'Expand Atlas' }));
+  expect(screen.getByRole('tree', { name: 'Active sandboxes' })).toHaveTextContent('chrono-bot');
   await user.click(screen.getByRole('button', { name: 'Collapse Atlas' }));
   await user.click(screen.getByRole('button', { name: 'Tasks' }));
   expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Working');
@@ -127,7 +131,7 @@ it('shows visible task states alongside static posters and respects parent lifec
     />,
   );
   await user.click(screen.getByRole('button', { name: 'Environments' }));
-  const live = screen.getByRole('tree', { name: 'Live sandboxes' });
+  const live = screen.getByRole('tree', { name: 'Active sandboxes' });
   expect(live.querySelector('.tree-row__state .statedot')).toHaveAttribute('data-state', 'neutral');
   expect(live.querySelectorAll('.statedot[data-state="done"]')).toHaveLength(0);
 });

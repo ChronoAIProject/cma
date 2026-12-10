@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { CmaClientProvider } from '../api/context';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { conversationFromTranscript } from './conversation';
 import type { ToolCall } from './model';
@@ -24,7 +23,6 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'exitFullscreen');
 });
 const base = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
-const scope = new ArtifactPublicationScope();
 const client = agentClient({
   files: {
     environment: async () => environmentFixture,
@@ -53,7 +51,6 @@ function draw(
         onSelect={onSelect}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={scope}
         conversation={{ ...base, toolCalls: tools }}
         historyLoading={loading}
       />

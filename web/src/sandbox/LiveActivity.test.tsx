@@ -67,26 +67,27 @@ it('keeps the existing retained window and equal-identity order when sorting dis
   expect(activityDisplayEntries(equal)).toEqual(equal);
 });
 
-it('translates only lifecycle vocabulary, never payloads or unknown values', () => {
+it('uses safe labels for unknown history while omitting private payloads', () => {
   const privateText = 'private diagnostic payload';
   // Retired step and checkpoint events are refused at the public boundary.
-  for (const type of ['work_step_completed', 'work_step_failed', 'checkpoint_sealed'])
-    for (const source of ['sandbox', 'agent'] as const)
-      expect(
-        activityEntry(
-          event(1, { type, step: { kind: 'teardown_runtime' }, failure: { detail: privateText } }),
-          source,
-        ),
-      ).toBeUndefined();
+  for (const type of ['work_step_completed', 'work_step_failed', 'checkpoint_sealed']) {
+    const unknown = event(1, {
+      type,
+      step: { kind: 'teardown_runtime' },
+      failure: { detail: privateText },
+    });
+    expect(activityEntry(unknown, 'sandbox')?.message).toBe('Activity recorded');
+    expect(activityEntry(unknown, 'agent')).toBeUndefined();
+  }
   expect(
     activityEntry(event(2, { type: 'home_restored', restored_to: privateText }), 'sandbox')
       ?.message,
-  ).toBe('Sandbox home restored');
+  ).toBe('Files restored');
   for (const value of [privateText, '__proto__', 'constructor']) {
-    expect(
-      activityEntry(event(3, { type: 'status_changed', to: value }), 'sandbox'),
-    ).toBeUndefined();
-    expect(activityEntry(event(3, { type: value }), 'sandbox')).toBeUndefined();
+    expect(activityEntry(event(3, { type: 'status_changed', to: value }), 'sandbox')?.message).toBe(
+      'Environment status changed · Status unavailable',
+    );
+    expect(activityEntry(event(3, { type: value }), 'sandbox')?.message).toBe('Activity recorded');
   }
   for (const type of ['owner_message', 'agent_message', 'sign_in_required', 'tool_call_started'])
     expect(activityEntry(event(1, { type, content: privateText }), 'agent')).toBeUndefined();
@@ -96,7 +97,7 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
 it('renders the canonical provisioning status and omits retired status labels', () => {
   expect(
     activityEntry(event(1, { type: 'status_changed', to: 'provisioning' }), 'sandbox')?.message,
-  ).toBe('Sandbox: Starting');
+  ).toBe('Environment status changed · Starting');
   for (const [to, label] of [
     ['stopping', 'Stopping'],
     ['restarting', 'Restarting'],
@@ -108,8 +109,8 @@ it('renders the canonical provisioning status and omits retired status labels', 
   }
   for (const status of ['installing', 'credential_rotating']) {
     expect(
-      activityEntry(event(1, { type: 'status_changed', to: status }), 'sandbox'),
-    ).toBeUndefined();
+      activityEntry(event(1, { type: 'status_changed', to: status }), 'sandbox')?.message,
+    ).toBe('Environment status changed · Status unavailable');
   }
 });
 
@@ -128,7 +129,7 @@ it('shows a terminal Sandbox failure without a retired step or its diagnostics',
 
   render(<LiveActivity entries={activityEntries(events, 'sandbox')} />);
   expect(screen.queryByText(/Start sandbox environment/)).toBeNull();
-  expect(screen.getByText('Sandbox needs attention')).toBeVisible();
+  expect(screen.getByText('Environment needs attention')).toBeVisible();
   expect(screen.queryByText(/private .* diagnostic/)).toBeNull();
 });
 
@@ -142,7 +143,7 @@ it('caps translated entries and display rows without retaining raw payloads', ()
   expect(entries[0]).toEqual({
     id: 'sandbox-61',
     at: '2026-09-09T00:00:00.000Z',
-    message: 'Sandbox created',
+    message: 'Environment created',
   });
   render(<LiveActivity entries={entries} syncedAt={at} />);
   expect(screen.getAllByRole('listitem')).toHaveLength(100);
@@ -168,8 +169,8 @@ it('shows absolute local dates and full times as text for identical times on dif
   render(
     <LiveActivity
       entries={[
-        { id: 'sandbox-1', at: before, message: 'Sandbox created' },
-        { id: 'sandbox-2', at, message: 'Sandbox: Live' },
+        { id: 'sandbox-1', at: before, message: 'Environment created' },
+        { id: 'sandbox-2', at, message: 'Environment status changed · Running' },
       ]}
       syncedAt={at}
     />,
@@ -242,12 +243,17 @@ it('shows Sandbox Activity by event time, using sequence order for ties across p
     ])
     .mockResolvedValue([]);
   render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" settled />);
-  await screen.findByText('Sandbox: Live');
+  await screen.findByText('Environment status changed · Running');
 
   const list = within(screen.getByRole('region', { name: 'Recorded activity' }));
   expect(
     list.getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent),
-  ).toEqual(['Sandbox created', 'Workspace created', 'Workspace ready', 'Sandbox: Live']);
+  ).toEqual([
+    'Environment created',
+    'Workspace added',
+    'Workspace ready',
+    'Environment status changed · Running',
+  ]);
   expect(readSandboxEvents.mock.calls.map(([, options]) => options?.cursor)).toEqual([0, 2, 4]);
 });
 
@@ -263,9 +269,9 @@ it.each([401, 403, 404])(
       .mockResolvedValue([]);
     render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
     await act(async () => {});
-    expect(screen.getByText('Sandbox created')).toBeInTheDocument();
+    expect(screen.getByText('Environment created')).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(1500));
-    expect(screen.queryByText('Sandbox created')).not.toBeInTheDocument();
+    expect(screen.queryByText('Environment created')).not.toBeInTheDocument();
     expect(screen.queryByText(/Last synced/)).not.toBeInTheDocument();
     expect(screen.queryByText('private denial')).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -285,7 +291,7 @@ it('retains last activity and sync time on network failure, then resumes increme
   render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(1500));
-  expect(screen.getByText('Sandbox created')).toBeInTheDocument();
+  expect(screen.getByText('Environment created')).toBeInTheDocument();
   expect(screen.getByText(/Last synced/).querySelector('time')).toHaveAttribute(
     'datetime',
     '2026-09-09T00:00:00.000Z',
@@ -306,7 +312,7 @@ it('does not commit a crossed or nonmonotonic page or display its contents', asy
     .mockResolvedValue([]);
   render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
   await act(async () => {});
-  expect(screen.queryByText('Sandbox created')).not.toBeInTheDocument();
+  expect(screen.queryByText('Environment created')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 0, 1]);
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
@@ -351,13 +357,13 @@ it('shows a settled snapshot of activity once and clears the old sandbox on navi
   });
   const view = render(<SandboxActivity client={client} sandboxId="sbx_1" settled />);
   await act(async () => {});
-  expect(screen.getByText('Sandbox created')).toBeInTheDocument();
+  expect(screen.getByText('Environment created')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(client.readSandboxEvents).toHaveBeenCalledTimes(2);
   view.rerender(<SandboxActivity client={client} sandboxId="sbx_2" settled />);
   expect(
     within(screen.getByRole('region', { name: 'Recorded activity' })).queryByText(
-      'Sandbox created',
+      'Environment created',
     ),
   ).not.toBeInTheDocument();
   await act(async () => {});

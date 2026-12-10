@@ -74,9 +74,9 @@ for (const [width, theme, timezoneId, expected] of [
         });
       });
       for (const [status, opKind, label] of [
-        ['pausing', 'pause_sandbox', 'Pausing'],
-        ['provisioning', undefined, 'Provisioning'],
-        ['reviving', 'revive_sandbox', 'Resuming'],
+        ['pausing', 'pause_sandbox', 'Pausing environment'],
+        ['provisioning', undefined, 'Starting'],
+        ['reviving', 'revive_sandbox', 'Resuming environment'],
       ] as const) {
         boundary.sandbox = {
           ...boundary.sandbox,
@@ -88,18 +88,16 @@ for (const [width, theme, timezoneId, expected] of [
           },
         };
         await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-        const activity = page.getByRole('tab', { name: 'Activity', exact: true });
+        const overview = page.getByRole('tab', { name: 'Overview', exact: true });
+        await expect(overview).toHaveAttribute('aria-selected', 'true');
         if (opKind) {
           await page.getByRole('button', { name: 'View progress', exact: true }).press('Enter');
-          await expect(activity).toBeFocused();
-          await page.keyboard.press('Tab');
-          await expect(page.getByRole('region', { name: 'Recorded activity' })).toBeFocused();
-        } else {
-          await expect(activity).toHaveAttribute('aria-selected', 'true');
+          await expect(page.locator('#progress')).toBeFocused();
+          await expect(page.getByRole('region', { name: 'Recorded activity' })).toBeVisible();
         }
         const progress = page.getByRole('region', { name: 'Sandbox progress' });
         await expect(progress.getByText(label, { exact: true }).first()).toBeVisible();
-        const background = progress.getByText('This operation continues if you close this page.');
+        const background = progress.getByText('This continues if you leave this page.');
         if (opKind) {
           await expect(
             progress.getByText('The Sandbox is carrying out the recorded operation.'),

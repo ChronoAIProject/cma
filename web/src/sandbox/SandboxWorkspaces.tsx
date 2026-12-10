@@ -1,7 +1,7 @@
-import type { AgentDetail, SandboxDetail, WorkspaceDetail } from '../api/types';
+import type { SandboxDetail } from '../api/types';
+import type { Ref } from 'react';
 import type { AppRoute } from '../routing/routes';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
-import { agentDisplayTitle } from '../agent/presentation';
 import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { Alert } from '../ui/Alert';
@@ -11,55 +11,6 @@ import { IconPlusOutline16 } from '../ui/icons';
 import { SkeletonRows } from '../ui/Skeleton';
 import { sandboxChildrenReadable } from './lifecycle';
 
-function permissionLabel(level: string): string {
-  return level === 'guarded' ? 'Guarded' : level === 'autonomous' ? 'Autonomous' : 'Not reported';
-}
-
-function WorkspaceAgents({
-  sandbox,
-  workspace,
-  details,
-  onNavigate,
-}: {
-  readonly sandbox: SandboxDetail;
-  readonly workspace: WorkspaceDetail;
-  readonly details: readonly AgentDetail[];
-  readonly onNavigate: (route: AppRoute) => void;
-}) {
-  const agents = workspace.agents.filter((agent) => agent.status !== 'deleted');
-  if (agents.length === 0) return <span className="sandbox-table__quiet">No agents</span>;
-  return (
-    <ul className="sandbox-table__agents">
-      {agents.map((agent) => {
-        const detail = details.find((item) => item.id === agent.id);
-        return (
-          <li key={agent.id}>
-            <span className="sandbox-table__agent">
-              <ResourceLink route={{ kind: 'agent', agentId: agent.id }} onNavigate={onNavigate}>
-                {agentDisplayTitle(agent)}
-              </ResourceLink>
-              <SandboxChildBadge sandbox={sandbox} status={agent.status} agent={agent} />
-            </span>
-            {detail === undefined ? null : (
-              <span className="sandbox-table__quiet">
-                <span>{detail.profile.model ?? 'Provider default'}</span> ·{' '}
-                <span>{permissionLabel(detail.profile.permissionLevel)}</span>
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/**
- * The Workspaces tab: each Workspace with its path and Agents, and where a
- * new Agent can start — the shared style contracts
- *
- * New agent here names its Workspace, so the Agent starts beside the code the
- * owner chose rather than in a new Workspace of its own.
- */
 export function SandboxWorkspaces({
   sandbox,
   contents,
@@ -68,6 +19,7 @@ export function SandboxWorkspaces({
   onRetry,
   onAction,
   onNavigate,
+  headingRef,
 }: {
   readonly sandbox: SandboxDetail;
   readonly contents?: SandboxContents;
@@ -77,11 +29,14 @@ export function SandboxWorkspaces({
   readonly onRetry: () => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
+  readonly headingRef?: Ref<HTMLHeadingElement>;
 }) {
   return (
     <section className="sandbox-page__band" aria-label="Workspaces">
       <div className="sandbox-page__toolbar">
-        <h2>Workspaces</h2>
+        <h2 id="workspaces" ref={headingRef} tabIndex={-1}>
+          Workspaces
+        </h2>
         {permissions.createWorkspace ? (
           <Button
             size="sm"
@@ -127,7 +82,7 @@ export function SandboxWorkspaces({
                   <tr>
                     <th scope="col">Workspace</th>
                     <th scope="col">Path</th>
-                    <th scope="col">Agents</th>
+                    <th scope="col">Source</th>
                     <th scope="col" className="sandbox-table__actions">
                       Actions
                     </th>
@@ -155,14 +110,48 @@ export function SandboxWorkspaces({
                           <code>{workspace.path}</code>
                         </td>
                         <td>
-                          {workspace.status === 'removing' ? null : (
-                            <WorkspaceAgents
-                              sandbox={sandbox}
-                              workspace={workspace}
-                              details={contents.agents}
-                              onNavigate={onNavigate}
-                            />
+                          {workspace.source.type === 'empty' ? null : (
+                            <div className="sandbox-page__hint">
+                              <span>{workspace.source.url}</span>
+                              {workspace.source.type === 'repository_snapshot' ? (
+                                <dl>
+                                  <div>
+                                    <dt>Requested ref</dt>
+                                    <dd>{workspace.source.reference ?? 'Default branch'}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Source commit</dt>
+                                    <dd>
+                                      <code>
+                                        {workspace.source.source_commit ?? 'Not prepared yet'}
+                                      </code>
+                                    </dd>
+                                  </div>
+                                  <div>
+                                    <dt>Checkout commit</dt>
+                                    <dd>
+                                      <code>{workspace.resolvedCommit ?? 'Not prepared yet'}</code>
+                                    </dd>
+                                  </div>
+                                </dl>
+                              ) : (
+                                <>
+                                  {workspace.source.reference ? (
+                                    <> · {workspace.source.reference}</>
+                                  ) : null}
+                                  {workspace.resolvedCommit ? (
+                                    <>
+                                      {' '}
+                                      · <code>{workspace.resolvedCommit}</code>
+                                    </>
+                                  ) : null}
+                                </>
+                              )}
+                            </div>
                           )}
+                          {workspace.failure ? (
+                            <p>{workspace.failure.remediation ?? workspace.failure.detail}</p>
+                          ) : null}
                         </td>
                         <td className="sandbox-table__actions">
                           {permissions.createAgent ? (

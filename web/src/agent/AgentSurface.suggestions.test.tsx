@@ -122,8 +122,7 @@ async function setup(legacy = false, suggestedReplies?: SuggestedReplySet) {
           viewerId={viewer}
           lifecycleClient={fixture.client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

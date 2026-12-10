@@ -3,10 +3,7 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport, noEffects } from './resource-lifecycle.fixture';
 
 for (const width of [1440, 390]) {
-  test(`LOCAL named sandbox sections and technical details at ${width}px`, async ({
-    page,
-    baseURL,
-  }, info) => {
+  test(`LOCAL Environment detail tabs at ${width}px`, async ({ page, baseURL }, info) => {
     await page.setViewportSize({ width, height: 900 });
     const boundary = new LocalStartup();
     await boundary.route(page, baseURL!);
@@ -40,24 +37,30 @@ for (const width of [1440, 390]) {
       'aria-selected',
       'true',
     );
+    await expect(
+      main.getByRole('region', { name: 'Tasks' }).locator(`a[href="/agents/${boundary.agent.id}"]`),
+    ).toBeVisible();
+    await main.getByRole('tab', { name: 'Machine', exact: true }).click();
     await expect(main.getByText('Model access', { exact: true })).toBeVisible();
     await expect(main.getByText('Chrono LLM (public)', { exact: true })).toBeVisible();
-    await main.getByRole('tab', { name: 'Workspaces', exact: true }).click();
     const row = main
       .getByRole('row')
       .filter({ has: page.locator(`a[href="/workspaces/${boundary.workspace.id}"]`) });
-    await expect(row.getByText('Guarded', { exact: true })).toBeVisible();
-    await expect(row.getByText('gpt-proof', { exact: true })).toBeVisible();
-    await expect(row.locator(`a[href="/agents/${boundary.agent.id}"]`)).toBeVisible();
+    await expect(row.getByText(boundary.workspace.path, { exact: true })).toBeVisible();
+    await expect(main.getByText('Managed by NyxID', { exact: true })).toBeVisible();
     await row
       .getByRole('button', { name: 'New agent in project', exact: true })
       .click({ trial: true });
-    await main.getByRole('tab', { name: 'Access', exact: true }).click();
+    await main.getByRole('tab', { name: 'Tools & Skills', exact: true }).click();
     await expect(main.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute(
       'href',
       'https://catalog.example.test/services/catalog-github',
     );
-    await expect(main.getByText('Workspace limit', { exact: true })).toHaveCount(0);
+    await expect(
+      main
+        .getByRole('region', { name: 'Skills by workspace' })
+        .getByText('TypeScript', { exact: true }),
+    ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -67,32 +70,28 @@ for (const width of [1440, 390]) {
     });
     const more = page.getByRole('button', { name: 'More actions', exact: true });
     await more.click();
-    await page.getByRole('menuitem', { name: 'Technical details', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Technical details', exact: true });
-    await expect(dialog.getByText('Workspace limit', { exact: true })).toBeVisible();
-    await insideViewport(dialog);
+    await page.getByRole('menuitem', { name: 'Machine details', exact: true }).click();
+    const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+    await expect(machine.getByText('Workspace limit', { exact: true })).toBeVisible();
+    await insideViewport(main);
     for (const dark of [false, true]) {
       await page.evaluate(
         (value) => document.body.toggleAttribute('data-ds-dark-theme', value),
         dark,
       );
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click({ trial: true });
       await page.screenshot({
         path: info.outputPath(`technical-${width}-${dark}.png`),
         fullPage: true,
       });
     }
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(more).toBeFocused();
     await page.goto(`/agents/${boundary.agent.id}`);
-    await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-    const skills = page.getByRole('region', { name: 'Agent skills', exact: true });
+    await page.getByRole('button', { name: 'More Agent actions' }).click();
+    await page.getByRole('menuitem', { name: /^Update skills/ }).click();
+    const skills = page.getByRole('dialog', { name: 'Choose skills' });
     const installed = skills.getByRole('list', { name: 'Agent skill status', exact: true });
     await expect(installed.getByText('TypeScript', { exact: true })).toBeVisible();
     await expect(installed).toContainText('1.2 · Installed');
-    await page.getByRole('button', { name: 'Close Agent details', exact: true }).click();
+    await skills.getByRole('button', { name: 'Close', exact: true }).click();
     noEffects(boundary);
   });
 }
@@ -134,6 +133,7 @@ for (const width of [390, 1600]) {
       const path = `/sandboxes/${boundary.sandbox.id}`;
       await page.goto(path);
       const main = page.locator('.sandbox-page');
+      await main.getByRole('tab', { name: 'Machine', exact: true }).click();
       const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
       const summary = runtime.locator('summary');
       const notice = runtime.getByText(warning);
@@ -253,6 +253,7 @@ for (const width of [1440, 390]) {
       });
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       const main = page.locator('.sandbox-page');
+      await main.getByRole('tab', { name: 'Machine', exact: true }).click();
       const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
       await expect(runtime).toBeVisible();
       if (state === 'read-failure') {
@@ -381,6 +382,7 @@ for (const viewport of [
     };
     await boundary.route(page, baseURL!);
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
+    await page.getByRole('tab', { name: 'Machine', exact: true }).click();
     const runtime = page.getByRole('region', { name: 'Runtime', exact: true });
     const summary = runtime.locator('summary');
     await summary.focus();
@@ -471,7 +473,7 @@ for (const width of [1440, 390]) {
           .getByRole('heading', { name: boundary.sandbox.name, exact: true }),
       ).toBeVisible();
       await expect(
-        page.locator('.sandbox-page').getByText('Deleted', { exact: true }),
+        page.locator('.sandbox-page header').getByText('Deleted', { exact: true }),
       ).toBeVisible();
       await expect(heading).toHaveCount(0);
       const reads = observations.slice(before);

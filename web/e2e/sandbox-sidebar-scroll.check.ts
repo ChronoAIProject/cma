@@ -82,9 +82,12 @@ for (const height of [450, 560]) {
 
     const navigation = page.locator('.sidebar__navigation');
     const mode = navigation.getByRole('group', { name: 'Navigation view' });
-    const live = navigation.getByRole('tree', { name: 'Live sandboxes' });
+    const live = navigation.getByRole('tree', { name: 'Active sandboxes' });
     await expect(live.getByRole('treeitem', { level: 1 })).toHaveCount(5);
-    await expect(live.getByRole('treeitem', { level: 3 })).toHaveCount(5);
+    await expect(live.getByRole('treeitem', { level: 2 })).toHaveCount(0);
+    for (let index = 1; index <= workspaces.length; index += 1)
+      await live.getByRole('button', { name: `Expand Environment ${index}`, exact: true }).click();
+    await expect(live.getByRole('treeitem', { level: 2 })).toHaveCount(5);
     const deletion = navigation.locator('[data-navigation-footer]');
     await deletion.locator('summary').click();
     await expect(deletion.getByRole('listitem')).toHaveCount(5);

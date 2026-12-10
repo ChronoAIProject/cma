@@ -36,9 +36,8 @@ for (const width of [390, 1600]) {
       try {
         await page.goto(`/agents/${fixture.boundary.agent.id}`);
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-        await page.getByRole('button', { name: 'Show Agent details', exact: true }).press('Enter');
-        await page.getByRole('button', { name: 'Browse files' }).press('Enter');
-        const files = page.getByRole('dialog', { name: 'Files', exact: true });
+        await page.getByRole('button', { name: 'Show Agent files' }).press('Enter');
+        const files = page.getByRole('tabpanel', { name: 'Files', exact: true });
         await expect(files).toBeVisible();
         for (const { trigger, label, draft, next } of forms) {
           const opener = files.getByRole('button', { name: trigger, exact: true });

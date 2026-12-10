@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SharedAgent as SharedAgentDetail } from '@cma/client';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { EffectiveAccess, SharedAgent as SharedAgentDetail } from '@cma/client';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { CommandKeys } from '../api/client';
@@ -20,6 +20,7 @@ import { HydrationEvents } from '../agent/mergeHydration';
 import { useAgentProvenance, creationLabel } from '../agent/provenance';
 import { Button } from '../ui/Button';
 import { AgentHeader } from '../agent/AgentHeader';
+import type { AgentComputerObservation } from '../agent/environment/observation';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
@@ -29,6 +30,10 @@ import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
 import { agentDisplayTitle } from '../agent/presentation';
 import '../agent/Agent.css';
+import { ArtifactButton } from './ArtifactButton';
+import type { ArtifactPublicationScope } from './artifactRecovery';
+import { ChannelUsage } from './ChannelUsage';
+import { ResourceAccessDetails } from './ResourceAccessSummary';
 import './AgentShareLinks.css';
 
 interface Props {
@@ -41,8 +46,9 @@ interface Props {
   readonly onAccessChanged: () => void;
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean, opener: HTMLButtonElement) => void;
-  readonly detailsOpen: boolean;
-  readonly onDetailsOpenChange: (open: boolean) => void;
+  readonly access?: EffectiveAccess;
+  readonly publicationScope?: ArtifactPublicationScope;
+  readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
 }
 
 export function SharedAgent({
@@ -53,14 +59,19 @@ export function SharedAgent({
   onAccessChanged,
   filesOpen,
   onFilesOpenChange,
-  detailsOpen,
-  onDetailsOpenChange,
   computerObservation,
+  access,
+  publicationScope,
+  onOpenFiles,
 }: Props) {
   const agentId = detail.id;
   const title = agentDisplayTitle(detail);
   useDocumentTitle(title, 'task');
   const history = useSharedAgentHistory(client, agentId, onAccessChanged);
+  const refreshAccess = () => {
+    history.reload();
+    onAccessChanged();
+  };
   const ready = history.state.status === 'ready' ? history.state.value : undefined;
   const readyRef = useRef(ready);
   useEffect(() => {
@@ -103,7 +114,7 @@ export function SharedAgent({
   const [error, setError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
   const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
-  const provenance = useAgentProvenance(agentId, ready !== undefined);
+  const provenance = useAgentProvenance(agentId, access !== undefined || ready !== undefined);
   useEffect(() => {
     const authorization = readyRef.current;
     if (basis === undefined || authorization === undefined) {
@@ -343,27 +354,46 @@ export function SharedAgent({
           !can('operate_agent') &&
           !can('resolve_approval')
         }
+        onOpenFiles={access?.capabilities.includes('view_files') ? onOpenFiles : undefined}
         filesOpen={filesOpen}
         onFilesOpenChange={onFilesOpenChange}
-        detailsOpen={detailsOpen}
-        onDetailsOpenChange={onDetailsOpenChange}
         menu={[{ type: 'label', id: 'creation-origin', text: creationLabel(provenance) }]}
       />
       <div className="agent-surface__alerts">
-        {ready?.access.shared_by ? (
-          <div className="shared-agent__attribution" role="note">
-            Shared by {ready.access.shared_by.display_name?.trim() || 'the Agent owner'}
-            <span>· {can('operate_agent') ? 'View and write access' : 'View-only access'}</span>
-          </div>
+        {access ? (
+          <section className="shared-agent__attribution" aria-label="Shared Agent access">
+            {access.shared_by ? (
+              <span role="note">
+                Shared by {access.shared_by.display_name?.trim() || 'the Agent owner'} ·{' '}
+                {access.capabilities.includes('operate_agent')
+                  ? 'View and write access'
+                  : 'View-only access'}
+              </span>
+            ) : null}
+            <ResourceAccessDetails client={client} access={access} />
+            <span>Your messages are attributed to you.</span>
+            <span>{creationLabel(provenance)}</span>
+            <span>Model: {detail.model ?? 'Provider default'}</span>
+            <span>
+              Created{' '}
+              <time dateTime={detail.created_at}>
+                {new Date(detail.created_at).toLocaleString()}
+              </time>
+            </span>
+            <ChannelUsage client={client} id={agentId} />
+            {access.capabilities.includes('view_artifacts') ? (
+              <ArtifactButton client={client} id={agentId} publicationScope={publicationScope} />
+            ) : null}
+          </section>
         ) : null}
+        <Button size="sm" onClick={refreshAccess}>
+          Refresh access
+        </Button>
         {history.state.status === 'loading' ? (
           <Alert tone="info">Checking Agent access</Alert>
         ) : null}
         {history.state.status === 'error' ? (
-          <Alert
-            tone="error"
-            actions={<Button onClick={onAccessChanged}>Check access again</Button>}
-          >
+          <Alert tone="error" actions={<Button onClick={refreshAccess}>Check access again</Button>}>
             {history.state.message}
           </Alert>
         ) : null}
@@ -467,5 +497,3 @@ export function SharedAgent({
     </section>
   );
 }
-import { useLayoutEffect } from 'react';
-import type { AgentComputerObservation } from '../agent/environment/observation';

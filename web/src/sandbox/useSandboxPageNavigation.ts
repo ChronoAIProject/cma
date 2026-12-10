@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
-import { revealHorizontalItem } from '../ui/revealHorizontalItem';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
 
@@ -10,36 +9,58 @@ export function useSandboxPageNavigation(
   sandbox?: SandboxDetail,
 ) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [activityButton, setActivityButton] = useState<HTMLButtonElement | null>(null);
-  const focusProgress = useRef(false);
-  const [chosen, setChosen] = useState(() => readSandboxTab(window.location.search));
-  const [initial, setInitial] = useState<SandboxTab>();
-  if (initial === undefined && sandbox !== undefined)
-    setInitial(sandbox.status === 'provisioning' ? 'activity' : 'overview');
-  const tab = chosen ?? initial ?? 'overview';
-
+  const [progress, setProgress] = useState<HTMLElement | null>(null);
+  const [workspaces, setWorkspaces] = useState<HTMLHeadingElement | null>(null);
+  const [initial] = useState(() => readSandboxTab(window.location.search, window.location.hash));
+  const [tab, setTab] = useState<SandboxTab>(initial.tab);
+  const pendingFocus = useRef(initial.focus);
+  const [progressRequest, setProgressRequest] = useState(0);
   useDocumentTitle(sandbox?.name, 'task');
+
   useEffect(() => {
-    if (document.activeElement !== document.body && document.activeElement !== heading.current)
-      return;
-    const target = phase === 'ready' && chosen === 'activity' ? activityButton : heading.current;
-    target?.focus({ preventScroll: target === activityButton });
-    if (target && target === activityButton) revealHorizontalItem(target.parentElement, target);
-  }, [sandboxId, phase, chosen, activityButton]);
+    if (!initial.legacy) return;
+    rememberSandboxTab(
+      sandboxId,
+      initial.focus === 'progress'
+        ? 'activity'
+        : initial.focus === 'workspaces'
+          ? 'workspaces'
+          : initial.tab,
+    );
+  }, [sandboxId, initial]);
+
   useLayoutEffect(() => {
-    if (tab !== 'activity' || !focusProgress.current || !activityButton) return;
-    focusProgress.current = false;
-    activityButton.focus({ preventScroll: true });
-    revealHorizontalItem(activityButton.parentElement, activityButton);
-  }, [tab, activityButton]);
+    const destination = pendingFocus.current;
+    if (phase === 'ready' && destination) {
+      const target = destination === 'progress' ? progress : workspaces;
+      if (target) {
+        pendingFocus.current = undefined;
+        if (target.parentElement instanceof HTMLDetailsElement)
+          target.parentElement.setAttribute('open', '');
+        target.focus();
+        return;
+      }
+    }
+    if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+  }, [phase, tab, progress, workspaces, progressRequest]);
 
   const selectTab = (next: SandboxTab) => {
-    setChosen(next);
+    pendingFocus.current = undefined;
+    setTab(next);
     rememberSandboxTab(sandboxId, next);
   };
   const viewProgress = () => {
-    focusProgress.current = true;
-    selectTab('activity');
+    pendingFocus.current = 'progress';
+    setTab('overview');
+    rememberSandboxTab(sandboxId, 'activity');
+    setProgressRequest((revision) => revision + 1);
   };
-  return { heading, activityTab: setActivityButton, tab, selectTab, viewProgress };
+  return {
+    heading,
+    progress: setProgress,
+    workspaces: setWorkspaces,
+    tab,
+    selectTab,
+    viewProgress,
+  };
 }

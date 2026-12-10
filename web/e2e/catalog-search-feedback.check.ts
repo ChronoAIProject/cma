@@ -162,7 +162,8 @@ test('Service picker shows zero matches, retains selected and required services,
   await page.goto('/sandboxes/sbx_route?tab=access');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const access = page.getByRole('region', { name: 'Service access' });
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   const picker = access.getByRole('group', { name: 'Agent key scope' });
   const label = picker.locator('label').filter({ hasText: /^Search services$/ });
   const search = picker.getByRole('textbox', { name: 'Search services' });

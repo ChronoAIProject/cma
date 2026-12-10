@@ -207,13 +207,6 @@
   }
 }
 
-.agent-side-panel {
-  height: 100%;
-  min-width: 0;
-}
-.agent-side-panel[hidden] {
-  display: none;
-}
 .agent-files-panel {
   height: 100%;
   min-width: 0;

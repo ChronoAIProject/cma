@@ -116,9 +116,8 @@ for (const width of [390, 1600]) {
                 }),
           );
           await page.goto('/agents/agt_contract');
-          await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-          await page.getByRole('button', { name: 'Browse files', exact: true }).click();
-          const dialog = page.getByRole('dialog', { name: 'Files', exact: true });
+          await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
+          const dialog = page.getByRole('tabpanel', { name: 'Files', exact: true });
           const newFile = dialog.getByRole('button', { name: 'New file', exact: true });
           const newFolder = dialog.getByRole('button', { name: 'New folder', exact: true });
           const refresh = dialog.getByRole('button', { name: 'Refresh files', exact: true });

@@ -48,10 +48,14 @@ test('LOCAL Sandbox scope additions enable Save after a ready connection check',
     });
   });
   await page.goto('/sandboxes/sbx_route');
-  await page.getByRole('tab', { name: 'Access' }).click();
+  await page.getByRole('tab', { name: 'Tools & Skills' }).click();
+  await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save scope' })).toBeDisabled();
   await page.getByRole('textbox', { name: 'Search services' }).fill('GitHub');
-  const brandIcon = page.getByRole('link', { name: 'GitHub', exact: true }).locator('svg');
+  const brandIcon = page
+    .getByRole('group', { name: 'Agent key scope' })
+    .getByRole('link', { name: 'GitHub', exact: true })
+    .locator('svg');
   await page.evaluate(() => document.fonts.ready);
   const centerOffset = await brandIcon.evaluate((icon) => {
     const range = document.createRange();
@@ -106,7 +110,8 @@ for (const condition of ['missing_connection', 'unavailable', 'different_owner']
           });
     });
     await page.goto('/sandboxes/sbx_route');
-    await page.getByRole('tab', { name: 'Access' }).click();
+    await page.getByRole('tab', { name: 'Tools & Skills' }).click();
+    await page.getByText('Add or remove tools', { exact: true }).click();
     await page.getByRole('textbox', { name: 'Search services' }).fill('GitHub');
     await page.getByRole('checkbox', { name: 'GitHub', exact: true }).check();
     if (condition === 'missing_connection') {

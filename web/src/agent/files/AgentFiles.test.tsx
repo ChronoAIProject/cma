@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { FileExplorer } from './AgentFiles';
+import { FileExplorer } from './FileExplorer';
 import {
   AgentFileError,
   fileBase64,

@@ -69,7 +69,7 @@ export function ConsoleContent({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel, detailsOpen, setDetailsOpen } = panels;
+  const { panel, setPanel } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -200,10 +200,15 @@ export function ConsoleContent({
         computerObservation={computerObservation}
         detail={shared}
         onAccessChanged={agentAccess.reload}
+        access={
+          !accessUncertain && agentAccess.state.status === 'ready'
+            ? agentAccess.state.value.access
+            : undefined
+        }
+        publicationScope={artifactPublicationScope}
+        onOpenFiles={client.files ? panels.openFiles : undefined}
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}
-        detailsOpen={detailsOpen}
-        onDetailsOpenChange={setDetailsOpen}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
@@ -226,8 +231,6 @@ export function ConsoleContent({
         filesOpen={panel === 'browser'}
         onFilesOpenChange={panels.setScreenOpen}
         onOpenFiles={client.files ? panels.openFiles : undefined}
-        detailsOpen={detailsOpen}
-        onDetailsOpenChange={setDetailsOpen}
         onNavigate={onNavigate}
         onPersonalHome={() => {
           setNavigationScope('');
@@ -330,7 +333,7 @@ export function ConsoleContent({
         homeMasthead={route.kind === 'home' || route.kind === 'agent_manager'}
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
-        workspaceDetails={panel !== 'details'}
+        workspaceDetails
         detailsOpen={showAgentPanel && panel !== undefined}
         detailsExpanded={panels.computerExpanded}
         compactDetailsOverlay
@@ -359,10 +362,8 @@ export function ConsoleContent({
               observation={computerObservation}
               onClose={panels.closePanel}
               {...fileDownload.sidePanel}
-              publicationScope={artifactPublicationScope}
               historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
-              pending={agent.pending}
               onOpenSandbox={
                 ready === undefined
                   ? undefined
@@ -402,7 +403,7 @@ export function ConsoleContent({
               operations: canOpenOperations(user.capabilities),
             })}
             onHome={() => {
-              setDetailsOpen(false);
+              setPanel(undefined);
               onSidebarNavigate();
               onNavigate({ kind: 'home' });
             }}

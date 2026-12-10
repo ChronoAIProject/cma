@@ -21,9 +21,6 @@ it('preserves owner, unsupported-client and busy reasons for the restored menu a
         actionsBusy={actionsBusy}
         title="Task"
         status="ready"
-        breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );
@@ -82,9 +79,6 @@ it('keeps focus as configuration restrictions change and explains each reported 
         historyIncomplete={historyIncomplete}
         title="Task"
         status={status}
-        breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );

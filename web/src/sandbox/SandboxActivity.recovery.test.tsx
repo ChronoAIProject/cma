@@ -58,10 +58,10 @@ it('reads the complete recovery history through the real decoder after every rem
     transport.reply(page);
     transport.reply([]);
     const view = render(<SandboxActivity client={client} sandboxId="sbx_1" settled />);
-    expect(await screen.findByText('Runtime recovery requested')).toBeVisible();
-    expect(screen.getByText('Runtime recovery prepared')).toBeVisible();
-    expect(screen.getByText('Sandbox updated')).toBeVisible();
-    expect(screen.getByText('Sandbox home restored')).toBeVisible();
+    expect(await screen.findByText('Recovery requested')).toBeVisible();
+    expect(screen.getByText('Recovery prepared')).toBeVisible();
+    expect(screen.getByText('Environment updated')).toBeVisible();
+    expect(screen.getByText('Files restored')).toBeVisible();
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
     expect(screen.queryByText('No activity recorded yet.')).not.toBeInTheDocument();
     expect(view.container).not.toHaveTextContent(
@@ -94,7 +94,7 @@ it('keeps valid activity visible when a later recovery page is malformed', async
   ]);
   render(<SandboxActivity client={createRestWebClient(transport.sdk)} sandboxId="sbx_1" />);
   await act(async () => {});
-  expect(screen.getByText('Sandbox updated')).toBeVisible();
+  expect(screen.getByText('Environment updated')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(screen.getByText('Activity updates interrupted. Reconnecting.')).toBeVisible();
   expect(screen.getAllByRole('listitem')).toHaveLength(5);

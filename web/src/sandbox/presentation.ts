@@ -1,5 +1,5 @@
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
-import { statusLabel, statusTone } from '../vocabulary/status';
+import { environmentParkedWord, environmentStatusWord, statusTone } from '../vocabulary/status';
 import {
   sandboxHasParkedRuntimeUpdate,
   type SandboxRuntimeObservation,
@@ -54,8 +54,13 @@ export function sandboxStatusPresentation(
     return {
       status,
       group: 'needs_attention' as const,
-      label: 'Runtime update needs attention',
+      label: environmentParkedWord,
       tone: 'error' as const,
     };
-  return { status, group: groups[status], label: statusLabel(status), tone: statusTone(status) };
+  return {
+    status,
+    group: groups[status],
+    label: environmentStatusWord(status),
+    tone: statusTone(status),
+  };
 }

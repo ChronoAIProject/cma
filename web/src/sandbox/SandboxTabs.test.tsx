@@ -13,7 +13,7 @@ afterEach(() => {
 
 function Lazy({ onMount }: { readonly onMount: () => void }) {
   onMount();
-  return <p>Activity content</p>;
+  return <p>Machine content</p>;
 }
 
 function Harness({ onLazyMount = () => {} }: { readonly onLazyMount?: () => void }) {
@@ -25,9 +25,8 @@ function Harness({ onLazyMount = () => {} }: { readonly onLazyMount?: () => void
       onSelect={setSelected}
       tabs={[
         { id: 'overview', label: 'Overview', content: <p>Overview content</p> },
-        { id: 'workspaces', label: 'Workspaces', content: <p>Workspaces content</p> },
-        { id: 'access', label: 'Access', content: <input aria-label="Draft scope" /> },
-        { id: 'activity', label: 'Activity', content: <Lazy onMount={onLazyMount} />, lazy: true },
+        { id: 'tools', label: 'Tools & Skills', content: <input aria-label="Draft scope" /> },
+        { id: 'machine', label: 'Machine', content: <Lazy onMount={onLazyMount} />, lazy: true },
       ]}
     />
   );
@@ -55,17 +54,17 @@ it('moves and selects with arrow keys, wraps at the ends, and keeps one tab stop
   await user.tab();
   expect(tab('Overview')).toHaveFocus();
   await user.keyboard('{ArrowRight}');
-  expect(tab('Workspaces')).toHaveAttribute('aria-selected', 'true');
-  expect(tab('Workspaces')).toHaveFocus();
-  expect(tab('Workspaces')).toHaveAttribute('tabindex', '0');
+  expect(tab('Tools & Skills')).toHaveAttribute('aria-selected', 'true');
+  expect(tab('Tools & Skills')).toHaveFocus();
+  expect(tab('Tools & Skills')).toHaveAttribute('tabindex', '0');
   expect(tab('Overview')).toHaveAttribute('tabindex', '-1');
   await user.keyboard('{ArrowLeft}');
   await user.keyboard('{ArrowLeft}');
-  expect(tab('Activity')).toHaveAttribute('aria-selected', 'true');
+  expect(tab('Machine')).toHaveAttribute('aria-selected', 'true');
   await user.keyboard('{ArrowRight}');
   expect(tab('Overview')).toHaveFocus();
   await user.keyboard('{End}');
-  expect(tab('Activity')).toHaveFocus();
+  expect(tab('Machine')).toHaveFocus();
   await user.keyboard('{Home}');
   expect(tab('Overview')).toHaveAttribute('aria-selected', 'true');
   await user.keyboard('{Enter}');
@@ -74,25 +73,25 @@ it('moves and selects with arrow keys, wraps at the ends, and keeps one tab stop
 
 it('keeps hidden panels mounted so unsaved input survives switching tabs', () => {
   render(<Harness />);
-  fireEvent.click(screen.getByRole('tab', { name: 'Access' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Tools & Skills' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Draft scope' }), {
     target: { value: 'github' },
   });
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(screen.queryByRole('textbox', { name: 'Draft scope' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: 'Access' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Tools & Skills' }));
   expect(screen.getByRole('textbox', { name: 'Draft scope' })).toHaveValue('github');
 });
 
 it('renders a lazy panel only once it is first opened, then keeps it', () => {
   const mounted = vi.fn();
   render(<Harness onLazyMount={mounted} />);
-  expect(screen.queryByText('Activity content')).not.toBeInTheDocument();
+  expect(screen.queryByText('Machine content')).not.toBeInTheDocument();
   expect(mounted).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
-  expect(screen.getByText('Activity content')).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  expect(screen.getByText('Machine content')).toBeVisible();
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
-  expect(screen.getByText('Activity content')).not.toBeVisible();
+  expect(screen.getByText('Machine content')).not.toBeVisible();
 });
 
 it('reveals the selected tab on external selection, keyboard navigation, and narrow resize', async () => {
@@ -120,17 +119,15 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     clientWidth: 333,
     itemWidths: {
       Overview: 95,
-      Workspaces: 112,
-      Access: 80,
-      Activity: 85,
+      'Tools & Skills': 164,
+      Machine: 85,
     },
   });
   try {
     const tabs = [
       { id: 'overview' as const, label: 'Overview', content: <p>Overview content</p> },
-      { id: 'workspaces' as const, label: 'Workspaces', content: <p>Workspaces content</p> },
-      { id: 'access' as const, label: 'Access', content: <p>Access content</p> },
-      { id: 'activity' as const, label: 'Activity', content: <p>Activity content</p> },
+      { id: 'tools' as const, label: 'Tools & Skills', content: <p>Access content</p> },
+      { id: 'machine' as const, label: 'Machine', content: <p>Machine content</p> },
     ];
     const onSelect = vi.fn();
     const { rerender } = render(
@@ -146,18 +143,18 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
         scrollLeft = Math.max(0, Math.min(value, list.scrollWidth - list.clientWidth));
       },
     });
-    const activity = screen.getByRole('tab', { name: 'Activity' });
+    const activity = screen.getByRole('tab', { name: 'Machine' });
     const overview = screen.getByRole('tab', { name: 'Overview' });
     expect(list.scrollLeft).toBe(0);
     expect(activity.getBoundingClientRect().right).toBeGreaterThan(
       list.getBoundingClientRect().right,
     );
 
-    // External selection (e.g. View progress) reveals Activity without vertical scrolling.
+    // External selection reveals Machine without vertical scrolling.
     rerender(
-      <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
+      <SandboxTabs label="Sandbox sections" selected="machine" onSelect={onSelect} tabs={tabs} />,
     );
-    expect(list.scrollLeft).toBe(39);
+    expect(list.scrollLeft).toBe(11);
     expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
       list.getBoundingClientRect().right,
     );
@@ -178,15 +175,15 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
       list.getBoundingClientRect().left,
     );
 
-    // Keyboard End jumps to Activity and reveals it again.
+    // Keyboard End jumps to Machine and reveals it again.
     act(() => overview.focus());
     await user.keyboard('{End}');
-    expect(onSelect).toHaveBeenCalledWith('activity');
+    expect(onSelect).toHaveBeenCalledWith('machine');
     rerender(
-      <SandboxTabs label="Sandbox sections" selected="activity" onSelect={onSelect} tabs={tabs} />,
+      <SandboxTabs label="Sandbox sections" selected="machine" onSelect={onSelect} tabs={tabs} />,
     );
     await nextFrame();
-    expect(list.scrollLeft).toBe(39);
+    expect(list.scrollLeft).toBe(11);
 
     // Widening then narrowing via ResizeObserver keeps the selected tab revealed.
     layout.setClientWidth(500);
@@ -200,7 +197,7 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     act(() => {
       for (const callback of resizeCallbacks) callback();
     });
-    expect(list.scrollLeft).toBe(39);
+    expect(list.scrollLeft).toBe(11);
   } finally {
     layout.restore();
   }

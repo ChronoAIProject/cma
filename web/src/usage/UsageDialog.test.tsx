@@ -302,7 +302,7 @@ it.each(['refresh', 'next page'])('hides protected usage after a 401 on %s', asy
   expect(screen.queryByRole('button', { name: 'Retry usage' })).not.toBeInTheDocument();
 });
 
-it('revalidates rows and detail on close/reopen within the cache window without restoring Updating runtime', async () => {
+it('revalidates rows and detail on close/reopen within the cache window without restoring Updating environment', async () => {
   const actor = userEvent.setup();
   const client = clientFixture();
   let currentRow: UsageMetricRow = {
@@ -335,10 +335,10 @@ it('revalidates rows and detail on close/reopen within the cache window without 
   const props = { client, principal, onClose: vi.fn() };
   const { rerender } = render(<UsageDialog {...props} open />);
   const row = (await screen.findByRole('button', { name: 'Research Sandbox' })).closest('tr')!;
-  expect(within(row).getByText('Updating runtime')).toBeVisible();
+  expect(within(row).getByText('Updating environment')).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
   const detail = await screen.findByRole('region', { name: 'Sandbox usage details' });
-  expect(await within(detail).findByText('Updating runtime')).toBeVisible();
+  expect(await within(detail).findByText('Updating environment')).toBeVisible();
 
   rerender(<UsageDialog {...props} open={false} />);
   currentRow = {
@@ -353,16 +353,16 @@ it('revalidates rows and detail on close/reopen within the cache window without 
   holdRevalidation = () => {};
   rerender(<UsageDialog {...props} open />);
 
-  expect(within(row).getByText('Status stale')).toBeVisible();
-  expect(within(row).queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(within(row).getByText('Last known status')).toBeVisible();
+  expect(within(row).queryByText('Updating environment')).not.toBeInTheDocument();
   await act(async () => {
     const release = holdRevalidation;
     holdRevalidation = undefined;
     release?.();
   });
-  expect(await within(row).findByText('Runtime update needs attention')).toBeVisible();
-  expect(within(row).queryByText('Updating runtime')).not.toBeInTheDocument();
-  expect(await within(detail).findByText('Runtime update needs attention')).toBeVisible();
+  expect(await within(row).findByText('Update needs attention')).toBeVisible();
+  expect(within(row).queryByText('Updating environment')).not.toBeInTheDocument();
+  expect(await within(detail).findByText('Update needs attention')).toBeVisible();
 
   rerender(<UsageDialog {...props} open={false} />);
   currentRow = {
@@ -371,9 +371,9 @@ it('revalidates rows and detail on close/reopen within the cache window without 
     lifecycle: { availability: 'authoritative', status: 'active' },
   };
   rerender(<UsageDialog {...props} open />);
-  expect(await within(row).findByText('Live')).toBeVisible();
-  expect(await within(detail).findByText('Live')).toBeVisible();
-  expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(await within(row).findByText('Running')).toBeVisible();
+  expect(await within(detail).findByText('Running')).toBeVisible();
+  expect(screen.queryByText('Updating environment')).not.toBeInTheDocument();
 });
 
 it('bypasses cached initial rows on dialog close/reopen to fetch live lifecycle status', async () => {
@@ -441,12 +441,12 @@ it('bypasses cached initial rows on dialog close/reopen to fetch live lifecycle 
   };
   const props = { client, principal, onClose: vi.fn() };
   const { rerender } = render(<UsageDialog {...props} open />);
-  expect(await screen.findByText('Updating runtime')).toBeVisible();
+  expect(await screen.findByText('Updating environment')).toBeVisible();
   expect(usageMetrics.sandboxes).not.toHaveBeenCalled();
 
   rerender(<UsageDialog {...props} open={false} />);
   rerender(<UsageDialog {...props} open />);
-  expect(await screen.findByText('Runtime update needs attention')).toBeVisible();
-  expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+  expect(await screen.findByText('Update needs attention')).toBeVisible();
+  expect(screen.queryByText('Updating environment')).not.toBeInTheDocument();
   expect(usageMetrics.sandboxes).toHaveBeenCalledOnce();
 });

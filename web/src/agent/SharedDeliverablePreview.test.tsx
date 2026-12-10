@@ -109,8 +109,6 @@ it('lets a history-only reader preview an independently authorized document but 
               updated_at: '2026-11-03T00:00:00Z',
             }}
             onAccessChanged={() => {}}
-            detailsOpen={false}
-            onDetailsOpenChange={() => {}}
           />
         }
       />

@@ -1,7 +1,7 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
@@ -47,6 +47,7 @@ import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
@@ -60,11 +61,9 @@ export function ActiveAgentSurface({
   agentId,
   controller,
   viewPosition,
-  detailsOpen,
   filesOpen,
   onFilesOpenChange,
   onOpenFiles,
-  onDetailsOpenChange,
   onNavigate,
   viewerId,
   user,
@@ -143,9 +142,6 @@ export function ActiveAgentSurface({
     connection,
     connections,
   });
-  useLayoutEffect(() => {
-    discardPrepared();
-  }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
@@ -189,7 +185,6 @@ export function ActiveAgentSurface({
     readOnly,
     running,
     steeringMode,
-    detailsOpen,
     v2: state.v2,
   });
   const approvalBusy =
@@ -239,6 +234,8 @@ export function ActiveAgentSurface({
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
   const canReadFiles = accessAuthorized && !readOnly;
+  const sandboxId = detail.sandbox.id;
+  const openEnvironment = () => onNavigate({ kind: 'sandbox', sandboxId });
   const showTerminal =
     canReadFiles &&
     currentHistory &&
@@ -260,6 +257,11 @@ export function ActiveAgentSurface({
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
           parentSandbox={parentSandbox}
+          environmentHref={readOnly ? undefined : sandboxTabPath(sandboxId, 'overview')}
+          onOpenEnvironment={readOnly ? undefined : openEnvironment}
+          onOpenProgress={
+            readOnly ? undefined : () => openSandboxTab(openEnvironment, sandboxId, 'activity')
+          }
           readOnly={readOnly}
           actionsBusy={commandPending || !controlReady}
           requestPending={commandPending}
@@ -275,11 +277,7 @@ export function ActiveAgentSurface({
           turnId={currentHistory && !running ? latestTurnId : undefined}
           taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
           viewerId={viewerId}
-          detailsOpen={detailsOpen}
-          detailsUnavailable={accessUncertain}
-          onDetailsOpenChange={(open) => {
-            if (!accessUncertain) onDetailsOpenChange(open);
-          }}
+          accessUncertain={accessUncertain}
           menu={[
             ...agentOriginEntries(source, provenance, originLabel),
             ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
@@ -293,7 +291,7 @@ export function ActiveAgentSurface({
             agentId,
             readOnly,
             onAgentAction,
-            () => onNavigate({ kind: 'sandbox', sandboxId: detail.sandbox.id }),
+            openEnvironment,
             currentSandbox?.id,
           )}
         />

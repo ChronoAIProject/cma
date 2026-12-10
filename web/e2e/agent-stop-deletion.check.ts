@@ -465,7 +465,7 @@ for (const { combined, uncertain, sharedDesktop } of [
         status: 'active',
         workspaces: [expect.objectContaining({ id: boundary.workspace.id, status: 'ready' })],
       });
-      await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+      await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       const workspaceLink = page
         .locator('.sandbox-page')
         .locator(`a[href="/workspaces/${boundary.workspace.id}"]`);
