@@ -49,6 +49,8 @@ jobs:
 
       -
         name: "Cold publication and rollback"
+        env:
+          CI: "false"
         working-directory: "."
         run: |
           python3 - <<'PYTHON'
