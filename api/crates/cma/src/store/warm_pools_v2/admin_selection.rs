@@ -285,12 +285,14 @@ impl MongoWarmPoolV2Store {
     pub(super) async fn admin_inventory_impl(
         &self,
     ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<super::LaneReleaseDoc>), WarmPoolV2StoreError> {
-        // The list must never pair a pre-selection lane pointer with post-selection target rows.
+        // Both collections default to majority. Override it on each find so the
+        // snapshot session pins the targets and pointers to the same cluster time.
         let mut session = self.client.start_session().snapshot(true).await?;
         let mut lanes = Vec::new();
         let mut cursor = self
             .lane_releases
             .find(doc! {"_id":{"$in":["agent","machine"]}})
+            .read_concern(mongodb::options::ReadConcern::snapshot())
             .session(&mut session)
             .await?;
         while let Some(raw) = cursor.next(&mut session).await.transpose()? {
@@ -301,6 +303,7 @@ impl MongoWarmPoolV2Store {
             .targets
             .find(doc! {"status": {"$in":super::NON_RETIRED_STATUSES}})
             .sort(doc! {"lane_machine":1,"release_seq":-1,"_id":1})
+            .read_concern(mongodb::options::ReadConcern::snapshot())
             .session(&mut session)
             .await?;
         while let Some(raw) = cursor.next(&mut session).await.transpose()? {
