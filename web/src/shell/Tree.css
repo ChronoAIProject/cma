@@ -465,7 +465,17 @@ body:not([data-ds-dark-theme])
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .tree-row:is(:hover, :focus-within) .tree-row__quick-actions {
+  /* Reserve space for both action groups so a focus change cannot move a child mid-click. */
+  .tree-row:has(.tree-row__quick-actions) {
+    grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  }
+
+  .tree-row__quick-actions {
     display: inline-flex;
+    visibility: hidden;
+  }
+
+  .tree-row:is(:hover, :focus-within) .tree-row__quick-actions {
+    visibility: visible;
   }
 }
