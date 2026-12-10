@@ -31,6 +31,14 @@ jobs:
           ref: ${{ matrix.source }}
       - name: Prepare backend runner capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      # The monolithic AM test binary exceeded the runner's RAM and default swap.
+      - name: Provide temporary swap for the AM test compiler
+        run: |
+          sudo fallocate --length 24G /mnt/pool-contracts-swap
+          sudo chmod 600 /mnt/pool-contracts-swap
+          sudo mkswap /mnt/pool-contracts-swap
+          sudo swapon /mnt/pool-contracts-swap
+          free -h
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: '1.96.1'
