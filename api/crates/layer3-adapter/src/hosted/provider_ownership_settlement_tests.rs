@@ -17,6 +17,7 @@ fn fence(address: std::net::SocketAddr, authority: &Arc<TestAuthority>) -> Arc<R
     let binding: Arc<dyn TransportAuthority> = authority.clone();
     Arc::new(ReceiverFence {
         identity: "synthetic-receiver".into(),
+        native_stop: None,
         template,
         state,
         endpoint: RuntimeEndpoint::parse("http://fixture.invalid", &format!("http://{address}"))

@@ -309,11 +309,7 @@ async fn api_request(
         let body = if let Some(name) =
             path.strip_prefix("/apis/agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxes/")
         {
-            let mut object = object(name);
-            if state.retained_evidence.load(Ordering::SeqCst) {
-                object["metadata"]["annotations"] = json!({"cma/runtime-generation":"1"});
-            }
-            object
+            object(name)
         } else if let Some(pod_path) = path.strip_prefix("/api/v1/namespaces/fixture/pods/") {
             state.pod_reads.fetch_add(1, Ordering::SeqCst);
             state.pod_get_reads.fetch_add(1, Ordering::SeqCst);
