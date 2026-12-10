@@ -52,18 +52,24 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await expect(
     access.getByText('The catalog is temporarily unavailable. Try again.'),
   ).toBeVisible();
-  await expect(access.getByRole('textbox', { name: 'Search services' })).toBeDisabled();
+  const search = access.getByRole('textbox', { name: 'Search services' });
+  const github = access.getByRole('checkbox', { name: 'GitHub' });
+  await expect(search).toBeDisabled();
   await expect(page.locator('body')).not.toContainText('private-catalog-diagnostic');
   expect(writes).toEqual([]);
   failCatalog = false;
   await access.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(access.getByRole('checkbox', { name: 'GitHub' })).toBeEnabled();
+  await search.fill('GitHub');
+  await expect(github).toBeEnabled();
   expect(catalogReads).toBeGreaterThanOrEqual(2);
   expect(writes).toEqual([]);
   await page.reload();
-  await expect(access.getByRole('checkbox', { name: 'GitHub' })).toBeEnabled();
+  await expect(access.getByText('Search to find services.')).toBeVisible();
+  await expect(github).toHaveCount(0);
+  await search.fill('GitHub');
+  await expect(github).toBeEnabled();
   expect(writes).toEqual([]);
-  await access.getByRole('checkbox', { name: 'GitHub' }).check();
+  await github.check();
   await expect(
     access.getByText('These services are shared by all Agents in this Sandbox.'),
   ).toBeVisible();
@@ -82,7 +88,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   boundary.sandbox = { ...boundary.sandbox, nyxid_services: expanded };
   await expect(access.getByText('Agent key updated. Your Agent has been notified.')).toBeVisible();
   await page.reload();
-  await expect(access.getByRole('checkbox', { name: 'GitHub' })).toBeChecked();
+  await expect(github).toBeChecked();
   for (const service of baseline) {
     await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeChecked();
     await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeDisabled();

@@ -72,7 +72,10 @@ it('retains exact replacement across a lost reply and remount', async () => {
   await screen.findByText('Lost update response');
   first.unmount();
   show();
-  expect(await screen.findByRole('checkbox', { name: 'Chrono Storage' })).toBeDisabled();
+  expect(await screen.findByRole('textbox', { name: 'Search services' })).toHaveAttribute(
+    'readonly',
+  );
+  expect(screen.queryByRole('checkbox', { name: 'Chrono Storage' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Retry scope update' }));
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(2));
   expect(replace.mock.calls[1]?.slice(0, 4)).toEqual(replace.mock.calls[0]?.slice(0, 4));
@@ -131,6 +134,8 @@ it.each(['manual check', 'returning to the page'])(
         services: [{ ...service, state: 'satisfied' }],
       });
     show();
+    await screen.findByText('Search to find services.');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'GitHub');
     const github = await screen.findByRole('checkbox', { name: 'GitHub' });
     await userEvent.click(github);
     expect(await screen.findByText('Verify connections for GitHub before saving.')).toBeVisible();
@@ -190,6 +195,7 @@ it('rejects an obsolete connection reply after selection changes', async () => {
     .mockImplementation(() => new Promise(() => {}));
   show();
   const checkbox = await screen.findByRole('checkbox', { name: 'Chrono Storage' });
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Storage');
   await userEvent.click(checkbox);
   await userEvent.click(checkbox);
   await act(async () =>

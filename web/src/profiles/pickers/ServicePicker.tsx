@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
 import { catalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
+import { FieldFrame } from '../../ui/forms/FormField';
 import { IconSearchOutline16 } from '../../ui/icons';
 import type { ServiceCatalogClient, ServiceCatalogEntry } from '../client';
 import { ReferenceLink } from '../ReferenceLink';
@@ -56,44 +57,48 @@ export function ServicePicker({
     const pinned = fixedIds.has(entry.id);
     if (!pinned && isCodexConnection(entry.id)) return [];
     const selected = selectedIds.has(entry.id);
-    const matches = entry.name.toLocaleLowerCase().includes(searchTerm);
+    const matches = searchTerm !== '' && entry.name.toLocaleLowerCase().includes(searchTerm);
     return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
   });
   const matchCount = visibleEntries.filter(({ matches }) => matches).length;
-  const resultText =
-    catalog === undefined
-      ? 'The service catalogue is unavailable.'
-      : services.loading
-        ? 'Loading services'
-        : error
-          ? ''
-          : searchTerm && matchCount === 0
-            ? 'No services match your search.'
-            : !searchTerm && visibleEntries.every(({ pinned }) => pinned)
-              ? 'No services available'
-              : searchTerm
-                ? `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`
-                : `${matchCount} ${matchCount === 1 ? 'service' : 'services'}`;
+  const hasSearchableServices = catalogEntries.some(({ id }) => !isCodexConnection(id));
+  let resultText = '';
+  if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
+  else if (services.loading) resultText = 'Loading services';
+  else if (!error) {
+    if (!searchTerm)
+      resultText = hasSearchableServices ? 'Search to find services.' : 'No services available';
+    else if (matchCount === 0) resultText = 'No services match your search.';
+    else
+      resultText = `${matchCount} ${matchCount === 1 ? 'service matches' : 'services match'} your search`;
+  }
   return (
-    <div className="profile-field">
-      <p id={helpId} className="profile-field__help">
-        {help}
-      </p>
-      <label className="sr-only" htmlFor={searchId}>
-        Search services
-      </label>
+    <FieldFrame className="profile-field" id={searchId} label="Search services">
       <Input
         ref={searchInput}
         id={searchId}
         value={query}
         icon={<IconSearchOutline16 />}
-        aria-describedby={helpId}
+        aria-describedby={`${resultId} ${helpId}`}
         disabled={unavailable}
         readOnly={disabled}
         onChange={(event) => {
           if (!disabled && !unavailable) setQuery(event.target.value);
         }}
       />
+      <AsyncStatus
+        as="p"
+        id={resultId}
+        live="polite"
+        aria-atomic="true"
+        tabIndex={-1}
+        className={resultText ? 'profile-field__help' : 'sr-only'}
+      >
+        {resultText}
+      </AsyncStatus>
+      <p id={helpId} className="profile-field__help">
+        {help}
+      </p>
       <ul className="profile-service-list" aria-label="Services">
         {visibleEntries.map(({ entry, pinned, selected, matches }) => (
           <li key={entry.id}>
@@ -130,30 +135,18 @@ export function ServicePicker({
           </li>
         ))}
       </ul>
-      <>
-        <AsyncStatus
-          as="p"
-          id={resultId}
-          live="polite"
-          aria-atomic="true"
-          tabIndex={-1}
-          className={resultText ? 'profile-field__help' : 'sr-only'}
-        >
-          {resultText}
-        </AsyncStatus>
-        <Presence>
-          {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
-            <CatalogFailureNotice
-              failure={error}
-              disabled={disabled}
-              onRetry={() => {
-                focusElement(document.getElementById(resultId));
-                services.retry();
-              }}
-            />
-          ) : null}
-        </Presence>
-      </>
-    </div>
+      <Presence>
+        {catalog === undefined ? null : services.loading ? null : error !== undefined ? (
+          <CatalogFailureNotice
+            failure={error}
+            disabled={disabled}
+            onRetry={() => {
+              focusElement(document.getElementById(resultId));
+              services.retry();
+            }}
+          />
+        ) : null}
+      </Presence>
+    </FieldFrame>
   );
 }
