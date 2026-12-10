@@ -162,7 +162,7 @@ impl WorkspaceWorker {
             }
         };
         let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
-        let Some(owner) = self.sandbox_owner(&parent, &runtime).await else {
+        let Some(owner) = self.sandbox_owner(&parent, &runtime).await? else {
             // Nothing was sent; retry under freshly confirmed custody.
             return self
                 .handle_failure(workspace, super::owner::custody_unconfirmed(), now)

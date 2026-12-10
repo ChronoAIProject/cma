@@ -109,6 +109,7 @@ async fn bootstrapped_parents_confirm_and_present_the_sandbox_owner() {
         parent.status = status;
         let confirmed = confirm_sandbox_owner(&receiver, &parent, &fixture.handle)
             .await
+            .unwrap()
             .expect("a bootstrapped parent confirms its Sandbox owner");
         let request = initialize(&fixture.runtime, name);
         SandboxOwnerAuthority::Confirmed(Box::new(confirmed))
@@ -148,6 +149,7 @@ async fn unconfirmed_custody_yields_no_owner_to_send_under() {
     assert!(
         confirm_sandbox_owner(&receiver(&foreign), &parent, &fixture.handle)
             .await
+            .unwrap()
             .is_none()
     );
     // A failed confirmation is not a confirmation.
@@ -158,6 +160,7 @@ async fn unconfirmed_custody_yields_no_owner_to_send_under() {
     assert!(
         confirm_sandbox_owner(&receiver(&failing), &parent, &fixture.handle)
             .await
+            .unwrap()
             .is_none()
     );
     // A paused Sandbox is not bootstrapped for Workspace mutations, so its
@@ -166,6 +169,7 @@ async fn unconfirmed_custody_yields_no_owner_to_send_under() {
     assert!(
         confirm_sandbox_owner(&receiver(&foreign), &parent, &fixture.handle)
             .await
+            .unwrap()
             .is_none()
     );
     assert_eq!(foreign.confirmed.lock().unwrap().len(), 1);

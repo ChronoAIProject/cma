@@ -35,13 +35,12 @@ impl WorkspaceWorker {
         &self,
         parent: &Sandbox,
         runtime: &RuntimeHandle,
-    ) -> Option<SandboxOwnerAuthority> {
+    ) -> Result<Option<SandboxOwnerAuthority>, SandboxStoreError> {
         match self.sandbox_receiver.get() {
-            None => Some(SandboxOwnerAuthority::Unowned),
-            Some(receiver) => {
-                let confirmed = confirm_sandbox_owner(receiver, parent, runtime).await?;
-                Some(SandboxOwnerAuthority::Confirmed(Box::new(confirmed)))
-            }
+            None => Ok(Some(SandboxOwnerAuthority::Unowned)),
+            Some(receiver) => Ok(confirm_sandbox_owner(receiver, parent, runtime)
+                .await?
+                .map(|confirmed| SandboxOwnerAuthority::Confirmed(Box::new(confirmed)))),
         }
     }
 }
@@ -82,7 +81,7 @@ async fn confirm_sandbox_owner(
     receiver: &WorkspaceSandboxReceiver,
     parent: &Sandbox,
     runtime: &RuntimeHandle,
-) -> Option<ConfirmedSandboxReceiver> {
+) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
     // An Active Sandbox has an independent receiver grant; a profile Workspace
     // of a Provisioning Sandbox uses its Create operation's receiver. No other
     // parent is bootstrapped for Workspace mutations.
@@ -91,15 +90,15 @@ async fn confirm_sandbox_owner(
         SandboxStatus::Active | SandboxStatus::Provisioning
     ) {
         tracing::warn!(sandbox_id = %parent.id, status = ?parent.status, reason = "parent_status_not_bootstrapped", "Workspace Sandbox receiver custody unconfirmed");
-        return None;
+        return Ok(None);
     }
     let Some(view) = receiver.routing.snapshot(tokio::time::Instant::now()) else {
         tracing::warn!(sandbox_id = %parent.id, reason = "routing_snapshot_unavailable", "Workspace Sandbox receiver custody unconfirmed");
-        return None;
+        return Ok(None);
     };
     let Some(scope) = view.work_scope() else {
         tracing::warn!(sandbox_id = %parent.id, reason = "routing_work_scope_unavailable", "Workspace Sandbox receiver custody unconfirmed");
-        return None;
+        return Ok(None);
     };
     let confirmed = match receiver
         .custody
@@ -109,22 +108,23 @@ async fn confirm_sandbox_owner(
         Ok(Some(confirmed)) => confirmed,
         Ok(None) => {
             tracing::warn!(sandbox_id = %parent.id, status = ?parent.status, reason = "custody_not_confirmed", "Workspace Sandbox receiver custody unconfirmed");
-            return None;
+            return Ok(None);
         }
+        Err(error @ SandboxStoreError::SandboxReceiverContractMismatch) => return Err(error),
         Err(error) => {
             tracing::warn!(
                 sandbox_id = %parent.id,
                 %error,
                 "Workspace Sandbox receiver custody was unavailable"
             );
-            return None;
+            return Ok(None);
         }
     };
     if confirmed.handle == *runtime {
-        Some(confirmed)
+        Ok(Some(confirmed))
     } else {
         tracing::warn!(sandbox_id = %parent.id, reason = "confirmed_handle_mismatch", "Workspace Sandbox receiver custody unconfirmed");
-        None
+        Ok(None)
     }
 }
 

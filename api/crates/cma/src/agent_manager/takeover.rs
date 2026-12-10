@@ -29,6 +29,8 @@ mod targets;
 #[cfg(test)]
 mod tests;
 mod workspace;
+#[cfg(test)]
+pub(crate) use tests::home::native_home_with_bootstrap;
 
 pub(crate) use mongo::MongoOperationGrant;
 use targets::ReceiverTarget;
@@ -385,6 +387,7 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
         sandbox: &Sandbox,
         observed_epoch: u64,
     ) -> Result<Option<CredentialReceiverProof>, SandboxStoreError> {
+        sandbox.require_sandbox_epoch_receiver()?;
         Ok(self
             .confirm(
                 scope,

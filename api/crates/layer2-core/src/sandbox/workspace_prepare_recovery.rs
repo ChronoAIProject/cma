@@ -301,6 +301,7 @@ impl Workspace {
         let failure = self
             .prepare_recovery_failure(parent, has_agents, has_worktrees)?
             .clone();
+        parent.require_sandbox_epoch_receiver()?;
         let mut recovery = match &self.work.prepare_recovery {
             Some(value) => {
                 if value.attempts.len() >= 64

@@ -324,7 +324,7 @@ impl WorkspaceWorker {
             Err(error) => return self.handle_failure(workspace, error, now).await,
         };
         let request = removal_request(&workspace, &observed, &lease, originating_fence, &children)?;
-        let Some(owner) = self.sandbox_owner(&observed, &runtime).await else {
+        let Some(owner) = self.sandbox_owner(&observed, &runtime).await? else {
             // Nothing was sent; retry under freshly confirmed custody.
             return self
                 .handle_failure(workspace, super::owner::custody_unconfirmed(), now)

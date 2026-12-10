@@ -81,7 +81,7 @@ async fn active_parent(store: &crate::store::MongoSandboxStore) -> Sandbox {
     parent.status = SandboxStatus::Active;
     parent.runtime = Some(RuntimeBinding {
         runtime_id: "original-runtime".into(),
-        runtime_version: "image".into(),
+        runtime_version: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
         boot_id: Some("a".repeat(32)),
         provision_generation: Some(1),
         bound_at: parent.created_at.clone(),

@@ -232,6 +232,10 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
     hydrate_sandbox_operation(&mut sandbox, document)?;
+    sandbox.lifecycle.confirmed_epoch_receiver_image = document
+        .get_str("confirmed_epoch_receiver_image")
+        .ok()
+        .map(str::to_owned);
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;

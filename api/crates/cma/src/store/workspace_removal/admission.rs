@@ -83,6 +83,11 @@ pub(in crate::store) async fn prepare_removal(
     if parent.owner != *owner {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
+    if parent.status == SandboxStatus::Active {
+        parent
+            .require_sandbox_epoch_receiver()
+            .map_err(ApplyError::Domain)?;
+    }
     if parent.lifecycle.checkpoint_capture.is_some()
         || matches!(
             parent.status,

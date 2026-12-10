@@ -123,10 +123,19 @@ impl ProviderHostedControlTransport {
                     && serde_json::from_slice::<serde_json::Value>(&bytes)
                         .is_ok_and(|reply| reply.get("valid_for_ms").is_some())
                 {
-                    AdapterError::Rejected(
-                        "sandbox_receiver_contract_mismatch: expected an epoch receiver challenge"
-                            .into(),
-                    )
+                    crate::RuntimeContractMismatch {
+                        image: handle.as_str().into(),
+                        expected: format!(
+                            "{}={}",
+                            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
+                            crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL
+                        ),
+                        found: Some(format!(
+                            "{}=1",
+                            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL
+                        )),
+                    }
+                    .into()
                 } else {
                     rejected()
                 }
@@ -237,7 +246,7 @@ mod tests {
             let challenge = transport.challenge_sandbox_owner(&handle, &owner).await;
             if legacy {
                 assert!(
-                    matches!(challenge, Err(AdapterError::Rejected(detail)) if detail.contains("sandbox_receiver_contract_mismatch"))
+                    matches!(challenge, Err(AdapterError::RuntimeContractMismatch(mismatch)) if mismatch.found.as_deref() == Some("dev.chrono.cma.runtime-bootstrap=1"))
                 );
                 server.await.unwrap();
                 continue;

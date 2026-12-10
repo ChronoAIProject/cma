@@ -2,6 +2,8 @@ use crate::sandbox::{SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SandboxStoreError {
+    #[error("sandbox_receiver_contract_mismatch")]
+    SandboxReceiverContractMismatch,
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
     #[error(transparent)]

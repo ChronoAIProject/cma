@@ -750,3 +750,25 @@ async fn refused_installation_suppresses_dispatch_and_requires_a_fresh_challenge
     assert_eq!(old.acknowledgement, new.acknowledgement);
     assert_eq!(new.send(&new.handle, async { 1 }).await, Some(1));
 }
+
+#[tokio::test]
+async fn bootstrap_one_refuses_credential_delivery_before_epoch_reservation() {
+    let (ctx, mut parent) = prepared();
+    parent.status = SandboxStatus::Active;
+    parent.lifecycle.home = Some(Box::new(home::native_home_with_bootstrap(&parent.id, "1")));
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(parent.id.as_str())],
+        placement_revision: 1,
+    };
+    let port = Arc::new(Fixture::default());
+    let custody = DurableSandboxReceiverCustody::new(port.clone(), port.clone());
+    assert!(matches!(
+        custody
+            .confirm_active_credential_receiver(&scope, &parent, 2)
+            .await,
+        Err(SandboxStoreError::SandboxReceiverContractMismatch)
+    ));
+    assert!(port.calls.lock().unwrap().is_empty());
+}

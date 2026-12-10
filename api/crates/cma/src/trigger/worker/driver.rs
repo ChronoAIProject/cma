@@ -427,6 +427,10 @@ fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
 fn workspace_service_error(error: WorkspaceServiceError) -> LaunchResourceError {
     match error {
         WorkspaceServiceError::Unavailable(_) => dependency_unavailable(),
+        WorkspaceServiceError::SandboxReceiverContractMismatch => LaunchResourceError::terminal(
+            error.code(),
+            "The recorded Sandbox runtime does not support Workspace operations",
+        ),
         WorkspaceServiceError::SandboxNotReady => sandbox_not_ready(),
         WorkspaceServiceError::LimitReached { .. } => LaunchResourceError::terminal(
             "workspace_limit_reached",

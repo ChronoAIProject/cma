@@ -39,6 +39,8 @@ pub struct CreateWorkspace {
 pub enum WorkspaceServiceError {
     #[error(transparent)]
     Connection(#[from] super::SandboxCredentialPrerequisiteError),
+    #[error("sandbox_receiver_contract_mismatch")]
+    SandboxReceiverContractMismatch,
     #[error("forbidden")]
     Forbidden,
     #[error("workspace profile not found")]
@@ -81,6 +83,7 @@ impl WorkspaceServiceError {
             Self::Connection(error) => error.code(),
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
+            Self::SandboxReceiverContractMismatch => "sandbox_receiver_contract_mismatch",
             Self::Forbidden => "forbidden",
             Self::ProfileNotFound => "workspace_profile_not_found",
             Self::NotFound => "workspace_not_found",

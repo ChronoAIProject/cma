@@ -267,6 +267,9 @@ pub(super) async fn update(
 
 pub(super) fn problem(error: SandboxRuntimeUpdateError) -> HierarchyProblem {
     match error {
+        SandboxRuntimeUpdateError::SandboxReceiverContractMismatch => {
+            HierarchyProblem::Conflict("sandbox_receiver_contract_mismatch")
+        }
         SandboxRuntimeUpdateError::Forbidden => HierarchyProblem::Forbidden,
         SandboxRuntimeUpdateError::NotFound => HierarchyProblem::SandboxNotFound,
         SandboxRuntimeUpdateError::TargetChanged => {

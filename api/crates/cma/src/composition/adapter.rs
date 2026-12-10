@@ -25,6 +25,15 @@ pub(super) fn sandbox_receiver(
     ))
 }
 
+fn receiver_transport_error(error: layer3_adapter::AdapterError) -> SandboxStoreError {
+    match error {
+        layer3_adapter::AdapterError::RuntimeContractMismatch(_) => {
+            SandboxStoreError::SandboxReceiverContractMismatch
+        }
+        error => SandboxStoreError::Unavailable(error.to_string()),
+    }
+}
+
 struct SandboxEpochTransport(Arc<dyn SandboxAdapter>);
 
 #[async_trait::async_trait]
@@ -37,7 +46,7 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
         self.0
             .challenge_sandbox_owner(handle, owner)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+            .map_err(receiver_transport_error)
     }
 
     async fn confirm(
@@ -48,7 +57,7 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
         self.0
             .confirm_sandbox_owner(handle, confirmation)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+            .map_err(receiver_transport_error)
     }
 }
 

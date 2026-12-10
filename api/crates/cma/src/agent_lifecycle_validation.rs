@@ -329,7 +329,8 @@ pub(super) fn workspace_error(error: WorkspaceServiceError) -> AgentLifecyclePro
         WorkspaceServiceError::Forbidden | WorkspaceServiceError::NotFound => {
             AgentLifecycleProvisioningError::Forbidden
         }
-        WorkspaceServiceError::SandboxNotReady
+        WorkspaceServiceError::SandboxReceiverContractMismatch
+        | WorkspaceServiceError::SandboxNotReady
         | WorkspaceServiceError::NameConflict
         | WorkspaceServiceError::LimitReached { .. }
         | WorkspaceServiceError::OriginConflict => {
