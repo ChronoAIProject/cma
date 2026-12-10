@@ -28,11 +28,15 @@ export function DeliverablePreview({
   readonly onClose: () => void;
 }) {
   const reading = usePreviewRead(selected);
-  const [failure, setFailure] = useState<PreviewValue>();
+  const [downloadFailure, setDownloadFailure] = useState<PreviewValue>();
   const active = useRef(false);
   const readValue =
     reading.state.status === 'ready' && !reading.refreshing ? reading.state.value : undefined;
-  const value = failure ?? readValue;
+  const loadFailed =
+    reading.state.status === 'error' ||
+    readValue?.status === 'error' ||
+    readValue?.status === 'unavailable';
+  const value = loadFailed ? readValue : (downloadFailure ?? readValue);
   const bytes = value?.bytes;
   const root = useRef<HTMLElement>(null);
   const { item, access, answerId } = selected;
@@ -57,10 +61,10 @@ export function DeliverablePreview({
     active.current = true;
     try {
       await downloadCommand.run();
-      setFailure(undefined);
+      setDownloadFailure(undefined);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError'))
-        setFailure({ status: downloadFailureStatus(error) ?? 'error' });
+        setDownloadFailure({ status: downloadFailureStatus(error) ?? 'error' });
     } finally {
       active.current = false;
     }
@@ -93,19 +97,16 @@ export function DeliverablePreview({
       : item.reference.resource.kind === 'live_file'
         ? 'Live file'
         : 'Published artifact';
-  const downloadInterrupted = failure?.status === 'error' || failure?.status === 'unavailable';
+  const downloadInterrupted =
+    !loadFailed &&
+    (downloadFailure?.status === 'error' || downloadFailure?.status === 'unavailable');
   const downloadValue = downloadInterrupted ? readValue : value;
   const downloadDisabled =
     !downloadValue || !['ready', 'unchecked', 'version_changed'].includes(downloadValue.status);
   const retry = () => {
-    setFailure(undefined);
+    setDownloadFailure(undefined);
     reading.reload();
   };
-  const loadFailed =
-    !failure &&
-    (reading.state.status === 'error' ||
-      readValue?.status === 'error' ||
-      readValue?.status === 'unavailable');
   if (downloadInterrupted) placeholder = 'Download unavailable. Try downloading again.';
   return (
     <aside

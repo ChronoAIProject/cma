@@ -337,6 +337,42 @@ it('offers another download after a failed download and reopens with fresh state
   expect(await panel().findByRole('textbox')).toHaveValue('abc');
 });
 
+it.each(['report.html', 'report.txt'])(
+  'retries a failed preview read after a failed download of %s',
+  async (name) => {
+    vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
+    const body = '<h1>Weekly report</h1>';
+    const item = await delivery(name, body);
+    let reads = 0;
+    harness([item], async () => {
+      if (++reads === 2 || reads === 3) throw new Error('Synthetic transport failure');
+      return opaque(body);
+    });
+    const previewContent = name.endsWith('.html')
+      ? () => panel().findByTitle(`Static HTML preview of ${name}`)
+      : () => panel().findByRole('textbox', { name: `Contents of ${name}` });
+    fireEvent.click(await screen.findByRole('button', { name: `Preview ${name}` }));
+    await previewContent();
+    const download = panel().getByRole('button', { name: `Download ${name}` });
+    fireEvent.click(download);
+    const downloadError = 'Download unavailable. Try downloading again.';
+    expect(await panel().findByText(downloadError)).toBeVisible();
+    expect(download).toBeEnabled();
+    expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
+
+    fireEvent.focus(window);
+    await waitFor(() => expect(reads).toBe(3));
+    const retry = await panel().findByRole('button', { name: 'Retry preview' });
+    expect(download).toBeDisabled();
+    expect(panel().queryByText(downloadError)).toBeNull();
+    fireEvent.click(retry);
+    expect(await previewContent()).toBeVisible();
+    expect(reads).toBe(4);
+    expect(download).toBeEnabled();
+    expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
+  },
+);
+
 it('aborts an unmounted preview body and discards its late bytes', async () => {
   const item = await delivery('fixture.txt', 'Fixture body');
   let respond!: (response: Response) => void;
