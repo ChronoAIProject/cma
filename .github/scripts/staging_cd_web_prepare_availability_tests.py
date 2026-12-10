@@ -86,17 +86,35 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
         self.assertEqual(self.rows[-1]["attempts"], len(PREPARE))
 
     def test_prepared_cohort_rejects_first_attempt_errors(self):
-        for status, body in ((404, b"missing"), (503, b"unavailable"), (200, b"x" * len(STOCK["chunk-old.js"]))):
+        for status, body, delta in (
+            (404, b"missing", None),
+            (503, b"unavailable", None),
+            (200, b"x", 1 - len(STOCK["chunk-old.js"])),
+        ):
             with self.subTest(status=status):
                 self.requests.clear()
                 self.serve = lambda name: (status, body) if name == "chunk-old.js" else self.serve_prepare(name)
-                with self.assertRaisesRegex(Refusal, "prepared asset availability failed"):
+                with self.assertRaisesRegex(Refusal, "prepared asset availability failed") as raised:
                     self.verify_current()
+                self.assertEqual(
+                    raised.exception.smoke_observation, ("smoke_web_prepared_union_assets", status, delta)
+                )
                 self.assertEqual(len(self.requests), len(PREPARE))
                 self.assertFalse(self.rows[-1]["passed"])
                 self.assertEqual(self.rows[-1]["failures"], 1)
                 self.assertEqual(self.rows[-1]["http_404"], int(status == 404))
                 self.assertEqual(self.rows[-1]["http_503"], int(status == 503))
+
+    def test_prepared_transport_timeout_carries_only_its_class(self):
+        def timeout(*_args, **_kwargs):
+            raise TimeoutError("synthetic private response")
+
+        with self.assertRaisesRegex(Refusal, "prepared asset availability failed") as raised:
+            verify_prepared(self.origin, self.prepare, catalog_sha256=sha256(self.prepare),
+                            deadline=time.monotonic() + 5, record=self.rows.append, fetch=timeout)
+        self.assertEqual(
+            raised.exception.smoke_observation, ("smoke_web_prepared_union_assets", "timeout", None)
+        )
 
     def test_prepared_cohort_rejects_wrong_catalog_and_expired_deadline(self):
         self.serve = self.serve_prepare
@@ -158,8 +176,11 @@ class WebPrepareAvailabilityTests(unittest.TestCase):
             settled.set()
             return submit_ns, settle_ns
 
-        with self.assertRaisesRegex(Refusal, "had no requests started during the rollout"):
+        with self.assertRaisesRegex(Refusal, "had no requests started during the rollout") as raised:
             self.watch(rollout, fetch=fetch)
+        self.assertEqual(
+            raised.exception.smoke_observation, ("smoke_web_prepare_overlap_in_window", None, None)
+        )
         result = self.rows[-1]
         self.assertFalse(result["passed"])
         self.assertEqual(result["in_window_starts"], 0)

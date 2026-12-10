@@ -21,6 +21,11 @@ CATALOG_LIMIT = 2 * 1024**2
 ASSET_LIMIT = 2 * 1024**3
 
 
+def observation(error, assertion, status=None, byte_delta=None):
+    error.smoke_observation = (assertion, status, byte_delta)
+    return error
+
+
 def validate_catalog(catalog, digest):
     require(isinstance(catalog, dict) and catalog and matches(HASH, digest),
             "Web asset catalog is missing or malformed")
@@ -34,7 +39,10 @@ def validate_catalog(catalog, digest):
 
 def remaining(deadline):
     seconds = deadline - time.monotonic()
-    require(seconds > 0, "Web prepare availability deadline expired")
+    if seconds <= 0:
+        raise observation(
+            Refusal("Web prepare availability deadline expired"), "smoke_web_prepare_deadline", "timeout"
+        )
     return seconds
 
 
@@ -46,6 +54,7 @@ def probe(origin, entry, *, deadline, fetch, started):
     if timeout <= 0:
         return None
     started.set()
+    delta = None
     try:
         status, _, _, body = fetch(origin, path, evidence=observed, timeout=timeout,
                                    response_limit=asset["bytes"])
@@ -54,12 +63,27 @@ def probe(origin, entry, *, deadline, fetch, started):
             result = "http-error"
         elif len(body) != asset["bytes"] or observed[0]["body_sha256"] != asset["sha256"]:
             result = "asset-mismatch"
+            delta = len(body) - asset["bytes"]
     except Refusal:
         result = "invalid-response"
+    except TimeoutError:
+        result = "transport-error"
+        return (observed[0] if observed else {"path": path}) | {
+            "result": result, "expected_sha256": asset["sha256"], "timeout": True
+        }
     except (OSError, http.client.HTTPException):
         result = "transport-error"
     row = observed[0] if observed else {"path": path}
-    return row | {"result": result, "expected_sha256": asset["sha256"]}
+    row = row | {"result": result, "expected_sha256": asset["sha256"]}
+    if delta is not None:
+        row["byte_delta"] = delta
+    return row
+
+
+def asset_failure(error, assertion, row):
+    return observation(
+        error, assertion, "timeout" if row.get("timeout") else row.get("status"), row.get("byte_delta")
+    )
 
 
 def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha256,
@@ -81,6 +105,7 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
     record({"type": "start", "incumbent_sha256": incumbent_sha256, "prepare_sha256": prepare_sha256,
             "incumbent_image": incumbent_image, "prepare_image": prepare_image})
     counts = {phase: Counter() for phase in ("stock", "overlap", "prepare")}
+    first_failures = {}
     overlap_starts = []
     submit_ns = settle_ns = None
     in_window_starts = 0
@@ -97,6 +122,8 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
                 tally = counts[phase]
                 tally["attempts"] += 1
                 tally["failures"] += row["result"] != "ok"
+                if row["result"] != "ok":
+                    first_failures.setdefault(phase, row)
                 tally["http_404"] += row.get("status") == 404
                 tally["http_503"] += row.get("status") == 503
                 if phase == "overlap" and "request_started_ns" in row:
@@ -115,27 +142,46 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
         passed = False
         try:
             sweep("stock", incumbent, 1)
-            require(not counts["stock"]["failures"], "Web stock asset availability failed")
+            if "stock" in first_failures:
+                raise asset_failure(
+                    Refusal("Web stock asset availability failed"),
+                    "smoke_web_prepare_stock_assets",
+                    first_failures["stock"],
+                )
             started.clear()
             with ThreadPoolExecutor(max_workers=1) as monitor:
                 overlap = monitor.submit(sample_overlap)
                 try:
                     if not started.wait(remaining(deadline)):
                         overlap.result()
-                        raise Refusal("Web overlap sampling did not start")
+                        raise observation(
+                            Refusal("Web overlap sampling did not start"), "smoke_web_prepare_overlap_started", "timeout"
+                        )
                     entered_ns = time.time_ns()
                     window = rollout()
                     returned_ns = time.time_ns()
                     submit_ns, settle_ns = window if window is not None else (entered_ns, returned_ns)
-                    require(entered_ns <= submit_ns <= settle_ns <= returned_ns, "Web prepare rollout timing is invalid")
+                    if not entered_ns <= submit_ns <= settle_ns <= returned_ns:
+                        raise observation(
+                            Refusal("Web prepare rollout timing is invalid"), "smoke_web_prepare_rollout_window"
+                        )
                 finally:
                     settled.set()
                 overlap.result()
             in_window_starts = sum(submit_ns <= started_ns < settle_ns for started_ns in overlap_starts)
             sweep("prepare", prepare, 1)
-            require(not any(tally["failures"] for tally in counts.values()),
-                    "Web prepare asset availability failed")
-            require(in_window_starts > 0, "Web prepare overlap had no requests started during the rollout")
+            for phase in ("overlap", "prepare"):
+                if phase in first_failures:
+                    raise asset_failure(
+                        Refusal("Web prepare asset availability failed"),
+                        "smoke_web_prepare_union_assets",
+                        first_failures[phase],
+                    )
+            if in_window_starts == 0:
+                raise observation(
+                    Refusal("Web prepare overlap had no requests started during the rollout"),
+                    "smoke_web_prepare_overlap_in_window",
+                )
             passed = True
         finally:
             phases = {phase: {key: tally[key] for key in ("attempts", "failures", "http_404", "http_503")}
@@ -154,6 +200,7 @@ def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=
     started_at = time.monotonic()
     validate_catalog(catalog, catalog_sha256)
     counts = Counter()
+    first_failure = None
     passed = False
     try:
         remaining(deadline)
@@ -166,12 +213,16 @@ def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=
                     continue
                 counts["attempts"] += 1
                 counts["failures"] += row["result"] != "ok"
+                if row["result"] != "ok" and first_failure is None:
+                    first_failure = row
                 counts["http_404"] += row.get("status") == 404
                 counts["http_503"] += row.get("status") == 503
                 record(row | {"type": "asset", "phase": "prepared"})
         remaining(deadline)
-        require(counts["attempts"] == len(catalog) and not counts["failures"],
-                "Web prepared asset availability failed")
+        if counts["attempts"] != len(catalog) or first_failure is not None:
+            raise asset_failure(
+                Refusal("Web prepared asset availability failed"), "smoke_web_prepared_union_assets", first_failure or {}
+            )
         passed = True
     finally:
         record({"type": "result", "phase": "prepared", "passed": passed,
