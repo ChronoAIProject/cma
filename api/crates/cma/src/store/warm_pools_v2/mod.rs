@@ -491,4 +491,6 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{insert_provisioning_sandbox, migrate_test_db, synthetic_op_ctx};
+pub(crate) use tests::{
+    insert_provisioning_sandbox, migrate_test_db, synthetic_op_ctx, synthetic_pool_target,
+};

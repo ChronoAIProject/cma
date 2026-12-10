@@ -253,8 +253,25 @@ impl WarmPoolV2Store for MockStore {
     ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
-    async fn get_target(&self, _: &str) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        unreachable!()
+    async fn get_target(
+        &self,
+        id: &str,
+    ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+        let lanes = self.lanes.lock().unwrap();
+        Ok(lanes.iter().find_map(|row| {
+            let release = &row.release;
+            if release.active_default_pool_id.as_deref() != Some(id) {
+                return None;
+            }
+            Some(crate::store::warm_pools_v2::synthetic_pool_target(
+                release.lane,
+                id,
+                release.active_image.as_deref()?,
+                WarmPoolMode::LaneDefault,
+                WarmPoolStatus::Active,
+                row.updated_at_ms,
+            ))
+        }))
     }
     async fn admin_inventory(
         &self,

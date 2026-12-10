@@ -323,13 +323,17 @@ async fn a_resize_successor_supersedes_its_predecessors_failure_until_its_own_fe
     harness.store.seed_lane_releases(NOW).await.unwrap();
     let mut record = target(
         WarmPoolLane::Agent,
-        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::LaneDefault,
         WarmPoolStatus::Active,
         1,
         2,
     );
     record.last_reconciliation_failure = Some("quota".into());
     let pool_id = record.target.pool_id.clone();
+    let mut lane = harness.store.lane(WarmPoolLane::Agent);
+    lane.active_default_pool_id = Some(pool_id.clone());
+    lane.active_image = Some(record.configuration.spec.image.uri.clone());
+    harness.store.set_lane(lane);
     harness.control.provide(&pool_id, 2, 2);
     harness.store.insert(record);
     let admin = harness.admin();
