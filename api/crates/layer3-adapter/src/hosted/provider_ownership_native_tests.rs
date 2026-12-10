@@ -403,3 +403,48 @@ async fn acting_replica_repeats_exact_retirement_challenge_without_confirming() 
         assert_eq!(f.state.ownership_confirmations.load(Ordering::SeqCst), 0);
     }
 }
+
+#[tokio::test]
+async fn incomplete_native_agent_receiver_is_refused_before_custody_or_challenge() {
+    let f = fixture().await;
+    f.state.retained_evidence.store(true, Ordering::SeqCst);
+    let valid = f.endpoint().await;
+    let authority = TestAuthority::new(4);
+    let lease = scope(authority.clone(), f.transport.receiver_lease(&valid))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(lease);
+    let prior = authority.receivers.lock().unwrap()[0].identity();
+    let exchanges = f.state.requests.lock().unwrap().len();
+
+    for (sandbox_id, generation) in [
+        (None, Some(1)),
+        (Some("sandbox-one"), None),
+        (Some("sandbox-one"), Some(0)),
+    ] {
+        let (runtime, mut pod) = valid.native_binding().unwrap().clone();
+        pod.runtime_generation = generation;
+        let mut identity = valid.native_identity().unwrap().clone();
+        identity.sandbox_id = sandbox_id.map(str::to_owned);
+        let incomplete = valid
+            .clone()
+            .with_native_binding(runtime, pod)
+            .with_native_identity(identity);
+        let result = scope(authority.clone(), f.transport.receiver_lease(&incomplete)).await;
+        let receivers = authority.receivers.lock().unwrap();
+        assert_eq!(
+            receivers.len(),
+            1,
+            "an incomplete capture must never take receiver custody"
+        );
+        assert_eq!(receivers[0].identity(), prior);
+        assert_eq!(
+            f.state.requests.lock().unwrap().len(),
+            exchanges,
+            "an incomplete capture must send no exchange"
+        );
+        assert!(matches!(result, Err(crate::AdapterError::Rejected(_))));
+        assert!(authority.is_current());
+    }
+}
