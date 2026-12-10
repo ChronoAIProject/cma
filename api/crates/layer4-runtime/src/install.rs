@@ -268,11 +268,7 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
-        let preexisting = if plan.commands.is_empty() {
-            None
-        } else {
-            Some(live_processes()?)
-        };
+        let preexisting = (!plan.commands.is_empty()).then(live_processes);
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
@@ -392,21 +388,25 @@ mod workspace_setup {
         )
     }
 
-    fn live_processes() -> Result<BTreeSet<(i32, u64)>> {
+    /// Runs after the durable setup marker, so it cannot fail. A process it
+    /// could not record is not exempt from the later proof.
+    fn live_processes() -> BTreeSet<(i32, u64)> {
         #[cfg(target_os = "linux")]
         {
-            let table = crate::writer_process::process_table().map_err(|error| {
-                tracing::warn!(%error, "could not record processes before workspace setup");
-                command_join_error()
-            })?;
-            Ok(table
-                .into_iter()
-                .map(|(pid, process)| (pid, process.started))
-                .collect())
+            match crate::writer_process::process_table() {
+                Ok(table) => table
+                    .into_iter()
+                    .map(|(pid, process)| (pid, process.started))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(%error, "could not record processes before workspace setup");
+                    BTreeSet::new()
+                }
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {
-            Ok(BTreeSet::new())
+            BTreeSet::new()
         }
     }
 
