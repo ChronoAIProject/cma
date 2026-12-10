@@ -20,6 +20,13 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct Boot {
+    held: std::collections::BTreeMap<
+        &'static str,
+        (
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        ),
+    >,
     challenge: Option<(TransportOwner, String)>,
     status: Option<RuntimeStatus>,
     confirmed: Vec<TransportOwner>,
@@ -71,6 +78,33 @@ impl Wire {
         };
         wire.reflect(sandbox);
         wire
+    }
+
+    pub fn hold_reply(
+        &self,
+        path: &'static str,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (arrived, received) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        assert!(self
+            .boot
+            .lock()
+            .unwrap()
+            .held
+            .insert(path, (arrived, wait))
+            .is_none());
+        (received, release)
+    }
+
+    pub async fn bind(&self, sandbox: &Sandbox) {
+        self.reflect(sandbox);
+        self.transport
+            .bind_native_runtime(&self.handle, sandbox.id.as_str(), &"a".repeat(64))
+            .await
+            .unwrap();
     }
 
     pub fn reflect(&self, sandbox: &Sandbox) {
@@ -143,31 +177,39 @@ async fn reply(
     bytes: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    let mut boot = state.lock().unwrap();
-    let reply = match uri.path().rsplit('/').next().unwrap() {
-        "challenge" => {
-            let owner: TransportOwner = serde_json::from_value(body).unwrap();
-            owner.validate().unwrap();
-            let nonce = uuid::Uuid::new_v4().to_string();
-            boot.challenge = Some((owner, nonce.clone()));
-            json!({"protocol":OWNER_PROTOCOL_VERSION,"nonce":nonce,"valid_for_ms":RECEIVER_LEASE_MS})
-        }
-        "confirm" => {
-            let req: layer3_adapter::owner_protocol::OwnerConfirmation =
-                serde_json::from_value(body).unwrap();
-            assert_eq!(boot.challenge.take(), Some((req.owner.clone(), req.nonce)));
-            boot.confirmed.push(req.owner.clone());
-            json!({"protocol":OWNER_PROTOCOL_VERSION,"owner":req.owner})
-        }
-        "revoke" => return (StatusCode::CONFLICT, Json(json!({}))),
-        "control" => match serde_json::from_value::<RequestFrame>(body).unwrap() {
-            RequestFrame::Resources => json!(ResponseFrame::Resources(Default::default())),
-            RequestFrame::RuntimeStatus(_) => {
-                json!(ResponseFrame::RuntimeStatus(boot.status.clone().unwrap()))
+    let path = uri.path().rsplit('/').next().unwrap();
+    let (reply, held) = {
+        let mut boot = state.lock().unwrap();
+        let reply = match path {
+            "challenge" => {
+                let owner: TransportOwner = serde_json::from_value(body).unwrap();
+                owner.validate().unwrap();
+                let nonce = uuid::Uuid::new_v4().to_string();
+                boot.challenge = Some((owner, nonce.clone()));
+                json!({"protocol":OWNER_PROTOCOL_VERSION,"nonce":nonce,"valid_for_ms":RECEIVER_LEASE_MS})
             }
-            other => panic!("unexpected command {:?}", other.operation()),
-        },
-        path => panic!("unexpected runtime path {path}"),
+            "confirm" => {
+                let req: layer3_adapter::owner_protocol::OwnerConfirmation =
+                    serde_json::from_value(body).unwrap();
+                assert_eq!(boot.challenge.take(), Some((req.owner.clone(), req.nonce)));
+                boot.confirmed.push(req.owner.clone());
+                json!({"protocol":OWNER_PROTOCOL_VERSION,"owner":req.owner})
+            }
+            "revoke" => return (StatusCode::CONFLICT, Json(json!({}))),
+            "control" => match serde_json::from_value::<RequestFrame>(body).unwrap() {
+                RequestFrame::Resources => json!(ResponseFrame::Resources(Default::default())),
+                RequestFrame::RuntimeStatus(_) => {
+                    json!(ResponseFrame::RuntimeStatus(boot.status.clone().unwrap()))
+                }
+                other => panic!("unexpected command {:?}", other.operation()),
+            },
+            path => panic!("unexpected runtime path {path}"),
+        };
+        (reply, boot.held.remove(path))
     };
+    if let Some((arrived, wait)) = held {
+        let _ = arrived.send(());
+        let _ = wait.await;
+    }
     (StatusCode::OK, Json(reply))
 }
