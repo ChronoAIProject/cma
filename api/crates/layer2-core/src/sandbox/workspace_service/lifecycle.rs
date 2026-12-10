@@ -31,6 +31,19 @@ impl WorkspaceService {
         profile: &WorkspaceProfileRef,
         operation_id: &str,
     ) -> Result<Workspace, WorkspaceServiceError> {
+        self.create_lifecycle_workspace(caller, actor, sandbox_id, profile, operation_id, None)
+            .await
+    }
+
+    pub async fn create_lifecycle_workspace(
+        &self,
+        caller: &Caller,
+        actor: Option<&ResourceActor>,
+        sandbox_id: &SandboxId,
+        profile: &WorkspaceProfileRef,
+        operation_id: &str,
+        token: Option<&str>,
+    ) -> Result<Workspace, WorkspaceServiceError> {
         if operation_id.is_empty()
             || operation_id.len() > 128
             || !operation_id
@@ -56,7 +69,7 @@ impl WorkspaceService {
                 "lifecycle requires an owned empty workspace".into(),
             ));
         }
-        self.admit(
+        self.admit_with_lifecycle_claim(
             &sandbox,
             &revision,
             WorkspaceOrigin::Lifecycle {
@@ -64,6 +77,45 @@ impl WorkspaceService {
             },
             WorkspaceAdmissionKind::Lifecycle,
             true,
+            token.map(|token| (operation_id, token)),
+        )
+        .await
+    }
+
+    pub async fn create_profile_workspace(
+        &self,
+        sandbox: &Sandbox,
+        profile: &WorkspaceProfileRef,
+        index: u16,
+    ) -> Result<Workspace, WorkspaceServiceError> {
+        self.create_profile_workspace_with_claim(sandbox, profile, index, None)
+            .await
+    }
+
+    pub async fn create_profile_workspace_with_claim(
+        &self,
+        sandbox: &Sandbox,
+        profile: &WorkspaceProfileRef,
+        index: u16,
+        claim: Option<(&str, &str)>,
+    ) -> Result<Workspace, WorkspaceServiceError> {
+        if sandbox
+            .profile
+            .content
+            .workspace_profiles
+            .get(usize::from(index))
+            != Some(profile)
+        {
+            return Err(WorkspaceServiceError::OriginConflict);
+        }
+        let revision = self.exact_revision(profile).await?;
+        self.admit_with_lifecycle_claim(
+            sandbox,
+            &revision,
+            WorkspaceOrigin::SandboxProfile { index },
+            WorkspaceAdmissionKind::SandboxProfile,
+            true,
+            claim,
         )
         .await
     }

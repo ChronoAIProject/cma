@@ -15,7 +15,7 @@ pub(crate) async fn retain_binding_bridge(
     let resource = ResourceSnapshot::from_sandbox(parent);
     if binding.sandbox_id != parent.id.as_str()
         || binding.owner_subject != parent.owner.as_str()
-        || resource.home_generation.as_deref() != Some(&binding.pvc_uid)
+        || resource.home_generation.as_deref() != Some(&binding.volume_uid)
         || (binding.kind == BindingKind::Compute
             && resource.runtime_generation != binding.runtime_generation)
     {

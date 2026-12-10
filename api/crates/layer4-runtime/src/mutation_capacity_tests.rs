@@ -86,7 +86,7 @@ pub(crate) fn fill(config: &RuntimeConfig, count: usize) {
 }
 
 fn held(error: RuntimeError) {
-    assert_eq!(error.code, "mutation_ledger_capacity");
+    assert_eq!(error.code, "mutation_journal_legacy_limit");
     assert_eq!(error.detail, capacity::DETAIL);
     assert!(!error.retryable);
 }

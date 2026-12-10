@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::SandboxMutationGuard;
-use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus};
 use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -12,7 +12,7 @@ struct Recorder {
     entered: Notify,
     release: Notify,
     committed: Mutex<Vec<u64>>,
-    refuse: bool,
+    refusal: Option<AgentConversationError>,
 }
 
 #[async_trait::async_trait]
@@ -37,8 +37,8 @@ impl AgentUpdateRecorder for Recorder {
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         self.entered.notify_one();
         self.release.notified().await;
-        if self.refuse {
-            return Err(AgentConversationError::StaleGeneration);
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
         }
         let Some(receipt) = update.delivery_receipt() else {
             panic!("receipt required")
@@ -59,11 +59,14 @@ fn guard() -> AgentReopenGuard {
             owner: layer2_core::SubjectId::new("owner"),
             expected_revision: 1,
             status: SandboxStatus::Reviving,
-            work_step: SandboxWorkStep::RunLifecycleOperation,
-            lease: None,
-            operation: None,
+            op_lease: layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                None,
+                "reopen-fixture".into(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox,
+                "fixture-worker".into(),
+                1,
+            ),
             runtime: None,
-            checkpoint_capture: None,
             background_checkpoint: None,
             checkpoint_epoch_high_water: 0,
         },
@@ -89,51 +92,12 @@ fn output(ack: mpsc::Sender<RuntimeOutputSource>) -> ConversationUpdate {
 }
 
 #[tokio::test]
-async fn expired_reopen_authority_never_polls_a_ready_effect() {
-    let recorder = Recorder {
-        entered: Notify::new(),
-        release: Notify::new(),
-        committed: Mutex::new(Vec::new()),
-        refuse: false,
-    };
-    let (_send, mut receiver) = mpsc::channel(1);
-    let mut observed = guard();
-    observed.sandbox.lease = Some(layer2_core::sandbox::SandboxWorkLease {
-        holder: "expired-worker".into(),
-        fence: 1,
-        expires_at: "2000-01-01T00:00:00Z".into(),
-    });
-    let mut polls = 0;
-    let effect = async {
-        polls += 1;
-        Ok(())
-    };
-    let result = drain_while(
-        effect,
-        &mut receiver,
-        &recorder,
-        &AgentId("agt_reopen".into()),
-        &observed,
-        false,
-    )
-    .await;
-    assert_eq!(
-        result,
-        Err(AdapterError::Unavailable(
-            "reopen output lifecycle lease expired".into()
-        ))
-    );
-    assert_eq!(polls, 0);
-    assert!(recorder.committed.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn reopen_ack_follows_commit_even_when_handshake_then_fails() {
     let recorder = Arc::new(Recorder {
         entered: Notify::new(),
         release: Notify::new(),
         committed: Mutex::new(Vec::new()),
-        refuse: false,
+        refusal: None,
     });
     let (send, mut receiver) = mpsc::channel(1);
     let (ack, mut acknowledged) = mpsc::channel(1);
@@ -178,7 +142,7 @@ async fn rejected_startup_commit_never_acknowledges_and_disconnect_ends_drain() 
         entered: Notify::new(),
         release: Notify::new(),
         committed: Mutex::new(Vec::new()),
-        refuse: true,
+        refusal: Some(AgentConversationError::StaleGeneration),
     };
     recorder.release.notify_one();
     let (send, mut receiver) = mpsc::channel(1);
@@ -214,6 +178,45 @@ async fn rejected_startup_commit_never_acknowledges_and_disconnect_ends_drain() 
 }
 
 #[tokio::test]
+async fn reopen_discontinuity_takes_precedence_over_a_completed_open_failure() {
+    let recorder = Recorder {
+        entered: Notify::new(),
+        release: Notify::new(),
+        committed: Mutex::new(Vec::new()),
+        refusal: Some(AgentConversationError::ReopenOutputDiscontinuity),
+    };
+    let (send, mut receiver) = mpsc::channel(1);
+    let (ack, mut acknowledged) = mpsc::channel(1);
+    send.send(output(ack)).await.unwrap();
+    let (fail, failed) = tokio::sync::oneshot::channel();
+    let agent = AgentId("agt_reopen".into());
+    let guard = guard();
+    let drain = drain(
+        async {
+            failed.await.unwrap();
+            Err::<(), _>(AdapterError::Unsupported("original open refusal".into()))
+        },
+        &mut receiver,
+        &recorder,
+        &agent,
+        &guard,
+        true,
+    );
+    tokio::pin!(drain);
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    recorder.entered.notified().await;
+    fail.send(()).unwrap();
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    recorder.release.notify_one();
+    assert_eq!(
+        drain.await,
+        Err(AdapterError::Rejected(OUTPUT_REFUSED.into()))
+    );
+    assert!(acknowledged.recv().await.is_none());
+    assert!(recorder.committed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn failed_ack_preserves_available_open_failure_after_the_commit_finishes() {
     for outcome in [
         Err(AdapterError::Unsupported(
@@ -229,7 +232,7 @@ async fn failed_ack_preserves_available_open_failure_after_the_commit_finishes()
             entered: Notify::new(),
             release: Notify::new(),
             committed: Mutex::new(Vec::new()),
-            refuse: false,
+            refusal: None,
         });
         let (send, mut receiver) = mpsc::channel(1);
         let (ack, acknowledged) = mpsc::channel(1);
@@ -265,7 +268,7 @@ async fn failed_ack_does_not_wait_for_an_unresolved_open_or_publish_success() {
         entered: Notify::new(),
         release: Notify::new(),
         committed: Mutex::new(Vec::new()),
-        refuse: false,
+        refusal: None,
     };
     recorder.release.notify_one();
     let (send, mut receiver) = mpsc::channel(1);
@@ -300,7 +303,7 @@ async fn closed_update_receiver_preserves_an_open_failure_finishing_cleanup() {
         entered: Notify::new(),
         release: Notify::new(),
         committed: Mutex::new(Vec::new()),
-        refuse: false,
+        refusal: None,
     };
     let (send, mut receiver) = mpsc::channel(1);
     drop(send);
@@ -348,7 +351,7 @@ async fn admitted_retained_effect_commits_and_acks_and_retained_lost_fails() {
         entered: Notify::new(),
         release: Notify::new(),
         committed: Mutex::new(Vec::new()),
-        refuse: false,
+        refusal: None,
     };
     recorder.release.notify_one();
     let (send, mut receiver) = mpsc::channel(2);

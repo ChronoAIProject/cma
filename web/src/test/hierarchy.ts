@@ -96,51 +96,52 @@ export function navigationFixture(
   return [{ sandbox: sandboxFixture(sandboxStatus), workspaces: [workspaceFixture(agentStatus)] }];
 }
 
+const parkedUpdateStartedAt = '2026-11-19T00:00:00Z';
+
 export function parkedRuntimeUpdateFixture(): SandboxDetail {
-  const sandbox = sandboxFixture('rotating');
+  const sandbox = parkedRuntimeResultFixture();
   return {
     ...sandbox,
-    lifecycle: {
-      ...sandbox.lifecycle!,
-      operation: {
-        purpose: 'image_rotation',
-        phase: 'conversation_reopen',
-        startedAt: '2026-11-19T00:00:00Z',
-      },
-    },
     runtimeUpdate: {
       currentVersion: 'image-before',
       latestVersion: 'image-after',
       targetVersion: 'image-after',
+      retryTargetVersion: 'image-after',
       updateAvailable: true,
       state: 'failed',
       canUpdate: true,
+      startedAt: parkedUpdateStartedAt,
       failure: { code: 'runtime_unavailable', message: 'The runtime could not be reopened.' },
-      schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
       preservesHome: true,
     },
   };
 }
 
-export function parkedRuntimeResultFixture(
-  purpose: 'image_rotation' | 'revive' = 'image_rotation',
-): SandboxDetail {
-  const base = parkedRuntimeUpdateFixture();
+export function parkedRuntimeResultFixture(status: 'active' | 'paused' = 'active'): SandboxDetail {
+  const sandbox = sandboxFixture(status);
   return {
-    ...base,
-    status: purpose === 'revive' ? 'reviving' : 'rotating',
-    runtimeUpdate: undefined,
+    ...sandbox,
     lifecycle: {
-      ...base.lifecycle!,
-      operation: { ...base.lifecycle!.operation!, purpose },
+      ...sandbox.lifecycle!,
       result: {
         state: 'failed',
         code: 'runtime_update_parked',
         operationId: 'update-operation',
-        startedAt: base.lifecycle!.operation!.startedAt,
+        startedAt: parkedUpdateStartedAt,
         continuing: false,
-        actions: ['observe'],
+        actions: ['observe', 'retire'],
       },
+    },
+  };
+}
+
+export function updatingRuntimeFixture(): SandboxDetail {
+  const sandbox = sandboxFixture('rotating');
+  return {
+    ...sandbox,
+    lifecycle: {
+      ...sandbox.lifecycle!,
+      operation: { opId: 'update-retry', opKind: 'update_sandbox_image', phase: 'executing' },
     },
   };
 }

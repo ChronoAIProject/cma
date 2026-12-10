@@ -1,0 +1,284 @@
+//! Folded `operation_claims` retirement entry point for `DELETE /api/v1/sandboxes/{id}`.
+
+use std::sync::Arc;
+
+use layer2_core::sandbox::store::{DirectRetireWithClaim, RetireOutcomeEncoder, SandboxStoreError};
+use layer2_core::sandbox::Sandbox;
+use layer2_core::{DeterministicKeyTree, OperationClaim, SandboxId, SubjectId};
+
+use super::transaction::{RetirementAttemptError, RetirementTransactionStart};
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::sandbox_transactions::atomic_retire::claim_fold::{
+    confirm_folded_claim_commit, FoldedClaim, FoldedClaimOutcome,
+};
+use crate::store::sandbox_transactions::atomic_retire::{
+    seal_in_transaction_with_claim, seal_in_transaction_with_sandbox,
+};
+use crate::store::sandbox_transactions::ApplyError;
+
+#[derive(Debug)]
+pub(super) struct OperationClaimCollision(pub(super) mongodb::error::Error);
+
+pub(in crate::store) fn operation_claim_collision(error: mongodb::error::Error) -> ApplyError {
+    ApplyError::Driver(mongodb::error::Error::custom(OperationClaimCollision(
+        error,
+    )))
+}
+
+fn seal_in_transaction_with_sandbox_boxed<'a, 's>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'s>,
+    request: &'a RetireRequest<'a>,
+    reject_retained_transition: bool,
+) -> futures_util::future::BoxFuture<'a, Result<(RetirementOutcome, Sandbox), ApplyError>> {
+    Box::pin(seal_in_transaction_with_sandbox(
+        store,
+        scope,
+        request,
+        reject_retained_transition,
+    ))
+}
+
+struct ClaimAttemptParams {
+    store: MongoSandboxStore,
+    sandbox_id: SandboxId,
+    owner: SubjectId,
+    op_id: String,
+    member: String,
+    now_ms: i64,
+    claim: OperationClaim,
+    encode_outcome: Arc<RetireOutcomeEncoder>,
+}
+
+fn run_retire_with_claim_attempt_boxed<'a>(
+    params: &'a ClaimAttemptParams,
+    tx: &'a mut mongodb::ClientSession,
+) -> futures_util::future::BoxFuture<'a, Result<FoldedClaimOutcome, RetirementAttemptError>> {
+    Box::pin(async move {
+        let request = RetireRequest {
+            sandbox_id: &params.sandbox_id,
+            owner: &params.owner,
+            op_id: &params.op_id,
+            member: &params.member,
+            now_ms: params.now_ms,
+        };
+        let mut scope = TransactionScope::start_retirement(tx)
+            .await
+            .map_err(RetirementAttemptError::Start)?;
+        let folded = FoldedClaim {
+            claim: &params.claim,
+            encode_outcome: params.encode_outcome.as_ref(),
+        };
+        seal_in_transaction_with_claim(&params.store, &mut scope, &request, true, folded)
+            .await
+            .map_err(RetirementAttemptError::Body)
+    })
+}
+
+fn confirm_folded_claim_commit_boxed(
+    store: MongoSandboxStore,
+    claim: OperationClaim,
+    result: FoldedClaimOutcome,
+) -> futures_util::future::BoxFuture<'static, Result<Option<FoldedClaimOutcome>, SandboxStoreError>>
+{
+    Box::pin(confirm_folded_claim_commit(store, claim, result))
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn retire_owner_sandbox(
+        &self,
+        sandbox: &Sandbox,
+        requested_at: &str,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<Sandbox, SandboxStoreError> {
+        self.retire_owner_sandbox_by_id(&sandbox.owner, &sandbox.id, requested_at, false, wake)
+            .await
+    }
+
+    pub(crate) async fn retire_owner_sandbox_by_id(
+        &self,
+        owner: &SubjectId,
+        sandbox_id: &SandboxId,
+        requested_at: &str,
+        reject_retained_transition: bool,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<Sandbox, SandboxStoreError> {
+        let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
+            .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
+            .timestamp_millis();
+        let member = self
+            .agent_manager_instance()
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "owner retirement has no manager identity",
+            ))?;
+        let op_id = DeterministicKeyTree::ingress_scope_key(
+            owner.as_str(),
+            "retire_sandbox",
+            sandbox_id.as_str(),
+        );
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let tx_sandbox_id = sandbox_id.clone();
+        let tx_owner = owner.clone();
+        let tx_op_id = op_id;
+        let tx_member = member.to_owned();
+        let (outcome, sandbox) = self
+            .retirement_transaction_attempts(
+                RetirementTransactionStart::CallerScope,
+                async move |tx| {
+                    let request = RetireRequest {
+                        sandbox_id: &tx_sandbox_id,
+                        owner: &tx_owner,
+                        op_id: &tx_op_id,
+                        member: &tx_member,
+                        now_ms,
+                    };
+                    let mut scope = TransactionScope::start_retirement(tx)
+                        .await
+                        .map_err(RetirementAttemptError::Start)?;
+                    seal_in_transaction_with_sandbox_boxed(
+                        &write_store,
+                        &mut scope,
+                        &request,
+                        reject_retained_transition,
+                    )
+                    .await
+                    .map_err(RetirementAttemptError::Body)
+                },
+                async move |(outcome, _)| {
+                    verify_store
+                        .confirm_retirement_seal_with_sandbox(outcome)
+                        .await
+                },
+            )
+            .await?;
+        if matches!(
+            outcome,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
+        ) {
+            wake(sandbox_id, &outcome);
+            self.notify_outbox_committed(sandbox_id);
+        }
+        Ok(sandbox)
+    }
+
+    async fn require_account_not_erasing(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<(), SandboxStoreError> {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        let erasing =
+            crate::store::account_deletions::MongoAccountDeletionStore::from_database(&database)
+                .erasing(owner)
+                .await
+                .map_err(|_| {
+                    SandboxStoreError::Unavailable("account standing unavailable".into())
+                })?;
+        if erasing {
+            return Err(SandboxStoreError::AccountDeletionInProgress);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn retire_owner_sandbox_with_claim(
+        &self,
+        owner: &SubjectId,
+        sandbox_id: &SandboxId,
+        requested_at: &str,
+        claim: &OperationClaim,
+        encode_outcome: Arc<RetireOutcomeEncoder>,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<DirectRetireWithClaim, SandboxStoreError> {
+        let now_ms = match mongodb::bson::DateTime::parse_rfc3339_str(requested_at) {
+            Ok(timestamp) => timestamp.timestamp_millis(),
+            Err(_) => {
+                self.require_account_not_erasing(owner).await?;
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "invalid retirement timestamp",
+                ));
+            }
+        };
+        let Some(member) = self.agent_manager_instance() else {
+            self.require_account_not_erasing(owner).await?;
+            return Ok(DirectRetireWithClaim::Fallback);
+        };
+        let op_id = DeterministicKeyTree::ingress_scope_key(
+            owner.as_str(),
+            "retire_sandbox",
+            sandbox_id.as_str(),
+        );
+        let params = ClaimAttemptParams {
+            store: self.clone(),
+            sandbox_id: sandbox_id.clone(),
+            owner: owner.clone(),
+            op_id,
+            member: member.to_owned(),
+            now_ms,
+            claim: claim.clone(),
+            encode_outcome,
+        };
+        let verify_store = self.clone();
+        let confirm_claim = claim.clone();
+
+        let outcome = match self
+            .retirement_transaction_attempts(
+                RetirementTransactionStart::CallerScope,
+                async move |tx| run_retire_with_claim_attempt_boxed(&params, tx).await,
+                async move |result| {
+                    confirm_folded_claim_commit_boxed(
+                        verify_store.clone(),
+                        confirm_claim.clone(),
+                        result,
+                    )
+                    .await
+                },
+            )
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(SandboxStoreError::AccountDeletionInProgress) => {
+                return Err(SandboxStoreError::AccountDeletionInProgress);
+            }
+            Err(
+                SandboxStoreError::NotFound
+                | SandboxStoreError::Conflict
+                | SandboxStoreError::LifecycleBusy { .. }
+                | SandboxStoreError::InvalidTransaction("sandbox cannot transition to retirement"),
+            ) => {
+                self.require_account_not_erasing(owner).await?;
+                return Ok(DirectRetireWithClaim::Fallback);
+            }
+            Err(error) => {
+                self.require_account_not_erasing(owner).await?;
+                return Err(error);
+            }
+        };
+
+        match outcome {
+            FoldedClaimOutcome::Committed { outcome, encoded } => {
+                if matches!(
+                    outcome,
+                    RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
+                ) {
+                    wake(sandbox_id, &outcome);
+                    self.notify_outbox_committed(sandbox_id);
+                }
+                Ok(DirectRetireWithClaim::Completed(encoded))
+            }
+            FoldedClaimOutcome::Replayed(encoded) => {
+                self.require_account_not_erasing(owner).await?;
+                Ok(DirectRetireWithClaim::Completed(encoded))
+            }
+            FoldedClaimOutcome::FingerprintMismatch => {
+                self.require_account_not_erasing(owner).await?;
+                Ok(DirectRetireWithClaim::FingerprintMismatch)
+            }
+            FoldedClaimOutcome::Fallback => {
+                self.require_account_not_erasing(owner).await?;
+                Ok(DirectRetireWithClaim::Fallback)
+            }
+        }
+    }
+}

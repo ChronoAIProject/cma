@@ -1,0 +1,368 @@
+//! Epoch-rotated isolated MongoDB driver client pool for fenced transactions.
+//!
+//! Deadline-bounded transactions check out an [`IsolatedClientEpoch`] from a
+//! dedicated `mongodb::Client` with its own `ServerSessionPool`. On an
+//! ambiguous or timed-out `killSessions`, the entire epoch's `Client` is
+//! atomically detached and replaced with a fresh `Client` before dropping the
+//! affected `ClientSession`, so retired `lsid`s can never re-enter an active
+//! session pool regardless of topology session timeout or drop-time aborts.
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mongodb::options::ClientOptions;
+use mongodb::{Client, ClientSession};
+
+/// Caps pending retired clients awaiting background shutdown so sustained
+/// outages cannot grow memory unboundedly.
+const MAX_PENDING_RETIRED_CLIENTS: usize = 128;
+
+/// Bounds `Client::shutdown().immediate(true)` per retired client so an
+/// unreachable cluster cannot stall the single background reaper.
+const RETIRED_CLIENT_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
+
+type ClientFactory = Arc<dyn Fn() -> mongodb::error::Result<Client> + Send + Sync>;
+
+enum ClientSource {
+    Isolated(ClientFactory),
+    Fallback(Client),
+}
+
+struct RetiredClient {
+    client: Client,
+    sessions: Vec<ClientSession>,
+}
+
+#[derive(Default)]
+struct ReaperState {
+    queue: VecDeque<RetiredClient>,
+    worker_running: bool,
+}
+
+#[derive(Default)]
+pub(super) struct RetiredClientReaper {
+    state: Mutex<ReaperState>,
+    #[cfg(test)]
+    retired_clients: AtomicUsize,
+}
+
+impl RetiredClientReaper {
+    fn enqueue(self: &Arc<Self>, retired: RetiredClient) {
+        let (evicted, spawn_worker) = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let evicted = if state.queue.len() >= MAX_PENDING_RETIRED_CLIENTS {
+                state.queue.pop_front()
+            } else {
+                None
+            };
+            state.queue.push_back(retired);
+            #[cfg(test)]
+            self.retired_clients.fetch_add(1, Ordering::SeqCst);
+            let spawn = !state.worker_running;
+            if spawn {
+                state.worker_running = true;
+            }
+            (evicted, spawn)
+        };
+        drop(evicted);
+        if !spawn_worker {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            let drained = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.worker_running = false;
+                std::mem::take(&mut state.queue)
+            };
+            drop(drained);
+            return;
+        };
+        let reaper = Arc::clone(self);
+        runtime.spawn(async move {
+            loop {
+                let next = {
+                    let mut state = reaper
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match state.queue.pop_front() {
+                        Some(entry) => entry,
+                        None => {
+                            state.worker_running = false;
+                            return;
+                        }
+                    }
+                };
+                let RetiredClient { client, sessions } = next;
+                let _ = tokio::time::timeout(
+                    RETIRED_CLIENT_SHUTDOWN_DEADLINE,
+                    client.shutdown().immediate(true),
+                )
+                .await;
+                // Drop retired sessions only after `client.shutdown().immediate(true)`
+                // has marked the client shut down so neither `endSessions` nor
+                // drop-time `abortTransaction` can touch a retired lsid on the wire.
+                drop(sessions);
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn retired_clients(&self) -> usize {
+        self.retired_clients.load(Ordering::SeqCst)
+    }
+}
+
+/// One isolated driver client epoch and its own `ServerSessionPool`.
+///
+/// While any transaction or in-flight cleanup holds an `Arc<IsolatedClientEpoch>`,
+/// its `Client` stays alive so healthy concurrent siblings finish uninterrupted.
+/// Once retired and the last reference drops, `Drop` hands the `Client` and any
+/// stashed ambiguously-killed `ClientSession`s to [`RetiredClientReaper`].
+pub(crate) struct IsolatedClientEpoch {
+    epoch: u64,
+    client: Option<Client>,
+    owns_client: bool,
+    reaper: Option<Arc<RetiredClientReaper>>,
+    retired: AtomicBool,
+    retired_sessions: Mutex<Vec<ClientSession>>,
+}
+
+impl IsolatedClientEpoch {
+    fn isolated(epoch: u64, client: Client, reaper: Arc<RetiredClientReaper>) -> Self {
+        Self {
+            epoch,
+            client: Some(client),
+            owns_client: true,
+            reaper: Some(reaper),
+            retired: AtomicBool::new(false),
+            retired_sessions: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn fallback(epoch: u64, client: Client) -> Self {
+        Self {
+            epoch,
+            client: Some(client),
+            owns_client: false,
+            reaper: None,
+            retired: AtomicBool::new(false),
+            retired_sessions: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(crate) fn client(&self) -> &Client {
+        self.client
+            .as_ref()
+            .expect("isolated client remains live until epoch drop")
+    }
+
+    pub(super) fn owns_client(&self) -> bool {
+        self.owns_client
+    }
+
+    fn mark_retired(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+    }
+
+    /// Retain an ambiguously-killed session on its retiring epoch until this
+    /// epoch's `Client` has completed `shutdown().immediate(true)`.
+    pub(super) fn stash_retired_session(&self, session: ClientSession) {
+        if !self.owns_client {
+            drop(session);
+            return;
+        }
+        self.retired_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(session);
+    }
+}
+
+impl Drop for IsolatedClientEpoch {
+    fn drop(&mut self) {
+        let retired_sessions = std::mem::take(
+            &mut *self
+                .retired_sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let Some(client) = self.client.take() else {
+            drop(retired_sessions);
+            return;
+        };
+        if self.owns_client && self.retired.load(Ordering::SeqCst) {
+            if let Some(reaper) = self.reaper.take() {
+                reaper.enqueue(RetiredClient {
+                    client,
+                    sessions: retired_sessions,
+                });
+                return;
+            }
+        }
+        drop(retired_sessions);
+        drop(client);
+    }
+}
+
+struct PoolState {
+    current: Option<Arc<IsolatedClientEpoch>>,
+    next_epoch: u64,
+}
+
+pub(super) struct IsolatedClientPool {
+    source: ClientSource,
+    state: Mutex<PoolState>,
+    reaper: Arc<RetiredClientReaper>,
+    rotations: AtomicUsize,
+}
+
+impl IsolatedClientPool {
+    pub(super) fn from_options(options: ClientOptions) -> Self {
+        let factory: ClientFactory = Arc::new(move || Client::with_options(options.clone()));
+        let reaper = Arc::new(RetiredClientReaper::default());
+        let (current, next_epoch) = if tokio::runtime::Handle::try_current().is_ok() {
+            match factory() {
+                Ok(client) => (
+                    Some(Arc::new(IsolatedClientEpoch::isolated(
+                        1,
+                        client,
+                        Arc::clone(&reaper),
+                    ))),
+                    2,
+                ),
+                Err(_) => (None, 1),
+            }
+        } else {
+            (None, 1)
+        };
+        Self {
+            source: ClientSource::Isolated(factory),
+            state: Mutex::new(PoolState {
+                current,
+                next_epoch,
+            }),
+            reaper,
+            rotations: AtomicUsize::new(0),
+        }
+    }
+
+    pub(super) fn fallback(client: Client) -> Self {
+        Self {
+            source: ClientSource::Fallback(client),
+            state: Mutex::new(PoolState {
+                current: None,
+                next_epoch: 1,
+            }),
+            reaper: Arc::new(RetiredClientReaper::default()),
+            rotations: AtomicUsize::new(0),
+        }
+    }
+
+    pub(super) fn checkout(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(current) = state.current.as_ref() {
+            return Ok(Arc::clone(current));
+        }
+        let epoch = self.build_epoch(state.next_epoch)?;
+        state.next_epoch = state.next_epoch.saturating_add(1);
+        state.current = Some(Arc::clone(&epoch));
+        Ok(epoch)
+    }
+
+    /// Atomically detach `failed` from `current` and replace it with a fresh
+    /// isolated `Client` if `failed` is still the active epoch.
+    pub(super) fn retire_epoch(&self, failed: &IsolatedClientEpoch) -> bool {
+        if !failed.owns_client() {
+            return false;
+        }
+        failed.mark_retired();
+        let (rotated, detached) = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let is_current = state
+                .current
+                .as_ref()
+                .is_some_and(|current| current.epoch == failed.epoch);
+            if !is_current {
+                return false;
+            }
+            let old = state.current.take();
+            let next_epoch = state.next_epoch;
+            state.next_epoch = state.next_epoch.saturating_add(1);
+            match self.build_epoch(next_epoch) {
+                Ok(fresh) => {
+                    state.current = Some(fresh);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        retired_epoch = failed.epoch,
+                        "failed to prebuild replacement isolated MongoDB client; will retry on next checkout"
+                    );
+                }
+            }
+            self.rotations.fetch_add(1, Ordering::SeqCst);
+            (true, old)
+        };
+        drop(detached);
+        rotated
+    }
+
+    fn build_epoch(&self, epoch: u64) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
+        match &self.source {
+            ClientSource::Isolated(factory) => {
+                let client = factory()?;
+                Ok(Arc::new(IsolatedClientEpoch::isolated(
+                    epoch,
+                    client,
+                    Arc::clone(&self.reaper),
+                )))
+            }
+            ClientSource::Fallback(client) => Ok(Arc::new(IsolatedClientEpoch::fallback(
+                epoch,
+                client.clone(),
+            ))),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn uses_isolated_clients(&self) -> bool {
+        matches!(self.source, ClientSource::Isolated(_))
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_epoch(&self) -> Option<u64> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .current
+            .as_ref()
+            .map(|epoch| epoch.epoch)
+    }
+
+    pub(super) fn rotations(&self) -> usize {
+        self.rotations.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) fn retired_clients(&self) -> usize {
+        self.reaper.retired_clients()
+    }
+}

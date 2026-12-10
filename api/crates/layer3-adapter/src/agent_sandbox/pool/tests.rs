@@ -3,13 +3,17 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub(super) fn spec() -> NativePoolSpec {
+pub(in crate::agent_sandbox) fn spec() -> NativePoolSpec {
     NativePoolSpec {
         cold_canary: false,
+        generation: 0,
         image: crate::RuntimeImage {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
-                (crate::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                (
+                    crate::RUNTIME_CONTRACT_LABEL.into(),
+                    crate::RUNTIME_CONTRACT_VERSION.into(),
+                ),
                 (
                     crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
                     "1".into(),
@@ -76,6 +80,28 @@ fn sandbox_spec_comparison_accepts_kubernetes_canonicalization_only_for_defaults
     let mut identity = actual;
     identity["containers"][0]["resources"]["requests"]["cpu"] = json!("1000");
     assert!(!model::contains(&identity, &desired));
+
+    let desired_init = json!({
+        "initContainers": [{
+            "resources": {
+                "requests": {"cpu": "10m", "memory": "16Mi"},
+                "limits": {"cpu": "1000m", "memory": "2048Mi"}
+            }
+        }]
+    });
+    let legacy_init = json!({
+        "initContainers": [{
+            "resources": {
+                "requests": {"cpu": "10m", "memory": "16Mi"},
+                "limits": {"cpu": "100m", "memory": "64Mi"}
+            }
+        }]
+    });
+    assert!(model::contains(&legacy_init, &desired_init));
+
+    let mut wrong_init = legacy_init;
+    wrong_init["initContainers"][0]["resources"]["limits"]["cpu"] = json!("200m");
+    assert!(!model::contains(&wrong_init, &desired_init));
 }
 
 #[tokio::test]

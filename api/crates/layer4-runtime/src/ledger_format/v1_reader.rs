@@ -1,16 +1,20 @@
-// Frozen reader from 9827b2bdb; only module references are redirected for this compatibility test.
+// Frozen reader from 9827b2bdb. Historical field encodings are kept in this test module.
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use layer3_adapter::{InstallReceipt, InstallRequest, RestoreBootstrapReceipt};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{validate_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::paths::path_is_directory;
+
+pub(crate) use super::v1_validation::{historical_agent_operation, write_started_fixture};
+use super::v1_validation::{
+    HistoricalInstallReceipt, HistoricalInstallRequest, HistoricalRestoreReceipt,
+};
 
 pub(crate) const RECORD_VERSION: u8 = 2;
 const STATE_DIRECTORY: &str = "runtime-state";
@@ -27,18 +31,18 @@ pub(crate) enum InstallRecord {
     Started {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: HistoricalInstallRequest,
     },
     Completed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
-        receipt: InstallReceipt,
+        request: HistoricalInstallRequest,
+        receipt: HistoricalInstallReceipt,
     },
     Failed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: HistoricalInstallRequest,
         code: String,
         detail: String,
         retryable: bool,
@@ -46,12 +50,12 @@ pub(crate) enum InstallRecord {
     Indeterminate {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: HistoricalInstallRequest,
     },
     Inherited {
         version: u8,
         sandbox_id: String,
-        receipt: RestoreBootstrapReceipt,
+        receipt: HistoricalRestoreReceipt,
     },
 }
 
@@ -59,12 +63,12 @@ pub(crate) enum InstallRecord {
 pub(crate) enum RecoveryState {
     Absent,
     Completed,
-    Inherited(RestoreBootstrapReceipt),
+    Inherited(HistoricalRestoreReceipt),
     Terminal,
 }
 
 impl InstallRecord {
-    pub(crate) fn started(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn started(config: &RuntimeConfig, request: &HistoricalInstallRequest) -> Self {
         Self::Started {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -74,8 +78,8 @@ impl InstallRecord {
 
     pub(crate) fn completed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
-        receipt: InstallReceipt,
+        request: &HistoricalInstallRequest,
+        receipt: HistoricalInstallReceipt,
     ) -> Self {
         Self::Completed {
             version: RECORD_VERSION,
@@ -87,7 +91,7 @@ impl InstallRecord {
 
     pub(crate) fn failed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
+        request: &HistoricalInstallRequest,
         error: &RuntimeError,
     ) -> Self {
         Self::Failed {
@@ -100,7 +104,10 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn indeterminate(
+        config: &RuntimeConfig,
+        request: &HistoricalInstallRequest,
+    ) -> Self {
         Self::Indeterminate {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -108,7 +115,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn inherited(config: &RuntimeConfig, receipt: RestoreBootstrapReceipt) -> Self {
+    pub(crate) fn inherited(config: &RuntimeConfig, receipt: HistoricalRestoreReceipt) -> Self {
         Self::Inherited {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -116,7 +123,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn install_request(&self) -> Option<&InstallRequest> {
+    pub(crate) fn install_request(&self) -> Option<&HistoricalInstallRequest> {
         match self {
             Self::Started { request, .. }
             | Self::Completed { request, .. }
@@ -126,7 +133,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn bootstrap_receipt(&self) -> Option<&RestoreBootstrapReceipt> {
+    pub(crate) fn bootstrap_receipt(&self) -> Option<&HistoricalRestoreReceipt> {
         match self {
             Self::Inherited { receipt, .. } => Some(receipt),
             _ => None,
@@ -168,7 +175,7 @@ impl InstallRecord {
     }
 }
 
-pub(crate) fn validate_request(request: &InstallRequest) -> Result<()> {
+pub(crate) fn validate_request(request: &HistoricalInstallRequest) -> Result<()> {
     if request.operation_id.trim().is_empty()
         || request.operation_id.len() > 256
         || request.operation_id.chars().any(char::is_control)

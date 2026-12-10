@@ -168,22 +168,6 @@ impl ManagedSandboxCredentials {
             .map_err(CredentialError::Unavailable)
     }
 
-    pub(super) async fn retirement_owner_version(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<RetirementAuthorityVersion>, CredentialError> {
-        if !self.uses_retirement_reauthorization(sandbox) {
-            return Ok(None);
-        }
-        let Some(token) = self.retirement_owner_token(sandbox).await? else {
-            return Ok(None);
-        };
-        self.tokens
-            .retirement_authority_version(sandbox, &token)
-            .await
-            .map(|observed| observed.map(|observed| observed.version))
-    }
-
     pub(super) async fn revoke_managed_key(
         &self,
         sandbox: &Sandbox,
@@ -340,7 +324,8 @@ fn verify_retirement_admission(
     })
 }
 
-pub(in crate::sandbox) fn retain_strongest_refusal(
+#[cfg(test)]
+pub(super) fn retain_strongest_refusal(
     failure: &mut Option<CredentialError>,
     error: CredentialError,
 ) {

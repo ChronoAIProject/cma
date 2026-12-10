@@ -66,6 +66,8 @@ pub(crate) use relay_capacity::RelayCapacityConfig;
 pub(crate) use shell_settings::{BackendFreeConfig, StartupConfig};
 
 mod feature_switches;
+mod migration;
+pub(crate) use migration::{migration_flag, migration_lookup};
 mod features;
 mod quiet_output;
 pub(crate) mod task_audit;
@@ -342,11 +344,6 @@ impl Config {
             );
         }
         let agent_manager_replicas = AgentManagerReplicas::from_lookup(&mut lookup)?;
-        if runtime.pool_rollout.fixed_prewarm_generation.is_some()
-            && agent_manager_replicas.is_none()
-        {
-            return Err("fixed-pin prewarm requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED for provider target fencing".into());
-        }
         if features.agent_shared_observation && agent_manager_replicas.is_none() {
             return Err("CHRONO_AGENT_SHARED_OBSERVATION_ENABLED requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED".into());
         }

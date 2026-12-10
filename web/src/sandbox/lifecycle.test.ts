@@ -17,14 +17,12 @@ describe('public Sandbox lifecycle presentation', () => {
     expect(sandboxUnavailableNotice(sandbox)).toContain('history remain available');
     expect(sandboxRefreshDelay(sandbox)).toBe(1500);
   });
-  it('keeps existing Agents readable and working while their service key updates', () => {
-    const sandbox = sandboxFixture('credential_rotating');
+  it('keeps existing Agents readable and working on an Active Sandbox', () => {
+    const sandbox = sandboxFixture();
     expect(sandboxChildrenReadable(sandbox)).toBe(true);
     expect(sandboxChildStatus(sandbox, 'working')).toBe('working');
-    expect(sandboxLifecycleLabel(sandbox)).toBe('Updating access');
-    expect(sandboxUnavailableNotice(sandbox)).toContain(
-      'Agents and conversations remain available',
-    );
+    expect(sandboxLifecycleLabel(sandbox)).toBe('Live');
+    expect(sandboxUnavailableNotice(sandbox)).toBeUndefined();
   });
   it.each(['active', 'paused'] as const)(
     'does not infer %s eligibility when unreported',
@@ -45,26 +43,22 @@ describe('public Sandbox lifecycle presentation', () => {
     });
   });
 
-  it.each(['capture', 'resume_writers'] as const)(
-    'keeps Live during %s without changing action eligibility',
-    (phase) => {
-      const sandbox = sandboxFixture();
-      const saving = {
-        ...sandbox,
-        lifecycle: {
-          pause: { allowed: false, reason: 'checkpoint_in_progress' as const },
-          revive: { allowed: false, reason: 'not_paused' as const },
-          checkpoint: { phase, startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
-        },
-      };
-      expect(sandboxLifecycleLabel(saving)).toBe('Live');
-      expect(sandboxRefreshDelay(saving)).toBe(1500);
-      expect(sandboxLifecycleAction(saving)).toMatchObject({
-        kind: 'pause_sandbox',
-        allowed: false,
-      });
-    },
-  );
+  it('keeps Live while work blocks Pause and keeps the fast cadence', () => {
+    const sandbox = sandboxFixture();
+    const saving = {
+      ...sandbox,
+      lifecycle: {
+        pause: { allowed: false, reason: 'work_in_progress' as const },
+        revive: { allowed: false, reason: 'not_paused' as const },
+      },
+    };
+    expect(sandboxLifecycleLabel(saving)).toBe('Live');
+    expect(sandboxRefreshDelay(saving)).toBe(1500);
+    expect(sandboxLifecycleAction(saving)).toMatchObject({
+      kind: 'pause_sandbox',
+      allowed: false,
+    });
+  });
 
   it('uses eligibility while preserving the separate Resume command', () => {
     expect(sandboxLifecycleAction(sandboxFixture('paused'))).toMatchObject({
@@ -88,9 +82,9 @@ describe('public Sandbox lifecycle presentation', () => {
         pause: { allowed: false, reason: 'not_active' as const },
         revive: { allowed: false, reason: 'work_in_progress' as const },
         operation: {
-          purpose: 'revive' as const,
-          phase: 'provision',
-          startedAt: '2026-09-08T00:00:00Z',
+          opKind: 'revive_sandbox' as const,
+          phase: 'executing' as const,
+          opId: 'revive-operation',
         },
       },
     };
@@ -102,15 +96,18 @@ describe('public Sandbox lifecycle presentation', () => {
     expect(sandboxRefreshDelay(resuming)).toBe(1500);
   });
 
-  it('keeps Pausing while its checkpoint is captured', () => {
+  it('keeps Pausing while rollback is fenced', () => {
     const sandbox = sandboxFixture('pausing');
     expect(
       sandboxLifecycleLabel({
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          checkpoint: { phase: 'capture', startedAt: '2026-09-08T00:00:00Z', epoch: 7 },
-          operation: { purpose: 'pause', phase: 'checkpoint', startedAt: '2026-09-08T00:00:00Z' },
+          operation: {
+            opKind: 'pause_sandbox',
+            phase: 'fencing_rollback',
+            opId: 'pause-operation',
+          },
         },
       }),
     ).toBe('Pausing');

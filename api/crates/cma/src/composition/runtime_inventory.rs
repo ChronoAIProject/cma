@@ -9,6 +9,7 @@ use layer3_adapter::SandboxAdapter;
 
 use crate::config::FeatureFlags;
 
+#[cfg(test)]
 pub(super) fn admin_state(
     features: FeatureFlags,
     settings: Arc<PlatformSettingsService>,
@@ -16,8 +17,19 @@ pub(super) fn admin_state(
     activity: Arc<ActivityService>,
     adapter: Arc<dyn SandboxAdapter>,
 ) -> AdminState {
+    admin_state_for_mode(features, settings, operators, activity, adapter, false)
+}
+
+pub(super) fn admin_state_for_mode(
+    features: FeatureFlags,
+    settings: Arc<PlatformSettingsService>,
+    operators: Arc<SandboxOperatorService>,
+    activity: Arc<ActivityService>,
+    adapter: Arc<dyn SandboxAdapter>,
+    zero_list: bool,
+) -> AdminState {
     let state = AdminState::new(settings, operators, activity);
-    if features.admin_runtime_inventory {
+    if features.admin_runtime_inventory && !zero_list {
         state.with_runtime_inventory(Arc::new(AdapterInventory(adapter)))
     } else {
         state

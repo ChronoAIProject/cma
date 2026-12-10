@@ -91,3 +91,57 @@ async fn stale_ready_profile_routes_refuse_read_and_ensure_but_allow_retirement(
         );
     }
 }
+
+#[tokio::test]
+async fn put_conversation_returns_resources_unavailable_for_retired_and_failed_bindings() {
+    for affinity in ["conversation", "source_user"] {
+        let (app, store) = app();
+        let path = "/api/v1/cmaeg/bindings/retired-binding";
+        let conversation = format!("{path}/conversations/test_conversation");
+        let mut input = body();
+        input["profile"]["environment"]["session_affinity"] = affinity.into();
+        input["profile_digest"] =
+            format!("sha256:{}", content_digest(&input["profile"]).unwrap()).into();
+        let created = app
+            .clone()
+            .oneshot(request("PUT", path, Some(input), Some(authority())))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        // Provisioning keeps retryable 409 binding_not_ready.
+        let provisioning = app
+            .clone()
+            .oneshot(request("PUT", &conversation, None, Some(authority())))
+            .await
+            .unwrap();
+        assert_eq!(provisioning.status(), StatusCode::CONFLICT);
+        assert_eq!(json_body(provisioning).await["code"], "binding_not_ready");
+
+        for state in [
+            BindingState::Failed {
+                reason: "failed".into(),
+            },
+            BindingState::Retired,
+        ] {
+            let mut binding = store.binding("retired-binding").await.unwrap().unwrap();
+            let revision = binding.revision;
+            binding.state = state;
+            binding.work = BindingWork::Idle;
+            binding
+                .advance_revision(layer2_core::now_rfc3339())
+                .unwrap();
+            store.save_binding(Some(revision), binding).await.unwrap();
+            let refused = app
+                .clone()
+                .oneshot(request("PUT", &conversation, None, Some(authority())))
+                .await
+                .unwrap();
+            assert_eq!(refused.status(), StatusCode::CONFLICT);
+            assert_eq!(
+                json_body(refused).await["code"],
+                "binding_resources_unavailable",
+                "affinity={affinity}"
+            );
+        }
+    }
+}

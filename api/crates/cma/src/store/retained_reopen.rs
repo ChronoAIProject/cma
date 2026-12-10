@@ -70,14 +70,23 @@ pub(super) async fn receipt(
     store: &MongoSandboxStore,
     id: &SandboxId,
 ) -> Result<Option<RetainedReopenReceipt>, SandboxStoreError> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
     let row = store
         .sandboxes
         .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::majority())
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
         .await
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::NotFound)?;
-    transaction::read_receipt(&row)
+    history::read_original(store, &row, &mut session, Some(ReadConcern::snapshot()))
+        .await
+        .map_err(ApplyError::domain)
 }
 
 pub(super) async fn admit(

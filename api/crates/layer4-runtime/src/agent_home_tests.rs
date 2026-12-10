@@ -2,11 +2,157 @@ use layer3_adapter::{AgentSlot, HomeFile, HomeSymlink};
 
 use super::*;
 
+pub(crate) async fn materialize(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    plan: &AgentHomePlan,
+) -> Result<PathBuf> {
+    let staged = stage_home(config, client, plan).await?;
+    staged.publish()
+}
+
+async fn stage_home(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    plan: &AgentHomePlan,
+) -> Result<StagedHome> {
+    let (stage, _) = create_home_stage(config, plan, false)?;
+    let mut cleanup = Cleanup::new(stage.staging.clone());
+    populate_home_stage(config, client, plan, &stage).await?;
+    cleanup.disarm();
+    Ok(stage)
+}
+
+fn recover_materialization(
+    config: &RuntimeConfig,
+    agent_id: &str,
+    operation_id: &str,
+) -> Result<Option<PathBuf>> {
+    safe_component(agent_id, "agent id")?;
+    let target = config.agent_home(agent_id);
+    let parent = target.parent().expect("an agent home has a parent");
+    if !existing_parents_are_directories(&config.home, parent)? {
+        return Ok(None);
+    }
+    let staging = staging_path(config, agent_id, operation_id);
+    let target_exists = real_directory_or_absent(&target, "agent home")?;
+    let staging_exists = real_directory_or_absent(&staging, "agent home staging path")?;
+    match (target_exists, staging_exists) {
+        (true, false) => Ok(Some(target)),
+        (false, true) => {
+            crate::fs_durability::remove_dir_all(&staging)
+                .map_err(home_io("remove incomplete staged agent home"))?;
+            Ok(None)
+        }
+        (false, false) => Ok(None),
+        (true, true) => Err(RuntimeError::rejected(
+            "agent_home_create_indeterminate",
+            "agent home has both staged and published directories",
+        )),
+    }
+}
+
+pub(crate) fn remove(config: &RuntimeConfig, agent_id: &str) -> Result<bool> {
+    safe_component(agent_id, "agent id")?;
+    let home = config.agent_home(agent_id);
+    let parent = home.parent().expect("an agent home has a parent");
+    if !existing_parents_are_directories(&config.home, parent)? {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(&home) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => {
+            return Err(RuntimeError::rejected(
+                "agent_home_invalid",
+                "agent home is not a directory",
+            ))
+        }
+        Err(error) => return Err(home_io("inspect agent home")(error)),
+    }
+    crate::fs_durability::remove_dir_all(&home).map_err(home_io("remove agent home"))?;
+    if let Some(parent) = home.parent() {
+        let _ = crate::fs_durability::remove_dir(parent);
+    }
+    Ok(true)
+}
+
+fn real_directory_or_absent(path: &Path, label: &str) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(RuntimeError::rejected(
+            "agent_home_invalid",
+            format!("{label} is not a real directory"),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(home_io("inspect agent home recovery path")(error)),
+    }
+}
+
+struct Cleanup(Option<PathBuf>);
+impl Cleanup {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = crate::fs_durability::remove_dir_all(&path);
+        }
+    }
+}
+
 fn config(name: &str) -> RuntimeConfig {
     let root = std::env::temp_dir().join(format!("cma-agent-home-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     RuntimeConfig::for_test(root)
+}
+
+#[test]
+fn equal_file_write_skips_abandoned_stage_and_preserves_mode_on_replay() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let config = config("write-stage-recovery");
+    let target = config.home.join("profile");
+    std::fs::write(&target, b"old").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let bytes = b"new profile";
+    let new_digest = format!("{:x}", Sha256::digest(bytes));
+    let previous = Some(format!("{:x}", Sha256::digest(b"old")));
+    let boot = "a".repeat(32);
+    let identity = serde_json::to_vec(&(&boot, "profile", &previous, &new_digest)).unwrap();
+    let stale = config
+        .home
+        .join(format!(".cma-write-{:x}", Sha256::digest(identity)));
+    std::fs::write(&stale, b"unclaimed partial").unwrap();
+    let request = layer3_adapter::AgentFileWriteRequest {
+        owner_access: true,
+        protected_paths: Vec::new(),
+        sandbox_id: config.sandbox_id.clone(),
+        runtime_generation: config.generation,
+        boot_id: boot,
+        path: "profile".into(),
+        expected_sha256: previous,
+        content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        directory: false,
+    };
+    let first = crate::agent_filesystem::write(&config, request.clone()).unwrap();
+    let replay = crate::agent_filesystem::write(&config, request).unwrap();
+    assert_eq!(first.sha256, new_digest);
+    assert_eq!(replay, first);
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert_eq!(
+        std::fs::metadata(target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(std::fs::read(stale).unwrap(), b"unclaimed partial");
+    std::fs::remove_dir_all(config.home).unwrap();
 }
 
 #[tokio::test]

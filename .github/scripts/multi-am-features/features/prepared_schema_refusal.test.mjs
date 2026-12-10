@@ -124,7 +124,8 @@ test('cleanup retains a schema restoration failure alongside the assertion failu
 
 
 test('the public pause must commit during the exact prepared Ready transaction', async () => {
-  const before = {agentId: 'agent-1', sandboxId: 'sandbox-1', state: 'starting', step: 'open_conversation',
+  const before = {agentId: 'agent-1', sandboxId: 'sandbox-1', state: 'starting',
+    operation: {kind: 'start_agent', phase: 'executing', fence: 2, originatingFence: 1, idSha256: 'b'.repeat(64)},
     sandboxStatus: 'active', receipt_count: 2, conversation_unpublished: true, ready_fences_absent: true,
     transactionSha256: 'a'.repeat(64)};
   const record = {operationId: 'op-1'};

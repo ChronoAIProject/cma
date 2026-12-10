@@ -24,7 +24,7 @@ impl StaleTurnProducer for ProducerWithoutReceipt {
         Err(StaleTurnHold::Unconfirmed)
     }
 
-    async fn request_stale_turn_stop(&self, _: &StaleTurnTarget) -> Result<(), StaleTurnHold> {
+    async fn request_stale_turn_stop(&self, _: &StaleTurnStopRequest) -> Result<(), StaleTurnHold> {
         self.stops.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

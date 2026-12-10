@@ -5,7 +5,10 @@ impl OperatorError {
         match error {
             SandboxStoreError::Budget(_)
             | SandboxStoreError::AdmissionPaused
-            | SandboxStoreError::SessionCapacityUnavailable => Self::Unavailable(error.to_string()),
+            | SandboxStoreError::SessionCapacityUnavailable
+            | SandboxStoreError::TransactionCleanupCapacityExhausted => {
+                Self::Unavailable(error.to_string())
+            }
             SandboxStoreError::GlobalCapacityReached => Self::Unavailable(error.to_string()),
             SandboxStoreError::NotFound => Self::NotFound,
             SandboxStoreError::InvalidPage | SandboxStoreError::FirstMessageAttributionInvalid => {
@@ -35,6 +38,7 @@ impl OperatorError {
             | SandboxStoreError::InvalidTransaction(_) => Self::InvalidState(error.to_string()),
             SandboxStoreError::Unavailable(_)
             | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+            | SandboxStoreError::RetainedRuntimeUnverified
             | SandboxStoreError::Corrupt(_) => Self::Unavailable(error.to_string()),
         }
     }

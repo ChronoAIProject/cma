@@ -6,7 +6,7 @@ use super::{
 use crate::{AdapterError, HomeVolumeMode};
 use serde_json::json;
 
-const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
+const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 
 mod authority_tests;
 
@@ -38,7 +38,7 @@ async fn fixture(ready: bool) -> (Fixture, NativePoolClaim) {
     fixture.client.config.native_claim_guard_enabled = true;
     fixture.state.lock().unwrap().rows.insert(POD.into(), json!({
         "apiVersion":"v1", "kind":"Pod",
-        "metadata":{"name":"warm-pod", "namespace":"cma-test", "uid":"pod-uid",
+        "metadata":{"name":"warm-member", "namespace":"cma-test", "uid":"pod-uid",
             "labels":{"cma/control-plane":"cma-test", "agents.x-k8s.io/sandbox-name-hash":super::super::pods::name_hash("warm-member")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox", "name":"warm-member", "uid":"member-uid", "controller":true}]},
         "status":{"phase":"Running", "podIP":"10.0.0.7",

@@ -413,10 +413,7 @@ impl layer3_adapter::ConversationInputGuard for RefreshInputGuard {
                     && matches!(op.intent, AgentOperationIntent::RefreshContext { .. })
             })
             || parent.owner != agent.owner
-            || !matches!(
-                parent.status,
-                super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating
-            )
+            || parent.status != super::SandboxStatus::Active
             || parent.lifecycle.checkpoint_capture.is_some()
         {
             return Err(refused());

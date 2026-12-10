@@ -1,7 +1,9 @@
-use super::{bounded, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken};
+use super::{
+    bounded, AgentPlacementTarget, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken,
+};
 use crate::AgentId;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::{task::JoinHandle, time::Instant};
@@ -25,6 +27,7 @@ pub(super) enum WriteOutcome {
 pub(super) struct LeaseWrite {
     task: tokio::sync::Mutex<Option<JoinHandle<WriteOutcome>>>,
     result: Mutex<Option<WriteOutcome>>,
+    target: Option<Arc<OnceLock<AgentPlacementTarget>>>,
 }
 
 pub(super) const OPERATION_LIMIT: Duration = Duration::from_secs(23);
@@ -34,9 +37,15 @@ impl LeaseWrite {
         store: Arc<dyn OwnershipStore>,
         agent: AgentId,
         instance: String,
+        expected: Option<AgentPlacementTarget>,
     ) -> Arc<Self> {
         let started = Instant::now();
-        Self::spawn(async move {
+        let target = Arc::new(OnceLock::new());
+        if let Some(expected) = expected {
+            let _ = target.set(expected);
+        }
+        let resolved = target.clone();
+        Self::spawn(Some(target), async move {
             if Instant::now() >= started + OPERATION_LIMIT {
                 return WriteOutcome::NotIssued(unresolved());
             }
@@ -47,15 +56,29 @@ impl LeaseWrite {
             if let Err(error) = membership.require_compatible() {
                 return WriteOutcome::NotIssued(error);
             }
+            if resolved.get().is_none() {
+                match bounded(store.placement_target(&agent)).await {
+                    Ok(Some(target)) => {
+                        if target.agent_id != agent {
+                            return WriteOutcome::NotIssued(OwnershipError::Stale);
+                        }
+                        let _ = resolved.set(target);
+                    }
+                    Ok(None) if store.parent_placement().is_none() => (),
+                    Ok(None) => return WriteOutcome::NotIssued(OwnershipError::Stale),
+                    Err(error) => return WriteOutcome::NotIssued(error),
+                }
+            }
             if Instant::now() >= started + OPERATION_LIMIT {
                 return WriteOutcome::NotIssued(unresolved());
             }
-            match tokio::time::timeout_at(
-                started + OPERATION_LIMIT,
-                store.acquire(&agent, &instance),
-            )
-            .await
-            {
+            let attempt = async {
+                match resolved.get() {
+                    Some(target) => store.acquire_target(target, &instance).await,
+                    None => store.acquire(&agent, &instance).await,
+                }
+            };
+            match tokio::time::timeout_at(started + OPERATION_LIMIT, attempt).await {
                 Ok(Ok(lease)) => WriteOutcome::Acquired {
                     started,
                     now_ms: membership.now_ms,
@@ -78,7 +101,7 @@ impl LeaseWrite {
             + 'static,
     ) -> Arc<Self> {
         let until = Instant::now() + OPERATION_LIMIT;
-        Self::spawn(async move {
+        Self::spawn(None, async move {
             if Instant::now() >= until {
                 return WriteOutcome::NotIssued(unresolved());
             }
@@ -92,12 +115,18 @@ impl LeaseWrite {
     }
 
     fn spawn(
+        target: Option<Arc<OnceLock<AgentPlacementTarget>>>,
         operation: impl std::future::Future<Output = WriteOutcome> + Send + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
             task: tokio::sync::Mutex::new(Some(tokio::spawn(operation))),
             result: Mutex::new(None),
+            target,
         })
+    }
+
+    pub(super) fn placement_target(&self) -> Option<&AgentPlacementTarget> {
+        self.target.as_deref()?.get()
     }
 
     pub(super) fn completed(&self) -> Option<WriteOutcome> {

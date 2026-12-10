@@ -3,7 +3,7 @@ use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
+#[cfg(test)]
 use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
@@ -17,15 +17,6 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    pub(crate) fn into_runtime_frame(self, operation_id: String) -> CredentialFrame {
-        CredentialFrame {
-            operation_id,
-            value: RuntimeCredential::new(self.value.expose()),
-            custody_generation: Some(self.authority.generation),
-            github_route: self.github_route,
-        }
-    }
-
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
         let expected = sandbox.credential.selected_connection();
         match (expected, &self.github_route) {
@@ -104,6 +95,7 @@ pub(crate) enum CredentialCustodyError {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialCustody: Send + Sync {
+    #[cfg(test)]
     async fn requires_no_resend(&self, _sandbox: &Sandbox) -> Result<bool, CredentialCustodyError> {
         Ok(false)
     }
@@ -116,6 +108,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "issuance custody is not supported".into(),
         ))
     }
+    #[cfg(test)]
     async fn begin_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -125,6 +118,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "issuance custody is not supported".into(),
         ))
     }
+    #[cfg(test)]
     async fn accept_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -135,23 +129,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
             "issuance custody is not supported".into(),
         ))
     }
-    async fn has_retirement_receipt(
-        &self,
-        _sandbox: &Sandbox,
-        _intent: &super::CredentialIssuance,
-    ) -> Result<bool, CredentialCustodyError> {
-        Ok(false)
-    }
-    async fn record_retirement_receipt(
-        &self,
-        _sandbox: &Sandbox,
-        _intent: &super::CredentialIssuance,
-        _receipt: &crate::auth::keys::CredentialRetirementReceipt,
-    ) -> Result<(), CredentialCustodyError> {
-        Err(CredentialCustodyError::Unavailable(
-            "credential retirement receipts are not supported".into(),
-        ))
-    }
+    #[cfg(test)]
     async fn observe_issuance(
         &self,
         _sandbox: &Sandbox,
@@ -176,6 +154,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialCustodyError>;
+    #[cfg(test)]
     async fn delete(
         &self,
         sandbox_id: &SandboxId,
@@ -190,6 +169,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialRevocation>, CredentialCustodyError>;
+    #[cfg(test)]
     async fn delete_revocation(
         &self,
         sandbox_id: &SandboxId,
@@ -261,35 +241,12 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
         false
     }
 
-    async fn retire_channel(
-        &self,
-        _sandbox: &Sandbox,
-        _agents: &dyn crate::sandbox::worker::LiveAgentStopper,
-        _now: SystemTime,
-    ) -> Result<bool, CredentialError> {
-        Ok(false)
-    }
     /// Check authority before any phase that will restore runtime access.
     /// Ordinary credentials retain their existing lifecycle authorization.
     async fn require_lifecycle_restore(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Ok(())
     }
-    async fn commit_channel_phase(
-        &self,
-        _sandbox: &Sandbox,
-        _mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
-    ) -> Result<bool, CredentialError> {
-        Ok(false)
-    }
-    async fn restore_channel_credential(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<bool, CredentialError> {
-        Ok(false)
-    }
-    async fn publish_channel_active(&self, _sandbox: &Sandbox) -> Result<bool, CredentialError> {
-        Ok(false)
-    }
+    #[cfg(test)]
     async fn issue(
         &self,
         sandbox: &Sandbox,
@@ -301,11 +258,14 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
         sandbox_id: &SandboxId,
         generation: u64,
     ) -> Result<Option<CredentialMaterial>, CredentialError>;
+    #[cfg(test)]
     async fn custodied(
         &self,
         sandbox_id: &SandboxId,
     ) -> Result<Vec<CredentialMaterial>, CredentialError>;
+    #[cfg(test)]
     async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError>;
+    #[cfg(test)]
     async fn forget_provider(
         &self,
         sandbox_id: &SandboxId,
@@ -321,12 +281,7 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
     }
     async fn revoke(&self, sandbox: &Sandbox, provider_key_id: &str)
         -> Result<(), CredentialError>;
-    async fn retirement_authority_version(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        Ok(None)
-    }
+    #[cfg(test)]
     async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Ok(())
     }

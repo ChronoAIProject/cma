@@ -1,5 +1,18 @@
 use super::*;
 use layer2_core::admission::PendingHomesChange;
+use sha2::{Digest, Sha256};
+
+fn correction_id(observed: u64, actor: &SubjectId, reason: &str, now: u64) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"cma:pending-home-correction:v1:");
+    for value in [actor.as_str(), reason] {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    digest.update(observed.to_be_bytes());
+    digest.update(now.to_be_bytes());
+    format!("pending_launch_homes_change:{:x}", digest.finalize())
+}
 
 impl PendingLaunchHomes {
     pub(in crate::store) async fn correct(
@@ -11,7 +24,9 @@ impl PendingLaunchHomes {
         now: u64,
     ) -> Result<PendingHomesReconciliation, StoreError> {
         self.require_ready().await?;
-        let id = format!("pending_launch_homes_change:{}", uuid::Uuid::new_v4());
+        // The correction identity is stable across transaction retries. A
+        // retry must inspect the durable evidence before touching the counter.
+        let id = correction_id(observed_pending, actor, reason, now);
         match self
             .transaction(Operation::Correct(Correction {
                 observed: observed_pending,
@@ -52,6 +67,37 @@ impl PendingLaunchHomes {
         if dry_run {
             return Ok(result);
         }
+        if let Some(existing) = self
+            .settings
+            .find_one(doc! {"_id": id})
+            .session(&mut *session)
+            .await?
+        {
+            require_version(&existing).map_err(StoreError::Malformed)?;
+            let stored = existing
+                .get("record")
+                .cloned()
+                .ok_or_else(|| unavailable("pending home correction evidence missing"))?;
+            let stored: PendingHomesChange = mongodb::bson::deserialize_from_bson(stored)
+                .map_err(|_| unavailable("pending home correction evidence malformed"))?;
+            if stored.actor != *actor
+                || stored.reason != reason
+                || stored.at != now
+                || stored.old_pending_launch_homes != observed_pending
+                || !existing
+                    .get_i64("ledger_fence")
+                    .is_ok_and(|fence| fence > 0)
+            {
+                return Err(unavailable("pending home correction evidence conflicts").into());
+            }
+            return Ok(PendingHomesReconciliation {
+                previous_pending_launch_homes: stored.old_pending_launch_homes,
+                expected_pending_launch_homes: stored.new_pending_launch_homes,
+                pending_launch_homes: stored.new_pending_launch_homes,
+                dry_run: false,
+                corrected: stored.old_pending_launch_homes != stored.new_pending_launch_homes,
+            });
+        }
         if observed_pending != observation.pending {
             return Err(StoreError::RevisionConflict {
                 expected: observed_pending,
@@ -66,7 +112,8 @@ impl PendingLaunchHomes {
             old_pending_launch_homes: observation.pending,
             new_pending_launch_homes: observation.expected,
         };
-        let record = change.activity_record()?;
+        let mut record = change.activity_record()?;
+        record.id = layer2_core::ActivityId(id.replacen("pending_launch_homes_change:", "act_", 1));
         let settings = self
             .settings
             .find_one(doc! {"_id": "platform"})
@@ -80,7 +127,18 @@ impl PendingLaunchHomes {
         super::super::launch_home_capacity::fence(&self.admissions, session)
             .await
             .map_err(capacity_error)?;
+        let ledger = self
+            .admissions
+            .find_one(fence_key())
+            .session(&mut *session)
+            .await?
+            .ok_or_else(|| unavailable("pending home quota fence missing"))?;
+        let ledger_fence = ledger
+            .get_i64("fence")
+            .or_else(|_| ledger.get_i32("fence").map(i64::from))
+            .map_err(|_| unavailable("pending home quota fence malformed"))?;
         let mut filter = fence_key();
+        filter.insert("fence", ledger_fence);
         if observation.pending == 0 {
             filter.insert(
                 "$or",
@@ -108,8 +166,13 @@ impl PendingLaunchHomes {
         }
         let evidence = mongodb::bson::serialize_to_bson(&change)
             .map_err(|_| unavailable("serialize pending home correction"))?;
-        self.settings.insert_one(doc! {"_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": evidence})
-            .session(&mut *session).await?;
+        self.settings
+            .insert_one(doc! {
+                "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "ledger_fence": ledger_fence, "record": evidence,
+            })
+            .session(&mut *session)
+            .await?;
         self.activity
             .insert_one(ActivityDoc::from_record(&record))
             .session(session)

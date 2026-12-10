@@ -75,6 +75,18 @@ fn inspect_lineage_target(
             CommandFailureCode::AgentUnavailable,
         ));
     }
+    // A queued message targeting a paused Sandbox + paused Agent cannot claim
+    // the lane before revival is scheduled; jump straight to `prepare_queued`.
+    if sandbox.status == SandboxStatus::Paused
+        && agent.status == AgentStatus::Paused
+        && matches!(
+            command.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        )
+        && !command.receipt.envelope.has_startup_command_authority()
+    {
+        return Err(CommandReadiness::NeedsPreparation);
+    }
     if agent.status != AgentStatus::Ready
         && matches!(
             command.receipt.envelope.command,
@@ -86,11 +98,6 @@ fn inspect_lineage_target(
             agent_id = %agent.id, sandbox_id = %sandbox.id,
             agent_status = ?agent.status, sandbox_status = ?sandbox.status,
             error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
-    }
-    // Publication is durable work driven by the recovery worker. A queued
-    // append can wait without taking another command claim or owner scope.
-    if command.awaits_connection_publication(agent, sandbox) {
-        return Err(CommandReadiness::WaitingForAttachment);
     }
     // Ordinary appends behind a live turn or an unsettled first message need
     // neither an ownership claim nor revival. The driver will re-read durable
@@ -124,11 +131,21 @@ fn inspect_lineage_target(
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
+        self.check_queued_with_authority(command).await.0
+    }
+
+    async fn check_queued_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> (CommandReadiness, Option<CommandExecutionAuthorization>) {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
-            return CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked);
+            return (
+                CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked),
+                None,
+            );
         }
         if super::trigger_execution::is_first_message(command) {
-            return self
+            let readiness = self
                 .operations
                 .trigger_ready_for_claim(command)
                 .await
@@ -137,10 +154,11 @@ impl AgentCommandExecution for ResourceCommandExecution {
                     CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
                     _ => CommandReadiness::Retry,
                 });
+            return (readiness, None);
         }
         match self.checked(command).await {
-            Ok(_) => CommandReadiness::Ready,
-            Err(readiness) => readiness,
+            Ok(authority) => (CommandReadiness::Ready, Some(authority)),
+            Err(readiness) => (readiness, None),
         }
     }
 
@@ -155,6 +173,14 @@ impl AgentCommandExecution for ResourceCommandExecution {
     }
 
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
+        self.execute_with_authority(command, None).await
+    }
+
+    async fn execute_with_authority(
+        &self,
+        command: &AdmittedAgentCommand,
+        prechecked: Option<CommandExecutionAuthorization>,
+    ) -> CommandAttempt {
         if matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }) {
             return CommandAttempt::Reject(CommandFailureCode::AuthorityRevoked);
         }
@@ -164,10 +190,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 Err(error) => classify(error),
             };
         }
-        let authority = match self.checked(command).await {
-            Ok(authority) => authority,
-            Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
-            Err(_) => return CommandAttempt::Retry,
+        let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
+            Some(authority) => authority,
+            None => match self.checked(command).await {
+                Ok(authority) => authority,
+                Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
+                Err(_) => return CommandAttempt::Retry,
+            },
         };
         // Renewal changes the stored expiry while provider IO is pending. Use
         // that current lease, retaining the exact original claim and receipt.
@@ -188,6 +217,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
             || current.status.is_terminal()
         {
             return CommandAttempt::Retry;
+        }
+        // Authorization and lease readback can consume the remaining cancel
+        // window. A late attempt must leave the selected turn undisturbed.
+        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+            && current.queue_expired(&layer2_core::now_rfc3339())
+        {
+            return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
         match observe_command_preparation(
             &current,

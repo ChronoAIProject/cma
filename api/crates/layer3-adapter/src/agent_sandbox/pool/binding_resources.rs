@@ -1,8 +1,20 @@
 use super::{
-    api_error, management::target, model, rejected, retirement, AgentSandboxPools,
-    NativePoolBinding, Result,
+    api_error, management::target, model, rejected, AgentSandboxPools, NativePoolBinding, Result,
 };
 use kube::{api::DynamicObject, ResourceExt};
+
+/// Retirement markers written by the retired v1 controllers on historical pools.
+const RETIRING: &str = "cma/native-pool-retiring";
+const COLD_RETIRING: &str = "cma/native-cold-pool-retiring";
+
+pub(super) fn admitting(pool: &DynamicObject) -> Result<()> {
+    if pool.annotations().contains_key(RETIRING) || pool.annotations().contains_key(COLD_RETIRING) {
+        return Err(rejected(
+            "native pool is retiring and refuses new admission",
+        ));
+    }
+    Ok(())
+}
 
 impl AgentSandboxPools {
     pub(super) async fn bound_resources(
@@ -97,7 +109,7 @@ impl AgentSandboxPools {
             model::verify_identity(pool, &desired_pool)?;
             authority(pool)?;
             if template.is_none() {
-                retirement::admitting(pool)?;
+                admitting(pool)?;
             }
             Some(desired_pool)
         } else {

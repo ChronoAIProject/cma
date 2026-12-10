@@ -15,7 +15,7 @@ export function useSandboxPageNavigation(
   const [chosen, setChosen] = useState(() => readSandboxTab(window.location.search));
   const [initial, setInitial] = useState<SandboxTab>();
   if (initial === undefined && sandbox !== undefined)
-    setInitial(['provisioning', 'installing'].includes(sandbox.status) ? 'activity' : 'overview');
+    setInitial(sandbox.status === 'provisioning' ? 'activity' : 'overview');
   const tab = chosen ?? initial ?? 'overview';
 
   useDocumentTitle(sandbox?.name, 'task');

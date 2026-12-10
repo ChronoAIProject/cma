@@ -167,7 +167,7 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             runtime_image,
             cpu_millis: self.capacity.cpu_millis,
             memory_mib: self.capacity.memory_mib,
-            nyxid_services: inline
+            service_scopes: inline
                 .permissions
                 .services
                 .iter()

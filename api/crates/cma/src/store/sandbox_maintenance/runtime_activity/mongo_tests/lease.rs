@@ -49,3 +49,96 @@ async fn observer_refuses_indeterminate_leases_and_accepts_valid_expiry_on_both_
     assert_eq!(observe(&store, &sandbox.id).await.vector, before.vector);
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn observer_requires_exact_ready_settlement_for_retained_sandbox_operations() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::serialize_to_document;
+
+    let (client, name, store) = database().await;
+    for (id, segmented) in [
+        ("sbx_retained_legacy", false),
+        ("sbx_retained_segmented", true),
+    ] {
+        let (sandbox, mut agent) = fixture(&store, id).await;
+        super::refusal_matrix::seed_created_open_history(&store, &mut agent).await;
+        if segmented {
+            store.install_segmented_control_fixture(&agent).await;
+        }
+        let query = doc! {"_id": agent.id.as_str()};
+        for (kind, operation_id) in [
+            (MajorOpKind::PauseSandbox, "fixture-pause"),
+            (MajorOpKind::ReviveSandbox, "fixture-revive"),
+            (MajorOpKind::UpdateSandboxImage, "fixture-update"),
+        ] {
+            let mut lease =
+                ActiveOpLease::successor(None, operation_id.into(), kind, "member".into(), 1_000)
+                    .unwrap();
+            lease.op_fence = 18;
+            let revision = i64::try_from(agent.revision).unwrap();
+            let marker = doc! {
+                "operation_id": operation_id,
+                "op_fence": 18_i64,
+                "observation_generation": revision,
+            };
+            store
+                .agents
+                .update_one(
+                    query.clone(),
+                    doc! {"$set": {"op_lease": serialize_to_document(&lease).unwrap(),
+                    "agent_settled_operation": &marker}},
+                )
+                .await
+                .unwrap();
+            assert!(!observe(&store, &sandbox.id).await.has_activity());
+
+            for stale in [
+                doc! {"operation_id": "old-operation", "op_fence": 18_i64,
+                "observation_generation": revision},
+                doc! {"operation_id": operation_id, "op_fence": 17_i64,
+                "observation_generation": revision},
+                doc! {"operation_id": operation_id, "op_fence": 18_i64,
+                "observation_generation": revision + 1},
+            ] {
+                store
+                    .agents
+                    .update_one(
+                        query.clone(),
+                        doc! {"$set": {"agent_settled_operation": stale}},
+                    )
+                    .await
+                    .unwrap();
+                assert!(observe(&store, &sandbox.id).await.has_activity());
+            }
+            store
+                .agents
+                .update_one(
+                    query.clone(),
+                    doc! {"$unset": {"agent_settled_operation": ""}},
+                )
+                .await
+                .unwrap();
+            assert!(observe(&store, &sandbox.id).await.has_activity());
+            store
+                .agents
+                .update_one(
+                    query.clone(),
+                    doc! {"$set": {"agent_settled_operation": marker,
+                    "record.work.live_skills": [{"status": "pending"}]}},
+                )
+                .await
+                .unwrap();
+            assert!(observe(&store, &sandbox.id).await.has_activity());
+            store
+                .agents
+                .update_one(
+                    query.clone(),
+                    doc! {"$unset": {"record.work.live_skills": ""}},
+                )
+                .await
+                .unwrap();
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}

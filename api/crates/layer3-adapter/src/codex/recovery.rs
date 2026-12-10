@@ -7,9 +7,9 @@ use sha2::{Digest, Sha256};
 use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
-    RuntimeAdoptionRequest, RuntimeRecovery, RuntimeRecoveryInspection,
-    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence,
-    RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, RuntimeRecovery,
+    RuntimeRecoveryInspection, RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest,
+    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
 };
 
 use super::CodexAdapter;
@@ -22,30 +22,8 @@ const LIMIT: usize = 64 * 1024;
 
 #[async_trait::async_trait]
 impl RuntimeRecovery for CodexAdapter {
-    async fn prove_agent_process_closed(
-        &self,
-        handle: &crate::RuntimeHandle,
-        proof: &crate::wire::AgentProcessCloseProof,
-    ) -> Result<bool> {
-        self.hosted.prove_agent_process_closed(handle, proof).await
-    }
-
-    async fn close_confirmed_agent_open(
-        &self,
-        handle: &crate::RuntimeHandle,
-        request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
-    ) -> Result<()> {
-        self.hosted
-            .close_confirmed_agent_open(handle, request)
-            .await
-    }
-
-    async fn fence_agent_restart(
-        &self,
-        handle: &crate::RuntimeHandle,
-        request: &crate::wire::AgentRestartFence,
-    ) -> Result<()> {
-        self.hosted.fence_agent_restart(handle, request).await
+    async fn observe_runtime(&self, handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        self.hosted.observe_runtime_exact(handle).await
     }
 
     async fn inspect_idle_reopen(
@@ -89,10 +67,11 @@ impl RuntimeRecovery for CodexAdapter {
     async fn suspend_nonexecuting_recovery(
         &self,
         request: &NonexecutingRecoveryVerification,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         let proof = self.fresh_nonexecuting_proof(request).await?;
         self.hosted
-            .suspend_nonexecuting_runtime(&request.source, &proof)
+            .suspend_nonexecuting_runtime(&request.source, &proof, permit)
             .await
     }
 

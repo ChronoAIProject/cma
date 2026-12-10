@@ -125,12 +125,10 @@ async fn retained_summary_upper_bound_fits_one_mib_with_maximum_filter_and_numer
         search: "\"".repeat(128),
         statuses: vec![
             Status::Provisioning,
-            Status::Installing,
             Status::Active,
             Status::Pausing,
             Status::Paused,
             Status::Reviving,
-            Status::CredentialRotating,
             Status::Rotating,
             Status::Retiring,
             Status::Retired,

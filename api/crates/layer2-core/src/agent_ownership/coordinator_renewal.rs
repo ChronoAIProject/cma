@@ -238,6 +238,43 @@ impl OwnershipCoordinator {
             }
         }
     }
+
+    /// Ensure the placement view has fresh validity before a receiver challenge.
+    /// Renews the local member lease when the local deadline limits placement;
+    /// otherwise refreshes peer membership from the store.
+    pub async fn refresh_placement_for_grant(
+        &self,
+        min_remaining: Duration,
+    ) -> Result<ConfirmedMembership, OwnershipError> {
+        let local_limited = {
+            let current = *self.member_deadline.lock().unwrap();
+            current.saturating_duration_since(Instant::now()) <= min_remaining
+        };
+        if local_limited {
+            let _maintenance = self.maintenance.lock().await;
+            let still_limited = {
+                let current = *self.member_deadline.lock().unwrap();
+                current.saturating_duration_since(Instant::now()) <= min_remaining
+            };
+            if still_limited {
+                if self.refresh_membership().await?.is_none() {
+                    return Err(OwnershipError::Unavailable(
+                        "member lease renewal skipped during placement refresh".into(),
+                    ));
+                }
+            } else {
+                self.refresh_membership_view().await?;
+            }
+        } else {
+            self.refresh_membership_view().await?;
+        }
+        match &*self.membership_updates.borrow() {
+            MembershipUpdate::Confirmed(view) if Instant::now() < view.valid_until => {
+                Ok(view.clone())
+            }
+            _ => Err(OwnershipError::Stale),
+        }
+    }
 }
 
 pub(super) fn renewal_obsolete(authority: &Authority) -> bool {

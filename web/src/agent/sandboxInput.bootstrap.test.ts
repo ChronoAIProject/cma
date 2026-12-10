@@ -18,9 +18,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(['provisioning', 'installing'] as const)(
+it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
   'permits only v2 bootstrap input from fresh exact Agent and %s parent evidence',
-  async (status) => {
+  async (opKind) => {
     const parent = deferred<SandboxDetail>();
     const detail = deferred<AgentDetail>();
     const readAgent = vi.fn(() => detail.promise);
@@ -34,11 +34,11 @@ it.each(['provisioning', 'installing'] as const)(
     expect(view.result.current.inputAvailability.allowed).toBe(false);
     await act(async () => detail.resolve(BOOTSTRAP_AGENT));
     expect(view.result.current.inputAvailability.allowed).toBe(false);
-    await act(async () => parent.resolve(bootstrapSandbox(status)));
+    await act(async () => parent.resolve(bootstrapSandbox(opKind)));
     expect(view.result.current.inputAvailability).toEqual({ allowed: true });
     expect(view.result.current.resourceAvailability.state).toBe('inactive');
     expect(view.result.current.progressObservation).toMatchObject({
-      sandbox: { status },
+      sandbox: { status: 'provisioning' },
       stale: false,
     });
   },
@@ -105,6 +105,15 @@ it.each([
   ['unknown viewer', BOOTSTRAP_AGENT, bootstrapSandbox(), undefined],
   ['missing lifecycle', BOOTSTRAP_AGENT, { ...bootstrapSandbox(), lifecycle: undefined }, 'alice'],
   [
+    'missing parent operation',
+    BOOTSTRAP_AGENT,
+    {
+      ...bootstrapSandbox(),
+      lifecycle: { ...bootstrapSandbox().lifecycle!, operation: undefined },
+    },
+    'alice',
+  ],
+  [
     'unrelated parent transition',
     BOOTSTRAP_AGENT,
     { ...bootstrapSandbox(), status: 'reviving' },
@@ -124,34 +133,38 @@ it.each([
       lifecycle: {
         ...bootstrapSandbox().lifecycle!,
         operation: {
-          purpose: 'pause',
-          phase: 'pause_agents',
-          startedAt: BOOTSTRAP_AGENT.createdAt,
+          opKind: 'pause_sandbox',
+          phase: 'executing',
+          opId: 'pause-operation',
         },
       },
     },
     'alice',
   ],
   [
-    'parent checkpoint',
+    'provision rollback',
     BOOTSTRAP_AGENT,
     {
       ...bootstrapSandbox(),
       lifecycle: {
         ...bootstrapSandbox().lifecycle!,
-        checkpoint: { phase: 'capture', epoch: 1, startedAt: BOOTSTRAP_AGENT.createdAt },
+        operation: { opId: 'rollback', opKind: 'provision_sandbox', phase: 'fencing_rollback' },
       },
     },
     'alice',
   ],
   [
-    'checkpoint refusal',
+    'prepared claim rollback',
     BOOTSTRAP_AGENT,
     {
-      ...bootstrapSandbox(),
+      ...bootstrapSandbox('claim_prepared_sandbox'),
       lifecycle: {
-        ...bootstrapSandbox().lifecycle!,
-        pause: { allowed: false, reason: 'checkpoint_in_progress' },
+        ...bootstrapSandbox('claim_prepared_sandbox').lifecycle!,
+        operation: {
+          opId: 'claim-prepared',
+          opKind: 'claim_prepared_sandbox',
+          phase: 'fencing_rollback',
+        },
       },
     },
     'alice',

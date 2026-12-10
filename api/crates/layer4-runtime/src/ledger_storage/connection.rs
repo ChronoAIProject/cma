@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use rusqlite::{limits::Limit, Connection, OpenFlags};
 
-use super::{invalid, paths, storage_error, MAX_VALUE_BYTES};
+use super::{diagnostics, invalid, paths, storage_error, MAX_VALUE_BYTES};
 use crate::failure::Result;
+
+const VACUUM_PAGES: u32 = 64;
 
 pub(super) fn open(
     directory: &Path,
@@ -27,6 +29,9 @@ pub(super) fn open(
     }
     .map_err(|_| storage_error())?;
     configure(&connection, pages)?;
+    if create {
+        initialize_incremental(&connection)?;
+    }
     // Hot-journal recovery may run while SQLite first opens the schema. Establish
     // a file and directory barrier before any recovered state can authorize work.
     File::open(directory.join("ledger.sqlite3"))
@@ -34,6 +39,44 @@ pub(super) fn open(
         .map_err(|_| storage_error())?;
     crate::fs_durability::sync_directory(directory).map_err(|_| storage_error())?;
     Ok((connection, lock))
+}
+
+pub(super) fn initialize_incremental(connection: &Connection) -> Result<()> {
+    // SQLite can add pointer maps only before the first schema write. A
+    // retained database must go through detached format conversion.
+    connection
+        .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+        .map_err(|error| {
+            diagnostics::sqlite("storage.incremental.initialize", &error, storage_error)
+        })?;
+    if !is_incremental(connection)? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn is_incremental(connection: &Connection) -> Result<bool> {
+    connection
+        .pragma_query_value(None, "auto_vacuum", |row| row.get::<_, u32>(0))
+        .map(|mode| mode == 2)
+        .map_err(|error| diagnostics::sqlite("storage.incremental.readback", &error, storage_error))
+}
+
+pub(crate) fn reclaim_incremental(connection: &Connection) -> Result<u32> {
+    // SQLite emits a row for each page. Step through the complete statement so
+    // finalization cannot stop it early or hide a failure on a later page.
+    let reclaim = || -> rusqlite::Result<u32> {
+        let mut statement =
+            connection.prepare(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES})"))?;
+        let mut rows = statement.query([])?;
+        let mut reclaimed = 0;
+        while rows.next()?.is_some() {
+            reclaimed += 1;
+        }
+        Ok(reclaimed)
+    };
+    reclaim()
+        .map_err(|error| diagnostics::sqlite("storage.incremental.reclaim", &error, storage_error))
 }
 
 pub(super) fn configure(connection: &Connection, pages: u32) -> Result<()> {

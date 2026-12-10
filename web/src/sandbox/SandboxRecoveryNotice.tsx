@@ -4,7 +4,10 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Presence } from '../ui/Presence';
 import { lifecycleStageCopy, sandboxProgressCopy } from '../vocabulary/sandboxProgress';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import {
+  sandboxCurrentOperationResult,
+  sandboxHasParkedRuntimeUpdate,
+} from './parkedRuntimeUpdate';
 import { useRecoveryCompletion } from './useRecoveryCompletion';
 import './SandboxRecoveryNotice.css';
 
@@ -44,16 +47,17 @@ export function SandboxRecoveryNotice({
   const completion = useRecoveryCompletion(sandbox, stale);
   const operation = sandbox.lifecycle?.operation;
   const interruption = sandbox.lifecycle?.interruption;
-  const recovering = sandbox.status === 'reviving' || operation?.purpose === 'revive';
+  const recovering = sandbox.status === 'reviving' || operation?.opKind === 'revive_sandbox';
   const parked = sandboxHasParkedRuntimeUpdate(sandbox);
   const failed = sandboxRecoveryFailed(sandbox);
   const cause = interruptionReason(sandbox);
   const stage = operation === undefined ? undefined : lifecycleStageCopy[operation.phase];
+  const result = sandboxCurrentOperationResult(sandbox.lifecycle);
   const activeCause =
     interruption !== undefined &&
-    operation !== undefined &&
-    Date.parse(interruption.detectedAt) === Date.parse(operation.startedAt);
-  const prolonged = sandbox.lifecycle?.result?.state === 'recoverable_pending';
+    result?.startedAt !== undefined &&
+    Date.parse(interruption.detectedAt) === Date.parse(result.startedAt);
+  const prolonged = result?.state === 'recoverable_pending' && result.continuing;
   const title = parked
     ? 'Runtime update needs attention'
     : failed
@@ -94,7 +98,7 @@ export function SandboxRecoveryNotice({
               {parked ? (
                 <>
                   <p>{sandboxProgressCopy.parked}</p>
-                  <p>Last confirmed stage: {stage?.label ?? sandboxProgressCopy.unknown}</p>
+                  <p>Last confirmed stage: {sandboxProgressCopy.parkedStage}</p>
                 </>
               ) : failed ? (
                 <p role="alert">
@@ -146,7 +150,7 @@ export function SandboxRecoveryNotice({
 export function SandboxInterruptionHistory({ sandbox }: { readonly sandbox: SandboxDetail }) {
   const interruption = sandbox.lifecycle?.interruption;
   const recovering =
-    sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.purpose === 'revive';
+    sandbox.status === 'reviving' || sandbox.lifecycle?.operation?.opKind === 'revive_sandbox';
   if (interruption === undefined || recovering || sandboxRecoveryFailed(sandbox)) return null;
   return (
     <details className="sandbox-recovery-history">

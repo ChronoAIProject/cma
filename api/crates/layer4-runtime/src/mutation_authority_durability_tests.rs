@@ -1,6 +1,6 @@
 use super::*;
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{self as journal, Begin};
-use layer3_adapter::wire::AgentCloseReceipt;
 use layer3_adapter::{AgentCloseRequest, AgentSlot};
 use std::path::{Path, PathBuf};
 
@@ -78,18 +78,19 @@ fn verify_cross_root_retry(config: &RuntimeConfig) {
     {
         let _fault = fold::fault::arm(None, new_path.clone());
         admit(config, 1, &operation).unwrap();
-        let Begin::New(ticket) = journal::begin::<AgentCloseReceipt>(config, &operation).unwrap()
+        let Begin::New(ticket) =
+            journal::begin::<HistoricalAgentRemoval>(config, &operation).unwrap()
         else {
             panic!("new cleanup must have its own journal");
         };
-        let receipt = AgentCloseReceipt {
+        let receipt = HistoricalAgentRemoval {
             operation_id: operation.operation_id.clone(),
             request_sha256: operation.request_sha256.clone(),
             agent_id: AgentSlot::new("new-process"),
         };
         ticket.complete(&receipt).unwrap();
         let Begin::Completed(replayed) =
-            journal::begin::<AgentCloseReceipt>(config, &operation).unwrap()
+            journal::begin::<HistoricalAgentRemoval>(config, &operation).unwrap()
         else {
             panic!("the acknowledged cleanup must replay");
         };

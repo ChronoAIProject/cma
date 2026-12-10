@@ -2,120 +2,133 @@ use super::*;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageRecord,
-    Worktree, WorktreeStatus,
+    Agent, AgentEffect, AgentLogKind, AgentStatus, AgentWorkReceipt, FirstMessageRecord, Worktree,
+    WorktreeStatus,
 };
-use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, WorkspaceRequest, WorktreeRequest};
+use layer3_adapter::{
+    codex::{render_open_agent_plan, CodexConfig},
+    wire::v4::{
+        CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
+        OpenAgentCompleteRequest, RuntimeIdentity, WorkspacePlan, WorktreeTarget,
+    },
+    AgentHomeRequest,
+};
 
 use crate::sandbox::reconciliation::SandboxReconciler;
 use crate::sandbox::runtime_mapping::runtime_options;
 
+use super::native_suspension_tests::{runtime_image as fenced_runtime_image, FencedNativeFixture};
+
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversations_and_worktrees()
 {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let mut active = harness.drive_active(&created.id, now).await;
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().runtime_version = image();
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    let first = prepare_agent(&harness, &active, now, 1).await;
-    let second = prepare_agent(&harness, &active, now, 2).await;
-    let original = harness
-        .backend
-        .snapshot(&RuntimeHandle(
-            active.runtime.as_ref().unwrap().runtime_id.clone(),
-        ))
-        .await
-        .unwrap();
-    let pause_at = now + Duration::from_secs(1);
-    harness
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image())
+        .await;
+    let now = SystemTime::now();
+    let first = fixture.prepare_agent(&active, now, 1).await;
+    let second = fixture.prepare_agent(&active, now, 2).await;
+    let original = fixture.backend().snapshot().await;
+    assert_eq!(original.agents.len(), 2);
+
+    fixture
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
             active.id.clone(),
             active.owner.clone(),
-            rfc3339_at(pause_at),
+            rfc3339_at(now),
             None,
         ))
         .await
         .unwrap();
-    for _ in 0..4 {
-        restarted_worker(&harness, pause_at)
-            .await
-            .run_one(&active.id, pause_at)
-            .await
-            .unwrap();
-    }
-    let paused = harness.stored(&active.id).await;
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    assert_eq!(
-        paused
-            .lifecycle
-            .checkpoints
-            .latest
-            .as_ref()
-            .unwrap()
-            .conversations
-            .len(),
-        2
-    );
-    assert_eq!(
-        harness
-            .store
-            .get_agent(&first.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
-    assert_eq!(
-        harness
-            .store
-            .get_agent(&second.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        AgentStatus::Paused
-    );
+    let admission = fixture.stored(&active.id).await;
+    assert_eq!(admission.status, SandboxStatus::Pausing);
+    let pause_lease = admission.in_flight_operation().unwrap();
+    assert_eq!(pause_lease.op_kind, MajorOpKind::PauseSandbox);
 
-    let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(revive_at),
-            SandboxReviveCause::ExplicitRequest,
-        ))
+    fixture.backend().lose_suspend.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .worker(&image())
+        .run_one(&active.id, SystemTime::now())
         .await
-        .unwrap();
-    for _ in 0..8 {
-        restarted_worker(&harness, revive_at)
-            .await
-            .run_one(&active.id, revive_at)
+        .unwrap());
+    let interrupted = fixture.stored(&active.id).await;
+    assert_eq!(interrupted.status, SandboxStatus::Pausing);
+    assert_eq!(
+        interrupted.in_flight_operation().unwrap().op_id,
+        pause_lease.op_id
+    );
+    assert_eq!(interrupted.lifecycle.home, active.lifecycle.home);
+
+    let paused = fixture
+        .drive(&active.id, SandboxStatus::Paused, &image())
+        .await;
+    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    assert_eq!(
+        paused.lifecycle.suspended_runtime.as_deref(),
+        active.runtime.as_ref()
+    );
+    for before in [&first, &second] {
+        let logs = fixture
+            .store
+            .agent_log(&before.id, before.conversation.last_seq, 100)
             .await
             .unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(
+                    entry.kind,
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Ready,
+                        to: AgentStatus::Paused
+                    }
+                ))
+                .count(),
+            1
+        );
+        let after = fixture.store.get_agent(&before.id).await.unwrap().unwrap();
+        assert_eq!(after.status, AgentStatus::Paused);
+        assert_eq!(after.worktree_id, before.worktree_id);
+        assert_eq!(
+            after.conversation.conversation_id,
+            before.conversation.conversation_id
+        );
     }
-    let revived = harness.stored(&active.id).await;
-    assert_eq!(revived.status, SandboxStatus::Active);
-    let restored = harness
-        .backend
-        .snapshot(&RuntimeHandle(revived.runtime.unwrap().runtime_id))
+
+    admit_retained_revive(&fixture, &paused).await;
+    let admission = fixture.stored(&active.id).await;
+    assert_eq!(admission.status, SandboxStatus::Reviving);
+    let revive_lease = admission.in_flight_operation().unwrap();
+    assert_eq!(revive_lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert!(revive_lease.op_fence > pause_lease.op_fence);
+
+    fixture.backend().lose_resume.store(true, Ordering::SeqCst);
+    assert!(fixture
+        .worker(&image())
+        .run_one(&active.id, SystemTime::now())
         .await
-        .unwrap();
+        .unwrap());
+    let interrupted = fixture.stored(&active.id).await;
+    assert_eq!(interrupted.status, SandboxStatus::Reviving);
+    assert_eq!(
+        interrupted.in_flight_operation().unwrap().op_id,
+        revive_lease.op_id
+    );
+    assert_eq!(interrupted.lifecycle.home, active.lifecycle.home);
+
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &image())
+        .await;
+    assert_eq!(revived.lifecycle.home, active.lifecycle.home);
+    let restored = fixture.backend().snapshot().await;
     assert_eq!(restored.worktrees, original.worktrees);
     assert_eq!(restored.homes, original.homes);
     assert_eq!(restored.agents.len(), 2);
     for before in [first, second] {
-        let after = harness.store.get_agent(&before.id).await.unwrap().unwrap();
+        let after = fixture.store.get_agent(&before.id).await.unwrap().unwrap();
         assert_eq!(after.status, AgentStatus::Ready);
         assert_eq!(after.worktree_id, before.worktree_id);
         assert_eq!(
@@ -124,69 +137,67 @@ async fn restart_during_every_pause_and_revive_boundary_preserves_two_conversati
         );
         assert!(after.conversation.runtime_generation > before.conversation.runtime_generation);
     }
+    fixture.finish().await;
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening_current_live_agents(
 ) {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let live = prepare_agent(&harness, &active, now, 1).await;
-    let stopped = prepare_agent(&harness, &active, now, 2).await;
-    let pause_at = now + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(pause_at),
-            None,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..4 {
-        harness.run(&active.id, pause_at).await;
-    }
-    let mut stopped = harness.store.get_agent(&stopped.id).await.unwrap().unwrap();
+    let mut fixture = FencedNativeFixture::new().await;
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let active = fixture
+        .drive(&created.id, SandboxStatus::Active, &image())
+        .await;
+    let now = SystemTime::now();
+    let live = fixture.prepare_agent(&active, now, 1).await;
+    let stopped = fixture.prepare_agent(&active, now, 2).await;
+    let paused = fixture.pause(&active).await;
+    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
+
+    let mut stopped = fixture.store.get_agent(&stopped.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Paused);
     let revision = stopped.revision;
+    let at = layer2_core::now_rfc3339();
     stopped
         .transition(
             AgentStatus::Stopped,
-            rfc3339_at(pause_at),
+            at.clone(),
             Some(layer2_core::sandbox::AgentStopReason::Owner),
         )
         .unwrap();
-    harness.store.save_agent(revision, stopped).await.unwrap();
-    let mut live = harness.store.get_agent(&live.id).await.unwrap().unwrap();
+    fixture
+        .store
+        .save_agent(revision, stopped.clone())
+        .await
+        .unwrap();
+
+    let mut live = fixture.store.get_agent(&live.id).await.unwrap().unwrap();
+    assert_eq!(live.status, AgentStatus::Paused);
     let revision = live.revision;
-    live.conversation.first_message = Some(
-        FirstMessageRecord::new("unattempted-first", "First input", rfc3339_at(pause_at)).unwrap(),
-    );
+    live.conversation.first_message =
+        Some(FirstMessageRecord::new("unattempted-first", "First input", at).unwrap());
     live.revision += 1;
-    harness
+    fixture
         .store
         .save_agent(revision, live.clone())
         .await
         .unwrap();
-    let revive_at = pause_at + Duration::from_secs(1);
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            active.id.clone(),
-            active.owner.clone(),
-            rfc3339_at(revive_at),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    for _ in 0..6 {
-        harness.run(&active.id, revive_at).await;
-    }
-    let reopened = harness.store.get_agent(&live.id).await.unwrap().unwrap();
+
+    admit_retained_revive(&fixture, &paused).await;
+    let revived = fixture
+        .drive(&active.id, SandboxStatus::Active, &image())
+        .await;
+    assert_eq!(revived.lifecycle.home, active.lifecycle.home);
+    let reopened = fixture.store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(reopened.status, AgentStatus::Ready);
-    assert_eq!(reopened.work.step, AgentWorkStep::DispatchFirstMessage);
+    assert!(
+        reopened.conversation.first_message.as_ref().is_some_and(
+            |message| message.state == layer2_core::sandbox::FirstMessageDelivery::Queued
+        )
+    );
+    assert!(reopened.conversation.active_turn.is_none());
     assert_eq!(
         reopened.conversation.first_message,
         live.conversation.first_message
@@ -195,10 +206,29 @@ async fn checkpoint_conversations_stopped_after_capture_do_not_prevent_reopening
         reopened.conversation.conversation_id,
         live.conversation.conversation_id
     );
+    assert_eq!(
+        fixture.store.get_agent(&stopped.id).await.unwrap(),
+        Some(stopped)
+    );
+    assert_eq!(fixture.backend().snapshot().await.agents.len(), 1);
+    fixture.finish().await;
+}
+
+async fn admit_retained_revive(fixture: &FencedNativeFixture, paused: &Sandbox) {
+    fixture
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id.clone(),
+            paused.owner.clone(),
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
 }
 
 fn image() -> String {
-    CodexSandboxSpec::default().deployment.image.uri
+    fenced_runtime_image()
 }
 
 mod connection_recovery_tests;
@@ -208,40 +238,6 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> layer2_core::sand
     creation_revival::workspace_for(agent, now)
 }
 mod service_access;
-
-pub(super) async fn restarted_worker(harness: &Harness, now: SystemTime) -> Arc<SandboxWorker> {
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
-    SandboxReconciler::new(
-        harness.store.clone(),
-        adapter.clone(),
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now)
-    .await
-    .unwrap();
-    let registry = Arc::new(LiveAgentRegistry::default());
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: harness.store.clone(),
-            adapter,
-            credentials: harness.credentials.clone(),
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: harness.actions.clone(),
-            }),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
-            registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
-            operations: AgentOperationService::new(harness.store.clone(), registry),
-        },
-        SandboxWorkerConfig::new("restarted-worker", "test", image(), harness.policy.clone()),
-    )
-}
 
 pub(super) async fn prepare_agent(
     harness: &Harness,
@@ -266,77 +262,124 @@ pub(super) async fn prepare_agent_with_conversation(
     agent.work.next_fence = 3;
     let runtime = RuntimeHandle(sandbox.runtime.as_ref().unwrap().runtime_id.clone());
     let name = format!("project-{number}");
-    harness
+    let status = harness.adapter.runtime_status(&runtime).await.unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: 1,
+        runtime: RuntimeIdentity {
+            sandbox_id: status.sandbox_id,
+            generation: status.generation,
+            home_identity: status.home_identity,
+            boot_id: status.boot_id,
+        },
+        workspace_id: None,
+    };
+    let workspace_operation =
+        layer2_core::DeterministicKeyTree::new(agent.workspace_id.as_str(), "fixture-recovery", 1)
+            .supervisor_operation_key("initialize_workspace");
+    let workspace = harness
         .adapter
-        .prepare_workspace(
+        .initialize_workspace(
             &runtime,
-            &WorkspaceRequest::new(
-                format!("workspace:{}:prepare:v1", agent.workspace_id),
-                agent.workspace_id.to_string(),
-                &name,
-                layer3_adapter::WorkspaceSource::Init,
+            &InitializeWorkspaceRequest::new_v4(
+                1,
+                InitializeWorkspacePayload {
+                    rt_op_id: workspace_operation.to_string(),
+                    workspace: WorkspacePlan {
+                        workspace_id: agent.workspace_id.to_string(),
+                        name: name.clone(),
+                        source: layer3_adapter::WorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                    setup: CommandPlan {
+                        commands: vec![],
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                },
+                MutationProvenance {
+                    workspace_id: None,
+                    ..provenance.clone()
+                },
             ),
         )
         .await
-        .unwrap();
-    let receipt = harness
-        .adapter
-        .add_worktree(
-            &runtime,
-            1,
-            &WorktreeRequest::new(
-                format!("worktree:{name}:wt-1:add:v1"),
-                &name,
-                "wt-1",
-                "a".repeat(40),
-            ),
-        )
-        .await
-        .unwrap();
-    let worktree = Worktree {
+        .unwrap()
+        .receipt
+        .workspace;
+    let mut worktree = Worktree {
         id: agent.worktree_id.clone(),
         workspace_id: agent.workspace_id.clone(),
         sandbox_id: sandbox.id.clone(),
         owner: sandbox.owner.clone(),
         name: "wt-1".into(),
-        path: receipt.path,
-        branch: receipt.branch,
-        base_commit: receipt.base_commit,
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: String::new(),
+        base_commit: workspace.resolved_commit,
         status: WorktreeStatus::Ready,
         agent_id: Some(agent.id.clone()),
         revision: 1,
     };
-    let options = runtime_options(&agent, sandbox, &worktree);
-    harness
+    let open_operation =
+        layer2_core::DeterministicKeyTree::new(agent.id.as_str(), "fixture-recovery", 2)
+            .supervisor_operation_key("open_agent_complete");
+    let home = AgentHomeRequest::new(
+        open_operation.as_str(),
+        runtime_options(&agent, sandbox, &worktree),
+        String::new(),
+        vec![],
+    );
+    let payload = render_open_agent_plan(
+        &home,
+        WorktreeTarget {
+            workspace: workspace.name,
+            name: worktree.name.clone(),
+        },
+        worktree.base_commit.clone(),
+        &CodexConfig::default(),
+    )
+    .unwrap();
+    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
+    let opened = harness
         .adapter
-        .materialize_agent_home(
+        .open_agent_complete(
             &runtime,
-            1,
-            &AgentHomeRequest::new(
-                format!("agent:{}:home:create:v1", agent.id),
-                options.clone(),
-                "",
-                Vec::new(),
+            &OpenAgentCompleteRequest::new_v4(
+                2,
+                payload,
+                MutationProvenance {
+                    originating_fence: 2,
+                    workspace_id: Some(agent.workspace_id.to_string()),
+                    ..provenance
+                },
             ),
         )
         .await
         .unwrap();
-    let (updates, _receiver) = tokio::sync::mpsc::channel(8);
-    let open = AgentOpenRequest::new(format!("agent:{}:open:v1", agent.id), options, conversation);
-    let channel = harness
-        .adapter
-        .open_agent(&runtime, 2, &open, updates)
-        .await
-        .unwrap();
-    // Match the durable process identity published by the startup worker so
-    // retirement can close the same process after a pause or reopen.
+    assert_eq!(opened.authority_fence, 2);
+    assert_eq!(opened.receipt.rt_op_id, open_operation.as_str());
+    assert_eq!(
+        opened.receipt.resources.agent_id.as_str(),
+        agent.id.as_str()
+    );
+    assert_eq!(opened.receipt.resources.worktree_path, worktree.path);
+    assert_eq!(opened.receipt.resources.base_commit, worktree.base_commit);
+    worktree.branch = opened.receipt.resources.branch;
+    let native_conversation = opened.receipt.conversation_id.to_string();
+    if conversation.is_some() {
+        assert!(
+            uuid::Uuid::parse_str(&native_conversation).is_ok(),
+            "native history fixtures require a UUID-backed conversation"
+        );
+    }
     agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: open.operation_id,
-        request_sha256: open.request_sha256,
+        effect: AgentEffect::OpenConversation,
+        operation_id: open_operation.to_string(),
+        request_sha256,
         completed_at: rfc3339_at(now),
     });
-    agent.conversation.conversation_id = channel.conversation_id;
+    agent.conversation.conversation_id = Some(native_conversation);
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
     harness.store.create_worktree(worktree).await.unwrap();

@@ -101,7 +101,27 @@ pub struct AgentCommandEnvelope {
     pub command: AgentCommand,
 }
 
+pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
+
 impl AgentCommandEnvelope {
+    pub fn has_startup_command_authority(&self) -> bool {
+        self.authorization
+            .authority_id
+            .starts_with(STARTUP_COMMAND_AUTHORITY_PREFIX)
+    }
+
+    pub fn startup_command_operation(&self) -> Option<&str> {
+        self.authorization
+            .authority_id
+            .strip_prefix(STARTUP_COMMAND_AUTHORITY_PREFIX)
+            .filter(|operation| {
+                operation.len() == 64
+                    && operation
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    }
+
     pub fn is_first_message(&self) -> bool {
         matches!(self.actor, AgentActor::Trigger { .. })
             || matches!(

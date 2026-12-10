@@ -11,7 +11,6 @@ pub const QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS: u64 = 15 * 60;
 pub(crate) const QUEUED_MESSAGE_RECOVERY_CODE: &str = "dispatch_settlement_missing";
 pub(crate) const QUEUED_MESSAGE_RECOVERY_DETAIL: &str =
     "the queued-message write outcome was not settled before the dispatch grace elapsed";
-pub(crate) const QUEUED_MESSAGE_RECOVERY_EVENT_CLASS: &str = "retryable_transient";
 const QUEUED_MESSAGE_ORIGIN_PREFIX: &str = "queued-message:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

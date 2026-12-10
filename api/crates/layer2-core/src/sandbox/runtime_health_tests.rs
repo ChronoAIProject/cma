@@ -31,8 +31,6 @@ fn fixture() -> (Sandbox, RuntimeStatus) {
         agent_skill_upgrade: false,
         agent_model_catalog: false,
         agent_browser: false,
-        agent_resource_preparation: false,
-        agent_process_restart: false,
         exact_github_credential_route: false,
         github_repository_scope: false,
         sandbox_id: sandbox.id.to_string(),
@@ -43,6 +41,7 @@ fn fixture() -> (Sandbox, RuntimeStatus) {
         credential_ready: true,
         restore_pending: false,
         agent_processes: 1,
+        owner_watermark: None,
     };
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;

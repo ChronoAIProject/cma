@@ -102,4 +102,45 @@ impl RoutedDelivery {
         }
         Ok(())
     }
+
+    /// Close a local primary Sync waiter when the journal proves a terminal
+    /// refusal before or at provider acceptance. Never sends external webhooks.
+    pub(super) async fn report_refused(
+        &self,
+        identity: &EventIdentity,
+        target_id: &str,
+        code: &str,
+    ) -> Result<(), ExecutionError> {
+        let Some(custom) = &self.coordinator.custom else {
+            return Ok(());
+        };
+        if custom.waiters.is_empty() {
+            return Ok(());
+        }
+        let plan = self
+            .plans
+            .load(identity)
+            .await
+            .map_err(admission_error)?
+            .ok_or(ExecutionError::Invalid)?;
+        let target = plan
+            .targets
+            .iter()
+            .find(|target| target.id == target_id)
+            .ok_or(ExecutionError::Invalid)?;
+        custom.refuse_local(
+            &delivery_event(&plan, target),
+            provider_refusal_problem(code),
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn provider_refusal_problem(code: &str) -> Problem {
+    let status = match code {
+        "binding_resources_unavailable" => 409,
+        "binding_not_found" => 404,
+        _ => 502,
+    };
+    Problem::new(ProblemCode::ProviderRejected, status, code)
 }

@@ -1,9 +1,11 @@
-use super::{document, model::Record, read, unavailable, NativePreparedPlan};
-use crate::store::contention::{discover, finish_discovery, transaction_phase};
+use super::unavailable;
+use super::{document, model::Record, read, NativePreparedPlan};
+use crate::store::contention::discover;
+use crate::store::contention::{finish_discovery, transaction_phase};
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, record_bson, start_transaction,
-    CommitOutcome, MongoSandboxStore,
+    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
 };
+use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use layer2_core::released_runtime::ReleasedLane;
@@ -12,7 +14,9 @@ use layer3_adapter::ReleasedRuntime;
 use mongodb::bson::{doc, Bson, Document};
 
 const MAX_TARGET: u8 = 2;
-pub(super) const MAX_AGE_SECONDS: u64 = 1800;
+/// The legacy planner retires a reservation this old. Admission and the
+/// Warm Pool v2 buffer never expire one by age.
+const MAX_AGE_SECONDS: u64 = 1800;
 
 fn target_document_id(machine: bool) -> &'static str {
     if machine {
@@ -44,7 +48,6 @@ fn sort_by_id(records: &mut [Document]) {
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_target(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -55,7 +58,6 @@ impl MongoSandboxStore {
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_class(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -68,7 +70,6 @@ impl MongoSandboxStore {
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_release(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -92,9 +93,6 @@ impl MongoSandboxStore {
             Option<&tokio::sync::watch::Receiver<bool>>,
         ),
     ) -> Result<(), SandboxStoreError> {
-        if self.default_pool_holds.lane(machine) {
-            return Ok(());
-        }
         if target > MAX_TARGET
             || (target > 0 && desired.is_none())
             || layer2_core::seconds_from_rfc3339(at).is_none()
@@ -481,6 +479,5 @@ async fn plan(
     Ok(PlanOutcome::Updated)
 }
 
-#[cfg(test)]
 #[path = "planning_tests.rs"]
 mod planning_tests;

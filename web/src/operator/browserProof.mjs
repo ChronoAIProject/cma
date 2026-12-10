@@ -184,7 +184,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
           sandbox_id: sandbox.id,
           seq: 1,
           appended_at: now,
-          kind: { type: 'status_changed', from: 'installing', to: 'active' },
+          kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
         },
       ]);
     if (path === '/api/v1/admin/profiles')

@@ -83,6 +83,18 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
     }
 }
 
+pub(crate) fn issuance_connection_ref(
+    sandbox: &Sandbox,
+    issuance: &crate::sandbox::CredentialIssuance,
+) -> Option<String> {
+    let selected = sandbox.credential.selected_connection()?;
+    let original = issuance.owner_authority?;
+    let generation_floor = sandbox.credential.service_access_generation_floor();
+    (issuance.generation > generation_floor
+        && original.scope == retirement_scope(&retirement_services(sandbox)))
+    .then(|| selected.connection_id.clone())
+}
+
 fn retirement_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
     let selected = sandbox.credential.selected_connection();
     sandbox

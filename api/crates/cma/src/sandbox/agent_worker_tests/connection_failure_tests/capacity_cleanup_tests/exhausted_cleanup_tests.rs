@@ -1,5 +1,15 @@
 use super::*;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::ledger_hold_tests::scoped_receiver;
+use crate::sandbox::agent_worker_tests::{
+    connection_recovery_cases::RetainedConnectionFixture,
+    sdk_conformance_tests::command_worker_for_startup,
+    startup_failure_tests::pending_startup_command,
+};
+use layer2_core::agent_ownership::AgentPlacementTarget;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{AgentConversationError, AgentMessageAssembly};
+use layer3_adapter::hosted::HostedMutation;
 use layer3_adapter::{
     ConversationUpdate, PromptIdentity, PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource,
     TurnStopReason,
@@ -27,15 +37,33 @@ async fn native_settlement_near_stop_byte_ceiling_still_deletes_original_runtime
 }
 
 async fn cleanup(bytes: bool, settled: bool) {
-    let (client, database, h) = fixture().await;
-    let agent = h
-        .admit_with_first_message("capacity-final-reserve", vec![], Some("execute once"))
-        .await;
-    for _ in 0..6 {
-        h.run(&agent.id, SystemTime::now()).await;
-    }
+    let (scope, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let scope = &fixture.scope;
+    let h = &scope.harness;
+    let (agent, command) = pending_startup_command(scope, "capacity-final-reserve").await;
+    let candidate = scope.candidate(&agent.id).await;
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let authority = scope
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let worker = command_worker_for_startup(h, "capacity-fixture-command").await;
+    authority
+        .run(worker.run_scheduled(&command))
+        .await
+        .unwrap()
+        .unwrap();
     let working = h.stored(&agent.id).await;
+    assert_eq!(working.status, AgentStatus::Working);
     assert!(working.conversation.active_turn.is_some());
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     let full = crate::store::fill_agent_capacity_to_fixture(
         h.store.as_ref(),
         working,
@@ -76,7 +104,7 @@ async fn cleanup(bytes: bool, settled: bool) {
     )
     .await;
     let current = h.stored(&agent.id).await;
-    let effects_before = h.backend.requests().await.len();
+    let effects_before = receiver.mutations().len();
     if settled {
         result.unwrap();
         assert_eq!(acknowledged.recv().await.unwrap().cursor, 1);
@@ -95,9 +123,9 @@ async fn cleanup(bytes: bool, settled: bool) {
             })
             .await
             .unwrap();
-        for _ in 0..3 {
-            h.run(&agent.id, SystemTime::now()).await;
-        }
+        let stop = scope.lease(&agent.id).await;
+        assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+        assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
         assert_eq!(h.stored(&agent.id).await.status, AgentStatus::Stopped);
     }
     let current = h.stored(&agent.id).await;
@@ -108,29 +136,27 @@ async fn cleanup(bytes: bool, settled: bool) {
         })
         .await
         .unwrap();
-    for _ in 0..4 {
-        h.run(&agent.id, SystemTime::now()).await;
-    }
+    let delete = scope.lease(&agent.id).await;
+    assert_eq!(delete.op_kind, MajorOpKind::DeleteAgent);
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     let deleted = h.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
-    assert_eq!(deleted.work.step, AgentWorkStep::None);
-    assert!(deleted.work.lease.is_none());
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Idle);
     assert_eq!(
         deleted.conversation.conversation_id,
         full.conversation.conversation_id
     );
-    let effects: Vec<_> = h.backend.requests().await[effects_before..]
-        .iter()
-        .map(|(_, r)| r.operation())
-        .collect();
-    assert_eq!(
-        effects,
-        [
-            WireOperation::CloseAgent,
-            WireOperation::RemoveAgentHome,
-            WireOperation::RemoveWorktree
-        ]
-    );
+    let effects = receiver.mutations();
+    let slot = AgentSlot::new(agent.id.as_str());
+    match &effects[effects_before..] {
+        [HostedMutation::PurgeSlot(purge)] if settled => assert_eq!(purge.request.slot, slot),
+        [HostedMutation::Stop(stop), HostedMutation::PurgeSlot(purge)] => {
+            assert_eq!(stop.request.slot, slot);
+            assert_eq!(purge.request.slot, slot);
+            assert!(purge.authority_fence >= stop.authority_fence);
+        }
+        other => panic!("unexpected cleanup effect count: {}", other.len()),
+    }
     let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
     assert!(!snapshot
         .homes
@@ -139,7 +165,12 @@ async fn cleanup(bytes: bool, settled: bool) {
         .worktrees
         .contains_key(&("project".into(), "wt-1".into())));
     assert!(started.elapsed() < Duration::from_secs(120));
-    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let reopened = MongoSandboxStore::open(&client, scope.database.name())
+        .await
+        .unwrap();
     assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(deleted));
     let old_tail = reopened
         .agent_log(&agent.id, full.conversation.last_seq - 1, 1)
@@ -148,5 +179,5 @@ async fn cleanup(bytes: bool, settled: bool) {
     assert!(
         matches!(&old_tail[0].kind,AgentLogKind::ToolOutputReported {output,..} if !output.text.is_empty())
     );
-    client.database(&database).drop().await.unwrap();
+    scope.database.drop().await.unwrap();
 }

@@ -1,5 +1,8 @@
 use super::*;
 
+mod acknowledgement;
+use acknowledgement::seed_stop_acknowledgement;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
@@ -85,7 +88,18 @@ async fn check_owner_stop_fences(
         client = Client::with_options(options).unwrap();
     }
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = ready_conversation_fixture(&store, "stop_settlement").await;
+    let mut startup = claim_startup_fixture(&store, "stop_settlement").await;
+    super::ensure_startup_runtime(&store, &mut startup.sandbox).await;
+    let ready =
+        super::prepare_startup_ready(&store, &startup, "conversation-stop-settlement").await;
+    assert_eq!(
+        store
+            .publish_startup_ready(&startup, &ready, NOW)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed,
+    );
+    let mut agent = store.get_agent(&startup.agent.id).await.unwrap().unwrap();
     store
         .agent_log
         .delete_many(doc! {"agent_id": agent.id.as_str()})
@@ -139,7 +153,7 @@ async fn check_owner_stop_fences(
         .await
         .unwrap();
     agent.status = AgentStatus::Working;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.conversation.active_turn = Some(3);
     agent.conversation.last_seq = history.len() as u64;
     agent.revision += 1;
@@ -157,9 +171,7 @@ async fn check_owner_stop_fences(
         };
 
         enable_segments(&store, &agent).await;
-        let adopted = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        };
+        let adopted = AgentLogKind::ConversationGap { frames: 1 };
         store
             .append_agent_log_keyed(
                 &agent.id,
@@ -230,26 +242,26 @@ async fn check_owner_stop_fences(
         .await
         .unwrap()
         .into_agent();
-    stopping
-        .work
-        .schedule(AgentWorkStep::PublishStopped, NOW.into());
-    stopping.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", agent.id),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    });
-    replace_agent_fixture(&store, &stopping).await;
     let started_at = SystemTime::now();
     let claimed_at = layer2_core::rfc3339_at(started_at);
     let lease_duration = Duration::from_secs(if expire { 2 } else { 60 });
     let expires_at = layer2_core::rfc3339_at(started_at + lease_duration);
-    let claimed = store
-        .claim_agent_work(&agent.id, "worker", claimed_at.clone(), expires_at)
+    let lease = super::claim_fixture_operation(
+        &store,
+        &mut stopping,
+        MajorOpKind::StopAgent,
+        "worker",
+        &expires_at,
+    )
+    .await;
+    let claimed = stopping;
+    let fence = lease.op_fence;
+    let sandbox = store
+        .get_sandbox(&claimed.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    seed_stop_acknowledgement(&store, &claimed, &lease, &sandbox, &claimed_at).await;
     assert!(store.has_owner_stop_receipt(&claimed).await.unwrap());
 
     let mut stopped = claimed.clone();
@@ -257,10 +269,8 @@ async fn check_owner_stop_fences(
     terminal_logs.push(AgentLogKind::Stopped {
         reason: "owner".into(),
     });
-    stopped
-        .work
-        .advance("worker", fence, AgentWorkStep::None, claimed_at.clone())
-        .unwrap();
+    stopped.work.settle(claimed_at.clone());
+    stopped.hydrate_operation_lease(Some(lease));
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -278,7 +288,7 @@ async fn check_owner_stop_fences(
         appended_at: claimed_at,
         sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
             agent_id: agent.id.clone(),
-            from: AgentStatus::Working,
+            from: claimed.status,
             to: AgentStatus::Stopped,
         }),
         agent_logs: terminal_logs,

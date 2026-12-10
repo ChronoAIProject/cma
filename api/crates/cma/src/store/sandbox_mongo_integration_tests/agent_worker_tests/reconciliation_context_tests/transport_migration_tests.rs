@@ -2,6 +2,9 @@
 //! absence, active-goal, ambiguity and unavailable-proof cases live in the
 //! adapter transport_refresh_tests; this fixture supplies their receipt result.
 use super::*;
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+use layer3_adapter::hosted::InMemoryHostedBackend;
 use layer3_adapter::{ConversationInput, ConversationSettingsSupport};
 
 #[derive(Default)]
@@ -74,14 +77,41 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
             }
         }));
         let client = Client::with_options(options).unwrap();
-        let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let mut agent = idle_connection_fixture(&store, "transport_hint", AgentStatus::Ready).await;
         let mut settings = agent.settings();
         settings.model = "model-a".into();
         agent.conversation.settings = Some(settings);
         agent.revision += 1;
         replace_agent_fixture(&store, &agent).await;
+        let placement = store.fixture_agent_placement(&agent).await;
+        let store = Arc::new(
+            store
+                .enable_agent_ownership("transport-hint".into())
+                .await
+                .unwrap(),
+        );
+        let coordinator = OwnershipCoordinator::register(
+            store.agent_ownership.as_ref().unwrap().clone(),
+            Member {
+                instance_id: "transport-hint".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid:8080".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 32,
+            },
+        )
+        .await
+        .unwrap();
+        let authority = coordinator
+            .acquire_target(&placement)
+            .await
+            .unwrap()
+            .unwrap();
         let registry = Arc::new(LiveAgentRegistry::default());
+        registry.install_ownership(coordinator.clone());
         let proof = Arc::new(ReattachedReadiness {
             receipt,
             reads: reads.clone(),
@@ -95,19 +125,24 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
         })
         .with_settings_support(proof.clone());
         let (_updates, receiver) = tokio::sync::mpsc::channel(1);
-        let attachment = registry
-            .attach(
-                agent.id.clone(),
-                agent.conversation.conversation_id.clone().unwrap(),
-                agent.conversation.runtime_generation.unwrap(),
-                agent.work.next_fence - 1,
-                RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-                input,
-                receiver,
-                Arc::new(IdleRecorder),
-            )
+        authority
+            .run(async {
+                let attachment = registry
+                    .attach(
+                        agent.id.clone(),
+                        agent.conversation.conversation_id.clone().unwrap(),
+                        agent.conversation.runtime_generation.unwrap(),
+                        agent.work.next_fence - 1,
+                        RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+                        input,
+                        receiver,
+                        Arc::new(IdleRecorder),
+                    )
+                    .unwrap();
+                registry.publish_and_activate(&attachment).unwrap();
+            })
+            .await
             .unwrap();
-        registry.publish_and_activate(&attachment).unwrap();
         let worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: store.clone(),
@@ -121,6 +156,7 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
                 operations: AgentOperationService::new(store.clone(), registry.clone()),
             },
             AgentWorkerConfig::new("transport-hint", "transport-hint")
+                .with_ownership(Some(coordinator))
                 .with_managed_documents(true)
                 .with_access_transport_migration(Some(crate::config::AgentAccessMigration {
                     revision: 2,
@@ -128,11 +164,19 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
                     agents: vec![agent.id.to_string()],
                 })),
         );
+        let connections = worker.scoped_connections(store.clone());
+        let buckets = [layer2_core::sandbox_shard_id(placement.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: "transport-hint",
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
         reads.agent.store(0, Ordering::SeqCst);
         reads.parent.store(0, Ordering::SeqCst);
         assert_eq!(
-            worker
-                .reconcile_connections(SystemTime::now())
+            connections
+                .reconcile_in(&scope, SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -165,8 +209,8 @@ async fn explicit_transport_reaches_fresh_admission_despite_unknown_local_goal()
         }
         // Applied work is current; refused proof remains under the existing
         // optional-maintenance cooldown, not a retry on every scheduler tick.
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap();
         assert_eq!(proof.receipt_calls.load(Ordering::SeqCst), 1);

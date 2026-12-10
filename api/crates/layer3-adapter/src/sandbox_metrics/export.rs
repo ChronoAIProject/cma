@@ -12,13 +12,13 @@ pub fn selector(selection: &Selection) -> Result<String> {
     // Values are backend-created DNS labels. JSON escaping also protects the
     // regex backslash when embedded in a Prometheus string literal.
     let quoted_names = serde_json::to_string(&format!("^(?:{names})$")).map_err(|_| invalid())?;
-    let container = if selection.metric.is_pvc() {
+    let container = if selection.metric.is_volume() {
         ""
     } else {
         ",container=\"runtime\""
     };
     Ok(format!(
-        "{}{{cluster=\"{}\",namespace=\"{}\",job=\"kubelet\",metrics_path=\"{}\",{}=~{}{}}}",
+        "{}{{cluster=\"{}\",namespace=\"{}\",job=\"{SOURCE_JOB}\",metrics_path=\"{}\",{}=~{}{}}}",
         selection.metric.name(),
         selection.cluster,
         selection.namespace,
@@ -140,10 +140,10 @@ fn decode_series(body: &[u8], selection: &Selection) -> Result<Vec<DecodedSeries
         if row.metric.get("__name__").map(String::as_str) != Some(selection.metric.name())
             || row.metric.get("cluster") != Some(&selection.cluster)
             || row.metric.get("namespace") != Some(&selection.namespace)
-            || row.metric.get("job").map(String::as_str) != Some("kubelet")
+            || row.metric.get("job").map(String::as_str) != Some(SOURCE_JOB)
             || row.metric.get("metrics_path").map(String::as_str)
                 != Some(selection.metric.metrics_path())
-            || (!selection.metric.is_pvc()
+            || (!selection.metric.is_volume()
                 && row.metric.get("container").map(String::as_str) != Some("runtime"))
             || !selection.names.contains(name)
             || row.values.len() != row.timestamps.len()

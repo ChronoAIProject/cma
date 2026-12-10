@@ -10,6 +10,8 @@ pub enum SandboxStoreError {
     AdmissionPaused,
     #[error("active session capacity is unavailable")]
     SessionCapacityUnavailable,
+    #[error("transaction cleanup capacity is exhausted")]
+    TransactionCleanupCapacityExhausted,
     #[error("record not found")]
     NotFound,
     #[error("record already exists")]
@@ -41,6 +43,8 @@ pub enum SandboxStoreError {
     GlobalCapacityReached,
     #[error("sandbox is not ready for workspace admission")]
     SandboxNotReady,
+    #[error("the original runtime image could not be verified")]
+    RetainedRuntimeUnverified,
     #[error("Resume the Sandbox, then retry Delete workspace.")]
     WorkspaceRemovalSandboxPaused,
     #[error("workspace name is already live in the sandbox")]

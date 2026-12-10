@@ -1,6 +1,7 @@
 //! Exact DDL admission and acknowledgement fence for service migrations.
 use super::*;
-use crate::ledger::Lease;
+use crate::{ledger::Lease, transaction};
+use mongodb::ClientSession;
 
 #[derive(Clone)]
 struct Execution {
@@ -19,7 +20,8 @@ pub(super) async fn scope<T>(
 pub(super) fn active() -> bool {
     CURRENT.try_with(|_| ()).is_ok()
 }
-pub(super) async fn check_fence() -> mongodb::error::Result<()> {
+/// Renew the current migration lease during a scan between durable effects.
+pub async fn check_fence() -> mongodb::error::Result<()> {
     if let Ok(context) = CURRENT.try_with(Clone::clone) {
         context
             .runner
@@ -28,6 +30,46 @@ pub(super) async fn check_fence() -> mongodb::error::Result<()> {
             .map_err(mongodb::error::Error::custom)?;
     }
     Ok(())
+}
+
+/// Commit data writes only if the same execution still owns the service lease.
+/// Writing the lock in the transaction makes a concurrent takeover conflict.
+pub(super) async fn fenced_transaction<T>(
+    db: &Database,
+    operation: &'static str,
+    body: impl AsyncFnOnce(&mut ClientSession) -> Result<T>,
+) -> Result<T> {
+    let context = CURRENT
+        .try_with(Clone::clone)
+        .map_err(|_| "migration execution scope required")?;
+    if db.name() != context.runner.db.name() {
+        return Err("migration database changed");
+    }
+    let mut session = transaction::start(db).await?;
+    let result = async {
+        let value = body(&mut session).await?;
+        let mut filter = context.runner.lease_filter(&context.lease);
+        filter.insert("pending", false);
+        let renewed = context
+            .runner
+            .rows
+            .update_one(
+                filter,
+                vec![doc! {"$set": {"expires_at": {"$add": ["$$NOW", LEASE_MS]}}}],
+            )
+            .session(&mut session)
+            .await
+            .map_err(database_error)?;
+        if renewed.matched_count != 1 {
+            return Err("migration lease lost");
+        }
+        Ok(value)
+    }
+    .await;
+    match result {
+        Ok(value) => transaction::commit(session).await.map(|()| value),
+        Err(reason) => Err(transaction::abort_after(session, operation, reason).await),
+    }
 }
 /// Preserve the original driver's result; migration-only metadata never enters
 /// schema records. An unresolved dispatch holds the service ledger barrier.
@@ -83,8 +125,11 @@ pub async fn effect<T>(
     // generic migration can re-inspect and resume after such a reply.
     if result.is_ok()
         || result.as_ref().err().is_some_and(|error| {
-            matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(_))
-                && !error.contains_label("UnknownTransactionCommitResult")
+            matches!(
+                error.kind.as_ref(),
+                mongodb::error::ErrorKind::Command(_)
+                    | mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(_))
+            ) && !error.contains_label("UnknownTransactionCommitResult")
                 && !error.contains_label("RetryableWriteError")
         })
     {

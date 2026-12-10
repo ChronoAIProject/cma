@@ -19,15 +19,15 @@ impl DesktopService {
         self.require_protected()?;
         // These current reads have no runtime effects and neither depends on
         // the other's result. Both must succeed before acquiring any authority.
-        let (_, (sandbox_id, runtime)) = tokio::try_join!(
+        let (_, (sandbox, runtime)) = tokio::try_join!(
             timing::observe("pre_open_credential", async {
                 tokio::time::timeout(Duration::from_secs(5), authority.current(caller))
                     .await
                     .map_err(|_| DesktopError::AuthorityUnavailable)?
             }),
-            timing::observe("pre_open_lineage", self.authorize(caller, id)),
+            timing::observe("pre_open_lineage", self.authorize_sandbox(caller, id)),
         )?;
-        self.open_owned(caller, id, sandbox_id, runtime, authority)
+        self.open_owned(caller, id, sandbox, runtime, authority)
             .await
     }
 }

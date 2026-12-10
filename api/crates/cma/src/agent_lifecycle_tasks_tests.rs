@@ -111,19 +111,24 @@ async fn completed_and_panicking_tasks_release_capacity() {
     scope.drain(Duration::from_secs(1)).await.unwrap();
 }
 
-#[tokio::test]
-async fn completing_drain_joins_work_after_closing_admission() {
-    let scope = TaskScope::completing(1);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drain_joins_in_flight_blocking_work_after_closing_admission() {
+    let scope = TaskScope::new(1);
+    let (entered, started) = tokio::sync::oneshot::channel();
     let (release, waiting) = tokio::sync::oneshot::channel();
-    let (acknowledge, completed) = tokio::sync::oneshot::channel();
+    let (acknowledge, mut completed) = tokio::sync::oneshot::channel();
     assert!(scope.spawn(async move {
-        waiting.await.unwrap();
-        acknowledge.send(()).unwrap();
+        tokio::task::block_in_place(|| {
+            entered.send(()).unwrap();
+            waiting.blocking_recv().unwrap();
+            acknowledge.send(()).unwrap();
+        });
     }));
+    started.await.unwrap();
 
     scope.close();
     assert!(!scope.spawn(async {}));
     release.send(()).unwrap();
     scope.drain(Duration::from_secs(1)).await.unwrap();
-    completed.await.unwrap();
+    completed.try_recv().unwrap();
 }

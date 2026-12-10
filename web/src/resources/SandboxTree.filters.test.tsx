@@ -23,7 +23,7 @@ it.each([true, false])(
     const requests: URL[] = [];
     let revoked = false;
     const first = row('sbx_a', 'provisioning');
-    const second = row('sbx_b', 'installing');
+    const second = row('sbx_b', 'pausing');
     const client = createClient({
       baseUrl: 'https://fixture.invalid',
       fetch: async (input) => {
@@ -50,8 +50,8 @@ it.each([true, false])(
     });
     const onNavigate = vi.fn();
     const props = { client, shared, organization: shared ? undefined : 'research', onNavigate };
-    const view = render(<SandboxTree {...props} statusFilter="installing" />);
-    await screen.findByText('No Sandboxes match Installing on this page.');
+    const view = render(<SandboxTree {...props} statusFilter="pausing" />);
+    await screen.findByText('No Sandboxes match Pausing on this page.');
     expect(screen.queryByText('No Sandboxes')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next Sandboxes' })).toBeEnabled();
     expect(requests).toHaveLength(1);
@@ -69,8 +69,8 @@ it.each([true, false])(
     await screen.findByText('No Sandboxes match Provisioning on this page.');
     expect(requests).toHaveLength(2);
     expect(requests[1]?.searchParams.get('cursor')).toBe('sbx_a');
-    view.rerender(<SandboxTree {...props} statusFilter="installing" />);
-    expect(await screen.findByRole('treeitem', { name: /installing fixture/ })).toBeVisible();
+    view.rerender(<SandboxTree {...props} statusFilter="pausing" />);
+    expect(await screen.findByRole('treeitem', { name: /pausing fixture/ })).toBeVisible();
     expect(requests).toHaveLength(2);
     expect(screen.queryByText('retired fixture')).not.toBeInTheDocument();
     revoked = true;
@@ -191,9 +191,9 @@ it.each([true, false])(
       revision: 2,
     });
     const operation = {
-      purpose: 'image_rotation',
-      phase: 'publish_active',
-      started_at: '2026-11-01T00:00:00Z',
+      op_id: 'fixture-operation',
+      op_kind: 'update_sandbox_image',
+      phase: 'executing',
     };
     const updating = {
       ...wire('sbx_a', 'Update with operation', 'active'),
@@ -202,7 +202,7 @@ it.each([true, false])(
     const records = [
       updating,
       wire('sbx_b', 'Update with status', 'rotating'),
-      wire('sbx_c', 'Access update', 'credential_rotating'),
+      wire('sbx_c', 'Paused parent', 'paused'),
       wire('sbx_d', 'Settled', 'active'),
     ];
     const client = createClient({
@@ -237,9 +237,9 @@ it.each([true, false])(
     expect(candidates).toHaveLength(shared ? 1 : 2);
     expect(group.querySelector('.resource-tree__count')).toHaveTextContent(shared ? '1' : '2');
     for (const item of candidates) expect(item).toHaveTextContent('Updating runtime');
-    expect(group).not.toHaveTextContent('Access update');
-    view.rerender(<SandboxTree {...props} statusFilter="credential_rotating" />);
-    expect(screen.getByRole('treeitem')).toHaveTextContent('Updating access');
+    expect(group).not.toHaveTextContent('Paused parent');
+    view.rerender(<SandboxTree {...props} statusFilter="paused" />);
+    expect(screen.getByRole('treeitem')).toHaveTextContent('Paused');
   },
 );
 

@@ -1,6 +1,6 @@
 //! Authorized access to the complete mounted Agent home.
 //!
-//! The control plane never opens a PVC. This service authenticates a caller,
+//! The control plane never opens a Sandbox home volume. This service authenticates a caller,
 //! resolves the current Agent lineage, and asks the layer-3 runtime adapter to
 //! perform a path-confined operation.
 use super::{Sandbox, SandboxStatus};
@@ -9,6 +9,7 @@ use crate::resource_access::{
     ResourceAccessService, ResourceCapability, ResourceTarget,
 };
 use crate::AgentId;
+use futures_util::future::BoxFuture;
 use layer3_adapter::{
     AdapterError, AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileListReceipt,
     AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest, AgentFileWriteReceipt,
@@ -90,7 +91,8 @@ impl From<AdapterError> for AgentFileError {
             error => {
                 use crate::dependency_diagnostics::{Dependency, Failure, Reason};
                 let reason = match error {
-                    AdapterError::AtCapacity(_) => Reason::Capacity,
+                    AdapterError::AtCapacity(_)
+                    | AdapterError::TransactionCleanupCapacityExhausted => Reason::Capacity,
                     AdapterError::RuntimeLedgerHold(_) => Reason::RuntimeLedgerHold,
                     AdapterError::InputAuthorityUnavailable(_) => Reason::InputAuthority,
                     AdapterError::PromptNotWritten(_) => Reason::PromptNotWritten,
@@ -106,6 +108,7 @@ impl From<AdapterError> for AgentFileError {
 pub struct AgentFileService {
     access: Arc<ResourceAccessService>,
     adapter: Arc<dyn SandboxAdapter>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
@@ -119,6 +122,7 @@ impl AgentFileService {
         Arc::new(Self {
             access,
             adapter,
+            runtime_hydrator: None,
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
@@ -129,6 +133,24 @@ impl AgentFileService {
         })
     }
 
+    pub fn with_runtime_hydrator(
+        mut self: Arc<Self>,
+        hydrator: Arc<dyn super::RetainedRuntimeHydrator>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure runtime hydration before sharing file service")
+            .runtime_hydrator = Some(hydrator);
+        self
+    }
+
+    async fn hydrate_runtime(&self, sandbox: &Sandbox) -> Result<(), AgentFileError> {
+        if let Some(hydrator) = &self.runtime_hydrator {
+            let binding = sandbox.runtime.as_ref().ok_or(AgentFileError::NotReady)?;
+            hydrator.hydrate(sandbox, binding).await?;
+        }
+        Ok(())
+    }
+
     pub fn with_task_experience(
         self: Arc<Self>,
         policy: Arc<super::task_experience::TaskExperiencePolicy>,
@@ -136,6 +158,7 @@ impl AgentFileService {
         Arc::new(Self {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
+            runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
@@ -150,6 +173,7 @@ impl AgentFileService {
         Arc::new(Self {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
+            runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
@@ -196,6 +220,8 @@ impl AgentFileService {
                 })
             },
         )?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let mut response = self
             .adapter
             .list_agent_files(
@@ -262,6 +288,8 @@ impl AgentFileService {
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
             .await?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let response = self
             .adapter
             .write_agent_file(
@@ -316,6 +344,8 @@ impl AgentFileService {
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
             .await?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let response = self
             .adapter
             .delete_agent_file(
@@ -330,71 +360,77 @@ impl AgentFileService {
 
     /// Check the exact runtime operation before selecting an owning manager.
     /// This performs policy reads only; the serving handler still checks before IO.
-    pub async fn authorize_runtime_operation(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &AgentId,
+    pub fn authorize_runtime_operation<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a AgentId,
         capability: ResourceCapability,
         purpose: AccessPurpose,
         capture_write_target: bool,
-    ) -> Result<Option<FileWriteTarget>, AgentFileError> {
-        let authorized = self
-            .authorize(
-                &context.caller,
-                Some(context),
-                credential,
-                id,
-                capability,
-                purpose,
-            )
-            .await?;
-        let current = self
-            .access
-            .current_read_snapshot(
-                &authorized,
-                &ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                },
-                capability,
-            )
-            .await?;
-        Ok(capture_write_target
-            .then(|| FileWriteTarget::capture(context, authorized, &current.lineage.sandbox))
-            .flatten())
+    ) -> BoxFuture<'a, Result<Option<FileWriteTarget>, AgentFileError>> {
+        // Keep the file authorization future out of the relay dispatch frame.
+        Box::pin(async move {
+            let authorized = self
+                .authorize(
+                    &context.caller,
+                    Some(context),
+                    credential,
+                    id,
+                    capability,
+                    purpose,
+                )
+                .await?;
+            let current = self
+                .access
+                .current_read_snapshot(
+                    &authorized,
+                    &ResourceTarget::Agent {
+                        agent_id: id.clone(),
+                    },
+                    capability,
+                )
+                .await?;
+            Ok(capture_write_target
+                .then(|| FileWriteTarget::capture(context, authorized, &current.lineage.sandbox))
+                .flatten())
+        })
     }
 
-    async fn authorize(
-        &self,
-        caller: &crate::Caller,
-        context: Option<&CallerContext>,
-        credential: Option<&str>,
-        id: &AgentId,
+    fn authorize<'a>(
+        &'a self,
+        caller: &'a crate::Caller,
+        context: Option<&'a CallerContext>,
+        credential: Option<&'a str>,
+        id: &'a AgentId,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-    ) -> Result<AuthorizedResource, AgentFileError> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
-        let authorized = if let Some(context) = context {
-            if caller != &context.caller || !context.validate_principal() {
-                return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+    ) -> BoxFuture<'a, Result<AuthorizedResource, AgentFileError>> {
+        // Keep the policy read out of the file operation poll frame.
+        Box::pin(async move {
+            let target = ResourceTarget::Agent {
+                agent_id: id.clone(),
+            };
+            let authorized = if let Some(context) = context {
+                if caller != &context.caller || !context.validate_principal() {
+                    return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+                }
+                self.access
+                    .authorize(context, credential, &target, capability, purpose)
+                    .await?
+            } else {
+                self.access
+                    .authorize_personal(caller, &target, capability)
+                    .await?
+            };
+            if matches!(purpose, AccessPurpose::Mutation { .. }) {
+                // Legacy Agent operation rights never imply consent to modify the
+                // complete mounted home. Only an owner or an explicitly accepted
+                // view/write link grants that wider filesystem authority.
+                require_home_mutation(&authorized, &caller.subject)?;
             }
-            self.access
-                .authorize(context, credential, &target, capability, purpose)
-                .await?
-        } else {
-            self.access
-                .authorize_personal(caller, &target, capability)
-                .await?
-        };
-        if matches!(purpose, AccessPurpose::Mutation { .. }) {
-            // Legacy Agent operation rights never imply consent to modify the
-            // complete mounted home. Only an owner or an explicitly accepted
-            // view/write link grants that wider filesystem authority.
-            require_home_mutation(&authorized, &caller.subject)?;
-        }
-        Ok(authorized)
+            Ok(authorized)
+        })
     }
     async fn finish(
         &self,
@@ -448,7 +484,7 @@ fn runtime_request<T>(
     build: impl FnOnce(&Sandbox, String) -> Result<T, AgentFileError>,
 ) -> Result<T, AgentFileError> {
     public_path(agent_id, path, remove)?;
-    if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+    if !sandbox.status.accepts_work() {
         return Err(AgentFileError::NotReady);
     }
     let home = sandbox

@@ -164,14 +164,15 @@ it('refreshes lifecycle eligibility every fifteen seconds while settled or savin
       lifecycle: {
         pause: { allowed: false, reason: 'checkpoint_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
-        checkpoint: { phase: 'capture', startedAt: '2026-09-08T00:00:00Z', epoch: 1 },
       },
     },
   };
   await act(() => vi.advanceTimersByTimeAsync(15000));
   expect(result.current).toMatchObject({
     status: 'ready',
-    items: [{ sandbox: { lifecycle: { checkpoint: { phase: 'capture' } } } }],
+    items: [
+      { sandbox: { lifecycle: { pause: { allowed: false, reason: 'checkpoint_in_progress' } } } },
+    ],
   });
   inventory[0] = {
     ...inventory[0]!,

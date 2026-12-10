@@ -24,17 +24,81 @@ impl OwnershipCoordinator {
             let releases =
                 stream::iter(unpublished).for_each_concurrent(4, |authority| async move {
                     let _ = self
-                        .handoff(&authority, authority.revoke_transports())
+                        .handoff(
+                            &authority,
+                            authority.revoke_transports_with_pauses(self.pause_lookup()),
+                        )
                         .await;
                 });
             let _ = tokio::time::timeout_at(until, releases).await;
         }
         Ok(())
     }
-    /// Close publication before waiting for admitted operations. The caller
-    /// takes its final authority snapshot only after joining lifecycle work.
-    pub async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+    /// Close admission and confirm the durable placement withdrawal before
+    /// waiting for receiver work or releasing any of its authorities.
+    pub async fn confirm_draining(&self, until: Instant) -> Result<(), OwnershipError> {
         self.stop_admission();
+        if !self.is_registered() {
+            // Registration checks the drain latch under this same lock. If
+            // it was already in flight, its row may exist even after an error.
+            let _activation =
+                retirement::stage(until, async { Ok(self.acquisition.write().await) }).await?;
+            if self.registration.lock().unwrap().is_some() {
+                return Ok(());
+            }
+        }
+        let membership =
+            match retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await {
+                Ok(membership) => membership,
+                Err(OwnershipError::Unavailable(_)) => {
+                    retirement::stage(until, self.store.membership()).await?
+                }
+                Err(error) => return Err(error),
+            };
+        membership.require_compatible()?;
+        let mut rows = membership
+            .members
+            .iter()
+            .filter(|member| member.instance_id == self.instance_id);
+        let member = rows.next().ok_or(OwnershipError::Stale)?;
+        if rows.next().is_some() || !member.is_live(membership.now_ms) || !member.draining {
+            return Err(OwnershipError::Stale);
+        }
+        tracing::info!(parent: None,
+            stage = "confirmed_membership_drain",
+            store_time_ms = membership.now_ms,
+            expires_at_ms = member.expires_at_ms,
+            "Member drain confirmed");
+        Ok(())
+    }
+
+    /// Confirm placement withdrawal, then settle admitted owner writes.
+    pub async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        self.confirm_draining(until).await?;
+        self.quiesce_drain(until).await
+    }
+
+    /// Confirm durable expiry after local admission and renewal have stopped.
+    pub async fn confirm_expired_membership(&self, until: Instant) -> Result<(), OwnershipError> {
+        if !self.is_draining() || !self.membership_expired() {
+            return Err(OwnershipError::Stale);
+        }
+        retirement::within(until, async {
+            while !retirement::stage(until, self.store.member_expiry_confirmed(&self.instance_id))
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Join acquisitions and renewals after confirming placement withdrawal.
+    pub async fn quiesce_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        if !self.is_draining() {
+            return Err(OwnershipError::Stale);
+        }
         // Keep time for local work and known exact-token releases even when
         // an acquisition's store reply is still unresolved.
         let custody_until =
@@ -49,10 +113,6 @@ impl OwnershipCoordinator {
             .buffer_unordered(4)
             .collect::<Vec<_>>()
             .await;
-        // Advertising failure cannot reopen local admission or erase custody.
-        if self.is_registered() {
-            let _ = retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await;
-        }
         let mut error = None;
         for result in std::iter::once(acquisitions).chain(renewals) {
             if let Err(reason) = result {

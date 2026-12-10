@@ -115,6 +115,68 @@ async fn classify(reader: &mut Reader<'_>, member: &Member) -> Result<Classifica
     }
 }
 
+#[cfg(test)]
+#[test]
+fn census_reads_live_delete_custody_without_reactivating_settled_operations() {
+    use crate::store::{
+        agent_failure_pacing::ownership::SETTLED_OPERATION, agents::agent_document,
+        sandbox_maintenance::mongo_integration_tests::ready_agent,
+        sandbox_mongo_integration_tests::sandbox,
+    };
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        AgentStatus,
+    };
+
+    let parent = sandbox("census");
+    let mut agent = ready_agent(&parent, "agt_census");
+    agent.status = AgentStatus::Deleting;
+    let mut document = agent_document(&agent).unwrap();
+    assert!(read_agent(&document).unwrap().operation_lease().is_none());
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "census-delete".into(),
+        MajorOpKind::DeleteAgent,
+        "census-member".into(),
+        100,
+    )
+    .unwrap();
+    let stored = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let fence = stored.get_i64("op_fence").unwrap();
+    document.insert("op_lease", stored.clone());
+    assert_eq!(
+        read_agent(&document).unwrap().operation_lease(),
+        Some(&lease)
+    );
+
+    for (operation_id, settled_fence) in [
+        ("another-operation", fence),
+        (lease.op_id.as_str(), fence + 1),
+    ] {
+        document.insert(
+            SETTLED_OPERATION,
+            doc! {"operation_id": operation_id, "op_fence": settled_fence},
+        );
+        assert_eq!(
+            read_agent(&document).unwrap().operation_lease(),
+            Some(&lease)
+        );
+    }
+    document.insert(
+        SETTLED_OPERATION,
+        doc! {"operation_id": &lease.op_id, "op_fence": fence},
+    );
+    let settled = read_agent(&document).unwrap();
+    assert!(settled.operation_lease().is_none());
+    assert_eq!(settled.operation_fence(), lease.op_fence);
+
+    let mut malformed = stored;
+    malformed.remove("op_id");
+    document.insert("op_lease", malformed);
+    assert!(read_agent(&document).is_err());
+}
+
 struct Reader<'a> {
     database: &'a Database,
     session: &'a mut ClientSession,

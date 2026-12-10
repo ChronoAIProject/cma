@@ -1,93 +1,115 @@
-use layer3_adapter::AgentProcessAction;
-
 use super::*;
+use layer3_adapter::wire::v4::{StopAgentReceipt, StopAgentResponse};
 
 #[test]
-fn close_publication_must_match_the_completed_open() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::CloseProcess,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    add_startup_receipts(&mut current);
-    current.work.receipts.last_mut().unwrap().operation_id =
-        AgentProcessAction::Open.operation_id(current.id.as_str(), 2);
+fn stop_requires_the_exact_receipt_and_proof_that_the_slot_is_empty() {
+    let (current, tree, mutation, receipt) = stopped_projection(None);
+    let validate = |reply: &StopAgentResponse| {
+        mutation.validate_stopped(&current, &tree, current.conversation.last_seq, reply)
+    };
+    assert_eq!(validate(&receipt), Ok(()));
+    let mut wrong_effect = receipt.clone();
+    wrong_effect.receipt.rt_op_id = "stop-for-a-different-operation".into();
+    assert_eq!(validate(&wrong_effect), Err(SandboxStoreError::Conflict));
+    let mut wrong_slot = receipt.clone();
+    wrong_slot.receipt.slot = layer3_adapter::AgentSlot::new("agt_other");
+    assert_eq!(validate(&wrong_slot), Err(SandboxStoreError::Conflict));
+    let mut still_running = receipt;
+    still_running.receipt.live_processes = 1;
+    assert_eq!(validate(&still_running), Err(SandboxStoreError::Conflict));
+}
 
-    let mut mutation = close_publication(&current);
-    let closed = mutation.agent.work.receipts.last_mut().unwrap();
+#[test]
+fn stop_preserves_an_indeterminate_open_and_rejects_a_stale_receipt_fence() {
+    let debt = AgentCleanupDebt::open("uncertain-open".into(), "b".repeat(64));
+    let (current, tree, mutation, mut receipt) = stopped_projection(Some(debt.clone()));
+    assert_eq!(mutation.agent.work.cleanup_debt, vec![debt]);
     assert_eq!(
-        closed.operation_id,
-        format!("agent:{}:close:2:v1", current.id)
+        mutation.validate_stopped(&current, &tree, current.conversation.last_seq, &receipt),
+        Ok(())
     );
-    assert_valid(&current, &worktree, &mutation);
-
-    let closed = mutation.agent.work.receipts.last_mut().unwrap();
-    closed.operation_id = AgentProcessAction::Close.operation_id(current.id.as_str(), 1);
-    assert_conflict(&current, &worktree, &mutation);
-
-    let closed = mutation.agent.work.receipts.last_mut().unwrap();
-    closed.operation_id = AgentProcessAction::Close.operation_id(current.id.as_str(), 2);
-    closed.request_sha256 = "0".repeat(64);
-    assert_conflict(&current, &worktree, &mutation);
+    let mut lost_debt = mutation.clone();
+    lost_debt.agent.work.cleanup_debt.clear();
+    assert_eq!(
+        lost_debt.validate_stopped(&current, &tree, current.conversation.last_seq, &receipt),
+        Err(SandboxStoreError::Conflict)
+    );
+    receipt.authority_fence -= 1;
+    assert_eq!(
+        mutation.validate_stopped(&current, &tree, current.conversation.last_seq, &receipt),
+        Err(SandboxStoreError::Conflict)
+    );
 }
 
 #[test]
-fn close_publication_must_match_an_uncertain_open_even_after_its_debt_is_removed() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::CloseProcess,
-        AgentStatus::Starting,
+fn startup_does_not_accept_a_stop_receipt_for_the_same_agent() {
+    let (mut current, tree, mutation, receipt) = stopped_projection(None);
+    current.status = AgentStatus::Starting;
+    let mut lease = current.operation_lease().unwrap().clone();
+    lease.op_kind = MajorOpKind::StartAgent;
+    current.hydrate_operation_lease(Some(lease));
+    assert_eq!(
+        mutation.validate_stopped(&current, &tree, current.conversation.last_seq, &receipt),
+        Err(SandboxStoreError::Conflict)
+    );
+}
+
+pub(super) fn stopped_projection(
+    debt: Option<AgentCleanupDebt>,
+) -> (Agent, Worktree, AgentWorkMutation, StopAgentResponse) {
+    let (mut current, tree) = claimed_operation(
+        MajorOpKind::StopAgent,
+        AgentStatus::Stopping,
         WorktreeStatus::Ready,
     );
-    add_startup_receipts(&mut current);
-    current.work.receipts.pop().unwrap();
-    let mut pending = debt(&current, AgentWorkStep::OpenConversation);
-    pending.operation_id = AgentProcessAction::Open.operation_id(current.id.as_str(), 2);
-    current.work.cleanup_debt.push(pending);
-
-    let mut mutation = close_publication(&current);
-    assert!(mutation.agent.work.cleanup_debt.is_empty());
-    assert_valid(&current, &worktree, &mutation);
-
-    mutation
-        .agent
-        .work
-        .receipts
-        .last_mut()
-        .unwrap()
-        .operation_id = AgentProcessAction::Close.operation_id(current.id.as_str(), 1);
-    assert_conflict(&current, &worktree, &mutation);
+    current.requested_stop_reason = Some(AgentStopReason::Owner);
+    current.work.cleanup_debt.extend(debt);
+    stop_projection(current, tree)
 }
 
-#[test]
-fn ordinary_startup_cannot_admit_a_numbered_open() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::OpenConversation,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
+pub(super) fn stop_projection(
+    current: Agent,
+    tree: Worktree,
+) -> (Agent, Worktree, AgentWorkMutation, StopAgentResponse) {
+    let lease = current.operation_lease().unwrap();
+    let receipt = StopAgentResponse::new(
+        lease.op_fence,
+        StopAgentReceipt {
+            rt_op_id: lease
+                .effect_keys(current.id.as_str())
+                .supervisor_operation_key("stop_agent")
+                .to_string(),
+            slot: layer3_adapter::AgentSlot::new(current.id.as_str()),
+            live_processes: 0,
+        },
     );
-    add_startup_receipts(&mut current);
-    current.work.receipts.pop().unwrap();
-    let mut pending = debt(&current, AgentWorkStep::OpenConversation);
-    let mut next = current.clone();
-    next.work.cleanup_debt.push(pending.clone());
-    let intent = publication(&current, next, vec![], None, None);
-    assert_valid(&current, &worktree, &intent);
-
-    pending.operation_id = AgentProcessAction::Open.operation_id(current.id.as_str(), 2);
-    let mut forged = intent;
-    forged.agent.work.cleanup_debt = vec![pending];
-    assert_conflict(&current, &worktree, &forged);
-}
-
-fn close_publication(current: &Agent) -> AgentWorkMutation {
-    let request = current.close_process_request().unwrap();
-    let mut mutation = completed_advance(current, AgentWorkStep::PublishStopped);
-    mutation.agent.work.cleanup_debt.clear();
-    mutation.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-        completed_at: AT.into(),
+    let mut stopped = current.clone();
+    let mut logs = stopped.settle_owner_stop(AT).unwrap();
+    stopped.work.settle(AT.into());
+    stopped
+        .transition(
+            AgentStatus::Stopped,
+            AT.into(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+    logs.push(AgentLogKind::Stopped {
+        reason: AgentStopReason::Owner.as_str().into(),
     });
-    mutation
+    stopped.conversation.last_seq += logs.len() as u64;
+    let mutation = AgentWorkMutation {
+        expected_agent_revision: current.revision,
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
+        agent: stopped,
+        worktree: None,
+        appended_at: AT.into(),
+        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: current.id.clone(),
+            from: AgentStatus::Stopping,
+            to: AgentStatus::Stopped,
+        }),
+        agent_logs: logs,
+    };
+    (current, tree, mutation, receipt)
 }

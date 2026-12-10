@@ -1,8 +1,9 @@
 //! Atomic successor allocation for an explicitly authorized failed Agent recovery.
+use super::agent_log_segments::transaction_scope::TransactionScope;
 use super::agent_worktree_recovery_records::{self as records, ApplyError};
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore,
+    commit_transaction, is_duplicate_key, is_transient, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{
@@ -23,13 +24,14 @@ pub(super) async fn begin(
     for attempt in 0..16 {
         super::workspace_admission::retry::retry_delay(attempt).await;
         let mut session = store.client.start_session().await.map_err(unavailable)?;
-        if let Err(error) = start_transaction(&mut session).await {
-            if is_transient(&error) {
+        let mut scope = match TransactionScope::start(&mut session).await {
+            Ok(scope) => scope,
+            Err(error) if is_transient(&error) => {
                 last_error = Some(error.to_string());
                 continue;
             }
-            return Err(unavailable(error));
-        }
+            Err(error) => return Err(unavailable(error)),
+        };
         let result = apply(
             store,
             id,
@@ -37,9 +39,10 @@ pub(super) async fn begin(
             operation_id,
             successor_id,
             &now,
-            &mut session,
+            &mut scope,
         )
         .await;
+        let session = scope.release();
         let (agent, mutation) = match result {
             Ok(value) => value,
             Err(error) => {
@@ -57,7 +60,7 @@ pub(super) async fn begin(
                 }
             }
         };
-        match commit_transaction(&mut session).await {
+        match commit_transaction(session).await {
             CommitOutcome::Committed => return Ok(agent),
             CommitOutcome::Retry(error) => last_error = Some(error.to_string()),
             CommitOutcome::Unknown(error) => {
@@ -92,9 +95,9 @@ async fn apply(
     operation_id: &str,
     successor_id: &WorktreeId,
     now: &str,
-    session: &mut mongodb::ClientSession,
+    scope: &mut TransactionScope<'_>,
 ) -> Result<(Agent, Option<AgentWorktreeRecoveryMutation>), ApplyError> {
-    let current = records::load(store, id, caller, session).await?;
+    let current = records::load(store, id, caller, scope).await?;
     let plan = |live_agents| {
         plan_agent_worktree_recovery(
             AgentWorktreeRecoveryContext {
@@ -115,17 +118,17 @@ async fn apply(
     if plan(0)?.is_none() {
         return Ok((current.agent, None));
     }
-    records::fence_parents(store, &current, session).await?;
-    let live = super::shared_child_capacity::agents(
-        store,
-        &current.agent.sandbox_id,
-        &current.agent.workspace_id,
-        session,
-    )
-    .await?;
+    records::fence_parents(store, &current, scope).await?;
+    let live = scope
+        .live_agents(
+            store,
+            &current.agent.sandbox_id,
+            &current.agent.workspace_id,
+        )
+        .await?;
     let mutation =
         plan(u8::try_from(live).unwrap_or(u8::MAX))?.ok_or(Domain::WorktreeRecoveryConflict)?;
-    records::replace(store, &current, &mutation, session).await?;
+    records::replace(store, &current, &mutation, scope).await?;
     Ok((mutation.agent.clone(), Some(mutation)))
 }
 

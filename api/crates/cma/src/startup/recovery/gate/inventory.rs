@@ -9,7 +9,7 @@ use tokio::{
 const AGENTS: &str = "/api/v1/agents";
 const PROVENANCE: &str = "/api/v1/agents/provenance";
 const SANDBOXES: &str = "/api/v1/sandboxes";
-pub(super) const REQUEST_LIMIT: usize = 16;
+pub(super) const REQUEST_LIMIT: usize = 64;
 const HEADER_BUDGET: Duration = Duration::from_secs(8);
 // Poll only local state. The dependency monitor owns the probe notification.
 const HEALTH_INTERVAL: Duration = Duration::from_millis(100);

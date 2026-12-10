@@ -4,7 +4,10 @@ use super::{
 };
 use crate::bridge::Bridge;
 use crate::manager_ownership::OwnerSession;
-use layer3_adapter::stale_turn::{StaleTurnHold, StaleTurnTarget};
+use layer3_adapter::{
+    stale_turn::{StaleTurnHold, StaleTurnTarget},
+    wire::v4::StaleTurnStopRequest,
+};
 use std::sync::Arc;
 
 async fn open(
@@ -33,7 +36,7 @@ pub(super) async fn stop(
     Path(agent_id): Path<String>,
     State(supervisor): State<Arc<Supervisor>>,
     headers: HeaderMap,
-    Json(target): Json<StaleTurnTarget>,
+    Json(StaleTurnStopRequest { rt_op_id, target }): Json<StaleTurnStopRequest>,
 ) -> Response {
     let (bridge, authority) = match open(&supervisor, &agent_id, &headers, &target).await {
         Ok(value) => value,
@@ -42,7 +45,10 @@ pub(super) async fn stop(
     let Ok(_permit) = authority.permit().await else {
         return hold(StaleTurnHold::Unconfirmed);
     };
-    match bridge.request_stale_turn_stop(&target, authority).await {
+    match bridge
+        .request_stale_turn_stop(&target, &rt_op_id, authority)
+        .await
+    {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(error) => hold(error),
     }

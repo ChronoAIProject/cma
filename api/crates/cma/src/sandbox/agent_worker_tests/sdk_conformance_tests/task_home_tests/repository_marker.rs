@@ -153,7 +153,7 @@ impl MarkerPause {
         operation_id: &str,
         harness: &Harness<MongoSandboxStore>,
         worker: &SandboxWorker,
-        code: &str,
+        code: &'static str,
         retry: &super::store_retry::StoreRetry,
     ) -> SandboxId {
         tokio::time::timeout(Duration::from_secs(15), self.entered.notified())
@@ -184,6 +184,16 @@ impl MarkerPause {
             .find(|sandbox| sandbox.origin == origin)
             .expect("find the original Sandbox before its operation marker")
             .id;
+        let parent = database
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = parent
+            .get_document("op_create_workspace")
+            .and_then(|seed| seed.get_str("id"))
+            .expect("cold admission pinned the original Workspace");
         let status = tokio::time::timeout(Duration::from_secs(40), async {
             loop {
                 let current = harness.store.get_sandbox(&id).await.unwrap().unwrap();
@@ -193,16 +203,9 @@ impl MarkerPause {
                 ) {
                     break current.status;
                 }
-                if matches!(
-                    current.work.step,
-                    SandboxWorkStep::CreateProfileWorkspace(_)
-                ) {
-                    harness.backend.fail_next(
-                        WireOperation::PrepareWorkspace,
-                        code,
-                        "fixture refusal",
-                    );
-                }
+                harness
+                    .backend
+                    .refuse_next_workspace_initialization(workspace, code);
                 retry.sandbox(harness, worker, &id).await;
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

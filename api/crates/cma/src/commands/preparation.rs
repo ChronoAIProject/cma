@@ -21,44 +21,46 @@ impl ResourceCommandExecution {
         {
             return Ok(());
         }
-        self.checked(command).await.map_err(readiness_error)?;
-        // Provider and policy IO can overlap another replica's claim. Recheck
-        // the exact durable command before entering lifecycle work.
-        let current = observe_command_preparation(
-            command,
-            "command_refresh",
-            self.store.get_command(&command.receipt.envelope.command_id),
-            |error| match error {
-                CommandLedgerError::Corrupt => "command_corrupt",
-                _ => "command_store_unavailable",
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            CommandLedgerError::Corrupt | CommandLedgerError::Invalid => {
-                Error::Rejected(CommandFailureCode::ExecutionFailed)
-            }
-            _ => Error::DependencyUnavailable,
-        })?
-        .ok_or(Error::StateChanged)?;
-        current
+        // Startup already ran under its Create and released this exact command.
+        if command.receipt.envelope.has_startup_command_authority() {
+            self.checked(command).await.map_err(readiness_error)?;
+            return Ok(());
+        }
+        command
             .validate()
             .map_err(|_| Error::Rejected(CommandFailureCode::ExecutionFailed))?;
-        if current != *command
-            || !current.awaiting_claim(&now_rfc3339())
-            || current.queue_expired(&now_rfc3339())
-        {
+        let now = now_rfc3339();
+        if !command.awaiting_claim(&now) || command.queue_expired(&now) {
             return Err(Error::StateChanged);
         }
+        // Revival authorization already verifies retained custody and Agent/Sandbox
+        // access; `revive_for_command` reads one snapshot for target/prerequisite
+        // checks and scheduling, and commit fences the exact command row in Mongo.
         let authority = observe_command_preparation(
-            &current,
+            command,
             "revival_authorization",
             self.authority
-                .authorize_command_revival(&self.access, &current),
+                .authorize_command_revival(&self.access, command),
             authorization_error_kind,
         )
         .await
         .map_err(|error| readiness_error(authority_readiness(error)))?;
+        if command.receipt.envelope.continuation.is_some() {
+            let source = self
+                .source_guard
+                .as_ref()
+                .ok_or(Error::Rejected(CommandFailureCode::AuthorityRevoked))?;
+            source
+                .check(&command.receipt.envelope)
+                .await
+                .map_err(|error| match error {
+                    CommandAuthorizationError::Revoked => {
+                        Error::Rejected(CommandFailureCode::AgentUnavailable)
+                    }
+                    CommandAuthorizationError::Unavailable
+                    | CommandAuthorizationError::RenewalRequired => Error::AuthorityUnavailable,
+                })?;
+        }
         self.context
             .prepare_command_input(authority)
             .await

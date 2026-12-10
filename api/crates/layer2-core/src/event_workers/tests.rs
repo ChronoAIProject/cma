@@ -10,7 +10,19 @@ impl BotProfileResolver for Resolver {
     async fn resolve(&self, _: &SubjectId, request: &CreateBot) -> Result<BotProfiles, BotError> {
         let agent:AgentProfileContent=serde_json::from_value(serde_json::json!({"model":"example","thinking_effort":"medium","permission_level":"guarded","skills":[],"system_prompt":"Retained instructions"})).unwrap();
         let workspace:WorkspaceProfileContent=serde_json::from_value(serde_json::json!({"location":{"type":"directory","name":"project"},"name":"project","setup_commands":[],"agent_profiles":[]})).unwrap();
-        let sandbox:SandboxProfileContent=serde_json::from_value(serde_json::json!({"cpu_millis":1000,"memory_mib":2048,"nyxid_services":[],"agent_provider":AgentProvider::default(),"model_access":"chronoai_managed","max_workspaces":1,"max_agents_per_workspace":1,"workspace_profiles":[],"software_install_commands":[],"environment_variables":[]})).unwrap();
+        let sandbox = SandboxProfileContent {
+            cpu_millis: 1000,
+            memory_mib: 2048,
+            runtime_image: None,
+            service_scopes: vec![],
+            agent_provider: AgentProvider::default(),
+            model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: 1,
+            max_agents_per_workspace: 1,
+            workspace_profiles: vec![],
+            software_install_commands: vec![],
+            environment_variables: vec![],
+        };
         Ok(BotProfiles {
             event_worker_profile: None,
             resolved_model: "example".into(),

@@ -1,4 +1,7 @@
+use super::super::fenced_timeout::QuiescenceTarget;
 use super::*;
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::SandboxStatus;
 use std::sync::Arc;
 
@@ -9,23 +12,26 @@ use layer2_core::profiles::{
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::store::InMemorySandboxStore;
 use layer2_core::sandbox::{
-    AgentOperationService, DurableAgentUpdateRecorder, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin, SandboxSignInState, SandboxWorkState,
+    SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin,
+    SandboxSignInState, SandboxWorkState,
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
+use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, PublishedWorkspace};
 use layer3_adapter::{
     PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource,
+    RuntimeHandle,
 };
 
 use super::super::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorkerConfig,
+    ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorkerConfig,
     SandboxWorkerDependencies,
 };
 use crate::sandbox::credential::{
-    CredentialError, CredentialMaterial, SandboxCredentialController,
+    CredentialError, CredentialMaterial, ManagedSandboxCredentials, SandboxCredentialController,
 };
 use crate::sandbox::live_agents::LiveAgentRegistry;
+use crate::sandbox::runtime_mapping::sandbox_spec;
 
 struct NoopCreds;
 #[async_trait::async_trait]
@@ -56,6 +62,211 @@ impl SandboxCredentialController for NoopCreds {
     }
 }
 
+#[test]
+fn cold_bootstrap_passes_only_the_original_supplied_key() {
+    use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
+
+    let mut sandbox = lifecycle_sandbox(None, None);
+    let original = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
+    let same_scope_key =
+        ProvidedCredential::new("nyx_fixture_supplied_0000000000000002".into()).unwrap();
+    sandbox.credential.source = SandboxCredentialSource::Provided {
+        key_sha256: original.sha256(),
+    };
+    let material_for = |key| {
+        ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], key).unwrap()
+    };
+    let material = material_for(&original);
+    let authority = material.authority.clone();
+    let plan = bootstrap_credential(&sandbox, material.clone()).unwrap();
+    assert_eq!(plan.value.expose(), original.expose());
+    assert_eq!(plan.custody_generation, Some(1));
+    assert_eq!(
+        authority.provider_key_id,
+        format!("provided-{}", original.sha256())
+    );
+
+    let mut mismatched = material;
+    mismatched.value = material_for(&same_scope_key).value;
+    assert!(bootstrap_credential(&sandbox, mismatched).is_err());
+    assert!(bootstrap_credential(&sandbox, material_for(&same_scope_key)).is_err());
+
+    sandbox.credential.source = SandboxCredentialSource::Binding {
+        binding_id: "original-binding".into(),
+        tool_endpoint: None,
+    };
+    let mut bound = material_for(&original);
+    bound.source = sandbox.credential.source.clone();
+    let plan = bootstrap_credential(&sandbox, bound.clone()).unwrap();
+    assert_eq!(plan.value.expose(), original.expose());
+    assert_eq!(plan.custody_generation, Some(1));
+    let mut wrong_value = bound.clone();
+    wrong_value.value = material_for(&same_scope_key).value;
+    assert!(bootstrap_credential(&sandbox, wrong_value).is_err());
+    bound.source = SandboxCredentialSource::Binding {
+        binding_id: "different-binding".into(),
+        tool_endpoint: None,
+    };
+    assert!(bootstrap_credential(&sandbox, bound).is_err());
+}
+
+#[test]
+fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
+    let mut sandbox = lifecycle_sandbox(None, None);
+    sandbox.work.execution = Some(layer2_core::sandbox::ProvisioningExecution::default());
+    sandbox.profile.content.software_install_commands = vec!["fixture-setup".into()];
+    sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        runtime_id: "fixture-runtime".into(),
+        boot_id: Some("a".repeat(32)),
+        provision_generation: Some(3),
+        runtime_version: "fixture-image".into(),
+        bound_at: sandbox.created_at.clone(),
+    });
+    let mut home = layer2_core::sandbox::SandboxHome::reserve(
+        &sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "fixture-template".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-allocation".into(),
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    let mut ctx = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "op_1".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-original".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 3,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str()),
+            claim: None,
+            controller: None,
+        },
+    };
+    let workspace = WorkspacePlan {
+        workspace_id: "ws_binding_reserved".into(),
+        name: "workspace".into(),
+        source: layer3_adapter::WorkspaceSource::Init,
+        clone_depth: sandbox.work.execution.unwrap().clone_depth,
+        repository_connection_id: None,
+    };
+    let credential = CredentialPlan {
+        value: RuntimeCredential::new("fixture-material"),
+        custody_generation: Some(1),
+        github_route: None,
+    };
+    let first =
+        cold_bootstrap_request(&sandbox, &ctx, credential.clone(), workspace.clone()).unwrap();
+    ctx.lease = ctx
+        .lease
+        .take_over("fixture-successor".into(), 6_000)
+        .unwrap();
+    ctx.owner_epoch += 1;
+    let second =
+        cold_bootstrap_request(&sandbox, &ctx, credential.clone(), workspace.clone()).unwrap();
+    assert_eq!(first.authority_fence, 1);
+    assert_eq!(second.authority_fence, 2);
+    assert_eq!(first.request, second.request);
+    assert_eq!(first.provenance, second.provenance);
+    assert_eq!(second.request.default_workspace, workspace);
+    assert_eq!(second.request.install.commands, ["fixture-setup"]);
+    let provenance = second.provenance.as_ref().unwrap();
+    assert_eq!(provenance.originating_fence, 1);
+    assert_eq!(provenance.runtime.generation, 3);
+    assert_eq!(provenance.runtime.boot_id, "a".repeat(32));
+
+    let receipt = BootstrapRuntimeResponse::new(
+        second.authority_fence,
+        BootstrapRuntimeReceipt {
+            rt_op_id: second.request.rt_op_id.clone(),
+            default_workspace: PublishedWorkspace {
+                workspace_id: workspace.workspace_id.clone(),
+                name: workspace.name.clone(),
+                path: "/home/cma/workspace".into(),
+                resolved_commit: "b".repeat(40),
+                source_commit: None,
+            },
+            install_commands: vec![layer3_adapter::CommandReceipt {
+                index: 0,
+                exit_code: 0,
+                stdout_sha256: "c".repeat(64),
+                stderr_sha256: "d".repeat(64),
+            }],
+        },
+    );
+    require_cold_bootstrap_receipt(&second, &receipt).unwrap();
+    assert!(require_cold_bootstrap_receipt(&first, &receipt).is_err());
+    let mut other_workspace = receipt.clone();
+    other_workspace.receipt.default_workspace.workspace_id = "ws_other".into();
+    assert!(require_cold_bootstrap_receipt(&second, &other_workspace).is_err());
+    let mut wrong_path = receipt.clone();
+    wrong_path.receipt.default_workspace.path = "/home/cma/other".into();
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_path).is_err());
+    let mut wrong_commit = receipt.clone();
+    wrong_commit.receipt.default_workspace.resolved_commit = "broken".into();
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_commit).is_err());
+    let mut wrong_digest = receipt.clone();
+    wrong_digest.receipt.install_commands[0].stdout_sha256 = "z".repeat(64);
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_digest).is_err());
+    wrong_digest.receipt.install_commands[0].stdout_sha256 = "c".repeat(64);
+    wrong_digest.receipt.install_commands[0].stderr_sha256 = "d".repeat(63);
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_digest).is_err());
+    let pinned = "e".repeat(40);
+    let mut snapshot = second.clone();
+    snapshot.request.default_workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://github.com/fixture/repository".into(),
+        reference: Some(pinned.clone()),
+    };
+    let mut snapshot_receipt = receipt.clone();
+    snapshot_receipt.receipt.default_workspace.source_commit = Some("f".repeat(40));
+    assert!(require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).is_err());
+    snapshot_receipt.receipt.default_workspace.source_commit = Some(pinned);
+    require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).unwrap();
+    let mut incomplete = receipt;
+    incomplete.receipt.install_commands[0].exit_code = 1;
+    assert!(require_cold_bootstrap_receipt(&second, &incomplete).is_err());
+
+    let mut wrong_scope = ctx.clone();
+    wrong_scope.sandbox_id = SandboxId("sbx_other".into());
+    assert!(cold_bootstrap_request(
+        &sandbox,
+        &wrong_scope,
+        credential.clone(),
+        workspace.clone()
+    )
+    .is_err());
+    wrong_scope.sandbox_id = sandbox.id.clone();
+    wrong_scope.runtime_generation += 1;
+    assert!(cold_bootstrap_request(
+        &sandbox,
+        &wrong_scope,
+        credential.clone(),
+        workspace.clone()
+    )
+    .is_err());
+    sandbox.runtime.as_mut().unwrap().boot_id = None;
+    assert!(cold_bootstrap_request(&sandbox, &ctx, credential, workspace).is_err());
+}
+
 struct NoopWorkspaces;
 #[async_trait::async_trait]
 impl ProfileWorkspaceProvisioner for NoopWorkspaces {
@@ -65,19 +276,6 @@ impl ProfileWorkspaceProvisioner for NoopWorkspaces {
         _: &RuntimeHandle,
         _: &layer2_core::profiles::WorkspaceProfileRef,
         _: u16,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        unreachable!()
-    }
-}
-
-struct NoopAgents;
-#[async_trait::async_trait]
-impl LiveAgentStopper for NoopAgents {
-    async fn stop_live_agents(
-        &self,
-        _: &Sandbox,
-        _: Option<&RuntimeHandle>,
         _: &str,
     ) -> Result<(), SandboxDependencyError> {
         unreachable!()
@@ -117,10 +315,7 @@ fn test_worker(
         adapter,
         credentials: Arc::new(NoopCreds),
         workspaces: Arc::new(NoopWorkspaces),
-        agents: Arc::new(NoopAgents),
         registry: registry.clone(),
-        updates: DurableAgentUpdateRecorder::new(store.clone()),
-        operations: AgentOperationService::new(store, registry),
     };
     SandboxWorker::new(
         deps,
@@ -134,7 +329,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
         runtime_image: image.map(str::to_owned),
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: vec![],
+        service_scopes: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 4,
@@ -177,10 +372,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
             max_agents_per_workspace: 4,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            "2026-09-05T00:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T00:00:00Z".into()),
         revision: 1,
         created_at: "2026-09-05T00:00:00Z".into(),
         updated_at: "2026-09-05T00:00:00Z".into(),
@@ -263,8 +455,10 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
     // Legacy/non-native first allocation (spec.runtime_image == None) keeps `qualified`.
     let legacy_spec = sandbox_spec(&sandbox, "test").unwrap();
     assert_eq!(legacy_spec.runtime_image, None);
-    let (released, version) = worker
-        .initial_runtime_release(&sandbox, &legacy_spec, 1)
+    let InitialRuntimeSelection {
+        released, version, ..
+    } = worker
+        .initial_runtime_release(&sandbox, &legacy_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
     assert_eq!(released, Some(admitted.clone()));
@@ -273,8 +467,10 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
     // Native-pooled first allocation (spec.runtime_image == Some(qualified)) keeps `qualified`.
     let mut pooled_spec = legacy_spec;
     pooled_spec.runtime_image = Some(qualified.clone());
-    let (released, version) = worker
-        .initial_runtime_release(&sandbox, &pooled_spec, 1)
+    let InitialRuntimeSelection {
+        released, version, ..
+    } = worker
+        .initial_runtime_release(&sandbox, &pooled_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
     assert_eq!(released, Some(admitted));
@@ -289,9 +485,9 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
         Arc::new(PinnedReleasedRuntime::new(advanced.clone(), None)),
     );
     let plain_spec = sandbox_spec(&plain, "test").unwrap();
-    let (_, plain_version) = pinned_worker
-        .initial_runtime_release(&plain, &plain_spec, 1)
+    let plain_selection = pinned_worker
+        .initial_runtime_release(&plain, &plain_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
-    assert_eq!(plain_version, advanced);
+    assert_eq!(plain_selection.version, advanced);
 }

@@ -1,292 +1,171 @@
-use super::*;
-use crate::sandbox::binding_lifecycle_test_support::{
-    AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, DurableLiveAgentStopper,
-    EmptyAgentSkillResolver,
+use super::retiring_runtime_capture::{
+    arm_restart, exercise_restart_seal, finish_sealed_retirement, native_restart_fixture,
+    settle_confirmed_home,
 };
-use crate::sandbox::worker::{LiveAgentStopper, SandboxDependencyError, SandboxWorker};
-use crate::sandbox::{LiveAgentRegistry, SandboxReconciler};
+use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetireTarget, RetirementOutcome};
+use crate::store::agent_control_receipt::DELETE_RECEIPT_FIELD;
+use crate::store::outbox_debts::DebtPayload;
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::AgentRestartDispatch;
-use layer2_core::sandbox::{AgentOperationService, SandboxPolicy};
-use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction, SandboxAdapter};
+use mongodb::bson::DateTime;
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_finishes_dispatched_restart_teardown_after_runtime_disappears() {
     for segmented in [false, true] {
-        for terminating in [false, true] {
-            exercise(segmented, terminating, false).await;
-        }
+        exercise_restart_seal(segmented, false, false).await;
     }
-    exercise(false, false, true).await;
 }
 
-async fn exercise(segmented: bool, terminating: bool, missing_binding: bool) {
-    let (client, name) = database("retire_dispatched_restart").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
-        .await
-        .unwrap();
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let (mut stopped, mut source) = stopped_agent(&store).await;
-    if segmented {
-        cancellation::adopt(&client, &name, &store, &stopped).await;
-        stopped = store.get_agent(&stopped.id).await.unwrap().unwrap();
-    }
-    let mut parent = store
-        .get_sandbox(&stopped.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let expected = parent.revision;
-    parent.runtime.as_mut().unwrap().runtime_id =
-        "agent-sandbox:retirement-fixture:original-uid".into();
-    parent.revision += 1;
-    source.sandbox_revision = parent.revision;
-    store.save_sandbox(expected, parent).await.unwrap();
-    let restart = request(&stopped, &source, "retire-during-restart", [1; 32]);
-    let accepted = store.schedule_agent_restart(restart.clone()).await.unwrap();
-    let now = SystemTime::now();
-    let claimed = store
-        .claim_agent_work(
-            &stopped.id,
-            "restart-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let work = store.agent_restart_work(&claimed).await.unwrap();
-    let mut retiring = store
-        .get_sandbox(&stopped.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let tree = store
-        .get_worktree(&stopped.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut open = AgentOpenRequest::new(
-        AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
-        crate::sandbox::runtime_options(&claimed, &retiring, &tree),
-        Some(source.conversation_id.clone()),
-    );
-    open.restart_runtime = Some(source.runtime);
-    let mut dispatch = AgentRestartDispatch {
-        claimed,
-        work,
-        open,
-        dispatched_at: rfc3339_at(now),
-    };
-    let armed = store
-        .prepare_agent_restart_dispatch(dispatch.clone())
-        .await
-        .unwrap();
-    dispatch.claimed = armed.clone();
-    dispatch.work = store.agent_restart_work(&armed).await.unwrap();
-    let revision = retiring.revision;
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    store
-        .save_sandbox(revision, retiring.clone())
-        .await
-        .unwrap();
-    let stop = AgentStopRequest {
-        target: AgentControlTarget::from(&armed),
-        reason: AgentStopReason::SandboxRetired,
-        requested_at: rfc3339_at(now),
-    };
-    let scheduled = store
-        .schedule_agent_stop(stop.clone())
-        .await
-        .unwrap()
-        .into_agent();
-    assert_eq!(
-        (scheduled.status, scheduled.work.step),
-        (AgentStatus::Starting, AgentWorkStep::RestartTeardown)
-    );
-    assert_eq!(scheduled.work.cleanup_debt, armed.work.cleanup_debt);
-    assert_eq!(
-        store.schedule_agent_stop(stop).await.unwrap(),
-        AgentControlResult::Existing(scheduled.clone())
-    );
-    if missing_binding {
-        let revision = retiring.revision;
-        retiring.runtime = None;
-        retiring.revision += 1;
-        store
-            .save_sandbox(revision, retiring.clone())
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_retirement_finality_preserves_accepted_delete_in_both_log_formats() {
+    for segmented in [false, true] {
+        let (client, name) = database("retire_native_restart_delete").await;
+        crate::store::MongoOperationStore::open_for_test(&client, &name)
             .await
             .unwrap();
-    }
-
-    // The persisted source identifies a runtime that the provider no longer lists.
-    let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let adapter = Arc::new(adapter);
-    assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-    let policy = SandboxPolicy::default();
-    let reconciler = SandboxReconciler::new(
-        store.clone(),
-        adapter.clone(),
-        Arc::new(policy.clone()),
-        "test".into(),
-    );
-    let registry = Arc::new(LiveAgentRegistry::default());
-    let operations = AgentOperationService::new(store.clone(), registry.clone());
-    let updates = DurableAgentUpdateRecorder::new(store.clone());
-    let child = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter,
-            registry: registry.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            operations,
-            updates,
-        },
-        AgentWorkerConfig::new("teardown-worker", "test"),
-    );
-    reconciler.initialize(now).await.unwrap();
-    child.run_one(&scheduled.id, now).await.unwrap();
-    let agent = store.get_agent(&stopped.id).await.unwrap().unwrap();
-    let sandbox = store.get_sandbox(&retiring.id).await.unwrap().unwrap();
-    let stop_gate = DurableLiveAgentStopper::new(store.clone(), registry)
-        .stop_live_agents(&sandbox, None, "retirement-stop")
-        .await;
-    let failure = store
-        .agent_log(&agent.id, 0, 20)
-        .await
-        .unwrap()
-        .into_iter()
-        .rev()
-        .find_map(|entry| match entry.kind {
-            AgentLogKind::WorkStepFailed { step, failure } => Some((step, failure.class)),
-            _ => None,
-        });
-    assert_eq!(
-        (matches!(stop_gate, Err(SandboxDependencyError::AgentsStopping)), agent.status),
-        (true, AgentStatus::Starting),
-        "sandbox_step={:?}, agent_step={:?}, attempts={}, failure={failure:?}, stop_gate={stop_gate:?}",
-        sandbox.work.step,
-        agent.work.step,
-        agent.work.attempts,
-    );
-    assert_eq!(agent.work.cleanup_debt, scheduled.work.cleanup_debt);
-    if missing_binding {
-        let worker =
-            crate::sandbox::restart_retirement_fixture(store.clone(), None, true, true).await;
-        for _ in 0..4 {
-            run_due(&worker, &retiring.id).await;
-        }
-        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
-        let parent = store.get_sandbox(&retiring.id).await.unwrap().unwrap();
-        assert_eq!(parent.work.step, SandboxWorkStep::StopAgents);
-        assert!(parent.runtime.is_none());
-        client.database(&name).drop().await.unwrap();
-        return;
-    }
-    if !terminating {
-        let unproved =
-            crate::sandbox::restart_retirement_fixture(store.clone(), None, true, false).await;
-        for _ in 0..4 {
-            run_due(&unproved, &retiring.id).await;
-        }
-        assert_eq!(
-            store.get_agent(&agent.id).await.unwrap(),
-            Some(agent.clone())
-        );
-        assert_eq!(
-            store
-                .get_sandbox(&retiring.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .runtime,
-            retiring.runtime
-        );
-
-        let mut replacement = retiring.clone();
-        replacement.runtime.as_mut().unwrap().runtime_id =
-            "agent-sandbox:retirement-fixture:replacement-uid".into();
-        let replaced = crate::sandbox::restart_retirement_fixture(
-            store.clone(),
-            Some(&replacement),
-            true,
-            true,
-        )
-        .await;
-        run_due(&replaced, &retiring.id).await;
-        assert_eq!(
-            store.get_agent(&agent.id).await.unwrap(),
-            Some(agent.clone())
-        );
-        assert_eq!(
-            store
-                .get_sandbox(&retiring.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .runtime,
-            retiring.runtime
-        );
-    }
-    let successor_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let parent_worker = crate::sandbox::restart_retirement_fixture(
-        successor_store.clone(),
-        terminating.then_some(&retiring),
-        true,
-        true,
-    )
-    .await;
-    for _ in 0..10 {
-        run_due(&parent_worker, &retiring.id).await;
-        let current = successor_store
-            .get_sandbox(&retiring.id)
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let (stopped, source, parent) =
+            native_restart_fixture(&client, &name, &store, segmented).await;
+        let now = SystemTime::now();
+        let (restart, accepted, dispatch) =
+            arm_restart(&store, &stopped, &source, &parent, now).await;
+        let request = AgentDeleteRequest {
+            target: AgentControlTarget::from(&dispatch.claimed),
+            requested_at: rfc3339_at(now),
+        };
+        let admitted = store
+            .schedule_agent_delete(request.clone())
             .await
             .unwrap()
+            .into_agent();
+        let before = agent_row(&store, &admitted.id).await;
+        assert_eq!(before.get_str("status").unwrap(), "deleting");
+        let receipt = before.get_document(DELETE_RECEIPT_FIELD).unwrap();
+        let delete_lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(
+                before.get_document("op_lease").unwrap().clone(),
+            )
             .unwrap();
-        assert!(
-            current.work.lease.is_none(),
-            "a completed retirement attempt left a claim at {:?}, terminating={terminating}",
-            current.work.step
+        assert_eq!(
+            delete_lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::DeleteAgent
         );
-        if current.status == SandboxStatus::Retired {
-            break;
-        }
+        assert_eq!(receipt.get_str("operation_id").unwrap(), delete_lease.op_id);
+        let history = store.agent_log(&admitted.id, 0, 100).await.unwrap();
+
+        let now_ms = DateTime::now().timestamp_millis();
+        let retire = RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "fixture-retire-after-agent-delete",
+            member: "fixture-retiring-manager",
+            now_ms,
+        };
+        let RetirementOutcome::Sealed(seal) = store
+            .seal_retirement_with_wake(&retire, |_, _| {})
+            .await
+            .unwrap()
+        else {
+            panic!("the parent must seal after the Agent Delete was accepted");
+        };
+        let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+        let sealed = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(sealed.status, SandboxStatus::Retiring);
+        assert_eq!(sealed.runtime, parent.runtime);
+        assert_eq!(sealed.lifecycle.home, parent.lifecycle.home);
+        let terminal = peer.get_agent(&admitted.id).await.unwrap().unwrap();
+        assert_eq!(terminal.status, AgentStatus::Deleted);
+        assert_eq!(terminal.worktree_id, admitted.worktree_id);
+        assert_eq!(
+            terminal.conversation.conversation_id,
+            admitted.conversation.conversation_id
+        );
+        let events = peer.agent_log(&admitted.id, 0, 100).await.unwrap();
+        assert!(events.starts_with(&history));
+        assert_eq!(events.last().unwrap().seq, terminal.conversation.last_seq);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event.kind, AgentLogKind::Deleted))
+                .count(),
+            1
+        );
+        assert_eq!(
+            agent_row(&peer, &admitted.id)
+                .await
+                .get_document(DELETE_RECEIPT_FIELD)
+                .unwrap(),
+            receipt
+        );
+        assert_eq!(
+            peer.schedule_agent_delete(request.clone()).await.unwrap(),
+            AgentControlResult::Existing(terminal.clone())
+        );
+
+        let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+        let due = peer
+            .outbox_debts()
+            .due_in(&[shard], now_ms, 10)
+            .await
+            .unwrap();
+        let [home] = due.as_slice() else {
+            panic!("expected only the original native home debt");
+        };
+        let DebtPayload::Home(debt) = &home.payload else {
+            panic!("expected a confirmed native home");
+        };
+        assert_eq!(debt.home, sealed.lifecycle.home.as_ref().unwrap().request);
+        let target = RetireTarget {
+            sandbox_id: &seal.sandbox_id,
+            owner: &seal.owner,
+            op_id: &seal.op_id,
+            write_fence: seal.op_fence,
+        };
+        settle_confirmed_home(&peer, home, &target).await;
+        let retired = finish_sealed_retirement(&peer, &parent.id).await;
+        assert!(retired.lifecycle.home.unwrap().released);
+        assert_eq!(
+            peer.prepare_agent_restart_dispatch(dispatch).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            peer.schedule_agent_restart(restart).await.unwrap(),
+            accepted
+        );
+        assert_eq!(
+            peer.schedule_agent_delete(request).await.unwrap(),
+            AgentControlResult::Existing(terminal.clone())
+        );
+        assert_eq!(
+            peer.get_agent(&admitted.id).await.unwrap().as_ref(),
+            Some(&terminal)
+        );
+        assert_eq!(peer.agent_log(&admitted.id, 0, 100).await.unwrap(), events);
+        assert_eq!(
+            peer.agent_log_prefix_with_tail(&terminal)
+                .await
+                .unwrap()
+                .unwrap(),
+            events
+        );
+        assert_eq!(
+            agent_row(&peer, &admitted.id)
+                .await
+                .get_document(DELETE_RECEIPT_FIELD)
+                .unwrap(),
+            receipt
+        );
+        client.database(&name).drop().await.unwrap();
     }
-    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let retired = reopened.get_sandbox(&retiring.id).await.unwrap().unwrap();
-    let settled = reopened.get_agent(&agent.id).await.unwrap().unwrap();
-    assert!(!parent_worker
-        .run_one(&retiring.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert_eq!(
-        reopened.prepare_agent_restart_dispatch(dispatch).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        reopened.schedule_agent_restart(restart).await.unwrap(),
-        accepted
-    );
-    assert_eq!(
-        reopened.get_agent(&agent.id).await.unwrap(),
-        Some(settled.clone())
-    );
-    client.database(&name).drop().await.unwrap();
-    assert_eq!(retired.status, SandboxStatus::Retired, "{:?}", retired.work);
-    assert_eq!(settled.status, AgentStatus::Stopped);
-    assert_eq!(settled.stop_reason, Some(AgentStopReason::SandboxRetired));
-    assert!(settled.work.cleanup_debt.is_empty());
-    assert!(settled.work.receipts.is_empty());
 }
 
-pub(super) async fn run_due(worker: &SandboxWorker, sandbox: &SandboxId) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !worker.run_one(sandbox, SystemTime::now()).await.unwrap() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("parent becomes eligible for the next retirement attempt");
+async fn agent_row(store: &MongoSandboxStore, id: &AgentId) -> Document {
+    store
+        .agents
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap()
 }

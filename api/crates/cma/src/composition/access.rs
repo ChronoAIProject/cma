@@ -17,6 +17,7 @@ use layer3_adapter::SandboxAdapter;
 use crate::{
     agent_access::AgentAccessService,
     agent_access_worker::AgentAccessWorker,
+    agent_manager::relay::WakeAfterCommit,
     auth::AuthState,
     store::{MongoAgentAccessToolSource, MongoStores},
 };
@@ -142,8 +143,12 @@ pub(super) fn sandbox_operators(
     stores: &MongoStores,
     activity: &Arc<ActivityService>,
     features: crate::config::FeatureFlags,
+    wake: WakeAfterCommit,
 ) -> Arc<SandboxOperatorService> {
     let retirement = Arc::new(StoredSandboxRetirement::new(stores.sandbox_model.clone()));
+    let reviewed_retirement = stores
+        .sandbox_model
+        .reviewed_retirement_with_wake(move |sandbox, outcome| wake.retirement(sandbox, outcome));
     Arc::new(
         SandboxOperatorService::new(
             stores.sandbox_model.clone(),
@@ -153,7 +158,7 @@ pub(super) fn sandbox_operators(
         )
         .with_maintenance(stores.sandbox_model.clone())
         .with_reviewed_retirement(
-            stores.sandbox_model.clone(),
+            reviewed_retirement,
             features.reviewed_sandbox_retirement_enabled,
         ),
     )

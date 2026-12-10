@@ -1,7 +1,9 @@
 //! App-scoped faults reach the public admission CAS in its real transaction.
 //! Each retry retains the original request revision and resource lineage.
+use super::is_admission_fence;
 use crate::store::{agent_ownership::MongoAgentOwnership, sandbox_mongo::MongoSandboxStore};
 use layer2_core::agent_ownership::{Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use layer2_core::AgentId;
 use mongodb::{
     bson::{doc, Document},
@@ -31,8 +33,8 @@ struct Trace {
 pub(in crate::store) struct Fixture {
     pub store: MongoSandboxStore,
     pub owners: Arc<MongoAgentOwnership>,
-    admin: Client,
-    name: String,
+    pub(super) admin: Client,
+    pub(super) name: String,
     trace: Arc<Mutex<Trace>>,
     notified: Arc<Notify>,
     resume: Arc<Notify>,
@@ -227,37 +229,268 @@ impl Fixture {
     pub async fn cleanup(&self) {
         self.admin.database(&self.name).drop().await.unwrap();
     }
+
+    pub async fn release_park(&self, id: &str) {
+        use crate::store::agent_commands::reconcile_park::recovery;
+        let db = self.admin.database(&self.name);
+        let inspection = recovery::run(&self.admin, &db, id, None).await.unwrap();
+        let token = inspection["retry_token"].as_str().unwrap();
+        let result = recovery::run(&self.admin, &db, id, Some(token))
+            .await
+            .unwrap();
+        assert_eq!(result["requeued"], true);
+    }
 }
-pub(in crate::store) fn assert_attempts(commands: &[Document], expected: usize) {
-    let starts: Vec<_> = commands
-        .iter()
-        .filter(|c| matches!(c.get_bool("startTransaction"), Ok(true)))
-        .collect();
-    assert_eq!(
-        starts.len(),
-        expected,
-        "must retry only known-aborted snapshots within the budget"
-    );
-    for (index, c) in starts.iter().enumerate() {
-        for prior in &starts[..index] {
-            assert!(
-                c.get_document("lsid").unwrap() != prior.get_document("lsid").unwrap()
-                    || c.get_i64("txnNumber").unwrap() != prior.get_i64("txnNumber").unwrap(),
-                "must use a fresh transaction"
-            );
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_persists_recheck_disposition() {
+    use super::{discovered, pair, retry_after_missing_lane, seed_predecessor_park};
+    use crate::store::agent_commands::reconcile_park::{
+        assert_stale_predecessor_park_is_fenced, Reason, FIELD,
+    };
+    use layer2_core::sandbox::{
+        agent_io::{
+            AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandFailureCode,
+        },
+        AgentOperationDelivery,
+    };
+    use mongodb::bson::DateTime;
+
+    for reason in [
+        Reason::MissingEvidence,
+        Reason::MissingLane,
+        Reason::InvalidEvidence,
+        Reason::InvalidFold,
+    ] {
+        let f = Fixture::new().await;
+        let store = &f.store;
+        let (prior, control) = pair::dispatch_targeted_interrupt(store).await;
+        pair::finish_naturally(
+            store,
+            &prior,
+            false,
+            Some(AgentOperationDelivery::PreWriteFailed),
+        )
+        .await;
+        let id = &control.binding.command_id;
+        let filter = doc! {"_id": id.as_str()};
+        let pending = store.get_command(id).await.unwrap().unwrap();
+        let old = seed_predecessor_park(store, &pending, "stop_response_turn_changed").await;
+        if matches!(reason, Reason::InvalidFold) {
+            retry_after_missing_lane(store, &pending).await;
         }
+        let dispatch = pending.work.dispatch.as_ref().unwrap();
+        let lane_filter = doc! {"_id": prior.id.as_str()};
+        let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
+        let budget = doc! {"_id": crate::store::budget::turn_key(&prior, control.binding.turn_sequence),
+        "record": {"reservation": {"settled": false}}};
+        store.model_budget.insert_one(&budget).await.unwrap();
+        let snapshot = async || {
+            let mut lane = store
+                .agent_command_orders
+                .find_one(lane_filter.clone())
+                .await
+                .unwrap();
+            if let Some(lane) = &mut lane {
+                lane.remove("command_reconciliation_fence");
+            }
+            [
+                store
+                    .agent_commands
+                    .find_one(source_filter.clone())
+                    .await
+                    .unwrap(),
+                lane,
+                store
+                    .model_budget
+                    .find_one(doc! {"_id": &budget["_id"]})
+                    .await
+                    .unwrap(),
+            ]
+        };
+
+        let saved = match reason {
+            Reason::MissingEvidence => store.agent_log.find_one_and_delete(doc! {
+                "agent_id": prior.id.as_str(), "seq": i64::try_from(dispatch.operation_sequence + 1).unwrap()
+            }).await.unwrap().unwrap(),
+            Reason::MissingLane => store.agent_command_orders.find_one_and_delete(lane_filter.clone())
+                .await.unwrap().unwrap(),
+            Reason::InvalidEvidence => {
+                let mut entry = store.agent_log.find_one(doc! {
+                    "agent_id": prior.id.as_str(), "seq": i64::try_from(dispatch.operation_sequence).unwrap()
+                }).await.unwrap().unwrap();
+                let original = entry.clone();
+                // The projected record remains readable but contradicts the dispatch timestamp.
+                let at = "2021-01-01T00:00:00Z";
+                entry.insert("appended_at", at);
+                entry.get_document_mut("record").unwrap().insert("appended_at", at);
+                store.agent_log.replace_one(doc! {"_id": &original["_id"]}, entry).await.unwrap();
+                original
+            }
+            Reason::InvalidFold => store.agent_commands.find_one_and_update(filter.clone(), doc! {
+                "$set": {"record.work.observation": {"delivery": "dispatch_fenced", "event_cursor": i64::try_from(prior.conversation.last_seq + 10).unwrap()}}
+            }).await.unwrap().unwrap(),
+            _ => unreachable!(),
+        };
+        let before = snapshot().await;
+        let predecessor = store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(discovered(store, &pending).await);
+        let current = store.get_command(id).await.unwrap().unwrap();
+        assert_eq!(store.reconcile_command(id).await.unwrap(), current);
+        for _ in 0..2 {
+            assert!(!discovered(store, &pending).await);
+        }
+        let row = store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut expected = predecessor.clone();
+        expected.insert(FIELD, &row[FIELD]);
+        assert_eq!(row, expected);
+        let marker = row.get_document(FIELD).unwrap();
+        assert_eq!(marker.get_str("reason").unwrap(), reason.code());
+        assert_eq!(marker.get_bool("parked").unwrap(), reason.parked());
+        assert_ne!(marker.get_str("id").unwrap(), old.get_str("id").unwrap());
+        if !reason.parked() {
+            assert!(marker.get_datetime("retry_after").unwrap() > &DateTime::now());
+        }
+        assert_stale_predecessor_park_is_fenced(store, &predecessor).await;
+        assert_eq!(
+            store.agent_commands.find_one(filter.clone()).await.unwrap(),
+            Some(row)
+        );
+        assert_eq!(snapshot().await, before);
+
+        match reason {
+            Reason::MissingEvidence => {
+                store.agent_log.insert_one(saved).await.unwrap();
+            }
+            Reason::MissingLane => {
+                store.agent_command_orders.insert_one(saved).await.unwrap();
+            }
+            Reason::InvalidEvidence => {
+                store
+                    .agent_log
+                    .replace_one(doc! {"_id": &saved["_id"]}, &saved)
+                    .await
+                    .unwrap();
+            }
+            Reason::InvalidFold => {
+                let work = saved
+                    .get_document("record")
+                    .unwrap()
+                    .get_document("work")
+                    .unwrap();
+                store
+                    .agent_commands
+                    .update_one(
+                        filter.clone(),
+                        doc! {
+                            "$set": {"record.work.observation": &work["observation"]}
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        if reason.parked() {
+            f.release_park(id.as_str()).await;
+        } else {
+            store
+                .agent_commands
+                .update_one(
+                    filter,
+                    doc! {
+                        "$set": {format!("{FIELD}.retry_after"): DateTime::from_millis(0)}
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert!(discovered(store, &pending).await);
+        let applied = store.reconcile_command(id).await.unwrap();
+        assert_eq!(applied.status, AgentResponseStatus::Failed);
+        assert_eq!(
+            applied.work.failure.as_ref().unwrap().code,
+            CommandFailureCode::RuntimeUnavailable
+        );
+        assert_eq!(store.get_command(id).await.unwrap(), Some(applied.clone()));
+        assert_eq!(store.reconcile_command(id).await.unwrap(), applied);
+        assert!(!discovered(store, &pending).await);
+        f.cleanup().await;
     }
 }
 
-fn is_admission_fence(command: &Document) -> bool {
-    command.get_str("update").ok() == Some("agents")
-        && command.get_array("updates").is_ok_and(|updates| {
-            updates.iter().any(|update| {
-                update
-                    .as_document()
-                    .and_then(|row| row.get_document("u").ok())
-                    .and_then(|change| change.get_document("$inc").ok())
-                    .is_some_and(|fields| fields.contains_key("agent_command_admission_fence"))
-            })
-        })
+pub(super) async fn assert_corrupt_predecessor_is_parked(
+    f: &Fixture,
+    pending: &AdmittedAgentCommand,
+    original: &Document,
+    fields: Document,
+) {
+    use super::{discovered, seed_predecessor_park};
+    use crate::store::agent_commands::reconcile_park::{
+        assert_stale_predecessor_park_is_fenced, FIELD,
+    };
+    use layer2_core::sandbox::agent_io::{
+        AgentCommandStore, AgentCommandWorkerStore, CommandLedgerError,
+    };
+    let store = &f.store;
+    let id = &pending.receipt.envelope.command_id;
+    let filter = doc! {"_id": id.as_str()};
+    let read = async || {
+        store
+            .agent_commands
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let patch = async |fields| {
+        store
+            .agent_commands
+            .update_one(filter.clone(), doc! {"$set": fields})
+            .await
+            .unwrap()
+    };
+    seed_predecessor_park(store, pending, "stop_response_turn_changed").await;
+    patch(fields).await;
+    let bad = read().await;
+    assert_eq!(
+        store.get_command(id).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert!(!discovered(store, pending).await);
+    let classified = read().await;
+    let mut expected = bad.clone();
+    expected.insert(FIELD, &classified[FIELD]);
+    assert_eq!(classified, expected);
+    assert!(!discovered(store, pending).await);
+    assert_stale_predecessor_park_is_fenced(store, &bad).await;
+    assert_eq!(read().await, classified);
+    let marker = classified.get_document(FIELD).unwrap();
+    assert_eq!(marker.get_str("reason").unwrap(), "invalid_evidence");
+    crate::store::agent_commands::reconcile_park::recovery::assert_park_refuses_release(
+        &f.admin,
+        &f.admin.database(&f.name),
+        id.as_str(),
+        marker,
+    )
+    .await;
+    assert_eq!(
+        store.reconcile_command(id).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    patch(doc! {"status": &original["status"], "turn_cancel": &original["turn_cancel"]}).await;
+    f.release_park(id.as_str()).await;
+    assert!(discovered(store, pending).await);
+    assert_eq!(store.reconcile_command(id).await.unwrap(), *pending);
+    assert!(!discovered(store, pending).await);
 }

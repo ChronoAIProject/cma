@@ -12,7 +12,7 @@ impl MongoAgentAccessToolSource {
         conversation: &str,
         sequence: u64,
         session: &mut ClientSession,
-    ) -> Result<HostedAccessToolBinding> {
+    ) -> Result<(HostedAccessToolBinding, Option<records::WrittenReceipt>)> {
         let (runtime, slot, request_hash, fence) = binding.scope();
         let snapshot = super::super::agent_provenance::read_snapshot(
             &self.store,
@@ -21,6 +21,11 @@ impl MongoAgentAccessToolSource {
         )
         .await?;
         let scope = validation::scope(&snapshot, runtime)?;
+        self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
+            .await?;
+        self.store
+            .verify_agent_owner_in_session(&scope.creation.agent_id, session)
+            .await?;
         let agent = snapshot
             .resource
             .lineage
@@ -71,21 +76,40 @@ impl MongoAgentAccessToolSource {
             .current_record(&scope, session)
             .await?
             .ok_or(Error::Refused)?;
-        validation::retained_request(&snapshot, &record.request, fence)?;
+        if let Some(numbered) = record.numbered.as_ref() {
+            if self
+                .numbered_publication(
+                    &snapshot.resource.lineage,
+                    &record.request,
+                    (fence, numbered, Some(conversation)),
+                    session,
+                )
+                .await?
+                != Some(crate::store::agent_tool_open::OpenPublication::Published)
+            {
+                return Err(Error::Refused);
+            }
+        } else if !Self::is_restart_attachment(&record.request)
+            || !self
+                .reopened_attachment_in(&snapshot.resource.lineage, &record.request, fence, session)
+                .await?
+        {
+            validation::retained_request(&snapshot, &record.request, fence)?;
+        }
         if record.scope != scope
             || record.fence != fence
-            || record.request.request_sha256 != request_hash
             || record.conversation.as_deref() != Some(conversation)
         {
             return Err(Error::Refused);
         }
+        let request = record.binding_request(request_hash).ok_or(Error::Refused)?;
         let capability = self.capability_at(&scope, record.authority)?;
         let make = |origin: &str| {
             HostedAccessToolBinding::new(
                 origin,
                 capability.clone().into(),
                 runtime.clone(),
-                &record.request,
+                &request,
                 fence,
                 Some(conversation.into()),
             )
@@ -93,21 +117,23 @@ impl MongoAgentAccessToolSource {
         };
         let current = make(self.transport_origin(&record)?)?;
         let migrated = make(&target)?;
-        if requested_origin.is_some() {
+        let receipt = if requested_origin.is_some() {
             if binding != &current && binding != &migrated {
                 return Err(Error::Refused);
             }
+            None
         } else {
             if binding != &migrated {
                 return Err(Error::Refused);
             }
             // Store the exact transport only after acknowledged native reload.
             // The capability hash/signing namespace and conversation are unchanged.
+            let previous = record.clone();
             super::super::resource_access::fence_lineage(&self.store, &snapshot.resource, session)
                 .await?;
             record.transport_origin = Some(target);
-            self.save(&record, session).await?;
-        }
-        Ok(migrated)
+            Some(self.save_receipt(record, Some(&previous), session).await?)
+        };
+        Ok((migrated, receipt))
     }
 }

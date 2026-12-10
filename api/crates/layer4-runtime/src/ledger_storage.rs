@@ -4,7 +4,7 @@ pub(crate) mod anchored;
 mod connection;
 mod diagnostics;
 mod inspection;
-pub(crate) use inspection::{inspect_closed, ClosedInspection};
+pub(crate) use inspection::{inspect_closed, inspect_retained, ClosedInspection};
 #[cfg(test)]
 pub(crate) mod fault_vfs;
 mod paths;
@@ -15,16 +15,57 @@ mod reserve_tests;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, SyncSender, TryRecvError, TrySendError};
 
 use crate::failure::{Result, RuntimeError};
 use rusqlite::Connection;
 use tokio::sync::oneshot;
 
+pub(crate) use connection::reclaim_incremental;
 pub(crate) use probe::run as probe;
 
+pub(crate) fn require_incremental(database: &Connection) -> Result<()> {
+    if !connection::is_incremental(database)? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_retained_copy(
+    source: &Path,
+    destination: &Path,
+    proof: &ClosedInspection,
+) -> Result<()> {
+    let _writer = paths::prepare(destination, true)?;
+    let path = destination.join("ledger.sqlite3");
+    let mut staged = paths::open_file(&path, false)?;
+    proof.copy_at(source, &mut staged)?;
+    staged.sync_all().map_err(|error| {
+        diagnostics::io(
+            "storage.stage.database_sync",
+            "stage_retained_copy",
+            "database",
+            &error,
+            storage_error,
+        )
+    })?;
+    if reserve::remaining(source)? == 0 {
+        reserve::release(destination)?;
+    }
+    crate::fs_durability::sync_directory(destination).map_err(|error| {
+        diagnostics::io(
+            "storage.stage.directory_sync",
+            "stage_retained_copy",
+            "store_directory",
+            &error,
+            storage_error,
+        )
+    })
+}
+
 const QUEUE_LIMIT: usize = 8;
+const RECLAIM_AFTER_CHANGES: u64 = 256;
 pub(crate) const MAX_VALUE_BYTES: i32 = 2 * 1024 * 1024;
 
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -77,7 +118,10 @@ impl Storage {
         pages: u32,
         lock: std::sync::Arc<std::fs::File>,
     ) -> Result<Self> {
-        Self::open_named(path, false, pages, None, Some(lock), None).await
+        Self::open_named(path, false, pages, None, Some(lock), None)
+            .await?
+            .validate(|database| require_incremental(database))
+            .await
     }
 
     pub(crate) async fn open_anchored(
@@ -99,17 +143,24 @@ impl Storage {
         let (opened, ready) = oneshot::channel();
         let directory = path.clone();
         let retained_anchor = anchor.clone();
+        let schedule_reclamation = outer_lock.is_some();
         std::thread::Builder::new()
             .name("runtime-ledger".into())
             .spawn(move || {
                 let outer_lock = outer_lock;
-                let connection = match anchor {
+                let opened_connection = match anchor {
                     Some(directory) => anchored::open(directory, pages)
                         .map(|(db, lock, vfs)| (db, lock, Some(vfs))),
                     None => connection::open(&path, create, pages, vfs.as_deref())
                         .map(|(db, lock)| (db, lock, None)),
                 };
-                let (database, lock, anchored_vfs) = match connection {
+                let opened_connection = opened_connection.and_then(|(database, lock, vfs)| {
+                    let identity = schedule_reclamation
+                        .then(|| inspection::identities(&path))
+                        .transpose()?;
+                    Ok((database, lock, vfs, identity))
+                });
+                let (database, lock, anchored_vfs, store_identity) = match opened_connection {
                     Ok(opened) => opened,
                     Err(error) => {
                         if opened.send(Err(error)).is_err() {
@@ -130,14 +181,36 @@ impl Storage {
                 if opened.send(Ok(())).is_err() {
                     return;
                 }
-                while let Ok(message) = receiver.recv() {
+                let mut last_reclamation = 0;
+                loop {
+                    let database = connection
+                        .database
+                        .as_mut()
+                        .expect("worker owns its connection");
+                    let changes = database.total_changes();
+                    let message = if let Some(identity) = store_identity.filter(|_| {
+                        changes.saturating_sub(last_reclamation) >= RECLAIM_AFTER_CHANGES
+                    }) {
+                        match receiver.try_recv() {
+                            Ok(message) => message,
+                            Err(TryRecvError::Empty) => {
+                                last_reclamation = changes;
+                                reclaim_idle(database, &path, identity);
+                                match receiver.recv() {
+                                    Ok(message) => message,
+                                    Err(_) => break,
+                                }
+                            }
+                            Err(TryRecvError::Disconnected) => break,
+                        }
+                    } else {
+                        match receiver.recv() {
+                            Ok(message) => message,
+                            Err(_) => break,
+                        }
+                    };
                     match message {
-                        Message::Work(work) => work(
-                            connection
-                                .database
-                                .as_mut()
-                                .expect("worker owns its connection"),
-                        ),
+                        Message::Work(work) => work(database),
                         Message::Close(reply) => {
                             let result = connection.close();
                             let _ = reply.send(result);
@@ -174,13 +247,7 @@ impl Storage {
                 // Do not retry the transaction or effect after an ambiguous error.
                 // Free physical headroom for a subsequent durable-state inspection.
                 // The zero-length reserve persists the new-admission hold on restart.
-                let released = match &anchor {
-                    Some(directory) => anchored::release(directory),
-                    None => reserve::release(&directory),
-                };
-                if let Err(error) = released {
-                    tracing::error!(code = %error.code, phase = "release_reserve", "ledger cleanup failed");
-                }
+                release_reserve(&directory, anchor.as_deref());
             }
             let _ = reply.send(outcome);
         })))?;
@@ -216,6 +283,43 @@ impl Storage {
             ),
             TrySendError::Disconnected(_) => storage_error(),
         })
+    }
+}
+
+fn reclaim_idle(database: &Connection, path: &Path, identity: [(u64, u64); 3]) {
+    if !inspection::identities(path).is_ok_and(|actual| actual == identity) {
+        tracing::error!(
+            phase = "reclaim_store_identity",
+            "runtime mutation ledger directory changed"
+        );
+        return;
+    }
+    let result = connection::is_incremental(database).and_then(|enabled| {
+        if enabled {
+            reclaim_incremental(database)
+        } else {
+            Ok(0)
+        }
+    });
+    match result {
+        Ok(0) => {}
+        Ok(pages) => tracing::debug!(pages, "reclaimed runtime mutation ledger pages"),
+        Err(error) => {
+            tracing::error!(code = %error.code, "runtime mutation ledger incremental vacuum failed");
+            if inspection::identities(path).is_ok_and(|actual| actual == identity) {
+                release_reserve(path, None);
+            }
+        }
+    }
+}
+
+fn release_reserve(path: &Path, anchor: Option<&std::fs::File>) {
+    let released = match anchor {
+        Some(directory) => anchored::release(directory),
+        None => reserve::release(path),
+    };
+    if let Err(error) = released {
+        tracing::error!(code = %error.code, phase = "release_reserve", "ledger cleanup failed");
     }
 }
 

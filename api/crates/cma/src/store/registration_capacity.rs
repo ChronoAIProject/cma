@@ -74,6 +74,7 @@ impl MongoRegistrationCapacityStore {
     }
 
     /// Activation establishes the cohort boundary once and survives gate closure.
+    #[cfg(test)]
     pub(crate) async fn open_with_defaults(
         client: &Client,
         database: &str,
@@ -81,26 +82,59 @@ impl MongoRegistrationCapacityStore {
         initial_settings: super::settings_defaults::InitialSettings,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        require_transaction_topology(&database).await?;
-        schema::initialize_collections(&database, &[ADMISSIONS, SETTINGS]).await?;
-        let admissions: Collection<Document> = majority_collection(&database, ADMISSIONS);
-        let settings = majority_collection(&database, SETTINGS);
-        let mut activation_unreadable = false;
+        Self::prepare_schema(&database).await?;
         if writes_enabled {
-            match activation::activate(client, &admissions, &settings, initial_settings).await {
-                Ok(()) => {}
-                Err(StoreError::Malformed(_)) => activation_unreadable = true,
+            match Self::prepare_activation(&database, initial_settings).await {
+                Ok(()) | Err(StoreError::Malformed(_)) => (),
                 Err(error) => return Err(error),
             }
         }
+        Self::open_existing(&database, writes_enabled, initial_settings).await
+    }
+
+    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[ADMISSIONS, SETTINGS]).await
+    }
+
+    pub(in crate::store) async fn activation_prepared(db: &Database) -> Result<bool, StoreError> {
+        activation::read(&majority_collection(db, ADMISSIONS), None)
+            .await
+            .map_err(activation::Error::into_store_error)
+    }
+
+    pub(in crate::store) async fn prepare_activation(
+        db: &Database,
+        initial: super::settings_defaults::InitialSettings,
+    ) -> Result<(), StoreError> {
+        require_transaction_topology(db).await?;
+        activation::activate(
+            db.client(),
+            &majority_collection(db, ADMISSIONS),
+            &majority_collection(db, SETTINGS),
+            initial,
+        )
+        .await
+    }
+
+    pub(super) async fn open_existing(
+        database: &Database,
+        writes_enabled: bool,
+        initial_settings: super::settings_defaults::InitialSettings,
+    ) -> Result<Self, StoreError> {
+        require_transaction_topology(database).await?;
+        let client = database.client();
+        let admissions: Collection<Document> = majority_collection(database, ADMISSIONS);
+        let settings = majority_collection(database, SETTINGS);
         let marker = admissions
             .find_one(capacity_key())
             .await
             .map_err(|error| unavailable(&format!("read registration activation: {error}")))?;
-        if activation_unreadable
-            || marker
-                .as_ref()
-                .is_some_and(|row| registration_count(row).is_err())
+        if writes_enabled && marker.is_none() {
+            return Err(unavailable("registration capacity activation is missing"));
+        }
+        if marker
+            .as_ref()
+            .is_some_and(|row| registration_count(row).is_err())
         {
             tracing::error!(
                 collection = ADMISSIONS,
@@ -112,7 +146,7 @@ impl MongoRegistrationCapacityStore {
             initial_settings,
             client: client.clone(),
             settings,
-            database,
+            database: database.clone(),
             admissions,
             activated: std::sync::Arc::new(AtomicBool::new(marker.is_some())),
             activation_required: writes_enabled,

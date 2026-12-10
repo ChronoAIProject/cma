@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::agent_ownership::{
-    test_support::MemoryOwnershipStore, Membership, OwnershipLease, OwnershipStore, OwnershipToken,
-    DEFAULT_MAX_OWNED_AGENTS,
+    test_support::MemoryOwnershipStore, AgentPlacementTarget, HeartbeatError, Membership,
+    OwnershipLease, OwnershipStore, OwnershipToken, ParentPlacement, DEFAULT_MAX_OWNED_AGENTS,
 };
 use std::sync::atomic::AtomicUsize;
 
@@ -16,6 +16,8 @@ struct DelayedStore {
     heartbeat_delay_ms: AtomicUsize,
     unavailable_heartbeats: AtomicUsize,
     calls: Mutex<BTreeMap<String, Vec<Instant>>>,
+    heartbeat_starts: Mutex<Vec<Instant>>,
+    heartbeat_completions: Mutex<Vec<(Instant, Result<i64, ()>)>>,
 }
 
 impl DelayedStore {
@@ -26,6 +28,8 @@ impl DelayedStore {
             heartbeat_delay_ms: AtomicUsize::new(20),
             unavailable_heartbeats: AtomicUsize::new(0),
             calls: Mutex::default(),
+            heartbeat_starts: Mutex::default(),
+            heartbeat_completions: Mutex::default(),
         })
     }
 
@@ -37,14 +41,41 @@ impl DelayedStore {
             .or_default()
             .push(Instant::now());
     }
+
+    async fn member_expiry(&self, id: &str) -> i64 {
+        self.inner
+            .membership()
+            .await
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|member| member.instance_id == id)
+            .unwrap()
+            .expires_at_ms
+    }
+
+    fn heartbeat_attempts(&self) -> usize {
+        self.heartbeat_starts.lock().unwrap().len()
+    }
+
+    fn heartbeat_commits(&self) -> usize {
+        self.heartbeat_completions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, result)| result.is_ok())
+            .count()
+    }
 }
 
-#[async_trait::async_trait]
-impl OwnershipStore for DelayedStore {
-    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
-        self.inner.register(member).await
-    }
-    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
+impl DelayedStore {
+    async fn observed_heartbeat(
+        &self,
+        id: &str,
+        draining: bool,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Membership, HeartbeatError> {
+        self.heartbeat_starts.lock().unwrap().push(Instant::now());
         tokio::time::sleep(Duration::from_millis(
             self.heartbeat_delay_ms.load(Ordering::Relaxed) as u64,
         ))
@@ -58,10 +89,57 @@ impl OwnershipStore for DelayedStore {
             })
             .is_ok()
         {
-            return Err(OwnershipError::Unavailable("heartbeat refused".into()));
+            self.heartbeat_completions
+                .lock()
+                .unwrap()
+                .push((Instant::now(), Err(())));
+            return Err(OwnershipError::Unavailable("heartbeat refused".into()).into());
         }
-        self.inner.heartbeat(id, draining).await
+        let membership = match until {
+            Some(until) => self.inner.heartbeat_until(id, until).await?,
+            None => self.inner.heartbeat(id, draining).await?,
+        };
+        self.record_heartbeat_commit(id, &membership);
+        Ok(membership)
     }
+
+    fn record_heartbeat_commit(&self, id: &str, membership: &Membership) {
+        let expiry = membership
+            .members
+            .iter()
+            .find(|member| member.instance_id == id)
+            .expect("heartbeat membership must contain the renewed member")
+            .expires_at_ms;
+        self.heartbeat_completions
+            .lock()
+            .unwrap()
+            .push((Instant::now(), Ok(expiry)));
+    }
+}
+
+#[async_trait::async_trait]
+impl OwnershipStore for DelayedStore {
+    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
+        self.inner.register(member).await
+    }
+    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
+        self.observed_heartbeat(id, draining, None)
+            .await
+            .map_err(HeartbeatError::into_ownership_error)
+    }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        if tokio::time::Instant::now() >= until {
+            return Err(HeartbeatError::Deadline);
+        }
+        tokio::time::timeout_at(until, self.observed_heartbeat(id, false, Some(until)))
+            .await
+            .map_err(|_| HeartbeatError::Deadline)?
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -78,6 +156,22 @@ impl OwnershipStore for DelayedStore {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.inner.acquire(id, instance).await
     }
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.inner.placement_target(id).await
+    }
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.inner.acquire_target(target, instance).await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        self.inner.parent_placement()
+    }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         let delay = if token.agent_id.as_str() == "healthy" {
             Duration::from_millis(20)
@@ -93,6 +187,23 @@ impl OwnershipStore for DelayedStore {
     }
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.inner.check(token).await
+    }
+    async fn renew_lifecycle_leases(
+        &self,
+        _member: &str,
+        claims: &[layer2_core::agent_ownership::LifecycleLeaseClaim],
+    ) -> Result<Vec<layer2_core::agent_ownership::LifecycleLeaseClaim>, OwnershipError> {
+        let now_ms = self.inner.membership().await?.now_ms;
+        Ok(claims
+            .iter()
+            .filter_map(|claim| {
+                let renewed = claim.lease.renew(now_ms)?;
+                Some(layer2_core::agent_ownership::LifecycleLeaseClaim {
+                    lease: renewed,
+                    ..claim.clone()
+                })
+            })
+            .collect())
     }
 }
 
@@ -111,6 +222,33 @@ async fn coordinator(store: Arc<DelayedStore>) -> Arc<OwnershipCoordinator> {
     )
     .await
     .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn heartbeat_observation_requires_the_renewed_member() {
+    let store = DelayedStore::new(Duration::ZERO);
+    let _coordinator = coordinator(store.clone()).await;
+    let mut membership = store.heartbeat("manager", false).await.unwrap();
+    let expiry = store.member_expiry("manager").await;
+    assert_eq!(store.heartbeat_completions.lock().unwrap()[0].1, Ok(expiry));
+    assert_eq!(store.heartbeat_commits(), 1);
+
+    membership
+        .members
+        .retain(|member| member.instance_id != "manager");
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.record_heartbeat_commit("manager", &membership);
+    }));
+    let panic = outcome.expect_err("a missing member cannot count as a heartbeat");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied());
+    assert_eq!(
+        message,
+        Some("heartbeat membership must contain the renewed member")
+    );
+    assert_eq!(store.heartbeat_commits(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -339,159 +477,51 @@ async fn normal_drain_does_not_publish_an_ownership_failure() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn receiver_cancellation_does_not_stop_healthy_supervised_owners() {
-    use layer2_core::agent_ownership::candidates;
-    use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-
-    struct RefusedReceiver;
-    #[async_trait::async_trait]
-    impl ReceiverRevocation for RefusedReceiver {
-        fn identity(&self) -> String {
-            "receiver-without-revocation-ack".into()
-        }
-
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
-            Err(layer3_adapter::AdapterError::Unavailable(
-                "receiver revocation acknowledgement unavailable".into(),
-            ))
-        }
-    }
+async fn lifecycle_lease_reclaimed_with_under_three_seconds_remaining_renews_before_expiry() {
+    use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
     let store = DelayedStore::new(Duration::from_millis(25));
-    let manager = coordinator(store.clone()).await;
-    let cancelled = manager
-        .acquire(&AgentId("cancelled-receiver".into()))
-        .await
-        .unwrap()
-        .unwrap();
-    let healthy = manager
-        .acquire(&AgentId("healthy-local".into()))
-        .await
-        .unwrap()
-        .unwrap();
-    let peer = OwnershipCoordinator::register(
-        store.clone(),
-        Member {
-            instance_id: "peer".into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://peer:8080".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
-        },
+    let coordinator = coordinator(store.clone()).await;
+    let running = tokio::spawn(run(coordinator.clone(), |_| std::future::pending()));
+
+    // Register right after a tick boundary with 2.7s left on a 5s lease (the
+    // exact re-claim window after a retry that a 3s tick missed).
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let now_ms = store.inner.membership().await.unwrap().now_ms;
+    let initial = ActiveOpLease::successor(
+        None,
+        "op-retry-reclaim".into(),
+        MajorOpKind::ProvisionSandbox,
+        "manager".into(),
+        now_ms - 2_300,
     )
-    .await
     .unwrap();
-    let membership = store.membership().await.unwrap();
-    let peer_id = (0..128)
-        .map(|index| AgentId(format!("healthy-peer-{index}")))
-        .find(|id| {
-            candidates(id, &membership, None)
-                .unwrap()
-                .first()
-                .is_some_and(|member| member.instance_id == peer.instance_id)
+    let initial_expiry = initial.lease_until_ms;
+    let tracked = coordinator
+        .track_lifecycle_lease(LifecycleLeaseClaim {
+            resource: LifecycleResource::Sandbox,
+            resource_id: "sbx-reclaim".into(),
+            status: "provisioning".into(),
+            lease: initial,
         })
-        .expect("fixture contains a peer-preferred Agent");
-    let peer_owner = peer.acquire(&peer_id).await.unwrap().unwrap();
-    cancelled
-        .register_receiver(Arc::new(RefusedReceiver))
         .unwrap();
-    let original = store
-        .owner(&cancelled.token.agent_id)
-        .await
-        .unwrap()
-        .unwrap();
-    // Model the receiver's irreversible cancellation before any renewal starts.
-    // Adapter tests cover the negotiation errors that call this same method.
-    TransportAuthority::revoke(cancelled.as_ref());
-    let running = tokio::spawn(run(manager.clone(), |_| std::future::pending()));
-    let peer_running = tokio::spawn(run(peer.clone(), |_| std::future::pending()));
-    // Receiver cleanup is blocked. It cannot release or revive local authority,
-    // and the supervisor must keep unrelated local/peer ownership available.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    // Advance 2.5s (still before initial_expiry at +2.7s); renewal must have extended it.
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let observed = tracked
+        .subscribe()
+        .borrow()
+        .clone()
+        .expect("tracked lifecycle lease must remain confirmed");
     assert!(
-        manager.is_ready(),
-        "receiver cancellation failed the whole manager"
+        observed.lease.lease_until_ms > initial_expiry,
+        "expected renewal before initial expiry ({initial_expiry}), got {}",
+        observed.lease.lease_until_ms
     );
-    assert!(peer.is_ready());
-    assert!(!running.is_finished());
-    assert!(!peer_running.is_finished());
-    assert_eq!(
-        store
-            .owner(&cancelled.token.agent_id)
-            .await
-            .unwrap()
-            .unwrap(),
-        original,
-        "no in-flight renewal and no receiver ACK: original durable lease remains"
-    );
-    assert!(!cancelled.is_current());
-    let executed = AtomicUsize::new(0);
-    assert!(cancelled
-        .run(async { executed.fetch_add(1, Ordering::Relaxed) })
-        .await
-        .is_err());
-    assert_eq!(executed.load(Ordering::Relaxed), 0);
 
-    // Advance past a full lease lifetime, with both real supervisors running.
-    tokio::time::sleep(Duration::from_secs(20)).await;
-    for (coordinator, owner) in [(&manager, &healthy), (&peer, &peer_owner)] {
-        assert!(coordinator.is_ready());
-        assert!(owner.is_current());
-        assert!(!*coordinator.failure_signal().borrow());
-        owner.run(store.check(&owner.token)).await.unwrap().unwrap();
-        assert_eq!(
-            store
-                .owner(&owner.token.agent_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .token,
-            owner.token
-        );
-    }
-    assert!(!cancelled.is_current());
-    manager.stop_admission();
-    peer.stop_admission();
+    coordinator.stop_admission();
     running.await.unwrap().unwrap();
-    peer_running.await.unwrap().unwrap();
 }
 
-#[derive(Clone, Default)]
-struct LogOutput(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogOutput {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogOutput {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
-
-async fn finish_with_logs(
-    coordinator: &OwnershipCoordinator,
-    result: Result<(), RenewalFailure>,
-) -> String {
-    let logs = LogOutput::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .without_time()
-        .with_writer(logs.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    finish(coordinator, result).await;
-    let captured = logs.0.lock().unwrap().clone();
-    String::from_utf8(captured).unwrap()
-}
+include!("tests/readiness_latch.rs");

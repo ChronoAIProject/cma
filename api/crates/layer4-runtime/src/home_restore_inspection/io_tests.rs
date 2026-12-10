@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, MetadataExt as _};
 
 #[test]
 fn request_refuses_unknown_fields_versions_and_root_remapping() {
@@ -99,12 +99,37 @@ fn final_recheck_detects_inplace_replacement_new_entries_and_root_substitution()
                 std::fs::create_dir(&fixture.roots[io::STATE]).unwrap();
             }
         }
-        assert_eq!(
-            source.finish(&sha256(b"request")).unwrap_err().code,
-            "restored_home_source_changed",
-            "{mode}"
-        );
+        let error = match source.finish(&sha256(b"request")) {
+            Ok(_) => panic!("final recheck accepted the {mode} mutation"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "restored_home_source_changed", "{mode}");
     }
+}
+
+#[test]
+fn final_recheck_rejects_same_bytes_renamed_over_binding() {
+    let fixture = Fixture::new();
+    let binding = fixture.roots[io::STATE].join("home-binding/binding.json");
+    let replacement = fixture.root.join("replacement-binding");
+    // Allocate the replacement while the original inode is still linked.
+    write(&replacement, &std::fs::read(&binding).unwrap());
+    assert_ne!(
+        std::fs::metadata(&binding).unwrap().ino(),
+        std::fs::metadata(&replacement).unwrap().ino()
+    );
+    let mut source = fixture.source();
+    source
+        .record(io::STATE, "home-binding/binding.json", 4096)
+        .unwrap();
+    std::fs::rename(replacement, &binding).unwrap();
+    assert_eq!(
+        source
+            .finish(&sha256(b"request"))
+            .expect_err("final recheck accepted a same-byte rename over the binding")
+            .code,
+        "restored_home_source_changed"
+    );
 }
 
 #[test]

@@ -1,6 +1,9 @@
 use super::super::sandbox_events::TransactionEventError;
 use super::{records::Stream, *};
-use layer2_core::sandbox_usage::{SandboxUsage, UsageEvent};
+use layer2_core::{
+    operation_keys::DeterministicKeyTree,
+    sandbox_usage::{SandboxUsage, UsageEvent},
+};
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -32,10 +35,16 @@ impl CaptureStore {
             }
             return Ok((stream, false));
         }
+        // Use the same incarnation fields as the stream's unique index.
+        let identity = DeterministicKeyTree::new(
+            event.sandbox_id.as_str(),
+            &self.config.namespace,
+            state.created_at,
+        );
         Ok((
             Stream {
-                id: uuid::Uuid::new_v4().to_string(),
-                source_epoch: uuid::Uuid::new_v4().to_string(),
+                id: payload::billing_id(&identity, "allocated-stream", ""),
+                source_epoch: payload::billing_id(&identity, "allocated-source", ""),
                 namespace: self.config.namespace.clone(),
                 owner: event.owner.as_str().into(),
                 owner_issuer: self.config.owner_issuer.clone(),

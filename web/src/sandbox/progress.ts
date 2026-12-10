@@ -7,69 +7,35 @@ export interface ProvisioningStep {
   readonly detail?: string;
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-}
-
-const sandboxSteps = [
-  'Starting the sandbox',
-  'Installing software',
-  'Connecting services',
-  'Preparing workspaces',
-  'Ready',
-];
-const workSteps: Readonly<Record<string, number>> = {
-  provision_runtime: 0,
-  run_install: 1,
-  mint_initial_credential: 2,
-  deliver_initial_credential: 2,
-  create_profile_workspace: 3,
-  activate: 4,
-};
-
-/** No timer advances a step: only the public snapshot and recorded events do. */
+/** Setup progress comes from the canonical state and its recorded publication. */
 export function sandboxProgress(
   sandbox: SandboxDetail,
   events: readonly SandboxEvent[],
 ): ProvisioningStep[] {
-  const own = events.filter((event) => event.sandboxId === sandbox.id);
-  const complete = new Set(
-    own
-      .filter((event) => event.kind.type === 'work_step_completed')
-      .map((event) => record(event.kind.step).kind),
-  );
-  const active =
-    sandbox.status === 'active' ||
-    own.some((event) => event.kind.type === 'status_changed' && event.kind.to === 'active');
-  const completed = [
-    active || complete.has('provision_runtime') || sandbox.status === 'installing',
-    active || complete.has('run_install'),
-    active || complete.has('deliver_initial_credential'),
-    active,
-    active,
-  ];
-  const latestFailure = [...own].reverse().find((event) => event.kind.type === 'work_step_failed');
-  const failedStep =
-    latestFailure === undefined
-      ? undefined
-      : workSteps[String(record(latestFailure.kind.step).kind)];
-  const current = completed.findIndex((value) => !value);
-  return sandboxSteps.map((label, index) => ({
-    label,
-    status: completed[index]
-      ? 'Done'
-      : sandbox.status === 'failed' && index === (failedStep ?? current)
-        ? "Didn't work"
-        : index === current
-          ? sandbox.status === 'paused'
+  const failed = sandbox.status === 'failed';
+  const ready =
+    !failed &&
+    (sandbox.status === 'active' ||
+      events.some(
+        (event) =>
+          event.sandboxId === sandbox.id &&
+          event.kind.type === 'status_changed' &&
+          event.kind.to === 'active',
+      ));
+  return [
+    {
+      label: 'Preparing the Sandbox',
+      status: ready
+        ? 'Done'
+        : failed
+          ? "Didn't work"
+          : sandbox.status === 'paused'
             ? 'Paused'
-            : 'In progress'
-          : 'Waiting',
-    detail:
-      sandbox.status === 'failed' && index === (failedStep ?? current)
-        ? sandbox.failure?.detail
-        : undefined,
-  }));
+            : 'In progress',
+      detail: failed ? sandbox.failure?.detail : undefined,
+    },
+    { label: 'Ready', status: ready ? 'Done' : 'Waiting' },
+  ];
 }
 
 export function workspaceProgress(

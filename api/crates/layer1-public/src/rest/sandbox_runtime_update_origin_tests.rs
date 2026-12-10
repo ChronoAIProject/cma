@@ -53,8 +53,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     let enabled_store = Arc::new(
         InMemorySandboxStore::default().with_managed_machine_runtime_version(machine_v2.clone()),
     );
-    let enabled = SandboxRuntimeUpdateService::with_released(enabled_store, releases.clone())
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let enabled = SandboxRuntimeUpdateService::with_released(enabled_store, releases.clone());
 
     // Outdated Shared Desktop with ManagedMachine origin -> available update on Machine lane.
     let outdated = shared_desktop_sandbox(&machine_v1, Some(ManagedMachine));
@@ -68,7 +67,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["current_version_confirmed"], true);
     assert_eq!(view["update_available"], true);
     assert_eq!(view["can_update"], true);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "available");
     assert!(view["blocked_reason"].is_null());
 
@@ -83,7 +82,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["current_version_confirmed"], true);
     assert_eq!(view["update_available"], false);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "up_to_date");
     assert!(view["blocked_reason"].is_null());
 
@@ -93,15 +92,14 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
             .with_managed_machine_runtime_version(machine_v2.clone())
             .with_machine_runtime_update_scope_blocked(true),
     );
-    let scoped_off = SandboxRuntimeUpdateService::with_released(scoped_off_store, releases)
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let scoped_off = SandboxRuntimeUpdateService::with_released(scoped_off_store, releases);
     let view =
         serde_json::to_value(SandboxRuntimeUpdateView::new(&outdated, &scoped_off).await).unwrap();
     assert_eq!(view["image_origin"], "managed_machine");
     assert_eq!(view["latest_version"], machine_v2);
     assert_eq!(view["preserves_home"], true);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], false);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(
         view["blocked_reason"],
         "Managed Machine runtime updates are disabled for this Sandbox."
@@ -115,10 +113,10 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     assert_eq!(view["preserves_home"], false);
     assert_eq!(view["update_available"], false);
     assert_eq!(view["can_update"], false);
-    assert_eq!(view["automatic_update_eligible"], false);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(
         view["blocked_reason"],
-        "This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images."
+        "Managed runtime updates require a managed Sandbox image."
     );
 }
 
@@ -141,7 +139,17 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     initial.credential.key_generation = 0;
     initial.credential.delivered = false;
     initial.credential.current = None;
-    initial.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    initial.work = SandboxWorkState::settled(NOW.into());
+    initial.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "fixture-shared-desktop".into(),
+            MajorOpKind::ProvisionSandbox,
+            "provision-worker".into(),
+            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+        )
+        .unwrap(),
+    ));
     initial.revision = 1;
     let name = SandboxAdmissionName::Exact(initial.name.clone());
     let admission = SandboxAdmission::new(initial, name, 4, NOW.into()).unwrap();
@@ -157,10 +165,10 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
         agent_v2,
         Some(machine_v2.clone()),
     ));
-    let service = Arc::new(
-        SandboxRuntimeUpdateService::with_released(f.store.clone(), releases)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default())),
-    );
+    let service = Arc::new(SandboxRuntimeUpdateService::with_released(
+        f.store.clone(),
+        releases,
+    ));
     f.state = HierarchyState::new(
         SandboxService::new(
             f.store.clone(),
@@ -186,7 +194,7 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     assert_eq!(view["latest_version"], machine_v2);
     assert_eq!(view["preserves_home"], true);
     assert_eq!(view["can_update"], true);
-    assert_eq!(view["automatic_update_eligible"], true);
+    assert!(view.get("automatic_update_eligible").is_none());
     assert_eq!(view["state"], "available");
     assert!(view["blocked_reason"].is_null());
 }

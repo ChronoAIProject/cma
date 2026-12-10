@@ -97,7 +97,7 @@ fn verify_canary(
         return Err(refused());
     }
     let token = admission.lifecycle_lease().ok_or_else(refused)?;
-    if row.lease_token.as_deref() != Some(token) {
+    if !row.matches_token(token) {
         return Err(refused());
     }
     Ok(LifecycleLease {

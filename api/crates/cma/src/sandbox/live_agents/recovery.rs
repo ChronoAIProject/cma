@@ -1,13 +1,15 @@
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::sandbox::agent_worker::{CapacityRecoveryReconnect, ReconnectAction};
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest,
-    AgentLifecycleStore, SandboxStoreError,
+    AgentConnectionRecoveryCandidate, AgentLifecycleStore, SandboxStoreError,
 };
-use layer2_core::{now_rfc3339, AgentId};
+use layer2_core::AgentId;
+use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
@@ -15,6 +17,60 @@ use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 mod missing;
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
+const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
+const MAX_ON_DEMAND_ATTACHMENTS: usize = 1024;
+
+/// Tracks idle `Ready` Agents that an admitted command or interaction actively
+/// needs attached, keeping freshly revived dormant slots unmaterialized until
+/// demand arrives.
+pub(crate) struct OnDemandAttachments {
+    requested: Mutex<HashMap<AgentId, Instant>>,
+    wake: Arc<Notify>,
+}
+
+impl OnDemandAttachments {
+    pub(crate) fn new(wake: Arc<Notify>) -> Self {
+        Self {
+            requested: Mutex::new(HashMap::new()),
+            wake,
+        }
+    }
+
+    pub(crate) fn request(&self, agent_id: &AgentId) {
+        let now = Instant::now();
+        let mut requested = self
+            .requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if requested.len() >= MAX_ON_DEMAND_ATTACHMENTS {
+            requested.retain(|_, until| now < *until);
+        }
+        requested.insert(agent_id.clone(), now + ON_DEMAND_ATTACHMENT_TTL);
+        drop(requested);
+        self.wake.notify_one();
+    }
+
+    pub(crate) fn is_requested(&self, agent_id: &AgentId) -> bool {
+        let now = Instant::now();
+        self.requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(agent_id)
+            .is_some_and(|until| now < *until)
+    }
+
+    pub(crate) fn clear(&self, agent_id: &AgentId) {
+        self.requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(agent_id);
+    }
+}
+
+enum ConnectionEnd {
+    Recorder,
+    ReconnectRequest,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiveAgentAttachmentIdentity {
@@ -44,21 +100,27 @@ pub(crate) trait LiveAgentConnectionLossHandler: Send + Sync {
 pub(crate) struct DurableAgentConnectionLossHandler {
     store: Arc<dyn AgentLifecycleStore>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
+    on_demand: Option<Arc<OnDemandAttachments>>,
 }
 
 impl DurableAgentConnectionLossHandler {
     #[cfg(test)]
-    pub(crate) fn new(store: Arc<dyn AgentLifecycleStore>) -> Arc<Self> {
-        Self::with_capacity_recovery(store, Arc::new(OnceLock::new()))
-    }
-
     pub(crate) fn with_capacity_recovery(
         store: Arc<dyn AgentLifecycleStore>,
         capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     ) -> Arc<Self> {
+        Self::with_capacity_and_on_demand(store, capacity_restart, None)
+    }
+
+    pub(crate) fn with_capacity_and_on_demand(
+        store: Arc<dyn AgentLifecycleStore>,
+        capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
+        on_demand: Option<Arc<OnDemandAttachments>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             capacity_restart,
+            on_demand,
         })
     }
 }
@@ -75,6 +137,11 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
 
     async fn missing_attachment(&self, target: &AgentRuntimeTarget, registry: &LiveAgentRegistry) {
         let result = self.schedule_missing(target, registry).await;
+        if result == missing::MissingRecovery::ReconciliationPending {
+            if let Some(on_demand) = &self.on_demand {
+                on_demand.request(&target.agent_id);
+            }
+        }
         tracing::info!(agent_id = %target.agent_id, outcome = ?result,
             "Claimed command attachment recovery decision");
     }
@@ -104,8 +171,11 @@ impl DurableAgentConnectionLossHandler {
                     return;
                 }
             };
-            if current.conversation.conversation_id.as_deref() != Some(&attachment.conversation_id)
-                || current.conversation.runtime_generation != Some(attachment.runtime_generation)
+            let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
+                return;
+            };
+            if candidate.conversation_id != attachment.conversation_id
+                || candidate.runtime_generation != attachment.runtime_generation
                 || current.work.next_fence <= attachment.authority_fence
                 // A newer lifecycle claim owns recovery once the previously
                 // held work completes.
@@ -148,41 +218,9 @@ impl DurableAgentConnectionLossHandler {
                     }
                 }
             }
-            let request = AgentConnectionRecoveryRequest {
-                agent_id: attachment.agent_id.clone(),
-                conversation_id: attachment.conversation_id.clone(),
-                runtime_generation: attachment.runtime_generation,
-                expected_revision: current.revision,
-                expected_work_step: current.work.step,
-                expected_authority_fence: Some(attachment.authority_fence),
-                requested_at: now_rfc3339(),
-                cause: AgentConnectionRecoveryCause::UpdateStreamLost,
-            };
-            match self.store.schedule_agent_connection_recovery(request).await {
-                Ok(
-                    AgentConnectionRecoveryOutcome::Scheduled
-                    | AgentConnectionRecoveryOutcome::AlreadyScheduled
-                    | AgentConnectionRecoveryOutcome::NotEligible,
-                ) => return,
-                Ok(AgentConnectionRecoveryOutcome::Superseded)
-                | Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
-                Err(SandboxStoreError::Unavailable(detail)) => {
-                    tracing::warn!(
-                        agent_id = %attachment.agent_id,
-                        %detail,
-                        "agent connection recovery scheduling is unavailable"
-                    );
-                    tokio::time::sleep(RECOVERY_RETRY_DELAY).await;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        agent_id = %attachment.agent_id,
-                        %error,
-                        "agent connection recovery scheduling failed"
-                    );
-                    return;
-                }
-            }
+            // The scoped connection sweep rediscovers the retained attachment
+            // and takes fresh ownership before reconnecting it.
+            return;
         }
     }
 }
@@ -221,11 +259,12 @@ impl LiveAgentRegistry {
         };
         if let Some(owner) = owner {
             owner
-                .run(self.connection_ended(identity))
+                .run(self.end_connection(identity, ConnectionEnd::ReconnectRequest))
                 .await
                 .map_err(|_| AgentRuntimeError::StaleGeneration)?;
         } else {
-            self.connection_ended(identity).await;
+            self.end_connection(identity, ConnectionEnd::ReconnectRequest)
+                .await;
         }
         Ok(())
     }
@@ -238,6 +277,11 @@ impl LiveAgentRegistry {
     }
 
     pub(crate) async fn connection_ended(&self, attachment: LiveAgentAttachmentIdentity) {
+        self.end_connection(attachment, ConnectionEnd::Recorder)
+            .await;
+    }
+
+    async fn end_connection(&self, attachment: LiveAgentAttachmentIdentity, source: ConnectionEnd) {
         let handler = {
             let mut state = self.lock();
             let exact = state
@@ -246,14 +290,7 @@ impl LiveAgentRegistry {
                 .is_some_and(|entry| exact_attachment(entry, &attachment));
             if !exact {
                 let opening = state.staged.get(&attachment.agent_id).is_some_and(|entry| {
-                    same_attachment(entry, &attachment)
-                        && !matches!(
-                            entry.input,
-                            super::AttachmentInput::Connected {
-                                activation: Some(_),
-                                ..
-                            }
-                        )
+                    same_attachment(entry, &attachment) && entry.input.activation.is_none()
                 });
                 if opening {
                     super::fence_authority(
@@ -276,11 +313,19 @@ impl LiveAgentRegistry {
                             && watermark.authority_fence == attachment.authority_fence
                     });
             if owns_current_authority {
-                state
-                    .watermarks
-                    .get_mut(&attachment.agent_id)
-                    .expect("current attachment has an authority watermark")
-                    .fenced = true;
+                match source {
+                    ConnectionEnd::Recorder => {
+                        super::authority::fence_lost_recording(&mut state, &attachment);
+                    }
+                    ConnectionEnd::ReconnectRequest => {
+                        super::fence_authority(
+                            &mut state,
+                            &attachment.agent_id,
+                            attachment.runtime_generation,
+                            attachment.authority_fence,
+                        );
+                    }
+                }
             }
             state.entries.remove(&attachment.agent_id);
             owns_current_authority

@@ -17,36 +17,225 @@ use super::agent_control_receipt::{ControlOperation, ControlRequest};
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agents::agent_replacement_fields;
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, signed, start_transaction, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    commit_transaction, is_transient, signed, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
 const CONTROL_ATTEMPTS: usize = 8;
 const CONTROL_WRITER_WAIT: Duration = Duration::from_secs(5);
+pub(super) const CONTROL_UNCLAIMED: &str = "unclaimed";
+pub(in crate::store) mod delete;
 pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
-mod restart_publication;
+pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
-mod segmented;
+pub(in crate::store) mod stop;
+pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
-    live_lease_expression as restart_live_lease_expression, load_restart_connection,
+    live_restart_expression as restart_live_lease_expression, load_restart_connection,
     load_restart_work, prepare_restart_dispatch,
 };
 
-enum ApplyError {
-    Domain(AgentControlStoreError),
-    Driver(mongodb::error::Error),
+mod retry;
+mod retry_history;
+
+const RETRY_FIELD: &str = "agent_control_retry";
+
+pub(in crate::store) async fn legacy_publication_matches(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &mongodb::bson::Document,
+    expected: Option<&layer2_core::sandbox::AgentLogEntry>,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, SandboxStoreError> {
+    use crate::store::agent_log_integrity::{
+        parse_integrity, trusted_summary_and_tail_at_head, TransactionLogError,
+    };
+
+    let Some(proof) = parse_integrity(row)? else {
+        return Ok(false);
+    };
+    let retry = row
+        .get_document(RETRY_FIELD)
+        .map_err(|_| SandboxStoreError::Corrupt("Agent retry receipt missing".into()))?;
+    if retry
+        .get_binary_generic("published_raw_tail_hash")
+        .ok()
+        .map(Vec::as_slice)
+        != Some(proof.head_hash.as_slice())
+    {
+        return Ok(false);
+    }
+    let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
+        .await
+        .map_err(|error| match error {
+            TransactionLogError::Domain(error) => error,
+            TransactionLogError::Driver(error) => database_error(error),
+        })?;
+    Ok(qualified.is_some_and(|(_, tail)| tail.as_ref() == expected))
 }
 
-enum ControlAttempt {
-    ReadOnly(Box<Result<AgentControlResult, AgentControlStoreError>>),
-    Write {
-        current: Box<ControlSnapshot>,
-        next: Box<Agent>,
-    },
+fn is_capacity_marker(tail: Option<&layer2_core::sandbox::AgentLogEntry>) -> bool {
+    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind};
+    tail.is_some_and(|entry| {
+        matches!(&entry.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
+            if failure.class == AGENT_LOG_CAPACITY_FAILURE)
+    })
+}
+
+fn encode_retry_pending(
+    agent: &Agent,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+) -> Result<Vec<mongodb::bson::RawDocumentBuf>, SandboxStoreError> {
+    let mut active_turn = agent.conversation.active_turn;
+    logs.iter()
+        .map(|entry| {
+            mongodb::bson::RawDocumentBuf::try_from(
+                &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
+            )
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        })
+        .collect()
+}
+
+fn legacy_capacity_hint(
+    agent: &Agent,
+    row: &mongodb::bson::Document,
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> bool {
+    use crate::store::agent_log_integrity::{
+        parse_integrity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
+    };
+    let bytes: usize = pending.iter().map(|raw| raw.as_bytes().len()).sum();
+    // Before the complete audit this is only a scan-attribution hint.
+    retained_marker
+        || agent.conversation.last_seq >= NORMAL_AGENT_LOG_ENTRIES
+        || parse_integrity(row).ok().flatten().is_some_and(|proof| {
+            proof.head_seq == agent.conversation.last_seq
+                && proof.bound_agent_revision == agent.revision
+                && proof.encoded_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES
+        })
+}
+
+fn legacy_retry_capacity(
+    summary: &crate::store::agent_log_integrity::LogSummary,
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> Result<crate::store::agent_log_integrity::AppendCapacity, SandboxStoreError> {
+    use crate::store::agent_log_integrity::{ensure_append_capacity, AppendCapacity};
+    if retained_marker {
+        return Ok(AppendCapacity::StopOrFailure);
+    }
+    match ensure_append_capacity(summary, pending, AppendCapacity::Normal) {
+        Ok(()) => Ok(AppendCapacity::Normal),
+        Err(SandboxStoreError::AgentLogCapacityExceeded) => Ok(AppendCapacity::StopOrFailure),
+        Err(error) => Err(error),
+    }
+}
+
+fn segmented_retry_capacity(
+    head: &crate::store::agent_log_segments::Head,
+    pending: &[mongodb::bson::RawDocumentBuf],
+    retained_marker: bool,
+) -> crate::store::agent_log_integrity::AppendCapacity {
+    use crate::store::agent_log_integrity::{
+        AppendCapacity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
+    };
+    let bytes: i64 = pending.iter().map(|raw| raw.as_bytes().len() as i64).sum();
+    if retained_marker
+        || head.active_count.saturating_add(pending.len() as i64) > NORMAL_AGENT_LOG_ENTRIES as i64
+        || head.active_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES as i64
+    {
+        AppendCapacity::StopOrFailure
+    } else {
+        AppendCapacity::Normal
+    }
+}
+
+// A single capacity marker preserves the terminal publication reserve on
+// arbitrarily many receiver retries, including changed adapter failures.
+fn select_capacity_marker(
+    agent: &Agent,
+    next: &mut Agent,
+    retained_marker: bool,
+    logs: &mut Vec<layer2_core::sandbox::AgentLogEntry>,
+) {
+    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind, TypedFailure};
+    if retained_marker {
+        logs.clear();
+        next.conversation.last_seq = agent.conversation.last_seq;
+    } else if let Some(entry) = logs.first_mut() {
+        entry.kind = AgentLogKind::LifecycleCapacityExhausted {
+            failure: TypedFailure {
+                class: AGENT_LOG_CAPACITY_FAILURE.into(),
+                detail: "Agent history has reached its normal capacity. Cleanup remains pending."
+                    .into(),
+            },
+        };
+    }
+}
+
+fn retry_publication_fields(
+    agent: &Agent,
+    next: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    row: &mongodb::bson::Document,
+    observed_tail: Option<&layer2_core::sandbox::AgentLogEntry>,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+    failure_class: &str,
+) -> Result<(mongodb::bson::Document, mongodb::bson::Document, i64), SandboxStoreError> {
+    use crate::store::agent_log_segments::publication;
+    use mongodb::bson::Bson;
+
+    let tail_digest = observed_tail.map(publication::result_digest).transpose()?;
+    let published_digest = logs
+        .last()
+        .or(observed_tail)
+        .map(publication::result_digest)
+        .transpose()?;
+    let signed = |value, label| signed(value, label).map_err(SandboxStoreError::Corrupt);
+    let published_seq = signed(next.conversation.last_seq, "published retry sequence")?;
+    let receipt = doc! {
+        "operation_id": &lease.op_id,
+        "originating_fence": signed(lease.originating_fence(), "Agent control origin")?,
+        "write_fence": signed(lease.op_fence, "Agent control fence")?,
+        "revision": signed(next.revision, "Agent retry revision")?,
+        "tail_seq": signed(agent.conversation.last_seq, "Agent log sequence")?,
+        "tail_digest": tail_digest.map(Bson::Binary), "failure_class": failure_class,
+        "published_tail_seq": published_seq, "published_tail_digest": published_digest.map(Bson::Binary),
+        "attempts": i64::from(next.work.attempts), "ready_at": &next.work.ready_at,
+    };
+    let mut fields = agent_replacement_fields(next)?;
+    fields.insert(RETRY_FIELD, &receipt);
+    crate::store::agent_conversation_store::carry_checkpoint_fields(row, agent, next, &mut fields)?;
+    Ok((receipt, fields, published_seq))
+}
+
+fn retry_delay(base: Duration, attempts: u32) -> Duration {
+    let base = base.max(Duration::from_secs(1));
+    base.saturating_mul(1_u32 << attempts.min(4))
+        .min(Duration::from_secs(300).max(base))
+}
+
+fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+fn guard_error(error: cma_am_mongo_primitives::guarded::GuardedWriteError) -> SandboxStoreError {
+    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+    match error {
+        GuardedWriteError::Mongo(error) => database_error(error),
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),
+    }
+}
+
+pub(super) enum ApplyError {
+    Domain(AgentControlStoreError),
+    Driver(mongodb::error::Error),
 }
 
 impl From<LineageError> for ApplyError {
@@ -65,185 +254,21 @@ pub(super) async fn schedule_stop(
     store: &MongoSandboxStore,
     request: AgentStopRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
-    schedule_control(store, ControlRequest::Stop(request)).await
+    stop::schedule(store, ControlRequest::Stop(request)).await
 }
 
 pub(super) async fn schedule_delete(
     store: &MongoSandboxStore,
     request: AgentDeleteRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
-    schedule_control(store, ControlRequest::Delete(request)).await
-}
-
-async fn schedule_control(
-    store: &MongoSandboxStore,
-    request: ControlRequest,
-) -> Result<AgentControlResult, AgentControlStoreError> {
-    let operation = ControlOperation::new(request);
-    // Use the same local queue as conversation publication and targeted
-    // commands. Mongo still fences concurrent writers on other replicas.
-    let _writer = if store.agent_control_write_coordination {
-        let deadline = tokio::time::Instant::now() + CONTROL_WRITER_WAIT;
-        Some(
-            store
-                .agent_writes
-                .lock_until(&operation.request.target().agent_id, deadline)
-                .await
-                .ok_or_else(|| {
-                    AgentControlStoreError::Unavailable(
-                        "timed out waiting for the Agent writer".into(),
-                    )
-                })?,
-        )
-    } else {
-        None
-    };
-    let row = store
-        .agents
-        .find_one(doc! {"_id":operation.request.target().agent_id.as_str()})
-        .await
-        .map_err(unavailable)?
-        .ok_or(AgentControlStoreError::NotFound)?;
-    if operation.request.target().expected_status == layer2_core::sandbox::AgentStatus::Starting
-        && row.contains_key(restart::ACTIVE_RESTART_FIELD)
-    {
-        return Box::pin(restart_cancel::schedule(store, &operation)).await;
-    }
-    if super::agent_log_segments::read_format(&row)
-        .map_err(store_error)?
-        .is_some()
-    {
-        return segmented::schedule(store, &operation).await;
-    }
-    let mut last_transient = None;
-    let mut last_was_conflict = false;
-    for attempt in 0..CONTROL_ATTEMPTS {
-        super::contention::backoff(attempt).await;
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
-                last_was_conflict = false;
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(error) => return Err(unavailable(error)),
-        };
-        if let Err(error) = start_transaction(&mut session).await {
-            if is_transient(&error) {
-                last_was_conflict = false;
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            return Err(unavailable(error));
-        }
-        let attempt =
-            match load_control_snapshot(store, operation.request.target(), &mut session, false)
-                .await
-                .map_err(ApplyError::from)
-            {
-                Ok(current) => match operation.request.plan_with_lineage(&current) {
-                    Ok(AgentControlResult::Scheduled(_))
-                        if current.sandbox.status
-                            == layer2_core::sandbox::SandboxStatus::Rotating =>
-                    {
-                        ControlAttempt::ReadOnly(Box::new(Err(AgentControlStoreError::Conflict)))
-                    }
-                    Ok(AgentControlResult::Scheduled(next)) => ControlAttempt::Write {
-                        current: Box::new(current),
-                        next: Box::new(next),
-                    },
-                    read => ControlAttempt::ReadOnly(Box::new(read)),
-                },
-                Err(ApplyError::Domain(error)) => ControlAttempt::ReadOnly(Box::new(Err(error))),
-                Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    last_was_conflict = false;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(unavailable(error));
-                }
-            };
-        match attempt {
-            ControlAttempt::ReadOnly(result) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return *result,
-                CommitOutcome::Retry(error) | CommitOutcome::Unknown(error) => {
-                    last_was_conflict = false;
-                    last_transient = Some(error.to_string());
-                }
-                CommitOutcome::Failed(error) => return Err(unavailable(error)),
-            },
-            ControlAttempt::Write { current, next } => {
-                match replace_agent(store, &current, &next, &operation, &mut session).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        let _ = session.abort_guarded().await;
-                        last_was_conflict = true;
-                        continue;
-                    }
-                    Err(ApplyError::Domain(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
-                        last_was_conflict = false;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(unavailable(error));
-                    }
-                }
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => {
-                        return Ok(AgentControlResult::Scheduled(*next));
-                    }
-                    CommitOutcome::Retry(error) => {
-                        last_was_conflict = false;
-                        last_transient = Some(error.to_string());
-                    }
-                    CommitOutcome::Unknown(error) => {
-                        let snapshot_time = session.operation_time().ok_or_else(|| {
-                            AgentControlStoreError::Unavailable(format!(
-                                "agent control commit remained unknown without an operation time: {error}"
-                            ))
-                        })?;
-                        let commit_error = error.to_string();
-                        let store = store.clone();
-                        return wait_for_reconciliation("agent control commit", async move {
-                            reconcile_control(&store, &operation, &next, None, snapshot_time, error)
-                                .await
-                        })
-                        .await
-                        .map_err(|deadline| {
-                            AgentControlStoreError::Unavailable(format!(
-                                "{deadline}; ambiguous commit: {commit_error}"
-                            ))
-                        })?;
-                    }
-                    CommitOutcome::Failed(error) => return Err(unavailable(error)),
-                }
-            }
-        }
-    }
-    if last_was_conflict {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    Err(AgentControlStoreError::Unavailable(format!(
-        "agent control transaction exhausted its retry budget: {}",
-        last_transient.unwrap_or_else(|| "no driver result".into())
-    )))
+    stop::schedule(store, ControlRequest::Delete(request)).await
 }
 
 async fn reconcile_control(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
     expected: &Agent,
-    recorded: Option<&super::agent_log_segments::writer_commit::Recorded>,
+    recorded: &[restart_publication::RecordedRestart],
     snapshot_time: mongodb::bson::Timestamp,
     commit_error: mongodb::error::Error,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
@@ -260,15 +285,8 @@ async fn reconcile_control(
     if !control_snapshot_matches(operation, expected, &snapshot) {
         return Err(unknown_control(commit_error));
     }
-    if let Some(recorded) = recorded {
-        if recorded.next != *expected
-            || !recorded
-                .matches(store, &mut session)
-                .await
-                .map_err(store_error)?
-        {
-            return Err(unknown_control(commit_error));
-        }
+    for recorded in recorded {
+        recorded.verify(store, &mut session).await?;
     }
     Ok(AgentControlResult::Scheduled(snapshot.agent))
 }
@@ -278,7 +296,55 @@ pub(super) fn control_snapshot_matches(
     expected: &Agent,
     snapshot: &ControlSnapshot,
 ) -> bool {
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        AgentStatus,
+    };
+
     let current = &snapshot.agent;
+    let canonical_kind = match (&operation.request, expected.status) {
+        (ControlRequest::Stop(_), AgentStatus::Stopping) => Some(MajorOpKind::StopAgent),
+        (ControlRequest::Delete(_), AgentStatus::Deleting | AgentStatus::Deleted) => {
+            Some(MajorOpKind::DeleteAgent)
+        }
+        _ => None,
+    };
+    if let Some(kind) = canonical_kind {
+        let Ok(lease) = snapshot
+            .row
+            .get_document("op_lease")
+            .cloned()
+            .ok()
+            .map(mongodb::bson::deserialize_from_document::<ActiveOpLease>)
+            .transpose()
+        else {
+            return false;
+        };
+        let Some(lease) = lease else {
+            return false;
+        };
+        let mut admission = expected.clone();
+        let Some(revision) = operation.request.target().expected_revision.checked_add(1) else {
+            return false;
+        };
+        admission.revision = revision;
+        if current.status == AgentStatus::Deleted
+            && !delete::has_settled_agent_delete(&snapshot.row, current)
+        {
+            return false;
+        }
+        return lease.op_id == operation.id()
+            && lease.op_kind == kind
+            && operation.was_recorded(&snapshot.receipts, &admission)
+            && same_agent_incarnation(current, expected)
+            && current.revision >= expected.revision
+            && (current == expected
+                || matches!(
+                    (kind, current.status),
+                    (MajorOpKind::StopAgent, AgentStatus::Stopped)
+                        | (MajorOpKind::DeleteAgent, AgentStatus::Deleted)
+                ));
+    }
     operation.was_recorded(&snapshot.receipts, expected)
         && same_agent_incarnation(current, expected)
         && current.revision >= expected.revision
@@ -296,62 +362,6 @@ pub(super) fn same_agent_incarnation(current: &Agent, expected: &Agent) -> bool 
         && current.profile == expected.profile
         && current.created_at == expected.created_at
         && current.origin == expected.origin
-}
-
-async fn replace_agent(
-    store: &MongoSandboxStore,
-    current: &ControlSnapshot,
-    next: &Agent,
-    operation: &ControlOperation,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, ApplyError> {
-    let agent = &current.agent;
-    let revision = signed(agent.revision, "agent revision")
-        .map_err(|_| ApplyError::Domain(AgentControlStoreError::Conflict))?;
-    let last_seq = signed(agent.conversation.last_seq, "agent log sequence")
-        .map_err(AgentControlStoreError::Corrupt)
-        .map_err(ApplyError::Domain)?;
-    let mut filter = doc! {
-        "_id": agent.id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "revision": revision,
-        "last_seq": last_seq,
-        "record.conversation.last_seq": last_seq,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-                "channel_history_seal": { "$exists": false },
-    };
-    filter.insert(operation.receipt_field(), doc! { "$exists": false });
-    let mut fields = agent_replacement_fields(next)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?;
-    let current_row = store
-        .agents
-        .find_one(doc! { "_id": agent.id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(AgentControlStoreError::NotFound))?;
-    let current_agent = super::agents::read_agent(&current_row)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?;
-    carry_integrity_for_revision(&current_row, &current_agent, next, &mut fields)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?;
-    fields.extend(operation.receipt_update(next).map_err(ApplyError::Domain)?);
-    let result = store
-        .agents
-        .update_one(filter, doc! { "$set": fields })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Ok(false);
-    }
-    match fence_control_lineage(store, current, operation.id(), session).await {
-        Ok(()) => Ok(true),
-        Err(LineageError::Domain(AgentControlStoreError::Conflict)) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn store_error(error: SandboxStoreError) -> AgentControlStoreError {
@@ -381,4 +391,67 @@ pub(super) fn reconciliation_error(
 
 fn unknown_control(error: impl std::fmt::Display) -> AgentControlStoreError {
     AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
+}
+
+fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
+    fence
+        .checked_add(1)
+        .filter(|next| i64::try_from(*next).is_ok())
+        .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
+}
+
+pub(in crate::store) fn same_agent_with_renewed_lease(
+    current: &Agent,
+    expected: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> bool {
+    let Some(persisted) = current.operation_lease() else {
+        return false;
+    };
+    if !persisted.renews(lease)
+        || expected
+            .operation_lease()
+            .is_some_and(|earlier| !persisted.renews(earlier))
+    {
+        return false;
+    }
+    let mut normalized = current.clone();
+    normalized.hydrate_operation_lease(expected.operation_lease().cloned());
+    normalized == *expected
+}
+
+pub(in crate::store) fn insert_renewed_lease_filter(
+    filter: &mut mongodb::bson::Document,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<mongodb::bson::Document, SandboxStoreError> {
+    let mongodb::bson::Bson::Document(document) =
+        super::sandbox_mongo::record_bson(lease).map_err(SandboxStoreError::Corrupt)?
+    else {
+        return Err(SandboxStoreError::Corrupt(
+            "op_lease is not a document".into(),
+        ));
+    };
+    for key in [
+        "op_id",
+        "op_kind",
+        "op_fence",
+        "owner_member",
+        "deadline_at_ms",
+        "phase",
+    ] {
+        let value = document
+            .get(key)
+            .cloned()
+            .ok_or(SandboxStoreError::Conflict)?;
+        filter.insert(format!("op_lease.{key}"), value);
+    }
+    match document.get("admitted_fence") {
+        Some(value) => {
+            filter.insert("op_lease.admitted_fence", value.clone());
+        }
+        None => {
+            filter.insert("op_lease.admitted_fence", doc! {"$exists": false});
+        }
+    }
+    Ok(doc! {"$gte": ["$op_lease.lease_until_ms", lease.lease_until_ms]})
 }

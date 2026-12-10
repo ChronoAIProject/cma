@@ -7,6 +7,8 @@ publish = false
 
 [features]
 qualification-hooks = []
+# Deterministic provider proofs for fixture backends in dependent crates.
+test-support = []
 
 [dependencies]
 cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }

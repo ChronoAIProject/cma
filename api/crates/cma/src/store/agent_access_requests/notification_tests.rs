@@ -64,6 +64,7 @@ async fn notifying_fixture() -> (
         lifecycle_next_authority: sandbox.lifecycle.next_authority,
     });
     record.progress.grant_generation_floor = Some(0);
+    record.progress.sandbox_operation_fence = Some(0);
     record.progress.delivered_credential = sandbox.credential.current.clone();
     record.progress.delivered_runtime = sandbox.runtime;
     store
@@ -130,7 +131,8 @@ async fn mongo_notification_choice_survives_restart_and_refuses_stale_worker() {
 fn command(record: &AgentAccessRecord) -> AdmittedAgentCommand {
     use layer2_core::ids::{AgentCommandId, AgentResponseId};
     use layer2_core::sandbox::agent_io::*;
-    let intent = record.progress.notification_intent.as_ref().unwrap();
+    let intent = record.progress.notification_intent.as_ref();
+    let target_turn = intent.and_then(|intent| intent.target_turn);
     let command = record.notification_command().unwrap();
     let Some(AgentAccessDecision::Approved { authorization, .. }) = &record.decision else {
         panic!()
@@ -158,16 +160,16 @@ fn command(record: &AgentAccessRecord) -> AdmittedAgentCommand {
                 authorization: authorization.clone(),
                 command,
             },
-            response_id: intent.target_turn.is_none().then(AgentResponseId::generate),
+            response_id: target_turn.is_none().then(AgentResponseId::generate),
             admitted_at: fixtures::NOW.into(),
-            agent_order: u64::from(intent.attempt) + 1,
+            agent_order: intent.map_or(1, |intent| u64::from(intent.attempt) + 1),
             event_cursor: 0,
         },
         key_sha256: command_key_digest(&record.notification_key()).unwrap(),
         queue_deadline: "2026-12-30T00:00:00Z".into(),
         status: AgentResponseStatus::Queued,
         revision: 1,
-        target_turn: intent.target_turn,
+        target_turn,
         work: Default::default(),
     }
 }

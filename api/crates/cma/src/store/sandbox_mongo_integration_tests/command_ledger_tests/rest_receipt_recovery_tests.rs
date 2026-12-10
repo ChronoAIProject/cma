@@ -51,10 +51,10 @@ impl AgentCommandAdmissionAuthority for Authority {
     }
 }
 
-struct Commands {
-    inner: Arc<MongoSandboxStore>,
-    unavailable: AtomicBool,
-    reserves: AtomicU64,
+pub(super) struct Commands {
+    pub(super) inner: Arc<MongoSandboxStore>,
+    pub(super) unavailable: AtomicBool,
+    pub(super) reserves: AtomicU64,
 }
 #[async_trait::async_trait]
 impl AgentCommandStore for Commands {
@@ -100,10 +100,25 @@ impl SandboxResourceReader for NoResources {
     }
 }
 
-async fn router(client: &Client, name: &str, commands: Arc<Commands>) -> Router {
+pub(super) async fn router(
+    client: &Client,
+    name: &str,
+    commands: Arc<dyn AgentCommandStore>,
+) -> Router {
+    let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
+    router_with_access(client, name, commands, store).await
+}
+
+/// The Input router with `access` as its authorization store.
+pub(super) async fn router_with_access(
+    client: &Client,
+    name: &str,
+    commands: Arc<dyn AgentCommandStore>,
+    access: Arc<dyn ResourceShareStore>,
+) -> Router {
     let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
     let authority = Arc::new(Authority);
-    let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
+    let access = Arc::new(ResourceAccessService::new(access, authority.clone()));
     let service = AgentCommandService::new(commands, access, authority);
     let runtime = Arc::new(crate::sandbox::LiveAgentRegistry::default());
     layer1_public::rest::agent_router(
@@ -127,7 +142,7 @@ async fn router(client: &Client, name: &str, commands: Arc<Commands>) -> Router 
     )
 }
 
-async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
+pub(super) async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value) {
     let caller = Caller::new(
         agent.owner.clone(),
         Authorization::new([Capability::UseOwnSandboxes]),
@@ -169,16 +184,42 @@ async fn send(router: &Router, agent: &Agent, body: &str) -> (StatusCode, Value)
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn expired_outer_receipt_recovers_exact_command_after_lookup_outage() {
-    run_case(false).await;
+/// The stack of the test-owned thread that runs one Input test body.
+const INPUT_TEST_STACK: usize = 32 * 1024 * 1024;
+
+/// Runs `body` on a joined, test-owned thread with `INPUT_TEST_STACK` and a
+/// current-thread Tokio runtime, and propagates its panic.
+pub(super) fn on_input_test_thread<F, Fut>(name: &str, body: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()>,
+{
+    let thread = std::thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(INPUT_TEST_STACK)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(body());
+        })
+        .unwrap();
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn expired_outer_receipt_cannot_recover_a_different_command() {
-    run_case(true).await;
+fn expired_outer_receipt_recovers_exact_command_after_lookup_outage() {
+    on_input_test_thread("receipt-recovery-exact", || run_case(false));
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+fn expired_outer_receipt_cannot_recover_a_different_command() {
+    on_input_test_thread("receipt-recovery-different", || run_case(true));
 }
 
 async fn run_case(mismatch: bool) {

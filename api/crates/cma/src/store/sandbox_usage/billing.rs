@@ -15,7 +15,8 @@ impl MongoSandboxStore {
         &self,
         now: i64,
     ) -> Result<Option<Delivery>, SandboxStoreError> {
-        let claim = uuid::Uuid::new_v4().to_string();
+        let attempts = doc! {"$ifNull":["$billing_attempts", 0_i64]};
+        let next_attempt = doc! {"$add":[&attempts, 1_i64]};
         let row = self
             .sandbox_usage_events
             .find_one_and_update(
@@ -26,13 +27,16 @@ impl MongoSandboxStore {
                         current_document_schema(),
                         {"$lte":["$billing_lease_until",server_seconds()]},
                         {"$lte":["$billing_retry_at",server_seconds()]},
+                        {"$in":[{"$type":&attempts},["int","long"]]},
+                        {"$gte":[&attempts,0_i64]},
+                        {"$lt":[&attempts,i64::MAX]},
                     ]},
                 },
                 vec![doc! { "$set": {
-                    "billing_claim": {"$literal": &claim},
+                    "billing_claim": {"$toString": &next_attempt},
                     "billing_lease_until": {"$add":[server_seconds(),DELIVERY_LEASE_SECONDS]},
                     "billing_last_attempt_at": server_seconds(),
-                    "billing_attempts": {"$add":[{"$ifNull":["$billing_attempts",0_i64]},1_i64]},
+                    "billing_attempts": next_attempt,
                 }}],
             )
             .sort(doc! { "billing_retry_at": 1, "ended_at": 1, "_id": 1 })
@@ -48,7 +52,10 @@ impl MongoSandboxStore {
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             Ok(Delivery {
                 event: read_event(&row)?,
-                claim,
+                claim: row
+                    .get_str("billing_claim")
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                    .into(),
                 payload,
             })
         })

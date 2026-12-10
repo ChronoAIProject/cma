@@ -18,7 +18,11 @@ pub(crate) struct MemoryCredentials {
     pub(super) forget_failures: AtomicUsize,
     pub(super) expiry_seconds: AtomicU64,
     pub(super) actions: ActionLog,
+    restore_hook: Mutex<Option<RestoreHook>>,
 }
+
+/// Work that a fixture performs while restore authority is being checked.
+pub(crate) type RestoreHook = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 impl MemoryCredentials {
     pub(crate) fn new(actions: ActionLog) -> Arc<Self> {
@@ -38,14 +42,8 @@ impl MemoryCredentials {
             forget_failures: AtomicUsize::new(0),
             expiry_seconds: AtomicU64::new(30 * 24 * 60 * 60),
             actions,
+            restore_hook: Mutex::new(None),
         })
-    }
-
-    pub(super) fn fail_issue(&self, failure: CredentialError) {
-        self.issue_failures
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_back(failure);
     }
 
     pub(super) fn fail_revokes(&self, count: usize) {
@@ -70,6 +68,14 @@ impl MemoryCredentials {
             );
     }
 
+    /// Run `hook` inside the next lifecycle restore check.
+    pub(crate) fn during_next_restore(&self, hook: RestoreHook) {
+        *self
+            .restore_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
     pub(super) fn expire_after(&self, duration: Duration) {
         self.expiry_seconds
             .store(duration.as_secs(), Ordering::SeqCst);
@@ -81,6 +87,18 @@ impl SandboxCredentialController for MemoryCredentials {
     fn uses_retirement_reauthorization(&self, sandbox: &Sandbox) -> bool {
         self.require_retirement_authority.load(Ordering::SeqCst)
             && sandbox.allows_retirement_credential_recovery()
+    }
+
+    async fn require_lifecycle_restore(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
+        let hook = self
+            .restore_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(hook) = hook {
+            hook.await;
+        }
+        Ok(())
     }
 
     async fn issue(
@@ -250,12 +268,6 @@ impl SandboxCredentialController for MemoryCredentials {
             Ok(())
         }
     }
-    async fn retirement_authority_version(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        Ok(*self.retirement_authority.lock().unwrap())
-    }
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         if let Some(error) = self.settlement_failure.lock().unwrap().clone() {
             return Err(error);
@@ -266,66 +278,5 @@ impl SandboxCredentialController for MemoryCredentials {
             }
         }
         Ok(())
-    }
-}
-
-pub(super) struct BlockingCredentials {
-    pub(super) inner: Arc<MemoryCredentials>,
-    pub(super) block_first: AtomicBool,
-    pub(super) entered: Notify,
-    pub(super) release: Notify,
-}
-
-impl BlockingCredentials {
-    pub(super) fn new(inner: Arc<MemoryCredentials>) -> Arc<Self> {
-        Arc::new(Self {
-            inner,
-            block_first: AtomicBool::new(true),
-            entered: Notify::new(),
-            release: Notify::new(),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl SandboxCredentialController for BlockingCredentials {
-    async fn issue(
-        &self,
-        sandbox: &Sandbox,
-        generation: u64,
-        now: SystemTime,
-    ) -> Result<CredentialMaterial, CredentialError> {
-        if self.block_first.swap(false, Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
-        self.inner.issue(sandbox, generation, now).await
-    }
-
-    async fn material(
-        &self,
-        sandbox_id: &SandboxId,
-        generation: u64,
-    ) -> Result<Option<CredentialMaterial>, CredentialError> {
-        self.inner.material(sandbox_id, generation).await
-    }
-
-    async fn custodied(
-        &self,
-        sandbox_id: &SandboxId,
-    ) -> Result<Vec<CredentialMaterial>, CredentialError> {
-        self.inner.custodied(sandbox_id).await
-    }
-
-    async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
-        self.inner.forget(sandbox_id, generation).await
-    }
-
-    async fn revoke(
-        &self,
-        sandbox: &Sandbox,
-        provider_key_id: &str,
-    ) -> Result<(), CredentialError> {
-        self.inner.revoke(sandbox, provider_key_id).await
     }
 }

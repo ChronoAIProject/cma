@@ -3,7 +3,7 @@ mod desktop;
 mod runtime_migration_guard;
 pub use desktop::{
     has_desktop, DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError,
-    DesktopFrame, DesktopService,
+    DesktopFrame, DesktopService, RetainedRuntimeHydrator,
 };
 pub use runtime_migration_guard::{
     runtime_desktop_activity_snapshot, runtime_desktop_process_incarnation,
@@ -83,15 +83,14 @@ mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
 pub mod work_retry;
 pub use agent_worktree_recovery::{
-    plan_agent_worktree_recovery, AgentWorktreeRecovery, AgentWorktreeRecoveryContext,
-    AgentWorktreeRecoveryMutation,
+    plan_agent_worktree_recovery, worktree_add_cleanup_debt, AgentWorktreeRecovery,
+    AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
 };
 mod background_checkpoint;
 pub mod binding;
 pub mod channel_usage;
 mod checkpoint;
 mod checkpoint_capture;
-mod checkpoint_writer_recovery;
 pub mod colors;
 pub mod control;
 mod conversation;
@@ -141,12 +140,11 @@ mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
-pub mod task_activity;
-mod task_status;
-pub use task_status::AgentTaskStatus;
 mod home;
 pub mod home_backup;
 mod home_native;
+pub mod task_activity;
+mod task_status;
 pub use home_native::SandboxNativePool;
 mod home_recovery;
 mod home_restore;
@@ -160,7 +158,8 @@ pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
-mod lifecycle;
+pub mod lifecycle;
+mod lifecycle_metadata;
 mod lifecycle_result;
 pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
@@ -315,7 +314,7 @@ pub use agent_runtime::{
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
-    AgentCleanupDebt, AgentWorkLease, AgentWorkReceipt, AgentWorkState, AgentWorkStep,
+    AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState,
     ResolvedAgentSkill,
 };
 pub use background_checkpoint::{
@@ -347,12 +346,11 @@ pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
     SandboxCredentialPrerequisiteError,
 };
-pub use error::SandboxModelError;
 pub use event::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentPlanStep,
-    ExternalApprovalResolution, RecordedToolOutput, SandboxEvent, SandboxEventKind,
+    AgentPreparationStage, ExternalApprovalResolution, RecordedToolOutput, SandboxEvent,
+    SandboxEventKind,
 };
-pub use execution::ProvisioningExecution;
 pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
@@ -363,7 +361,8 @@ pub use hierarchy::{
     HierarchyReadStore, OwnerSandboxQuery, SandboxAgentLineage, SandboxDetailPhase,
     SandboxDetailRecord, SandboxDetailTimer, SandboxHierarchyReading, SandboxHierarchyRecord,
     SandboxHierarchySummary, SandboxHierarchyView, SandboxInventoryReading, SandboxInventoryRecord,
-    SandboxSnapshotDownload, SharedHierarchyAgent, SharedSandboxHierarchy, SharedSandboxSummary,
+    SandboxSnapshotDownload, SandboxSummaryLineageRecord, SandboxWorkspaceLineage,
+    SandboxWorktreeLineage, SharedHierarchyAgent, SharedSandboxHierarchy, SharedSandboxSummary,
     SharedWorkspaceHierarchy, SharedWorkspaceSummary, SharedWorktreeSummary,
     WorkspaceHierarchyReading, WorkspaceHierarchyRecord, WorkspaceHierarchySummary,
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
@@ -377,21 +376,14 @@ pub use inactivity::{
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
-pub use lifecycle::{
-    SandboxImageRotationPhase, SandboxLifecycleAuthority, SandboxLifecycleOperation,
-    SandboxLifecycleState, SandboxPausePhase,
-};
+pub use lifecycle_metadata::SandboxLifecycleMetadata;
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
-pub use pending_approvals::PendingAgentApprovals;
-pub use provision::*;
 pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-pub use revive::{
-    SandboxReviveCause, SandboxReviveFailureClass, SandboxRevivePhase, SANDBOX_REVIVE_PHASE_ORDER,
-};
+pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
     SandboxRotationAgentIdentity, SandboxRotationIdentity,
@@ -431,8 +423,10 @@ pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
+pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use worktree::Worktree;
+pub use {error::SandboxModelError, execution::ProvisioningExecution};
+pub use {pending_approvals::PendingAgentApprovals, provision::*};
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]
@@ -471,7 +465,11 @@ mod runtime_generation_tests;
 #[cfg(test)]
 mod runtime_update_lifecycle_tests;
 #[cfg(test)]
+mod runtime_update_parked_tests;
+#[cfg(test)]
 mod runtime_update_resume_tests;
+#[cfg(test)]
+mod runtime_update_settled_rollback_tests;
 #[cfg(test)]
 mod runtime_update_test_support;
 #[cfg(test)]
@@ -496,5 +494,5 @@ mod title_store_tests;
 mod title_value_tests;
 #[cfg(test)]
 mod workspace_service_tests;
-pub use runtime_capacity::RuntimeCapacityError;
+pub use {runtime_capacity::RuntimeCapacityError, task_status::AgentTaskStatus};
 pub mod model_credit;

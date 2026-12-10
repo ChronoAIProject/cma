@@ -710,10 +710,6 @@
             "state": "up_to_date",
             "can_update": false,
             "preserves_home": false,
-            "schedule": {
-              "timezone": "Asia/Singapore",
-              "local_time": "02:00"
-            },
             "blocked_reason": "Runtime updates require a retained managed home and its original runtime identity."
           },
           "sandbox": {
@@ -755,9 +751,6 @@
               "sign_in": "not_required"
             },
             "work": {
-              "step": {
-                "kind": "wait_for_credential_rotation"
-              },
               "ready_at": "2026-09-05T00:00:00Z",
               "next_fence": 1,
               "attempts": 0
@@ -1244,9 +1237,6 @@
             "sign_in": "not_required"
           },
           "work": {
-            "step": {
-              "kind": "stop_agents"
-            },
             "ready_at": "2026-09-05T00:00:00Z",
             "next_fence": 1,
             "attempts": 0

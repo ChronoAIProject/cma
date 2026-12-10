@@ -568,7 +568,7 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls` | V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup` | V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt` | V2InterruptRequest / required Idempotency-Key | - | 202 V2Interruption; atomic cancellation and distinct replacement response |
-| `GET /api/v2/agents/{agent_id}/command-reviews` | - | after, limit | 200 V2CommandReviewPage |
+| `GET /api/v2/agents/{agent_id}/command-reviews` | - | after (exclusive positive decimal admission order), limit (1–4; default 4) | 200 V2CommandReviewPage |
 | `GET /api/v2/agents/{agent_id}/queued-inputs` | - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input` | V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |
 | `GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation` | - | - | 200 V2QueuedCancellationObservation |

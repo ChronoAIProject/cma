@@ -19,6 +19,43 @@ use super::*;
 #[path = "checkpoint_retry_takeover_tests.rs"]
 mod takeover;
 
+async fn publish_available_commands(store: &MongoSandboxStore, id: &AgentId) {
+    let snapshot = store.agent_message_snapshot(id).await.unwrap().unwrap();
+    let current = snapshot.agent;
+    let mut next = current.clone();
+    next.revision += 1;
+    next.conversation.last_seq += 1;
+    next.updated_at = NOW.into();
+    // Advance the anchor through the ordinary conversation writer while the
+    // same native conversation and turn remain active.
+    let entries = store
+        .commit_agent_conversation(AgentConversationMutation {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: None,
+            expected_agent_revision: current.revision,
+            expected_last_seq: current.conversation.last_seq,
+            runtime_generation: current.conversation.runtime_generation.unwrap(),
+            agent: next.clone(),
+            appended_at: NOW.into(),
+            agent_logs: vec![AgentLogKind::AvailableCommandsSet { commands: vec![] }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].seq, next.conversation.last_seq);
+    let published = store.agent_message_snapshot(id).await.unwrap().unwrap();
+    assert_eq!(published.agent, next);
+    assert_eq!(
+        published.checkpoint,
+        snapshot
+            .checkpoint
+            .and_then(|checkpoint| checkpoint.advance(&current, &next))
+    );
+}
+
 // Hold only the first returned error so an independent, valid publication can
 // advance the anchor before the live consumer retries its unchanged assembly.
 struct RetryBarrier {
@@ -170,7 +207,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
     );
     assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
 
-    super::anchor::publish_connection(&store, &agent.id).await;
+    publish_available_commands(&store, &agent.id).await;
     let advanced = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert!(advanced.conversation.last_seq > before.agent.conversation.last_seq);
     let turn = before.agent.conversation.active_turn.unwrap();
@@ -308,7 +345,7 @@ async fn exhausted_message_abort_retries_after_anchor_advance_and_acks_once() {
         .await
         .unwrap()
         .is_none());
-    super::anchor::publish_connection(&store, &agent.id).await;
+    publish_available_commands(&store, &agent.id).await;
     let advanced = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert!(advanced.conversation.last_seq > agent.conversation.last_seq);
     assert_eq!(

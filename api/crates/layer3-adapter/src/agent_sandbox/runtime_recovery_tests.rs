@@ -77,8 +77,8 @@ fn object(replaced: bool) -> Value {
 }
 fn pods(mode: Mode, after: bool) -> Value {
     let restarted = after && matches!(mode, Mode::RestartedContainer);
-    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
-        "metadata":{"name":"claimed-pod","namespace":"cma-test",
+    json!({"apiVersion":"v1","kind":"Pod",
+        "metadata":{"name":"claimed","namespace":"cma-test",
             "uid":if after && matches!(mode, Mode::ReplacedPod) {"replacement-pod"} else {"original-pod"},
             "labels":{"cma/control-plane":"cma-test",super::super::pods::TRACKING_LABEL:super::super::pods::name_hash("claimed")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"claimed",
@@ -87,7 +87,7 @@ fn pods(mode: Mode, after: bool) -> Value {
             "containerStatuses":[{"name":"runtime","image":"runtime","imageID":"sha256:runtime","ready":true,
                 "restartCount":if restarted {1} else {0},
                 "containerID":if matches!(mode, Mode::MissingIncarnation) {""} else if restarted {"containerd://replacement"} else {"containerd://original"},
-                "state":{"running":{}}}]}}]})
+                "state":{"running":{}}}]}})
 }
 
 impl Fixture {
@@ -180,7 +180,7 @@ async fn serve(mut socket: tokio::net::TcpStream, mode: Mode, state: Arc<State>)
     let path = line.split_whitespace().nth(1).unwrap();
     state.calls.fetch_add(1, Ordering::SeqCst);
     if path.contains("/exec?") {
-        assert!(path.starts_with("/api/v1/namespaces/cma-test/pods/claimed-pod/exec?"));
+        assert!(path.starts_with("/api/v1/namespaces/cma-test/pods/claimed/exec?"));
         if matches!(mode, Mode::Forbidden) {
             let body = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403,
                 "message":std::str::from_utf8(INPUT).unwrap()}).to_string();
@@ -270,7 +270,7 @@ async fn serve(mut socket: tokio::net::TcpStream, mode: Mode, state: Arc<State>)
         std::future::pending::<()>().await;
     }
     let after = state.executions.load(Ordering::SeqCst) > 0;
-    let value = if path.starts_with("/api/v1/namespaces/cma-test/pods?") {
+    let value = if path == "/api/v1/namespaces/cma-test/pods/claimed" {
         pods(mode, after)
     } else {
         assert_eq!(

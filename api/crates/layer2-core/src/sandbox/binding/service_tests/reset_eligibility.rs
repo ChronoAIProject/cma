@@ -30,6 +30,9 @@ async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup
     for status in [
         AgentStatus::Ready,
         AgentStatus::Working,
+        AgentStatus::Stopping,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
         AgentStatus::Stopped,
         AgentStatus::Failed,
         AgentStatus::Paused,
@@ -44,7 +47,7 @@ async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup
         ));
     }
     let mut value = agent.clone();
-    value.work.step = crate::sandbox::AgentWorkStep::EnsureProcessClosed;
+    value.requested_stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
     assert!(matches!(
         check(&binding, Some(&value)),
         Err(BindingError::ResetRefused(
@@ -78,6 +81,24 @@ async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup
     ));
     assert!(matches!(
         reset_eligibility(&binding, &mapping, Some(&agent), None, Some(&workspace)),
+        Err(BindingError::ResetRefused(
+            "partition_reset_parents_unavailable"
+        ))
+    ));
+    let mut rotating = sandbox;
+    let mut replacement = rotating.credential.current.clone().unwrap();
+    replacement.generation = rotating.credential.next_generation().unwrap();
+    replacement.provider_key_id = format!("provided-{}", "a".repeat(64));
+    rotating.credential.key_generation = replacement.generation;
+    rotating.credential.pending = Some(replacement);
+    assert!(matches!(
+        reset_eligibility(
+            &binding,
+            &mapping,
+            Some(&agent),
+            Some(&rotating),
+            Some(&workspace)
+        ),
         Err(BindingError::ResetRefused(
             "partition_reset_parents_unavailable"
         ))

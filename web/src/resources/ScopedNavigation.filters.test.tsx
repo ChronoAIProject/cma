@@ -33,6 +33,10 @@ it.each(['shared', 'organization:research'])(
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[1]?.searchParams.get('task_status')).toBe('not_started');
     expect(requests[1]?.searchParams.has('cursor')).toBe(false);
+    view.rerender(<ScopedNavigation {...props} statusFilter="restarting" />);
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]?.searchParams.get('status')).toBe('restarting');
+    expect(requests[2]?.searchParams.has('task_status')).toBe(false);
     expect(screen.queryByText('Personal tree')).not.toBeInTheDocument();
   },
 );

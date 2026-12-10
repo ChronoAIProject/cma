@@ -1,10 +1,9 @@
 //! Recover an existing private prefix across append-only connection publications.
 
 use super::store_error;
+use crate::sandbox::agent_log_projection::retained_work_event;
 use crate::sandbox::store::{AgentConversationUpdateStore, AgentMessageCheckpoint, MAX_PAGE_SIZE};
-use crate::sandbox::{
-    Agent, AgentConversationError, AgentLogKind, AgentMessageAssembly, AgentWorkStep,
-};
+use crate::sandbox::{Agent, AgentConversationError, AgentMessageAssembly};
 
 pub(super) async fn recover_assembly(
     store: &dyn AgentConversationUpdateStore,
@@ -46,15 +45,8 @@ pub(super) async fn recover_assembly(
         || suffix.iter().enumerate().any(|(index, entry)| {
             entry.agent_id != current.id
                 || entry.seq != checkpoint.after_seq + index as u64 + 1
-                || !matches!(
-                    entry.kind,
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection,
-                    } | AgentLogKind::WorkStepFailed {
-                        step: AgentWorkStep::PublishConnection,
-                        ..
-                    }
-                )
+                || !(retained_work_event(&entry.kind, "work_step_completed", "publish_connection")
+                    || retained_work_event(&entry.kind, "work_step_failed", "publish_connection"))
         })
     {
         return Err(stale());

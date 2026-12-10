@@ -140,6 +140,9 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .get(id)
             .cloned()
             .ok_or(CommandLedgerError::NotFound)?;
+        if super::startup_commands::pending_startup(&state, &command) {
+            return Err(CommandLedgerError::StaleClaim);
+        }
         command.reject_unclaimed(expected_revision, code, now)?;
         command.validate()?;
         state.agent_commands.insert(id.clone(), command);
@@ -158,6 +161,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .values()
             .filter(|record| {
                 !record.status.is_terminal()
+                    && !super::startup_commands::pending_startup(&state, record)
                     && page
                         .cursor
                         .as_deref()
@@ -364,6 +368,10 @@ fn claim_next(
     let mut message_held = false;
     for command in waiting {
         command.validate()?;
+        if super::startup_commands::pending_startup(&state, command) {
+            message_held = true;
+            continue;
+        }
         message_held |= command.holds_message_order(&request.now);
         if message_held
             && matches!(

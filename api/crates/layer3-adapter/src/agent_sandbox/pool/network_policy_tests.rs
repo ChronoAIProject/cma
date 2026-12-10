@@ -186,7 +186,13 @@ async fn assigned_core_sandbox_projects_only_core_fields_and_retains_policy_sele
         .unwrap();
     let state = fixture.state.lock().unwrap();
     let after = &state.rows[home_tests::MEMBER]["spec"];
-    assert_eq!(after["podTemplate"], original["podTemplate"]);
+    let mut expected_pod_template = original["podTemplate"].clone();
+    expected_pod_template["spec"]["initContainers"] = json!([]);
+    expected_pod_template["spec"]["containers"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("readinessProbe");
+    assert_eq!(after["podTemplate"], expected_pod_template);
     assert_eq!(
         after["podTemplate"]["metadata"]["labels"][selector],
         expected
@@ -261,13 +267,15 @@ async fn changed_template_refuses_adoption_assignment_and_resume_before_any_writ
                     pod_ip: "10.0.0.1".parse().unwrap(),
                     runtime_container_id: None,
                     runtime_restart_count: None,
+                    runtime_generation: None,
                 };
+                let client = client.as_ref().unwrap();
+                let handle = runtime.as_ref().unwrap();
+                let member = client.get(handle).await.unwrap().unwrap();
                 assert!(client
-                    .as_ref()
-                    .unwrap()
                     .assign_pool_runtime(
-                        runtime.as_ref().unwrap(),
-                        &pod,
+                        handle,
+                        &(member, Default::default(), pod),
                         previous.as_ref().unwrap()
                     )
                     .await
@@ -293,4 +301,33 @@ async fn changed_template_refuses_adoption_assignment_and_resume_before_any_writ
         );
         assert!(state.assignments.is_empty(), "{phase}");
     }
+}
+
+#[test]
+fn cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed() {
+    let config = super::super::tests::config();
+    let spec = tests::spec();
+    let desired_cold = model::template(&config, &spec).unwrap();
+    let mut actual_crd_default = desired_cold.clone();
+    actual_crd_default.data["spec"]["networkPolicyManagement"] = json!("Managed");
+    model::verify_spec(&actual_crd_default, &desired_cold).unwrap();
+
+    let mut actual_unexpected_unmanaged = desired_cold.clone();
+    actual_unexpected_unmanaged.data["spec"]["networkPolicyManagement"] = json!("Unmanaged");
+    assert!(model::verify_spec(&actual_unexpected_unmanaged, &desired_cold).is_err());
+
+    for invalid in [json!(false), json!(null), json!(123)] {
+        let mut actual_invalid = desired_cold.clone();
+        actual_invalid.data["spec"]["networkPolicyManagement"] = invalid;
+        assert!(model::verify_spec(&actual_invalid, &desired_cold).is_err());
+    }
+
+    let desired_v2 = model::template_v2(&config, &spec).unwrap();
+    let mut drifted_v2 = desired_v2.clone();
+    drifted_v2.data["spec"]["networkPolicyManagement"] = json!("Managed");
+    assert!(model::verify_spec(&drifted_v2, &desired_v2).is_err());
+    let mut drifted_v2_non_string = desired_v2.clone();
+    drifted_v2_non_string.data["spec"]["networkPolicyManagement"] = json!(false);
+    assert!(model::verify_spec(&drifted_v2_non_string, &desired_v2).is_err());
+    model::verify_spec(&desired_v2, &desired_v2).unwrap();
 }

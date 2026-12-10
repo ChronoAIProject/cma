@@ -1,241 +1,164 @@
+use axum::http::StatusCode;
+use layer3_adapter::wire::v4::{
+    ControlRequest, ControlResponse, MutationRefusal, OpenAgentCompleteResponse, ReopenAgent,
+    RestartAgentPayload, RestartAgentResponse, StopAgentPayload, StopAgentResponse,
+    OPEN_AGENT_COMPLETE_PATH,
+};
+
 use super::*;
 
-#[tokio::test]
-async fn indexed_owner_stop_close_proof_refuses_admitted_successor_without_recovery() {
-    let mut config = indexed_config();
-    config.agent_process_restart_enabled = true;
-    config.home_identity = Some("a".repeat(43));
-    std::fs::create_dir_all(&config.home).unwrap();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    let plan = home_plan("agent-1", b"retained conversation fixture");
-    assert!(matches!(
-        supervisor.dispatch(materialize_home_request(plan)).await,
-        ResponseFrame::MaterializeAgentHome(_)
+pub(super) async fn open_agent(
+    supervisor: &Arc<Supervisor>,
+    fence: u64,
+    number: u64,
+    base: String,
+) -> OpenAgentCompleteResponse {
+    receipt(
+        slot_request(
+            supervisor,
+            OPEN_AGENT_COMPLETE_PATH,
+            fence,
+            fence,
+            open_payload(number, base),
+        )
+        .await,
+    )
+}
+
+pub(super) async fn stop_agent(
+    supervisor: &Arc<Supervisor>,
+    fence: u64,
+    origin: u64,
+    number: u64,
+) -> (StatusCode, serde_json::Value) {
+    let request = ControlRequest::StopAgent(fenced_v4(
+        supervisor,
+        fence,
+        origin,
+        Some(WORKSPACE),
+        StopAgentPayload {
+            rt_op_id: id(number),
+            slot: AgentSlot::new(SLOT),
+        },
     ));
-    let mut launch = launch(&config, &worktree, "while IFS= read -r line; do :; done");
-    assert!(matches!(
-        supervisor
-            .dispatch(open_agent_request(launch.clone()))
-            .await,
-        ResponseFrame::OpenAgent(_)
-    ));
-    let close = AgentCloseRequest::new("agent:agent-1:close:v1", launch.agent_id.clone());
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::CloseAgent(FencedRequest::new(
-                2,
-                close.clone()
-            )))
-            .await,
-        ResponseFrame::CloseAgent(_)
-    ));
-    let receipt = layer3_adapter::wire::AgentProcessCloseProof {
-        runtime: layer3_adapter::AgentRestartRuntime {
-            runtime: layer3_adapter::RuntimeStatusRequest {
-                sandbox_id: config.sandbox_id.clone(),
-                generation: config.generation,
-                home_identity: config.home_identity.clone().unwrap(),
+    submit(supervisor, "/runtime/control", &request).await
+}
+
+pub(super) fn stopped(response: (StatusCode, serde_json::Value)) -> StopAgentResponse {
+    let ControlResponse::StopAgent(receipt) = receipt(response) else {
+        panic!("expected a strict Stop receipt");
+    };
+    assert_eq!(receipt.receipt.slot.as_str(), SLOT);
+    assert_eq!(receipt.receipt.live_processes, 0);
+    receipt
+}
+
+pub(super) async fn restart_agent(
+    supervisor: &Arc<Supervisor>,
+    fence: u64,
+    origin: u64,
+    number: u64,
+    opened: &OpenAgentCompleteResponse,
+    base: &str,
+) -> (StatusCode, serde_json::Value) {
+    let request = ControlRequest::RestartAgent(fenced_v4(
+        supervisor,
+        fence,
+        origin,
+        Some(WORKSPACE),
+        RestartAgentPayload {
+            rt_op_id: id(number),
+            agent: ReopenAgent {
+                agent_id: AgentSlot::new(SLOT),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                cwd: opened.receipt.resources.worktree_path.clone(),
+                home: opened.receipt.resources.home.clone(),
+                launch: open_payload(number, base.to_owned()).launch,
             },
-            boot_id: supervisor.boot_id.clone(),
         },
-        close,
-        open_request_sha256: launch.request_sha256.clone(),
-        worktree_path: launch.cwd.clone(),
-    };
-    let request = RequestFrame::ProveAgentProcessClosed(receipt.clone());
-    assert_eq!(
-        supervisor.dispatch(request.clone()).await,
-        ResponseFrame::ProveAgentProcessClosed(receipt.clone())
-    );
-
-    launch.operation_id = "agent:agent-1:open:2:v1".into();
-    launch.request_sha256 = "c".repeat(64);
-    let fence = layer3_adapter::wire::AgentRestartFence {
-        predecessor: receipt,
-        successor_operation_id: launch.operation_id.clone(),
-        authority_fence: 4,
-        successor_open_request_sha256: None,
-    };
-    let fence_request = RequestFrame::FenceAgentRestart(fence.clone());
-    for _ in 0..2 {
-        assert_eq!(
-            supervisor.dispatch(fence_request.clone()).await,
-            ResponseFrame::FenceAgentRestart(fence.clone())
-        );
-    }
-    let late = super::persistent_home_tests::restart_open(&supervisor, 3, &launch);
-    assert_eq!(
-        failure(supervisor.dispatch(late).await).code,
-        "mutation_authority_stale"
-    );
-
-    let operation = Operation::open_agent(&launch);
-    assert!(!supervisor
-        .mutations
-        .has_process_writer("agent-1", 2)
-        .await
-        .unwrap());
-    assert!(!ledger.admitted(operation.clone()).await.unwrap());
-    ledger.admit(5, vec![operation.clone()]).await.unwrap();
-    assert_eq!(
-        failure(supervisor.dispatch(fence_request.clone()).await).code,
-        "agent_process_close_unproved"
-    );
-    assert_eq!(
-        failure(supervisor.dispatch(request).await).code,
-        "agent_process_close_unproved"
-    );
-    assert!(!ledger.admitted(operation.clone()).await.unwrap());
-    assert!(supervisor.bridge("agent-1").await.is_none());
-
-    let mut close_successor = fence.clone();
-    close_successor.authority_fence = 6;
-    close_successor.successor_open_request_sha256 = Some(launch.request_sha256.clone());
-    let close_request = RequestFrame::FenceAgentRestart(close_successor.clone());
-    assert_eq!(
-        failure(supervisor.dispatch(close_request.clone()).await).code,
-        "agent_process_close_unproved"
-    );
-    assert!(!ledger.admitted(operation.clone()).await.unwrap());
-    assert!(supervisor.bridge("agent-1").await.is_none());
-
-    let pinned = super::persistent_home_tests::restart_open(&supervisor, 5, &launch);
-    // The process started before its Open receipt could become durable.
-    assert!(ledger.begin(operation.clone()).await.unwrap().new);
-    let bridge = Arc::new(crate::bridge::Bridge::start(&launch, &Default::default()).unwrap());
-    supervisor.agents.write().await.insert(
-        launch.agent_id.clone(),
-        AgentProcess {
-            launch: launch.clone(),
-            bridge: Arc::clone(&bridge),
-        },
-    );
-    let mut stale = close_successor.clone();
-    stale.authority_fence = 4;
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::FenceAgentRestart(stale))
-                .await
-        )
-        .code,
-        "mutation_authority_stale"
-    );
-    assert!(!ledger.completed(operation.clone()).await.unwrap());
-    let mut wrong_digest = close_successor.clone();
-    wrong_digest.successor_open_request_sha256 = Some("d".repeat(64));
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::FenceAgentRestart(wrong_digest))
-                .await
-        )
-        .code,
-        "agent_process_close_unproved"
-    );
-    assert!(!bridge.is_ended());
-    {
-        let _gate = supervisor.operation_gate.lock().await;
-        let _writer = supervisor.removal_writer_guard().unwrap().unwrap();
-        let close = supervisor
-            .prepare_restart_successor_close(&close_successor, 2, &launch.request_sha256)
-            .await
-            .unwrap();
-        assert_eq!(close.operation_id, "agent:agent-1:close:2:v1");
-        // Lose the request after committing the Close fence, before beginning Close.
-    }
-    supervisor.recover_journals().await.unwrap();
-    assert!(ledger.completed(operation).await.unwrap());
-    assert!(!bridge.is_ended());
-    for _ in 0..2 {
-        assert_eq!(
-            supervisor.dispatch(close_request.clone()).await,
-            ResponseFrame::FenceAgentRestart(close_successor.clone())
-        );
-    }
-    assert!(bridge.is_ended());
-    assert!(supervisor.bridge("agent-1").await.is_none());
-    assert!(!ledger
-        .active(crate::mutation_ledger::ProcessFilter::Any)
-        .await
-        .unwrap());
-    assert!(matches!(
-        failure(supervisor.dispatch(pinned).await).code.as_str(),
-        "mutation_authority_retired" | "mutation_authority_stale"
     ));
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    submit(supervisor, "/runtime/control", &request).await
+}
+
+pub(super) fn restarted(response: (StatusCode, serde_json::Value)) -> RestartAgentResponse {
+    let ControlResponse::RestartAgent(receipt) = receipt(response) else {
+        panic!("expected a strict Restart receipt");
+    };
+    receipt
 }
 
 #[tokio::test]
-async fn confirmed_initial_open_close_requires_exact_settlement_and_replays() {
-    let mut config = indexed_config();
-    config.home_identity = Some("a".repeat(43));
-    std::fs::create_dir_all(&config.home).unwrap();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    assert!(matches!(
-        supervisor
-            .dispatch(materialize_home_request(home_plan("agent-1", b"fixture")))
-            .await,
-        ResponseFrame::MaterializeAgentHome(_)
-    ));
-    let launch = launch(&config, &worktree, "while IFS= read -r line; do :; done");
-    let proof = layer3_adapter::wire::AgentProcessCloseProof {
-        runtime: layer3_adapter::AgentRestartRuntime {
-            runtime: layer3_adapter::RuntimeStatusRequest {
-                sandbox_id: config.sandbox_id.clone(),
-                generation: config.generation,
-                home_identity: config.home_identity.clone().unwrap(),
-            },
-            boot_id: supervisor.boot_id.clone(),
-        },
-        close: AgentCloseRequest::new("agent:agent-1:close:v1", launch.agent_id.clone()),
-        open_request_sha256: launch.request_sha256.clone(),
-        worktree_path: launch.cwd.clone(),
-    };
-    let close =
-        |fence, proof| RequestFrame::CloseConfirmedAgentOpen(FencedRequest::new(fence, proof));
+async fn indexed_owner_stop_refuses_stale_authority_after_successor_restart() {
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let opened = open_agent(&supervisor, 1, 10, base.clone()).await;
+    assert!(supervisor.bridge(SLOT).await.is_some());
+    let first_stop = stopped(stop_agent(&supervisor, 2, 2, 11).await);
+    assert_eq!(first_stop.authority_fence, 2);
+    assert!(supervisor.bridge(SLOT).await.is_none());
+
+    let restarted = restarted(restart_agent(&supervisor, 3, 3, 12, &opened, &base).await);
     assert_eq!(
-        failure(supervisor.dispatch(close(2, proof.clone())).await).code,
-        "agent_process_close_unproved"
+        restarted.receipt.reopened.conversation_id,
+        opened.receipt.conversation_id
     );
-    assert!(matches!(
-        supervisor
-            .dispatch(open_agent_request(launch.clone()))
-            .await,
-        ResponseFrame::OpenAgent(_)
+    let successor = supervisor.bridge(SLOT).await.unwrap();
+    let old_stop = stop_agent(&supervisor, 2, 2, 11).await;
+    assert_eq!(old_stop.0, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_value::<MutationRefusal>(old_stop.1).unwrap(),
+        MutationRefusal::StaleFence { current_fence: 3 }
+    );
+    assert!(Arc::ptr_eq(
+        &successor,
+        &supervisor.bridge(SLOT).await.unwrap()
     ));
-    let mut wrong_digest = proof.clone();
-    wrong_digest.open_request_sha256 = "d".repeat(64);
-    let mut wrong_boot = proof.clone();
-    wrong_boot.runtime.boot_id = "e".repeat(32);
-    for (fence, invalid) in [(1, proof.clone()), (2, wrong_digest), (2, wrong_boot)] {
-        assert!(matches!(
-            supervisor.dispatch(close(fence, invalid)).await,
-            ResponseFrame::Failure(_)
-        ));
-        assert!(supervisor.bridge("agent-1").await.is_some());
-    }
-    for fence in [2, 2, 3] {
-        let ResponseFrame::CloseConfirmedAgentOpen(receipt) =
-            supervisor.dispatch(close(fence, proof.clone())).await
-        else {
-            panic!("expected the durable Close receipt");
-        };
-        assert_eq!(receipt.authority_fence, fence);
-        assert_eq!(receipt.receipt.operation_id, proof.close.operation_id);
-        assert_eq!(receipt.receipt.request_sha256, proof.close.request_sha256);
-        assert_eq!(receipt.receipt.agent_id, proof.close.agent_id);
-        assert!(supervisor.bridge("agent-1").await.is_none());
-    }
-    assert!(matches!(
-        supervisor.dispatch(open_agent_request(launch)).await,
-        ResponseFrame::Failure(_)
-    ));
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    assert!(!successor.is_ended());
+    assert!(fixture
+        .config
+        .agent_home(SLOT)
+        .join("config.toml")
+        .is_file());
+
+    let terminal = stopped(stop_agent(&supervisor, 4, 4, 13).await);
+    assert_eq!(stopped(stop_agent(&supervisor, 4, 4, 13).await), terminal);
+    assert!(successor.is_ended());
+    assert!(supervisor.bridge(SLOT).await.is_none());
+}
+
+#[tokio::test]
+async fn confirmed_initial_open_purge_checks_correlation_and_replays() {
+    use layer3_adapter::wire::v4::PurgeAgentSlotPayload;
+
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let opened = open_agent(&supervisor, 1, 10, base).await;
+    let bridge = supervisor.bridge(SLOT).await.unwrap();
+    let bad = slot_request(
+        &supervisor,
+        PURGE,
+        2,
+        2,
+        PurgeAgentSlotPayload {
+            rt_op_id: id(11),
+            slot: AgentSlot::new("wrong-slot"),
+            worktree: None,
+        },
+    )
+    .await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.1["code"], "runtime_slot_mismatch");
+    assert!(!bridge.is_ended());
+    assert!(std::path::Path::new(&opened.receipt.resources.home).exists());
+
+    let first = purge_slot(&supervisor, 2, 2, 11).await;
+    assert!(bridge.is_ended());
+    assert!(supervisor.bridge(SLOT).await.is_none());
+    fixture.assert_slot_absent();
+    assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, first);
+
+    let supervisor = restart_after_ledger_release(supervisor).await;
+    assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, first);
+    fixture.assert_slot_absent();
+    assert!(supervisor.bridge(SLOT).await.is_none());
 }

@@ -21,14 +21,11 @@ impl HostedControlTransport for ObservedTransport {
     ) -> Result<ResponseFrame> {
         self.inner.exchange(handle, request).await
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("inspection must not open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

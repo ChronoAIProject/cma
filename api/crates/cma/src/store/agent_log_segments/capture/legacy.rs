@@ -17,14 +17,13 @@ pub(super) async fn read(
     session: &mut ClientSession,
     context: SourceContext,
     snapshot: bool,
+    caller: ScanCaller,
 ) -> Result<CapturedLog, TransactionLogError> {
     legacy_proof_for_context(store, agent, row, session, snapshot).await?;
     if agent.conversation.last_seq > MAX_ENTRIES as u64 {
         return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
     }
-    let mut scan = crate::store::agent_log_telemetry::Scan::new(
-        crate::store::agent_log_telemetry::ScanCaller::Other,
-    );
+    let mut scan = crate::store::agent_log_telemetry::Scan::new(caller);
     let incarnation = digest::incarnation(agent);
     let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
     let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());

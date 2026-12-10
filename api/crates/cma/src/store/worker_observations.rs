@@ -45,7 +45,6 @@ impl Observations {
         for spec in specifications(DateTime::now()) {
             initialize(spec.worker, spec.state);
         }
-        initialize("native_warm_pools", "due");
         tokio::spawn(async move {
             let mut parked = self.1.then(|| parked::ParkedObserver::new(self.0.clone()));
             let audit = self.2.as_ref().map(|(cache, selection)| {

@@ -255,6 +255,7 @@ fn failure_code(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::PlatformBudgetExhausted => "platform_budget_exhausted",
         CommandFailureCode::SessionCapacityUnavailable => "session_capacity_unavailable",
         CommandFailureCode::QueueTimeout => "agent_command_queue_timeout",
+        CommandFailureCode::SandboxReviveTimeout => "sandbox_revive_timeout",
         CommandFailureCode::AuthorityRevoked => "agent_command_authority_revoked",
         CommandFailureCode::AuthorityUnavailable => "agent_command_authority_unavailable",
         CommandFailureCode::AgentUnavailable => "agent_unavailable",
@@ -315,6 +316,14 @@ pub(super) fn events(response: &V2ResponseObject, bound: bool) -> Vec<Value> {
 #[cfg(test)]
 mod compatibility_tests {
     use super::*;
+
+    #[test]
+    fn revive_timeout_has_its_own_response_failure_code() {
+        assert_eq!(
+            failure_code(CommandFailureCode::SandboxReviveTimeout),
+            "sandbox_revive_timeout",
+        );
+    }
 
     #[test]
     fn retained_prerequisite_response_errors_use_the_legacy_code() {

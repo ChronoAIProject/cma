@@ -41,6 +41,10 @@ impl Identity {
     pub(super) fn sealed_file(&self) -> bool {
         self.mode & 0o777 == 0o400 && self.links == 1
     }
+
+    pub(super) fn modification_time(&self) -> (i64, i64) {
+        self.modified
+    }
 }
 
 impl Directory {

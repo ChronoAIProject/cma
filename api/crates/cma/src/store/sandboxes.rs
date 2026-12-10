@@ -2,6 +2,7 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
+use layer2_core::profiles::{content_digest, WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::{
     valid_admission_fingerprint, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay,
     SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
@@ -9,12 +10,18 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
     i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
     MongoSandboxStore,
 };
+use super::sandbox_transactions::ApplyError;
+use super::work_schema::{
+    add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
+};
+
+mod operation_readback;
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
     vec![
@@ -93,14 +100,7 @@ pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
                     .build(),
             )
             .build(),
-        IndexModel::builder()
-            .keys(doc! { "status": 1, "_id": 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("sandboxes_maintenance_page".to_string())
-                    .build(),
-            )
-            .build(),
+        cma_service_migrations::atomic_lifecycle::revive_drain_index(),
         IndexModel::builder()
             .keys(doc! { "owner": 1, "origin_operation_id": 1 })
             .options(
@@ -135,10 +135,8 @@ pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    collection
-        .create_indexes(sandbox_indexes())
+    crate::store::schema::startup_indexes(collection, sandbox_indexes())
         .await
-        .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("sandbox indexes: {error}")))
 }
 
@@ -193,7 +191,7 @@ fn raw_sandbox_document(
     })?;
     let (origin_type, origin_launch_id, origin_operation_id) = sandbox_origin_fields(sandbox)?;
     let lease_expires_at = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
-    Ok(doc! {
+    let mut document = doc! {
         "_id": sandbox.id.as_str(),
         "document_schema_version": super::work_schema::sandbox_version(sandbox),
         "owner": sandbox.owner.as_str(),
@@ -210,7 +208,9 @@ fn raw_sandbox_document(
         "updated_at": &sandbox.updated_at,
         "retired_at": nullable(sandbox.retired_at.as_ref()),
         "purge_after": nullable(sandbox.purge_after.as_ref()),
-        "work_pending": sandbox.work.step.is_pending(),
+        // Numbered operations are discovered by status and op_lease. Keep the
+        // ordinary-work index entry for an existing ordinary claim.
+        "work_pending": sandbox.work.lease.is_some(),
         "work_ready_at": &sandbox.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
         "revision": signed(sandbox.revision, "sandbox revision")
@@ -218,7 +218,9 @@ fn raw_sandbox_document(
         "last_seq": signed(last_seq, "sandbox event sequence")
             .map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(sandbox).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    add_runtime_generation(sandbox, &mut document)?;
+    Ok(document)
 }
 
 pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -227,11 +229,13 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
             "retained Sandbox is quarantined".into(),
         ));
     }
-    let sandbox: Sandbox =
+    let mut sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
+    super::warm_pools_v2::detached_home::validate_row(document, &sandbox)?;
     let revision =
         signed(sandbox.revision, "sandbox revision").map_err(SandboxStoreError::Corrupt)?;
     let status = record_bson(&sandbox.status).map_err(SandboxStoreError::Corrupt)?;
@@ -250,11 +254,15 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
         || document.get("origin_operation_id").unwrap_or(&Bson::Null) != &origin_operation_id
         || document.get("status") != Some(&status)
         || document.get("runtime_version") != Some(&runtime_version)
+        || !runtime_generation_matches(&sandbox, document)?
         || !string_field_matches(document, "updated_at", &sandbox.updated_at)
         || !i64_field_matches(document, "revision", revision)
         || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))
         || document.get("purge_after") != Some(&nullable(sandbox.purge_after.as_ref()))
-        || document.get_bool("work_pending").ok() != Some(sandbox.work.step.is_pending())
+        // Historical rows can still carry an unclaimed queue hint.
+        || !document
+            .get_bool("work_pending")
+            .is_ok_and(|pending| pending || sandbox.work.lease.is_none())
         || !string_field_matches(document, "work_ready_at", &sandbox.work.ready_at)
         || document.get("work_lease_expires_at")
             != Some(&nullable(
@@ -345,6 +353,39 @@ pub(super) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, 
     fields.remove("admission_name");
     fields.remove("admission_fingerprint");
     Ok(fields)
+}
+
+pub(super) fn valid_admitted_workspace_profile(
+    profile: &WorkspaceProfileSnapshot,
+    reference: Option<&WorkspaceProfileRef>,
+) -> bool {
+    !profile.id.as_str().is_empty()
+        && profile.revision > 0
+        && reference.is_none_or(|reference| {
+            profile.id == reference.id && profile.revision == reference.revision
+        })
+        && profile.content.validate().is_ok()
+        && content_digest(&profile.content).is_ok_and(|digest| digest == profile.digest)
+}
+
+pub(super) async fn read_admitted_workspace_profile(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    reference: &WorkspaceProfileRef,
+) -> Result<WorkspaceProfileSnapshot, ApplyError> {
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let row = database
+        .collection::<Document>(crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS)
+        .find_one(
+            doc! { "profile_id": reference.id.as_str(), "revision": i64::from(reference.revision) },
+        )
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let revision = crate::store::workspace_profiles::read_revision(&row)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    Ok(WorkspaceProfileSnapshot::from(&revision))
 }
 
 pub(super) mod capacity;

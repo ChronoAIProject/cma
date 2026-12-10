@@ -60,7 +60,11 @@ impl HostedAccessToolSource for ConfirmingSource {
 #[tokio::test]
 async fn completed_open_survives_ambiguous_confirmation_without_reinitialization() {
     for revoked in [false, true] {
-        let backend = CorruptingBackend::default();
+        let (_, inner, handle, receiver) = super::super::memory::lifecycle_tests::fixture().await;
+        let backend = CorruptingBackend {
+            inner,
+            ..Default::default()
+        };
         let source = Arc::new(ConfirmingSource {
             reject_after_lost_commit: revoked,
             opened: backend.opened_access.clone(),
@@ -68,38 +72,32 @@ async fn completed_open_survives_ambiguous_confirmation_without_reinitialization
         });
         let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default())
             .with_access_tools(source.clone());
-        let (handle, workspace) = ready_runtime(&adapter, "sandbox-confirm", "confirm").await;
-        let agent_id = "agent-confirm";
-        let worktree = adapter
-            .add_worktree(
-                &handle,
-                1,
-                &WorktreeRequest::new(
-                    format!("worktree:confirm:{agent_id}:add:v1"),
-                    "confirm",
-                    agent_id,
-                    workspace.resolved_commit,
-                ),
-            )
+        let adopted = adapter
+            .provision(&SandboxSpec {
+                sandbox_id: receiver.sandbox_id.clone(),
+                ..SandboxSpec::default()
+            })
             .await
             .unwrap();
-        let options = runtime_options(&worktree, agent_id);
+        assert_eq!(adopted, handle);
         adapter
-            .materialize_agent_home(
-                &handle,
-                1,
-                &AgentHomeRequest::new(
-                    format!("agent:{agent_id}:home:create:v1"),
-                    options.clone(),
-                    "prompt",
-                    Vec::new(),
-                ),
-            )
+            .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
             .await
             .unwrap();
-        let open = AgentOpenRequest::new(format!("agent:{agent_id}:open:v1"), options, None);
+        let open = open_request(&receiver);
+        let completed = adapter.open_agent_complete(&handle, &open).await.unwrap();
+        let request = attachment(&completed.receipt);
+        let conversation = completed.receipt.conversation_id.0.as_ref();
         let (updates, _receiver) = mpsc::channel(8);
-        let result = adapter.open_agent(&handle, 1, &open, updates).await;
+        let result = adapter
+            .reconnect_agent(
+                &handle,
+                completed.authority_fence,
+                &request,
+                conversation,
+                updates,
+            )
+            .await;
         if revoked {
             assert!(
                 matches!(result, Err(AdapterError::Rejected(reason)) if reason == "owning lifecycle changed")
@@ -108,7 +106,20 @@ async fn completed_open_survives_ambiguous_confirmation_without_reinitialization
             let channel = result.unwrap();
             assert_eq!(channel.conversation_id, *source.confirmed.lock().unwrap());
         }
-        assert_eq!(backend.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            backend
+                .mutations
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|mutation| matches!(mutation, HostedMutation::OpenComplete(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            backend.attachments.lock().unwrap().as_slice(),
+            &[(completed.authority_fence, conversation.to_owned())]
+        );
         assert_eq!(source.resolves.load(Ordering::SeqCst), 1);
         assert_eq!(source.confirmations.load(Ordering::SeqCst), 2);
         assert_eq!(

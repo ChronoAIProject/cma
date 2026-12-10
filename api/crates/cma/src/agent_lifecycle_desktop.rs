@@ -1,6 +1,17 @@
 use super::*;
 use layer2_core::sandbox::desktop_creation::{DesktopAvailability, DesktopCapability};
 
+pub(super) fn agent_status_ready(status: layer2_core::sandbox::AgentStatus) -> bool {
+    use layer2_core::sandbox::AgentStatus;
+    matches!(
+        status,
+        AgentStatus::Ready
+            | AgentStatus::Working
+            | AgentStatus::WaitingApproval
+            | AgentStatus::Paused
+    )
+}
+
 impl InlineAgentLifecycle {
     pub(super) async fn read_desktop_capability(
         &self,
@@ -99,6 +110,37 @@ impl InlineAgentLifecycle {
         lease: &LifecycleLease,
         desktop: bool,
     ) -> Result<(), AgentLifecycleProvisioningError> {
+        self.wait_for_prepared_agent_status(caller, agent, lease, desktop, false)
+            .await
+    }
+
+    pub(super) async fn wait_for_prepared_agent_status(
+        &self,
+        caller: &Caller,
+        agent: &AgentId,
+        lease: &LifecycleLease,
+        desktop: bool,
+        already_ready: bool,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        if already_ready {
+            if desktop {
+                self.progress_pair(
+                    lease,
+                    (
+                        "desktop_preparation",
+                        "running",
+                        "Preparing the Agent desktop; the first task is retained",
+                    ),
+                    (
+                        "desktop_preparation",
+                        "ready",
+                        "Desktop prepared; Live requires an observed frame",
+                    ),
+                )
+                .await?;
+            }
+            return Ok(());
+        }
         if desktop {
             self.progress(
                 lease,

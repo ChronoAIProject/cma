@@ -9,8 +9,8 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{
     Authorization, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceId,
@@ -19,10 +19,46 @@ use layer2_core::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+use super::super::instances_tests::prepare_recovery_tests::recovery_fixture;
 use super::super::instances_tests::{fixture, publish_workspace_profile};
 use crate::AuthenticatedSubject;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
+
+#[tokio::test]
+async fn workspace_prepare_recovery_api_refuses_unknown_outcome_without_writes() {
+    let fixture = recovery_fixture().await;
+    let id = WorkspaceId("wks_recovery".into());
+    let mut failed = fixture.store.get_workspace(&id).await.unwrap().unwrap();
+    let revision = failed.revision;
+    failed.revision += 1;
+    failed.failed = Some(TypedFailure {
+        class: "workspace_prepare_outcome_unknown".into(),
+        detail: "initialization cleanup was never verified".into(),
+    });
+    fixture
+        .store
+        .save_workspace(revision, failed.clone())
+        .await
+        .unwrap();
+    let (status, media_type, problem) = send(
+        &fixture.router,
+        owner_request(
+            Method::POST,
+            "/api/v1/workspaces/wks_recovery/recover-prepare",
+            None,
+            Some("unknown-outcome"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(media_type, "application/problem+json");
+    assert_eq!(problem["code"], "workspace_prepare_recovery_conflict");
+    assert_eq!(
+        fixture.store.get_workspace(&id).await.unwrap(),
+        Some(failed)
+    );
+}
 
 fn owner_request(
     method: Method,
@@ -83,7 +119,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -108,7 +144,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -145,7 +181,7 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

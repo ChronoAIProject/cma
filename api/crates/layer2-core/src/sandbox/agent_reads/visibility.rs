@@ -30,10 +30,13 @@ impl AgentVisibleLogEntry {
             }
             _ => None,
         };
-        let mut kind = if personal {
-            Some(entry.kind)
-        } else {
-            shared_kind(entry.kind)
+        let mut kind = match entry.kind {
+            AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. }
+            | AgentLogKind::ControlOperationFailed { .. } => None,
+            kind if personal => Some(kind),
+            kind => shared_kind(kind),
         };
         if let Some(AgentLogKind::TurnFailed { failure, .. }) = &mut kind {
             *failure = public_agent_turn_failure(failure);
@@ -55,8 +58,10 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | ConversationOpened { .. }
         | RuntimeGenerationRetired { .. }
         | SkillInstallationChanged { .. }
-        | WorkStepCompleted { .. }
-        | WorkStepFailed { .. }
+        | Historical { .. }
+        | InitialPreparationFailed { .. }
+        | LifecycleCapacityExhausted { .. }
+        | ControlOperationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }

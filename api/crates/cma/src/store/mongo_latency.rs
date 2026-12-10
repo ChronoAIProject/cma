@@ -92,7 +92,8 @@ struct Observer(Arc<Mutex<Window>>, &'static str, u32);
 
 impl Observer {
     fn checked_out(&self, connection: PoolConnection, duration: Duration) {
-        let pool_state = {
+        let now = Instant::now();
+        let (pool_state, overflowed, tracked, completed) = {
             let mut window = self.0.lock().unwrap_or_else(|error| error.into_inner());
             let pool_state = if window.tracking_incomplete
                 || window.checked_out.len() >= MAX_TRACKED_CONNECTIONS
@@ -110,32 +111,36 @@ impl Observer {
             } else {
                 "below_limit"
             };
-            if window.checked_out.len() < MAX_TRACKED_CONNECTIONS {
-                if window
-                    .checked_out
-                    .insert(connection, Instant::now())
-                    .is_none()
-                {
+            let overflowed = if window.checked_out.len() < MAX_TRACKED_CONNECTIONS {
+                if window.checked_out.insert(connection, now).is_none() {
                     *window.server_in_use.entry(connection.server).or_default() += 1;
                 }
                 window.in_use_peak = window.in_use_peak.max(window.checked_out.len());
+                false
             } else {
                 window.untracked = window.untracked.saturating_add(1);
                 window.tracking_incomplete = true;
-                metrics::counter!("cma_mongo_connection_tracking_overflow_total", "pool" => self.1)
-                    .increment(1);
-            }
-            metrics::gauge!("cma_mongo_connections_tracked", "pool" => self.1)
-                .set(window.checked_out.len() as f64);
-            pool_state
+                true
+            };
+            let tracked = window.checked_out.len();
+            window.record(0, duration, false);
+            let completed = self.maybe_roll_window(&mut window, now);
+            (pool_state, overflowed, tracked, completed)
         };
+        if overflowed {
+            metrics::counter!("cma_mongo_connection_tracking_overflow_total", "pool" => self.1)
+                .increment(1);
+        }
+        metrics::gauge!("cma_mongo_connections_tracked", "pool" => self.1).set(tracked as f64);
         metrics::histogram!("cma_mongo_checkout_wait_seconds", "pool" => self.1, "pool_state" => pool_state)
             .record(duration.as_secs_f64());
-        self.record(0, duration, false);
+        self.emit_operation_metrics(0, duration, false);
+        self.flush_completed(completed, now);
     }
 
     fn returned(&self, connection: PoolConnection, closed: bool) {
-        let started = {
+        let now = Instant::now();
+        let (elapsed, tracked, completed) = {
             let mut window = self.0.lock().unwrap_or_else(|error| error.into_inner());
             let started = window.checked_out.remove(&connection);
             if let (Some(_), Entry::Occupied(mut count)) =
@@ -147,36 +152,56 @@ impl Observer {
                     *count.get_mut() -= 1;
                 }
             }
-            metrics::gauge!("cma_mongo_connections_tracked", "pool" => self.1)
-                .set(window.checked_out.len() as f64);
-            started
+            let tracked = window.checked_out.len();
+            let (elapsed, completed) = if let Some(started) = started {
+                let elapsed = now.saturating_duration_since(started);
+                window.record(3, elapsed, closed);
+                (Some(elapsed), self.maybe_roll_window(&mut window, now))
+            } else {
+                (None, None)
+            };
+            (elapsed, tracked, completed)
         };
-        if let Some(started) = started {
-            self.record(3, started.elapsed(), closed);
+        metrics::gauge!("cma_mongo_connections_tracked", "pool" => self.1).set(tracked as f64);
+        if let Some(elapsed) = elapsed {
+            self.emit_operation_metrics(3, elapsed, closed);
         }
+        self.flush_completed(completed, now);
     }
 
     fn record(&self, index: usize, duration: Duration, failed: bool) {
-        let operation = LABELS[index];
-        let outcome = if failed { "failed" } else { "ok" };
-        metrics::counter!("cma_mongo_pool_events_total", "pool" => self.1, "operation" => operation, "outcome" => outcome).increment(1);
-        metrics::histogram!("cma_mongo_pool_operation_seconds", "pool" => self.1, "operation" => operation, "outcome" => outcome).record(duration.as_secs_f64());
+        self.emit_operation_metrics(index, duration, failed);
         let now = Instant::now();
         let completed = {
             let mut window = self.0.lock().unwrap_or_else(|error| error.into_inner());
             window.record(index, duration, failed);
-            (now.duration_since(window.started) >= WINDOW).then(|| {
-                let mut next = Window::new(now);
-                // An untracked connection can outlive a summary window. With
-                // no pairing key we cannot prove occupancy complete again.
-                next.tracking_incomplete = window.tracking_incomplete;
-                std::mem::swap(&mut next.checked_out, &mut window.checked_out);
-                std::mem::swap(&mut next.server_in_use, &mut window.server_in_use);
-                next.in_use_peak = next.checked_out.len();
-                let in_use = next.checked_out.len();
-                (std::mem::replace(&mut *window, next), in_use)
-            })
+            self.maybe_roll_window(&mut window, now)
         };
+        self.flush_completed(completed, now);
+    }
+
+    fn emit_operation_metrics(&self, index: usize, duration: Duration, failed: bool) {
+        let operation = LABELS[index];
+        let outcome = if failed { "failed" } else { "ok" };
+        metrics::counter!("cma_mongo_pool_events_total", "pool" => self.1, "operation" => operation, "outcome" => outcome).increment(1);
+        metrics::histogram!("cma_mongo_pool_operation_seconds", "pool" => self.1, "operation" => operation, "outcome" => outcome).record(duration.as_secs_f64());
+    }
+
+    fn maybe_roll_window(&self, window: &mut Window, now: Instant) -> Option<(Window, usize)> {
+        (now.duration_since(window.started) >= WINDOW).then(|| {
+            let mut next = Window::new(now);
+            // An untracked connection can outlive a summary window. With
+            // no pairing key we cannot prove occupancy complete again.
+            next.tracking_incomplete = window.tracking_incomplete;
+            std::mem::swap(&mut next.checked_out, &mut window.checked_out);
+            std::mem::swap(&mut next.server_in_use, &mut window.server_in_use);
+            next.in_use_peak = next.checked_out.len();
+            let in_use = next.checked_out.len();
+            (std::mem::replace(window, next), in_use)
+        })
+    }
+
+    fn flush_completed(&self, completed: Option<(Window, usize)>, now: Instant) {
         if let Some((window, in_use)) = completed {
             // Release the lock before formatting or writing to the log sink.
             for (operation, sample) in LABELS.iter().zip(window.samples) {

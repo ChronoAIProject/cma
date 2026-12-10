@@ -12,6 +12,9 @@ async fn a_reserved_retry_keeps_parent_revision_fences_after_loss_observation() 
         bound_at: original.updated_at.clone(),
     });
     original.lifecycle.runtime_generation_high_water = 1;
+    // Credential issuance has begun, so a lost runtime needs recovery; only
+    // a just-assigned runtime with no credential generation is exempt.
+    original.credential.key_generation = 1;
     original.revision += 1;
     store.inner.save_sandbox(1, original.clone()).await.unwrap();
     reserve(&reconciler, 0, "deadline").await;
@@ -52,6 +55,9 @@ async fn a_lost_transaction_reply_is_reconciled_by_fresh_state_without_replaying
         bound_at: original.updated_at.clone(),
     });
     original.lifecycle.runtime_generation_high_water = 1;
+    // Credential issuance has begun, so a lost runtime needs recovery; only
+    // a just-assigned runtime with no credential generation is exempt.
+    original.credential.key_generation = 1;
     original.revision += 1;
     store.inner.save_sandbox(1, original.clone()).await.unwrap();
     store.fail("loss_reply", "sbx_000", Failure::Deadline);
@@ -92,6 +98,12 @@ pub(super) async fn bindings(reconciler: &SandboxReconciler, count: usize) {
         let row = sandbox(index);
         sweep.authority.items.insert(row.id.clone(), row);
     }
+    // A sweep reaches Bindings only after the Authority phase has captured
+    // the complete record's global custody for the later home scan.
+    sweep.orphan_custody = Some(OrphanCustody::from_authority(
+        &sweep.authority,
+        &sweep.inventory,
+    ));
     *reconciler.progress.lock().await = Some(Progress {
         sweep,
         ..Default::default()
@@ -115,7 +127,9 @@ async fn only_due_deadline_or_cancelled_holds_reserve_an_empty_slice() {
         assert!(!reconciler.binding_holds.reserved_retry_due(&row.id, false));
         tokio::time::advance(Duration::from_secs(29)).await;
         complete(&reconciler).await;
-        assert_eq!(store.keys("get"), ["sbx_001"]);
+        // The held row is skipped by both the binding reread and the
+        // manual-update reread that follows for each unheld candidate.
+        assert_eq!(store.keys("get"), ["sbx_001", "sbx_001"]);
         tokio::time::advance(Duration::from_secs(1)).await;
         let reserved = matches!(reason, "deadline" | "cancelled");
         assert_eq!(
@@ -183,7 +197,11 @@ async fn a_late_reserved_item_yields_without_advancing_its_cursor_or_extending_b
 async fn healthy_first_attempts_batch_without_receiving_the_reserved_budget() {
     let (store, reconciler) = setup(3, Duration::ZERO).await;
     assert!(reconciler.run_due(SystemTime::now()).await.unwrap());
-    assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_002"]);
+    // One binding reread per row, then one manual-update reread per candidate.
+    assert_eq!(
+        store.keys("get"),
+        ["sbx_000", "sbx_001", "sbx_002", "sbx_000", "sbx_001", "sbx_002"]
+    );
     store.fail("get", "sbx_000", Failure::Delay(Duration::from_secs(6)));
     let started = Instant::now();
     assert!(reconciler.run_due(SystemTime::now()).await.unwrap());
@@ -246,7 +264,8 @@ async fn reserved_deadline_and_outer_cancellation_release_permits_and_allow_late
                 .unwrap(),
             Some(true)
         );
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
+        // The manual-update phase rereads the unheld candidate once more.
+        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
         assert_eq!(store.keys("pause"), ["sbx_001"]);
         tokio::time::advance(
             retry_at.saturating_duration_since(Instant::now()) - Duration::from_secs(1),
@@ -303,6 +322,9 @@ async fn cancelled_loss_reports_one_identified_outcome_and_keeps_binding_protect
         bound_at: original.updated_at.clone(),
     });
     original.lifecycle.runtime_generation_high_water = 1;
+    // Credential issuance has begun, so a lost runtime needs recovery; only
+    // a just-assigned runtime with no credential generation is exempt.
+    original.credential.key_generation = 1;
     original.revision += 1;
     store.inner.save_sandbox(1, original).await.unwrap();
     store.fail("loss_reply", "sbx_000", Failure::Deadline);

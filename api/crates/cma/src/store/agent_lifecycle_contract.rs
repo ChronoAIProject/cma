@@ -1,7 +1,7 @@
 //! Actual restricted Mongo proves recovery, ownership and stale-worker fences.
 use crate::store::{agent_lifecycle_operations::COLLECTION, *};
 use layer1_public::rest::AgentLifecycleCreateRequest;
-use layer2_core::{Capability, SubjectId};
+use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, DateTime, Document},
     Database,
@@ -398,4 +398,90 @@ pub(in crate::store) async fn verify(db: &Database) {
             .unwrap();
     }
     assert_eq!(store.pending().await.unwrap().len(), DISCOVERY_BATCH);
+}
+
+pub(in crate::store) async fn assert_lost_commit_ack(
+    backend: &super::super::creation_outcomes::CreationOutcomes,
+    db: &Database,
+    replay: axum::Router,
+    key: &str,
+    body: &str,
+) {
+    use crate::agent_lifecycle::test_post;
+    use crate::store::creation_outcomes::routes_with_db;
+    use axum::http::StatusCode;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let app_name = format!("c1-commit-ack-{}", uuid::Uuid::new_v4().simple());
+    options.app_name = Some(app_name.clone());
+    let client = mongodb::Client::with_options(options).unwrap();
+    let scoped = client.database(db.name());
+    let (app, operations, _slots) = routes_with_db(backend, &scoped).await;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+        "mode": { "times": 5_i32 },
+            "data": {
+                "appName": app_name,
+                "failCommands": ["commitTransaction"],
+            "writeConcernError": {
+                "code": 50_i32,
+                "codeName": "MaxTimeMSExpired",
+                "errmsg": "fixture commit acknowledgment lost",
+            },
+            },
+        })
+        .await
+        .unwrap();
+    let response = test_post(app, key, body).await;
+    let released = admin
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    let count = |result: &Document| {
+        result
+            .get_i64("count")
+            .or_else(|_| result.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    assert!(count(&released) > count(&armed));
+    crate::store::test_visibility::majority_barrier(db.client(), db.name()).await;
+    let recovered = test_post(replay, key, body).await;
+    assert_eq!(recovered.0, StatusCode::ACCEPTED, "{:?}", recovered.1);
+    if response.0 == StatusCode::ACCEPTED {
+        assert_eq!(recovered, response);
+    } else {
+        assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    let id = serde_json::from_slice::<serde_json::Value>(&recovered.1).unwrap();
+    let id = id["id"].as_str().unwrap();
+    let owner = SubjectId::new("owner");
+    assert_eq!(
+        db.collection::<Document>(COLLECTION)
+            .count_documents(doc! { "owner": owner.as_str(), "key": key })
+            .await
+            .unwrap(),
+        1,
+    );
+    assert!(operations
+        .read_for_owner(&owner, id)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+impl MongoAgentLifecycleStore {
+    pub(crate) async fn fail(&self, lease: &LifecycleLease, error: &str) -> Result<(), StoreError> {
+        self.fail_with_metadata(
+            lease,
+            error,
+            None,
+            layer1_public::rest::creation_outcomes::RefusalCode::CreationFailed,
+        )
+        .await
+    }
 }

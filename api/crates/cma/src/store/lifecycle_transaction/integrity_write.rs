@@ -93,3 +93,31 @@ pub(super) fn classify_log_write(error: mongodb::error::Error) -> ApplyError {
         ApplyError::Driver(error)
     }
 }
+
+pub(super) fn materialize_logs(
+    current: &Agent,
+    change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
+    appended_at: &str,
+) -> Result<Vec<AgentLogEntry>, ApplyError> {
+    change
+        .logs
+        .iter()
+        .enumerate()
+        .map(|(offset, kind)| {
+            let offset = u64::try_from(offset)
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+            let seq = current
+                .conversation
+                .last_seq
+                .checked_add(offset)
+                .and_then(|seq| seq.checked_add(1))
+                .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+            Ok(AgentLogEntry {
+                agent_id: current.id.clone(),
+                seq,
+                appended_at: appended_at.to_owned(),
+                kind: kind.clone(),
+            })
+        })
+        .collect()
+}

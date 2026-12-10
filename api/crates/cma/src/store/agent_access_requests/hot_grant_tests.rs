@@ -2,8 +2,11 @@
 mod exact_connection;
 
 use super::*;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use crate::store::agent_access_requests::grant::tests::{
+    pause_access_fixture, put_access_fixture_sandbox,
+};
+use layer2_core::sandbox::store::{AgentStore, SandboxEventStore, SandboxStore};
+use layer2_core::sandbox::SandboxStatus;
 use std::sync::Arc;
 
 async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandbox {
@@ -71,8 +74,8 @@ async fn mongo_hot_scope_is_atomic_restart_durable_and_replay_does_not_rotate_ag
         granted.progress.hot_update.as_ref().unwrap().runtime,
         before.runtime.clone().unwrap()
     );
-    assert!(after.work.is_due(&layer2_core::now_rfc3339()));
-    assert_eq!(after.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert!(after.needs_service_access_credential());
+    assert_eq!(after.work, before.work);
     assert!(granted.progress.pause_operation_id.is_none());
     assert!(granted.progress.revive_operation_id.is_none());
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -123,14 +126,8 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         Err(AgentAccessError::Conflict)
     );
     let mut paused = before.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
-    put(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
     assert_eq!(
         store.grant_live_access_request_services(lease).await,
         Err(AgentAccessError::Conflict)
@@ -140,7 +137,7 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
     );
-    put(&store, &before).await;
+    put_access_fixture_sandbox(&store, &before).await;
     store
         .sandbox_events
         .delete_many(doc! {"sandbox_id":before.id.as_str()})
@@ -323,5 +320,139 @@ async fn mongo_hot_existing_baseline_still_requires_a_fresh_delivered_generation
     );
     assert!(after.needs_service_access_credential());
     assert_eq!(after.runtime, before.runtime);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_hot_scope_requires_matching_restart_attachment_and_meters_settled_fence() {
+    let (client, name, store, record) = super::super::tests::approved_fixture().await;
+    let lease = record.lease.as_ref().unwrap();
+    let before = sandbox(&store, &record).await;
+    let runtime = before.runtime.as_ref().unwrap();
+    let provision_generation = runtime.provision_generation.unwrap();
+    let conversation_generation = provision_generation + 1;
+    let mut agent = store
+        .get_agent(&record.requester.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    agent.conversation.runtime_generation = Some(conversation_generation);
+    agent.revision += 1;
+    let fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    store
+        .agents
+        .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": fields})
+        .await
+        .unwrap();
+
+    // Advanced conversation generation without a published runtime attachment must refuse.
+    assert_eq!(
+        store.grant_live_access_request_services(lease).await,
+        Err(AgentAccessError::Conflict)
+    );
+    assert_eq!(sandbox(&store, &record).await, before);
+    assert_eq!(
+        store.read_access_request(&record.id).await.unwrap(),
+        Some(record.clone())
+    );
+
+    let valid_attachment = doc! {
+        "version": 1_i64,
+        "runtime_id": &runtime.runtime_id,
+        "provision_generation": i64::try_from(provision_generation).unwrap(),
+        "boot_id": runtime.boot_id.as_deref().unwrap(),
+        "rt_op_id": "a".repeat(64),
+        "authority_fence": 7_i64,
+        "conversation_id": &record.requester.conversation,
+        "conversation_generation": i64::try_from(conversation_generation).unwrap(),
+        "stream_id": Bson::Null,
+    };
+
+    for (field, bad_value) in [
+        ("runtime_id", Bson::String("other-runtime".into())),
+        (
+            "provision_generation",
+            Bson::Int64(i64::try_from(provision_generation + 1).unwrap()),
+        ),
+        ("boot_id", Bson::String("c".repeat(32))),
+        (
+            "conversation_generation",
+            Bson::Int64(i64::try_from(conversation_generation + 1).unwrap()),
+        ),
+        ("conversation_id", Bson::String("other-native".into())),
+    ] {
+        let mut mismatched = valid_attachment.clone();
+        mismatched.insert(field, bad_value);
+        store
+            .agents
+            .update_one(
+                doc! {"_id": agent.id.as_str()},
+                doc! {"$set": {"runtime_attachment": mismatched}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.grant_live_access_request_services(lease).await,
+            Err(AgentAccessError::Conflict),
+            "mismatched attachment field {field} must refuse hot grant"
+        );
+        assert_eq!(sandbox(&store, &record).await, before);
+        assert_eq!(
+            store.read_access_request(&record.id).await.unwrap(),
+            Some(record.clone())
+        );
+    }
+
+    // Matching attachment with a settled fence-only op_lease commits scope,
+    // usage accounting, and ServiceAccessRevised event cleanly.
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"runtime_attachment": valid_attachment}},
+        )
+        .await
+        .unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": before.id.as_str()},
+            doc! {"$set": {"op_lease": {"op_fence": 7_i64}}},
+        )
+        .await
+        .unwrap();
+    let count = store
+        .sandbox_events(&before.id, 0, 100)
+        .await
+        .unwrap()
+        .len();
+    let granted = store
+        .grant_live_access_request_services(lease)
+        .await
+        .unwrap();
+    assert_eq!(granted.phase, AgentAccessPhase::Updating);
+    assert_eq!(granted.progress.sandbox_operation_fence, Some(7));
+    let events = store.sandbox_events(&before.id, 0, 100).await.unwrap();
+    assert_eq!(events.len(), count + 1);
+    assert!(matches!(
+        events.last().unwrap().kind,
+        SandboxEventKind::ServiceAccessRevised { .. }
+    ));
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": before.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let after = super::super::grant::read_sandbox_for_access_grant(&row).unwrap();
+    assert_eq!(
+        after.credential.effective_reaches(),
+        vec![ServiceId::new("github")]
+    );
+    assert_eq!(
+        store.grant_live_access_request_services(lease).await,
+        Ok(granted)
+    );
     client.database(&name).drop().await.unwrap();
 }

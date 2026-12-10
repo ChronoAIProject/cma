@@ -36,7 +36,7 @@ async fn thousand_distinct_invalid_bearers_cannot_queue_behind_64_verifications(
     for request in admitted {
         assert!(request.await.unwrap().unwrap().is_none());
     }
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 64);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 64);
     assert_eq!(f.auth.verification_slots.available_permits(), 64);
     assert!(f.auth.bearer_verifications.entries.lock().await.is_empty());

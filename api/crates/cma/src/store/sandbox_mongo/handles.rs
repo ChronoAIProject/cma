@@ -14,16 +14,16 @@ impl MongoSandboxStore {
     ) -> Self {
         let database = client.database(name);
         Self {
-            retirement_stop_wake_enabled: false,
+            sandbox_admission_routing: Default::default(),
+            sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,
-            retirement_wake_subjects: majority_collection(&database, store::auth::SUBJECTS),
-            retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
             usage_capture: None,
             initial_settings,
             empty_discovery: Default::default(),
             agent_connection_observations: None,
             segment_logs: store::agent_log_segments::SegmentCollections::new(&database),
+            source_keys_index_verified: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             global_sandbox_limit: 0,
             public_owner_sandbox_limit: None,
             #[cfg(test)]
@@ -61,6 +61,11 @@ impl MongoSandboxStore {
             writer_policy: Default::default(),
             bindings,
             client: client.clone(),
+            transaction_quarantine: Arc::new(
+                store::transaction_terminal::QuarantineCapacity::with_fallback_client(
+                    client.clone(),
+                ),
+            ),
             checkpoint_objects,
             sandboxes: majority_collection(&database, SANDBOXES),
             lifecycle_operations: majority_collection(
@@ -119,17 +124,11 @@ impl MongoSandboxStore {
             sandbox_admissions: majority_collection(&database, SANDBOX_ADMISSIONS),
             checkpoints: majority_collection(&database, CHECKPOINTS),
             sandbox_profiles: majority_collection(&database, SANDBOX_PROFILES),
-            #[cfg(test)]
-            sandbox_profile_revisions: majority_collection(&database, SANDBOX_PROFILE_REVISIONS),
-            #[cfg(test)]
-            warm_workspace_revisions: majority_collection(&database, WORKSPACE_PROFILE_REVISIONS),
-            #[cfg(test)]
-            warm_agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
             warm_sandboxes: majority_collection(&database, WARM_SANDBOXES),
             native_prepared: majority_collection(&database, store::native_prepared::COLLECTION),
+            #[cfg(test)]
             warm_runtime_version: None,
             managed_runtime_version: None,
-            default_pool_holds: Default::default(),
             runtime_image_origin_enabled: false,
             fresh_machine_image_origin_enabled: false,
             managed_machine_updates: Default::default(),
@@ -138,10 +137,12 @@ impl MongoSandboxStore {
             released_lanes: None,
             managed_machine_runtime_version: None,
             released: None,
+            #[cfg(test)]
             warm_home_policy: None,
-            warmup_changed: std::sync::Arc::new(tokio::sync::Notify::new()),
-            native_prepared_changed: std::sync::Arc::new(tokio::sync::Notify::new()),
+            prepared_consumptions: std::sync::Arc::default(),
+            prepared_health: std::sync::Arc::default(),
             sandbox_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
+            sandbox_retry_wake: std::sync::Arc::default(),
             access_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_command_admitted: None,
@@ -163,5 +164,126 @@ impl MongoSandboxStore {
             store::bindings::BindingCollections::handles(&database, Default::default()),
             Default::default(),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_machine_runtime_version(mut self, version: Option<String>) -> Self {
+        self.managed_machine_runtime_version = version;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_transaction_quarantine(
+        mut self,
+        quarantine: Arc<store::transaction_terminal::QuarantineCapacity>,
+    ) -> Self {
+        self.transaction_quarantine = quarantine;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+        let store = MongoSandboxStore::audit_handles(&client, "released_runtime_fixture")
+            .with_managed_runtime_version("bootstrap-agent".into());
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some("bootstrap-agent")
+        );
+
+        let stores = store.with_released_runtime(std::sync::Arc::new(
+            layer3_adapter::PinnedReleasedRuntime::new(
+                "released-agent",
+                Some("released-machine".into()),
+            ),
+        ));
+        assert_eq!(
+            stores.managed_agent_release().as_deref(),
+            Some("released-agent")
+        );
+        assert_eq!(
+            stores.released_runtime().machine.as_deref(),
+            Some("released-machine")
+        );
+    }
+
+    #[tokio::test]
+    async fn sandbox_admission_routing_is_shared_across_store_clones() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+        let store = MongoSandboxStore::audit_handles(&client, "sandbox_admission_routing_fixture");
+        let clone = store.clone();
+        assert!(clone.sandbox_admission_routing().is_none());
+
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let original = store.sandbox_admission_routing().unwrap();
+        let view = original.snapshot(tokio::time::Instant::now()).unwrap();
+        let bucket = layer2_core::sandbox_shard_id("sbx_fixture");
+        assert_eq!(view.owner_of(bucket).unwrap().instance_id, "fixture-member");
+        assert!(std::ptr::eq(
+            original,
+            clone.sandbox_admission_routing().unwrap()
+        ));
+
+        let (_router, replacement) = DispatchRouting::standalone("second-fixture-member".into());
+        assert!(clone
+            .install_sandbox_admission_routing(replacement)
+            .is_err());
+        assert!(std::ptr::eq(
+            original,
+            clone.sandbox_admission_routing().unwrap()
+        ));
+    }
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retained_update_selects_the_published_agent_instead_of_the_old_pin() {
+        use layer2_core::sandbox::{
+            store::SandboxStore as _, RuntimeBinding, SandboxRuntimeUpdateService,
+        };
+        use std::sync::Arc;
+
+        let (client, name, store) =
+            crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
+        let old_pin = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+        let retained_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let published = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+        let mut retained = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+            "sbx_retained_release",
+            "fixture-owner",
+        );
+        retained.runtime = Some(RuntimeBinding {
+            runtime_id: "agent-sandbox:retained:uid".into(),
+            runtime_version: retained_image,
+            provision_generation: Some(1),
+            boot_id: None,
+            bound_at: retained.updated_at.clone(),
+        });
+        let store = store.with_managed_runtime_version(old_pin.clone());
+        let before = SandboxRuntimeUpdateService::new(Arc::new(store.clone()), old_pin.clone());
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some(old_pin.as_str())
+        );
+        assert!(before.target_is_qualified(&retained, &old_pin));
+
+        let store = store.with_released_runtime(Arc::new(
+            layer3_adapter::PinnedReleasedRuntime::new(published.clone(), None),
+        ));
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some(published.as_str())
+        );
+        assert_eq!(
+            store.managed_runtime_for_release(&retained, &store.released_runtime()),
+            Some((
+                layer2_core::released_runtime::ReleasedLane::Agent,
+                published.as_str()
+            ))
+        );
+        client.database(&name).drop().await.unwrap();
     }
 }

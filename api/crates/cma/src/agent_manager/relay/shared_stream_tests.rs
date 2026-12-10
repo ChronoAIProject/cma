@@ -4,7 +4,7 @@ use super::super::super::*;
 use axum::{Extension, Router};
 use layer1_public::agent_v2::{router, AgentV2State};
 use layer2_core::{
-    agent_ownership::{candidates, OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
+    agent_ownership::{OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
     resource_access::*,
     sandbox::{agent_io::*, store::*, *},
     Authorization, Caller, Capability, SubjectId, WorkspaceProfileId,
@@ -26,18 +26,11 @@ mod sw04_cancel;
 use fixture::{seed, Replica};
 
 async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
-    let membership = replicas
-        .last()
-        .unwrap()
-        .coordinator
-        .store
-        .membership()
-        .await
-        .unwrap();
-    let preferred = &candidates(id, &membership, None).unwrap()[0].instance_id;
+    let store = &replicas.last().unwrap().coordinator.store;
+    let preferred = crate::agent_manager::relay::tests::preferred_member(store.as_ref(), id).await;
     let index = replicas
         .iter()
-        .position(|r| &r.coordinator.instance_id == preferred)
+        .position(|r| r.coordinator.instance_id == preferred)
         .unwrap();
     let authority = replicas[index]
         .coordinator

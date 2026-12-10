@@ -92,7 +92,59 @@ pub(super) fn replacement(fields: Document) -> Vec<Document> {
             {"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)}]},
         );
     }
+    preserve_historical_sandbox_work_step(&fields, &mut update);
     vec![doc! {"$set":update}]
+}
+
+/// Unpromoted legacy Sandbox writes cannot represent the retired `work.step`
+/// discriminator in the typed aggregate; retain it server-side until promotion
+/// moves legacy mint evidence into durable issuance custody.
+fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Document) {
+    let unpromoted_sandbox = fields.get_document("record").ok().is_some_and(|record| {
+        record.contains_key("lifecycle")
+            && record.get_document("work").ok().is_some_and(|work| {
+                !work.contains_key("authority_protocol") && !work.contains_key("step")
+            })
+    });
+    if !unpromoted_sandbox {
+        return;
+    }
+    let record = update
+        .remove("record")
+        .expect("sandbox aggregate has a record update");
+    update.insert(
+        "record",
+        doc! {
+            "$let": {
+                "vars": {"candidate": record},
+                "in": {
+                    "$cond": [
+                        {
+                            "$and": [
+                                {"$eq": [{"$type": "$record.work.step"}, "object"]},
+                                {"$eq": [{"$type": "$$candidate.work.authority_protocol"}, "missing"]},
+                                {"$eq": [{"$type": "$record.work.authority_protocol"}, "missing"]},
+                            ]
+                        },
+                        {
+                            "$mergeObjects": [
+                                "$$candidate",
+                                {
+                                    "work": {
+                                        "$mergeObjects": [
+                                            "$$candidate.work",
+                                            {"step": "$record.work.step"},
+                                        ]
+                                    }
+                                },
+                            ]
+                        },
+                        "$$candidate",
+                    ]
+                },
+            }
+        },
+    );
 }
 
 /// Cap a newly acquired short claim using Mongo time, independently of caller
@@ -111,4 +163,60 @@ pub(super) fn acquisition(fields: Document) -> Vec<Document> {
         update.push(doc! {"$set":{"work_lease_expires_at":deadline.clone(),"record.work.lease.expires_at":deadline}});
     }
     update
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_historical_step_only_for_unpromoted_sandbox_writes() {
+        let unpromoted = replacement(doc! {
+            "document_schema_version": 1_i64,
+            "record": {"lifecycle": {}, "work": {"attempts": 1_i64}},
+        });
+        let unpromoted_record = unpromoted[0]
+            .get_document("$set")
+            .unwrap()
+            .get_document("record")
+            .unwrap();
+        assert!(unpromoted_record
+            .get_document("$let")
+            .unwrap()
+            .get_document("vars")
+            .unwrap()
+            .contains_key("candidate"));
+
+        let promoted = replacement(doc! {
+            "document_schema_version": 3_i64,
+            "record": {"lifecycle": {}, "work": {"authority_protocol": "renewed_v1"}},
+        });
+        let promoted_record = promoted[0]
+            .get_document("$set")
+            .unwrap()
+            .get_document("record")
+            .unwrap();
+        assert!(!promoted_record
+            .get_document("$let")
+            .unwrap()
+            .get_document("vars")
+            .unwrap()
+            .contains_key("candidate"));
+
+        let workspace = replacement(doc! {
+            "document_schema_version": 1_i64,
+            "record": {"work": {"attempts": 1_i64}},
+        });
+        let workspace_record = workspace[0]
+            .get_document("$set")
+            .unwrap()
+            .get_document("record")
+            .unwrap();
+        assert!(!workspace_record
+            .get_document("$let")
+            .unwrap()
+            .get_document("vars")
+            .unwrap()
+            .contains_key("candidate"));
+    }
 }

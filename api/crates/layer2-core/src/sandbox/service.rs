@@ -10,10 +10,10 @@ use crate::profiles::store::{
 use crate::profiles::SandboxProfileRef;
 use crate::{now_rfc3339, Caller, Capability, StoreError};
 
-use super::store::{Page, PageRequest, SandboxServiceStore, SandboxStoreError, SandboxTransaction};
-use super::{
-    Sandbox, SandboxCredentialPrerequisite, SandboxEvent, SandboxEventKind, SandboxStatus,
-};
+mod deletion;
+
+use super::store::{Page, PageRequest, SandboxServiceStore, SandboxStoreError};
+use super::{Sandbox, SandboxCredentialPrerequisite, SandboxEvent, SandboxStatus};
 
 pub const DEFAULT_OWNER_SANDBOX_LIMIT: u16 = 10;
 pub const DEFAULT_VISITOR_SANDBOX_LIMIT: u16 = 1;
@@ -143,6 +143,8 @@ pub enum SandboxServiceError {
     SandboxOriginConflict,
     #[error("sandbox is not in a deletable state")]
     InvalidState,
+    #[error("sandbox retirement is waiting for cleanup")]
+    RetirementCleanupInProgress,
     #[error("sandbox service access request is invalid")]
     InvalidServiceAccess,
     #[error("new service access requires a fully paused sandbox")]
@@ -173,6 +175,7 @@ impl SandboxServiceError {
             Self::InvalidOrigin => "invalid_sandbox_origin",
             Self::SandboxOriginConflict => "sandbox_origin_conflict",
             Self::InvalidState => "sandbox_invalid_state",
+            Self::RetirementCleanupInProgress => "sandbox_retirement_cleanup_in_progress",
             Self::InvalidServiceAccess => "invalid_sandbox_service_access",
             Self::ServiceAccessRequiresPause => "sandbox_service_access_requires_pause",
             Self::Corrupt(_) => "stored_sandbox_corrupt",
@@ -350,58 +353,6 @@ impl SandboxService {
             .await
             .map_err(store_error)?;
         Ok(next)
-    }
-
-    pub async fn delete(
-        &self,
-        caller: &Caller,
-        id: &SandboxId,
-    ) -> Result<Sandbox, SandboxServiceError> {
-        require(caller, Capability::DeleteOwnSandbox)?;
-        let mut sandbox = self.owned(caller, id).await?;
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Retiring | SandboxStatus::Retired
-        ) {
-            return Ok(sandbox);
-        }
-        let previous = sandbox.status;
-        let expected = sandbox.revision;
-        let now = now_rfc3339();
-        sandbox
-            .begin_retirement(now.clone())
-            .map_err(|_| SandboxServiceError::InvalidState)?;
-        let committed = self
-            .store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: expected,
-                sandbox: Box::new(sandbox.clone()),
-                event_at: now,
-                event: SandboxEventKind::StatusChanged {
-                    from: previous,
-                    to: SandboxStatus::Retiring,
-                },
-            })
-            .await;
-        match committed {
-            Ok(()) => Ok(sandbox),
-            Err(SandboxStoreError::Conflict) => {
-                let current = self.owned(caller, id).await?;
-                if matches!(
-                    current.status,
-                    SandboxStatus::Retiring | SandboxStatus::Retired
-                ) {
-                    Ok(current)
-                } else {
-                    Err(SandboxServiceError::Unavailable(
-                        "sandbox changed while retirement was requested".into(),
-                    ))
-                }
-            }
-            Err(error) => Err(store_error(error)),
-        }
     }
 
     pub(super) async fn owned(

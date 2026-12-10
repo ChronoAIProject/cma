@@ -61,6 +61,7 @@ struct Peer {
     telegram_calls: std::sync::atomic::AtomicUsize,
     auth_calls: std::sync::atomic::AtomicUsize,
     lose_next_put: AtomicBool,
+    fail_channel_list: AtomicBool,
     lose_next_put_for: Mutex<Option<String>>,
     pause_next_mutation: AtomicBool,
     pause_next_mutation_for: Mutex<Option<String>>,
@@ -91,6 +92,7 @@ impl Fixture {
                 "/api/v1/gateway/connection-records/{id}",
                 put(save).get(load).delete(delete),
             )
+            .route("/api/v1/gateway/channel-records", get(list_channels))
             .route(
                 "/api/v1/gateway/channel-records/{id}",
                 put(save).get(load_channel).delete(delete),
@@ -375,6 +377,36 @@ async fn list(
     Json(json!({"items":items})).into_response()
 }
 
+/// Channel record heads by owner, as the record service lists them.
+async fn list_channels(
+    State(peer): State<Arc<Peer>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !authenticated(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if peer.fail_channel_list.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let rows = peer.channels.lock().unwrap();
+    let items = rows
+        .iter()
+        .filter(|(id, row)| {
+            query.get("owner").is_none_or(|owner| owner == &row.owner)
+                && query.get("after").is_none_or(|after| *id > after)
+        })
+        .take(
+            query
+                .get("limit")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(100),
+        )
+        .map(|(id, row)| json!({"record_id":id,"owner":row.owner,"version":row.version}))
+        .collect::<Vec<_>>();
+    Json(json!({"items":items})).into_response()
+}
+
 fn retain_bound_channel(fixture: &Fixture, record: &Connection, connection_ref: Option<&str>) {
     let mut raw: Value = serde_json::from_str(include_str!(
         "../../../cmaeg-core/tests/fixtures/channel.json"
@@ -407,6 +439,7 @@ fn retain_bound_channel(fixture: &Fixture, record: &Connection, connection_ref: 
 
 mod browser;
 mod cancellation;
+mod census;
 mod discovery;
 mod lifecycle;
 mod outbox;

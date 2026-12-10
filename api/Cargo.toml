@@ -5,6 +5,7 @@ members = [
     "crates/layer2-core",
     "crates/layer3-adapter",
     "crates/layer4-runtime",
+    "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-am-auth",
     "crates/cma-runtime-policy",

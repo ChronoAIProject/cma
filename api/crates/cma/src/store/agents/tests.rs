@@ -16,20 +16,29 @@ fn agent_indexes_include_the_live_worktree_constraint() {
             .expect("required named Agent index")
     };
     assert_eq!(
-        indexes[0].keys,
+        named("agents_owner_status_updated").keys,
         doc! { "owner": 1, "status": 1, "updated_at": -1 }
     );
-    assert_eq!(indexes[1].keys, doc! { "owner": 1, "creation_key": 1 });
-    let creation_options = indexes[1].options.as_ref().unwrap();
+    let creation = named("agents_owner_creation_key");
+    assert_eq!(creation.keys, doc! { "owner": 1, "creation_key": 1 });
+    let creation_options = creation.options.as_ref().unwrap();
     assert_eq!(creation_options.unique, Some(true));
     assert_eq!(
         creation_options.name.as_deref(),
         Some("agents_owner_creation_key")
     );
-    assert_eq!(indexes[2].keys, doc! { "sandbox_id": 1 });
-    assert_eq!(indexes[3].keys, doc! { "workspace_id": 1, "status": 1 });
+    assert_eq!(named("agents_sandbox").keys, doc! { "sandbox_id": 1 });
     assert_eq!(
-        indexes[4].keys,
+        named("agents_workspace_status").keys,
+        doc! { "workspace_id": 1, "status": 1 }
+    );
+    assert_eq!(
+        named("agents_scoped_startup").keys,
+        doc! { "shard_id": 1, "status": 1, "op_lease.op_kind": 1, "work_ready_at": 1, "_id": 1 }
+    );
+    let due_work = named("agents_due_work");
+    assert_eq!(
+        due_work.keys,
         doc! {
             "work_pending": 1,
             "work_ready_at": 1,
@@ -38,7 +47,7 @@ fn agent_indexes_include_the_live_worktree_constraint() {
         }
     );
     assert_eq!(
-        indexes[4].options.as_ref().unwrap().name.as_deref(),
+        due_work.options.as_ref().unwrap().name.as_deref(),
         Some("agents_due_work")
     );
     let pacing = named("agents_paced_work");

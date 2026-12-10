@@ -21,6 +21,7 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
+cma-service-migrations = { path = "../cma-service-migrations" }
 futures-util = { workspace = true }
 http-body = { workspace = true }
 metrics = { workspace = true }
@@ -37,6 +38,7 @@ sha1 = { workspace = true }
 layer1-public = { workspace = true }
 layer2-core = { workspace = true }
 layer3-adapter = { workspace = true }
+kube = { workspace = true }
 libc = { workspace = true }
 mongodb = { workspace = true, features = ["opentelemetry"] }
 opentelemetry = { workspace = true }
@@ -68,10 +70,10 @@ cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }
-kube = { workspace = true }
 cmaeg-core = { path = "../cmaeg-core" }
 cmaeg = { path = "../cmaeg", features = ["test-support"] }
 layer2-core = { workspace = true, features = ["test-support"] }
+layer3-adapter = { workspace = true, features = ["test-support"] }
 # Holds PTY receipt, output, and disconnect boundaries so socket races are
 # proved without sleeps or scheduler assumptions.
 layer1-public = { workspace = true, features = ["test-support"] }

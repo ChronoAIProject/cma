@@ -50,19 +50,29 @@ impl AgentCommandService {
         let (authorized, request) = self
             .prepare_with_custody(context, credential, source, submission, custody)
             .await?;
+        let receipt = matches!(custody, CustodyUse::Receipt).then_some((context, credential));
+        self.lookup_prepared(&authorized, &request, receipt).await
+    }
+
+    pub(super) async fn lookup_prepared(
+        &self,
+        authorized: &AuthorizedResource,
+        request: &CommandReservation,
+        receipt: Option<(&CallerContext, &str)>,
+    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
         let target = ResourceTarget::Agent {
             agent_id: request.envelope.agent_id.clone(),
         };
         let capability = command_capability(&request.envelope.command);
         let record = self
-            .read_admitted(&authorized, &target, capability, &request)
+            .read_admitted(authorized, &target, capability, request)
             .await?;
-        if matches!(custody, CustodyUse::Receipt) {
+        if let Some((context, credential)) = receipt {
             // A live provider grant can change while the receipt read waits.
             // Fence the resource again after the provider check.
             let latest = self
                 .with_authority_bound(
-                    &authorized,
+                    authorized,
                     capability,
                     self.authority.input_receipt_authority(
                         context,
@@ -71,7 +81,7 @@ impl AgentCommandService {
                     ),
                 )
                 .await;
-            self.fence(&authorized, &target, capability).await?;
+            self.fence(authorized, &target, capability).await?;
             if latest?? != request.envelope.authorization {
                 return Err(CommandAuthorizationError::Revoked.into());
             }
@@ -116,6 +126,22 @@ impl AgentCommandService {
         agent_id: &AgentId,
         command: &AgentCommand,
     ) -> Result<(), CommandAdmissionError> {
+        let authorized = self
+            .authorize_intent_opening(context, credential, agent_id, command, None)
+            .await?;
+        self.fence_intent(&authorized, agent_id, command).await
+    }
+
+    /// Authorize an operation intent and return the live resource snapshot for
+    /// reuse across the same request's admission or replay fence.
+    pub async fn authorize_intent_opening(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        agent_id: &AgentId,
+        command: &AgentCommand,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AuthorizedResource, CommandAdmissionError> {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(ResourceAccessError::Access(AccessError::NotFound).into());
         }
@@ -123,7 +149,7 @@ impl AgentCommandService {
             agent_id: agent_id.clone(),
         };
         let capability = command_capability(command);
-        let authorized = bounded(self.access.authorize(
+        bounded(self.access.authorize_for_purpose_with_opening_standing(
             context,
             Some(credential),
             &target,
@@ -131,9 +157,25 @@ impl AgentCommandService {
             AccessPurpose::Mutation {
                 started_at: SystemTime::now(),
             },
+            opening,
         ))
-        .await??;
-        self.fence(&authorized, &target, capability).await
+        .await?
+        .map_err(Into::into)
+    }
+
+    /// Final revalidation fence for an intent whose outer idempotency receipt
+    /// is about to be replayed or refused.
+    pub async fn fence_intent(
+        &self,
+        authorized: &AuthorizedResource,
+        agent_id: &AgentId,
+        command: &AgentCommand,
+    ) -> Result<(), CommandAdmissionError> {
+        let target = ResourceTarget::Agent {
+            agent_id: agent_id.clone(),
+        };
+        let capability = command_capability(command);
+        self.fence(authorized, &target, capability).await
     }
 
     pub(in crate::sandbox::agent_io) async fn fence(

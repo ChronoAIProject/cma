@@ -1,15 +1,44 @@
-use super::RuntimeRecoveryCommand;
+use super::adapter::hosted_backend;
+use super::{HostedMutation, HostedMutationReceipt, RuntimeRecoveryCommand};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation,
-};
+use crate::wire::v4;
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation};
 use tokio::sync::mpsc;
 mod agent_runtime;
 pub use agent_runtime::{HostedAgentOpenSettings, HostedAgentRuntime};
-/// Provider lifecycle and supervisor transport used by a hosted adapter.
-#[async_trait::async_trait]
-pub trait HostedBackend: Send + Sync {
+hosted_backend! {
+    bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
+    bootstrap_prepared_runtime(BootstrapPreparedRuntimeRequest) -> BootstrapPreparedRuntimeResponse as BootstrapPrepared;
+    initialize_workspace(InitializeWorkspaceRequest) -> InitializeWorkspaceResponse as InitializeWorkspace;
+    remove_workspace(RemoveWorkspaceRequest) -> RemoveWorkspaceResponse as RemoveWorkspace;
+    open_agent_complete(OpenAgentCompleteRequest) -> OpenAgentCompleteResponse as OpenComplete;
+    purge_agent_slot(PurgeAgentSlotRequest) -> PurgeAgentSlotResponse as PurgeSlot;
+    restore_and_reopen_batch(RestoreAndReopenBatchRequest) -> RestoreAndReopenBatchResponse as RestoreAndReopen;
+    prepare_agent_resources(PrepareAgentResourcesRequest) -> PrepareAgentResourcesResponse as PrepareResources;
+    restart_agent(RestartAgentRequest) -> RestartAgentResponse as Restart;
+    stop_agent(StopAgentRequest) -> StopAgentResponse as Stop;
+    install_skill(InstallSkillRequest) -> InstallSkillResponse as InstallSkill;
+    rotate_credential(RotateCredentialRequest) -> RotateCredentialResponse as RotateCredential;
+    {
+    async fn read_open_agent_notice(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        Err(crate::AdapterError::Unsupported("pre-Ready Open notices are unavailable".into()))
+    }
+
+    async fn exchange_mutation(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &HostedMutation,
+    ) -> Result<HostedMutationReceipt> {
+        Err(crate::AdapterError::Unsupported(
+            "fenced runtime mutations are unavailable".into(),
+        ))
+    }
+
     fn stale_turn_producer(
         &self,
         _handle: &RuntimeHandle,
@@ -33,6 +62,27 @@ pub trait HostedBackend: Send + Sync {
         _handle: &RuntimeHandle,
     ) -> Option<&dyn super::CapacityRecoveryNativeTransport> {
         None
+    }
+
+    async fn hydrate_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &ProviderSandboxRequest,
+        _: &crate::HomeVolumeAttachment,
+        _: Option<&str>,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &crate::HomeVolumeAttachment,
+        _: &crate::hosted::NativeRuntimeHydration,
+        _: &dyn crate::RetainedRuntimeAuthority,
+        _: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported("retained runtime publication is unavailable".into()))
     }
 
     async fn read_file_with_binding(
@@ -245,6 +295,16 @@ pub trait HostedBackend: Send + Sync {
             "original hosted provider receipts are unavailable".into(),
         ))
     }
+    async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
+        Ok(false)
+    }
+    async fn finalize_create_allocation(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _journal: &dyn crate::create_allocation::AllocationRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Ok(None)
+    }
     async fn finalize_runtime(
         &self,
         _original: &crate::RuntimeProvisionReceipt,
@@ -260,6 +320,13 @@ pub trait HostedBackend: Send + Sync {
         _handle: &RuntimeHandle,
     ) -> Result<Option<crate::RuntimeTermination>> {
         Ok(None)
+    }
+
+    /// Return false only after proving runtime absence for this Sandbox.
+    async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "hosted runtime existence checks are not supported".into(),
+        ))
     }
 
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
@@ -418,26 +485,22 @@ pub trait HostedBackend: Send + Sync {
         ))
     }
 
-    /// Revalidate a published checkpoint's writer hold without requiring export.
-    async fn verify_checkpoint_hold(
+    /// Attach to the exact previously opened conversation without starting a process.
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_agent(
         &self,
-        handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> Result<ResponseFrame> {
-        self.exchange(handle, RequestFrame::CheckpointForTeardown(request.clone()))
-            .await
+        _handle: &RuntimeHandle,
+        _slot: &crate::AgentSlot,
+        _authority_fence: u64,
+        _conversation_id: &str,
+        _cwd: &str,
+        _settings: HostedAgentOpenSettings,
+        _updates: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<ConversationChannel> {
+        Err(crate::AdapterError::Unsupported(
+            "conversation attachment is unavailable".into(),
+        ))
     }
-
-    /// Open keeps the ACP channel out of the JSON control receipt while using
-    /// the same launch frame that Layer 4 acknowledges.
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)>;
 
     async fn export_agent_history(
         &self,
@@ -450,4 +513,5 @@ pub trait HostedBackend: Send + Sync {
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()>;
+    }
 }

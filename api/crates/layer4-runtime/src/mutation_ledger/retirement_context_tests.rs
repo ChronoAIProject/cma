@@ -1,6 +1,6 @@
 use super::tests::{finish, inventory};
 use super::*;
-use crate::mutation_ledger::{budget, lifecycle_tests::lifecycle, tests::Fixture};
+use crate::mutation_ledger::{lifecycle_tests::lifecycle, tests::Fixture};
 
 async fn live(ledger: &Ledger, config: &RuntimeConfig) {
     for (index, (operation, receipt)) in lifecycle(config, "context-agent")
@@ -39,13 +39,16 @@ async fn retirement_inventory_retains_historical_processes_reservations_and_cont
     let mut fixture = Fixture::new();
     fixture.config.home_identity = Some("context-home".into());
     let generation = fixture.config.generation;
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture.config).await;
     let context = ledger.retirement_inventory(None).await.unwrap().context;
-    assert_eq!(context.accounting, [9, 3 * budget::OUTCOME, 3, 3, 3]);
+    assert_eq!(
+        context.accounting,
+        [9, 3 * super::accounting::HISTORICAL_OUTCOME_BYTES, 3, 3, 3]
+    );
     ledger.close().await.unwrap();
     fixture.config.generation += 1;
-    let ledger = fixture.open(false).await;
+    let ledger = fixture.open_historical(false).await;
     let before = ledger.snapshot().await.unwrap();
     let (rows, _, digest) = inventory(&ledger).await;
     let mut cleanup = 0;
@@ -106,7 +109,7 @@ async fn retirement_inventory_pages_zero_and_historical_scope_rows_with_index_ra
     let mut fixture = Fixture::new();
     fixture.config.home_identity = Some("scope-home".into());
     fixture.config.generation = 130;
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     ledger
         .storage
         .call(|db| {
@@ -166,7 +169,7 @@ async fn retirement_inventory_refuses_changed_accounting_or_geometry_without_rev
         "PRAGMA max_page_count=65536",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         finish(&ledger, 0).await;
         let cursor = ledger
             .retirement_inventory(None)
@@ -209,7 +212,7 @@ async fn retirement_inventory_refuses_damaged_context_and_auxiliary_columns() {
         "UPDATE metadata SET home_root='/another/home'",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture.config).await;
         ledger
             .storage
@@ -231,7 +234,7 @@ async fn retirement_inventory_refuses_damaged_context_and_auxiliary_columns() {
 #[tokio::test]
 async fn retirement_inventory_preserves_consumed_cleanup_and_empty_scope_projections() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     for (index, (operation, receipt)) in lifecycle(&fixture.config, "context-agent")
         .into_iter()
         .enumerate()

@@ -16,53 +16,30 @@ macro_rules! transition_error {
 #[serde(rename_all = "snake_case")]
 pub enum SandboxStatus {
     Provisioning,
-    Installing,
     Active,
     Pausing,
     Paused,
     Reviving,
-    CredentialRotating,
     Rotating,
-    Failed,
     Retiring,
+    Failed,
     Retired,
 }
 
 impl SandboxStatus {
     pub fn transition(self, next: Self) -> Result<Self, SandboxModelError> {
+        use SandboxStatus::*;
+
         let allowed = matches!(
             (self, next),
-            (Self::Provisioning, Self::Installing)
-                | (Self::Installing, Self::Active)
-                | (
-                    Self::Active,
-                    Self::Pausing
-                        | Self::Reviving
-                        | Self::CredentialRotating
-                        | Self::Rotating
-                        | Self::Retiring
-                )
-                | (Self::CredentialRotating, Self::Reviving)
-                | (Self::Provisioning | Self::Installing, Self::Retiring)
-                | (Self::Pausing, Self::Paused | Self::Active | Self::Reviving)
-                | (Self::Reviving | Self::Rotating, Self::Pausing)
-                | (Self::Rotating, Self::Paused)
-                | (Self::Installing | Self::Provisioning, Self::Reviving)
-                | (
-                    Self::Paused,
-                    Self::Reviving | Self::Rotating | Self::Retiring
-                )
-                | (
-                    Self::Pausing | Self::Reviving | Self::CredentialRotating | Self::Rotating,
-                    Self::Retiring
-                )
-                | (
-                    Self::Reviving | Self::CredentialRotating | Self::Rotating,
-                    Self::Active
-                )
-                | (Self::Retiring, Self::Retired)
-        ) || (!matches!(self, Self::Failed | Self::Retired) && next == Self::Failed)
-            || (!matches!(self, Self::Retiring | Self::Retired) && next == Self::Retiring);
+            (Provisioning, Active | Reviving)
+                | (Active, Pausing | Reviving | Rotating)
+                | (Pausing, Paused | Active | Reviving)
+                | (Paused, Reviving)
+                | (Reviving | Rotating, Active | Pausing | Paused)
+                | (Retiring, Retired)
+        ) || (!matches!(self, Failed | Retired) && next == Failed)
+            || (!matches!(self, Retiring | Retired) && next == Retiring);
         allowed
             .then_some(next)
             .ok_or_else(|| transition_error!("sandbox", self, next))
@@ -73,17 +50,23 @@ impl SandboxStatus {
     }
 
     pub const fn name(self) -> &'static str {
+        self.as_str()
+    }
+
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Retired)
+    }
+
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Provisioning => "provisioning",
-            Self::Installing => "installing",
             Self::Active => "active",
             Self::Pausing => "pausing",
             Self::Paused => "paused",
             Self::Reviving => "reviving",
-            Self::CredentialRotating => "credential_rotating",
             Self::Rotating => "rotating",
-            Self::Failed => "failed",
             Self::Retiring => "retiring",
+            Self::Failed => "failed",
             Self::Retired => "retired",
         }
     }
@@ -94,8 +77,8 @@ impl SandboxStatus {
 pub enum WorkspaceStatus {
     Preparing,
     Ready,
-    Failed,
     Removing,
+    Failed,
     Removed,
 }
 
@@ -113,11 +96,19 @@ impl WorkspaceStatus {
     }
 
     pub const fn name(self) -> &'static str {
+        self.as_str()
+    }
+
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Removed)
+    }
+
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Preparing => "preparing",
             Self::Ready => "ready",
-            Self::Failed => "failed",
             Self::Removing => "removing",
+            Self::Failed => "failed",
             Self::Removed => "removed",
         }
     }
@@ -165,9 +156,12 @@ pub enum AgentStatus {
     Working,
     WaitingApproval,
     Paused,
+    Stopping,
     Stopped,
-    Deleted,
+    Restarting,
+    Deleting,
     Failed,
+    Deleted,
 }
 
 impl AgentStatus {
@@ -179,37 +173,54 @@ impl AgentStatus {
     }
 
     pub fn transition(self, next: Self) -> Result<Self, SandboxModelError> {
-        let live = self.is_live();
+        use AgentStatus::*;
+
         let allowed = matches!(
             (self, next),
-            (Self::Starting, Self::Ready | Self::Failed)
-                | (Self::Ready, Self::Working | Self::Paused)
-                | (
-                    Self::Working,
-                    Self::Ready | Self::WaitingApproval | Self::Paused
-                )
-                | (
-                    Self::WaitingApproval,
-                    Self::Working | Self::Ready | Self::Paused
-                )
-                | (Self::Paused, Self::Ready)
-                | (Self::Stopped | Self::Failed, Self::Deleted)
-        ) || (live && next == Self::Stopped);
+            (Starting, Ready | Failed | Deleting)
+                | (Ready, Working | Paused)
+                | (Working, Ready | WaitingApproval | Paused)
+                | (WaitingApproval, Working | Ready | Paused)
+                | (Paused, Ready | Deleting)
+                | (Stopping, Stopped | Deleting)
+                | (Stopped, Restarting | Deleting | Deleted)
+                | (Restarting, Ready | Stopped | Deleting)
+                | (Failed, Deleting | Deleted)
+                | (Deleting, Deleted)
+        ) || (self.is_live() && matches!(next, Stopping | Stopped));
         allowed
             .then_some(next)
             .ok_or_else(|| transition_error!("agent", self, next))
     }
 
     pub const fn name(self) -> &'static str {
+        self.as_str()
+    }
+
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Deleted)
+    }
+
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Ready => "ready",
             Self::Working => "working",
             Self::WaitingApproval => "waiting_approval",
             Self::Paused => "paused",
+            Self::Stopping => "stopping",
             Self::Stopped => "stopped",
-            Self::Deleted => "deleted",
+            Self::Restarting => "restarting",
+            Self::Deleting => "deleting",
             Self::Failed => "failed",
+            Self::Deleted => "deleted",
         }
     }
 }
+
+/// Exclusion values for guarded writes. Failed resources can still be cleaned up.
+pub const TERMINAL_STATUS_NAMES: [&str; 3] = [
+    SandboxStatus::Retired.as_str(),
+    AgentStatus::Deleted.as_str(),
+    WorkspaceStatus::Removed.as_str(),
+];

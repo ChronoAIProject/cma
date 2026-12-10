@@ -65,53 +65,20 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
             AgentLogKind::UsageUpdated { .. }
         ));
 
-        // PublishConnection finishes lifecycle reconnection, not the task turn.
-        let claimed = store
-            .claim_agent_work(
-                &working.id,
-                "reconnector",
-                NOW.into(),
-                "2026-09-05T00:20:00Z".into(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(claimed.work.step, AgentWorkStep::PublishConnection);
-        let fence = claimed.work.lease.as_ref().unwrap().fence;
-        let mut connected = claimed.clone();
-        connected
-            .work
-            .advance("reconnector", fence, AgentWorkStep::None, NOW.into())
-            .unwrap();
-        connected.revision += 1;
-        connected.conversation.last_seq += 1;
-        store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: claimed.revision,
-                holder: "reconnector".into(),
-                fence,
-                agent: connected,
-                worktree: None,
-                appended_at: NOW.into(),
-                sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
-                }],
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .get_agent(&working.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .conversation
-                .active_turn,
-            working.conversation.active_turn
-        );
+        let attachment =
+            crate::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&before)
+                .expect("the original conversation remains attached");
+        assert_eq!(attachment.agent_id, working.id);
+        assert_eq!(attachment.runtime_generation, 1);
+        assert_eq!(attachment.revision, before.revision);
 
+        // The replacement recorder resumes the same conversation without
+        // publishing another lifecycle state or ending the active turn.
         let replacement = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+        assert_eq!(
+            store.get_agent(&working.id).await.unwrap(),
+            Some(before.clone())
+        );
         let mut fresh = AgentMessageAssembly::default();
         if final_text {
             cursor += 1;

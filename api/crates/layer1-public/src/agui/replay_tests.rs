@@ -262,3 +262,53 @@ async fn resolved_approvals_do_not_interrupt_work_or_a_continuous_replay() {
     assert!(!open.ended, "resolved requests must not be reintroduced");
     assert!(open.pending.is_empty());
 }
+
+#[test]
+fn agui_replay_honors_last_event_id_header_precedence_and_canonical_decimal() {
+    let base = || ReplayQuery {
+        thread_id: "agt_sse".into(),
+        starting_after: None,
+        turn_id: Some(22),
+        last_seq_no: None,
+        follow: Some(true),
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert("last-event-id", "23".parse().unwrap());
+    let (_, pos) = base().resolve_with_headers(&headers).unwrap();
+    assert_eq!(pos, (23, Some(22)));
+
+    // Browser EventSource reconnect: original URL had starting_after=12, header advances to 23.
+    let mut reconnect = ReplayQuery {
+        thread_id: "agt_sse".into(),
+        starting_after: Some(12),
+        turn_id: None,
+        last_seq_no: None,
+        follow: Some(true),
+    };
+    assert_eq!(
+        reconnect.resolve_with_headers(&headers).unwrap().1,
+        (23, None)
+    );
+    reconnect = base();
+    reconnect.starting_after = Some(21);
+    assert_eq!(
+        reconnect.resolve_with_headers(&headers).unwrap().1,
+        (23, Some(22))
+    );
+
+    // Reject non-canonical decimals (+23, 023) and non-numeric values.
+    for invalid in ["not-a-number", "+23", "023", "-1", " 23"] {
+        let mut bad = HeaderMap::new();
+        bad.insert("last-event-id", invalid.parse().unwrap());
+        assert!(base().resolve_with_headers(&bad).is_none(), "{invalid}");
+    }
+
+    let mut dup = HeaderMap::new();
+    dup.append("last-event-id", "23".parse().unwrap());
+    dup.append("last-event-id", "23".parse().unwrap());
+    assert!(base().resolve_with_headers(&dup).is_none());
+
+    let mut before_turn = HeaderMap::new();
+    before_turn.insert("last-event-id", "10".parse().unwrap());
+    assert!(base().resolve_with_headers(&before_turn).is_none());
+}

@@ -20,14 +20,8 @@ impl Supervisor {
             ));
         }
         self.require_credentialed().await?;
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.mutations.require_serving().await?;
-        if self.held_checkpoint.lock().await.is_some() {
-            return Err(RuntimeError::rejected(
-                "browser_control_conflict",
-                "Browser is paused",
-            ));
-        }
         let mut browsers = self.browsers.lock().await;
         let browser = browsers.get_mut(&request.agent_id).ok_or_else(|| {
             RuntimeError::rejected("browser_unsupported", "Browser control is unavailable")
@@ -51,20 +45,19 @@ impl Supervisor {
             ));
         }
         self.require_credentialed().await?;
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.mutations.require_serving().await?;
-        if self.held_checkpoint.lock().await.is_some() {
-            return Ok(ResponseFrame::Browser(BrowserReceipt {
-                agent_id: request.agent_id,
-                boot_id: self.boot_id.clone(),
-                observation: BrowserObservation::idle(BrowserState::Paused),
-            }));
-        }
         let mut browsers = self.browsers.lock().await;
         if request.operation == BrowserOperation::Enable
             && !browsers.contains_key(&request.agent_id)
         {
-            if !self.agents.read().await.contains_key(&request.agent_id) {
+            if !self.agents.read().await.contains_key(&request.agent_id)
+                && !self
+                    .dormant_slots
+                    .read()
+                    .await
+                    .contains_key(&request.agent_id)
+            {
                 return Err(RuntimeError::rejected(
                     "browser_agent_absent",
                     "Browser enablement requires a running Agent",

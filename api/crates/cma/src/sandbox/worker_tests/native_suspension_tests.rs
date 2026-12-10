@@ -1,10 +1,17 @@
 use super::*;
 use crate::sandbox::reconciliation::SandboxReconciler;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
-use layer2_core::sandbox::{AgentStatus, SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::AgentStatus;
+#[path = "native_suspension_tests/binding_authority_api.rs"]
+pub(super) mod api;
 mod backend;
 mod binding_retirement_tests;
+mod command_revive;
 mod custom_runtime_tests;
+mod fenced_retained_retirement;
+#[path = "native_suspension_tests/binding_authority_fixture.rs"]
+mod fixture;
 mod nonexecuting_recovery_tests;
 mod recovery_request_tests;
 mod recovery_tests;
@@ -13,8 +20,11 @@ mod reserved_recovery_tests;
 mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
+#[path = "native_suspension_tests/binding_authority_transport.rs"]
+mod transport;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
-pub(crate) use retirement_case6::{restart_retirement_capture_fixture, restart_retirement_fixture};
+pub(crate) use retirement_case6::faults::RecordingRetirementProvider;
+pub(crate) use retirement_case6::sealed_retirement_worker;
 mod retirement_credentials_tests;
 mod retirement_retry_tests;
 mod retirement_tests;
@@ -25,15 +35,30 @@ mod scheduling_tests;
 mod service_access;
 mod status_reuse_tests;
 use backend::NativeBackend;
+pub(super) use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
+
+/// The native pool fixture provisions this digest-pinned image.
+pub(in crate::sandbox::worker_tests) fn runtime_image() -> String {
+    format!("registry.example/runtime@sha256:{}", "a".repeat(64))
+}
+
+fn revive_admitted(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Reviving
+        && sandbox.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+        })
+        && sandbox.retained_runtime_binding().is_some_and(|runtime| {
+            sandbox
+                .retained_home_recovery()
+                .is_some_and(|home| runtime.provision_generation == Some(home.source_generation))
+        })
+}
 
 struct Fixture {
     harness: Harness,
     homes: Arc<home_tests::Homes>,
     backend: NativeBackend,
-    /// Native retirement admission; the production default is off.
-    retirement_admission: std::sync::atomic::AtomicBool,
     reopen_output_refusal: bool,
-    publisher_reopen_fallback: bool,
     park_runtime_update_sandbox: Option<SandboxId>,
     retry_delay: Duration,
 }
@@ -52,18 +77,12 @@ impl Fixture {
             harness,
             homes,
             backend,
-            retirement_admission: std::sync::atomic::AtomicBool::new(true),
             reopen_output_refusal: false,
-            publisher_reopen_fallback: false,
             park_runtime_update_sandbox: None,
             retry_delay: Duration::from_secs(5),
         }
     }
-    /// Exercise the production default, where finality admission is off.
-    fn without_retirement_admission(self) -> Self {
-        self.retirement_admission.store(false, Ordering::SeqCst);
-        self
-    }
+
     async fn native() -> Self {
         let mut fixture = Self::new().await;
         fixture.backend.pools = Some(super::native_pool_tests::pools(&fixture.harness, &[]));
@@ -108,18 +127,7 @@ impl Fixture {
                 .with_home_policy(Some(self.home_policy()));
         config.retry_delay = self.retry_delay;
         config.reopen_output_refusal_enabled = self.reopen_output_refusal;
-        config.native_publisher_reopen_fallback_enabled = self.publisher_reopen_fallback;
         config.park_runtime_update_sandbox = self.park_runtime_update_sandbox.clone();
-        config.retirement_finalizer = Some(Arc::new(
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
-                self.harness.store.clone(),
-                adapter.clone(),
-                "test".into(),
-                self.backend.retirement_records.clone(),
-                self.retirement_admission.load(Ordering::SeqCst),
-            )
-            .with_clock(Arc::new(move || now + Duration::from_secs(1))),
-        ));
         let worker = SandboxWorker::new(
             SandboxWorkerDependencies {
                 store: self.harness.store.clone(),
@@ -128,18 +136,7 @@ impl Fixture {
                 workspaces: Arc::new(WorkspaceRecorder {
                     actions: self.harness.actions.clone(),
                 }),
-                agents: Arc::new(
-                    crate::sandbox::live_agent_stopper::DurableLiveAgentStopper::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                ),
                 registry: self.harness.registry.clone(),
-                updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
-                operations: AgentOperationService::new(
-                    self.harness.store.clone(),
-                    self.harness.registry.clone(),
-                ),
             },
             config,
         );
@@ -152,30 +149,6 @@ impl Fixture {
             stored.work,
             stored.failure
         );
-        if stored.status == SandboxStatus::Retiring {
-            use crate::sandbox::agent_worker::{
-                AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
-            };
-            let mut config = AgentWorkerConfig::new("retiring-agent", "test");
-            config.retry_delay = self.retry_delay;
-            let worker = AgentWorker::new(
-                AgentWorkerDependencies {
-                    store: self.harness.store.clone(),
-                    adapter,
-                    skills: Arc::new(crate::sandbox::agent_skills::EmptyAgentSkillResolver),
-                    registry: self.harness.registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
-                    operations: AgentOperationService::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                },
-                config,
-            );
-            for id in worker.due_work(now, 100).await.unwrap() {
-                worker.run_one(&id, now).await.unwrap();
-            }
-        }
     }
     async fn drive(
         &self,
@@ -221,111 +194,8 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
-async fn native_pause_resume_survives_lost_responses_and_each_control_plane_restart() {
-    let mut fixture = Fixture::new().await;
-    let created = fixture.harness.create().await;
-    let mut now = start_time(&created);
-    let active = fixture
-        .drive(
-            &created.id,
-            &mut now,
-            SandboxStatus::Active,
-            &runtime_image(),
-        )
-        .await;
-    fixture.harness.adapter = fixture.adapter(&runtime_image());
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        fixture.harness.adapter.as_ref(),
-        &active,
-        "test",
-    )
-    .await
-    .unwrap();
-    let first = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
-    let second = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 2).await;
-    let original = fixture.backend.snapshot().await;
-    fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
-    let paused = fixture.pause(&active, &mut now).await;
-    assert!(paused.runtime.is_none());
-    assert_eq!(
-        paused.lifecycle.suspended_runtime.as_deref(),
-        active.runtime.as_ref()
-    );
-    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
-    assert!(paused.lifecycle.checkpoints.latest.is_none());
-    fixture.backend.lose_resume.store(true, Ordering::SeqCst);
-    fixture
-        .harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            rfc3339_at(now),
-            SandboxReviveCause::ExplicitRequest,
-        ))
-        .await
-        .unwrap();
-    let resumed = fixture
-        .drive(
-            &paused.id,
-            &mut now,
-            SandboxStatus::Active,
-            "cma-runtime:changed-default",
-        )
-        .await;
-    let previous = active.runtime.unwrap();
-    let current = resumed.runtime.unwrap();
-    assert_eq!(current.runtime_id, previous.runtime_id);
-    assert_eq!(current.runtime_version, previous.runtime_version);
-    assert!(current.provision_generation > previous.provision_generation);
-    assert_ne!(current.boot_id, previous.boot_id);
-    assert!(resumed.lifecycle.suspended_runtime.is_none());
-    assert_eq!(resumed.lifecycle.home, paused.lifecycle.home);
-    let restored = fixture.backend.snapshot().await;
-    assert_eq!(restored.workspaces, original.workspaces);
-    assert_eq!(restored.worktrees, original.worktrees);
-    assert_eq!(restored.homes, original.homes);
-    for before in [first, second] {
-        let after = fixture
-            .harness
-            .store
-            .get_agent(&before.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.status, AgentStatus::Ready);
-        assert_eq!(
-            after.conversation.conversation_id,
-            before.conversation.conversation_id
-        );
-        assert!(after.conversation.runtime_generation > before.conversation.runtime_generation);
-    }
-    let calls = fixture.backend.calls.snapshot();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "create")
-            .count(),
-        1
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "suspend")
-            .count(),
-        1
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|action| action.as_str() == "resume")
-            .count(),
-        1
-    );
-    assert!(calls.contains(&"resume-replay".into()));
-    assert!(!calls.contains(&"delete-retained".into()));
-}
+#[path = "native_suspension_tests/fenced_pause_revive.rs"]
+mod fenced_pause_revive;
 
 #[tokio::test]
 async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home() {
@@ -356,14 +226,17 @@ async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_h
         .await
         .unwrap();
     let paused = fixture.pause(&active, &mut now).await;
-    let mut retiring = paused.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(paused.revision, retiring)
+        .admit_operator_retirement(&paused, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
     let retired = fixture
         .drive(
             &paused.id,
@@ -447,14 +320,20 @@ async fn retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_sett
     assert_eq!(pending.runtime, active.runtime);
     assert!(pending.lifecycle.suspended_runtime.is_none());
     fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    let mut retiring = pending.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(pending.revision, retiring)
+        .admit_operator_retirement(&pending, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
+    assert!(
+        retiring.operation_lease().unwrap().op_fence > pending.operation_lease().unwrap().op_fence
+    );
     let retired = fixture
         .drive(
             &active.id,

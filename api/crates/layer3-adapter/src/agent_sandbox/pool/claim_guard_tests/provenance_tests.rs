@@ -133,8 +133,12 @@ async fn repeated_http_failures_in_guard_cannot_reuse_prior_pending() {
         }
         let before = fixture.state.lock().unwrap().rows.clone();
         fixture.state.lock().unwrap().calls.clear();
-        let first = prior_pending
-            .then(|| fixture.gate("GET /api/v1/namespaces/cma-test/pods".into(), None));
+        let first = prior_pending.then(|| {
+            fixture.gate(
+                "GET /api/v1/namespaces/cma-test/pods/warm-member".into(),
+                None,
+            )
+        });
         let failures = || {
             fixture
                 .state

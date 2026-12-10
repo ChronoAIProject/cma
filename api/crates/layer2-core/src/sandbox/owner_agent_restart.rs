@@ -1,7 +1,5 @@
 //! Domain transition for a restart after the store proves the exact owner Stop.
-use super::{
-    Agent, AgentLogKind, AgentStatus, AgentStopReason, AgentWorkStep, SandboxModelError, Worktree,
-};
+use super::{Agent, AgentLogKind, AgentStatus, AgentStopReason, SandboxModelError, Worktree};
 use crate::seconds_from_rfc3339;
 
 impl Agent {
@@ -110,10 +108,7 @@ impl Agent {
                 .operation
                 .as_ref()
                 .is_some_and(super::AgentOperationRecord::blocks_dispatch)
-            || self.work.step != AgentWorkStep::None
-            || self.work.lease.is_some()
-            || self.work.cleanup_not_before.is_some()
-            || !self.work.cleanup_debt.is_empty()
+            || !self.work.is_settled()
         {
             return Err(invalid());
         }
@@ -127,11 +122,10 @@ impl Agent {
                 .ok_or_else(invalid)?;
         }
         next.revision = next.revision.checked_add(1).ok_or_else(invalid)?;
-        next.status = AgentStatus::Starting;
+        next.status = AgentStatus::Restarting;
         next.stop_reason = None;
         next.stopped_at = None;
-        next.updated_at.clone_from(&at);
-        next.work.schedule(AgentWorkStep::RestartConversation, at);
+        next.updated_at = at;
         if interruption.is_some() {
             next.validate_conversation()?;
         }

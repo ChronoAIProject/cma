@@ -33,7 +33,7 @@ pub(super) async fn ready_machine(store: &MongoSandboxStore) -> Record {
     let record = ready(original);
     let mut value = document(&record).unwrap();
     value.insert("lease_until", NOW);
-    value.insert("lease_token", mongodb::bson::Bson::Null);
+    value.insert("lease_token", super::ready_receiver_token(&record));
     value.insert("check_after", LATER);
     store
         .native_prepared
@@ -43,47 +43,11 @@ pub(super) async fn ready_machine(store: &MongoSandboxStore) -> Record {
     record
 }
 
-pub(crate) async fn admit_machine_for_pointer_fixture(
-    store: &MongoSandboxStore,
-    release: &layer3_adapter::ReleasedRuntime,
-    owner: &str,
-    key: &str,
-) -> Result<Sandbox, Box<dyn std::error::Error + Send + Sync>> {
-    use layer2_core::released_runtime::ReleasedLane;
-
-    let plan = machine_plan().for_runtime(release.machine.as_deref().expect("Machine lane"))?;
-    store
-        .reconcile_native_prepared_release(Some(&plan), 1, NOW, true, release)
-        .await?;
-    let prepared = ready_machine(store).await;
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let mut lifecycle = crate::store::MongoAgentLifecycleStore::open(&database).await?;
-    lifecycle.released_lanes = store.released_lanes.clone();
-    let result = lifecycle
-        .create_with_submission(
-            &SubjectId::new(owner),
-            key,
-            lifecycle_input(&plan),
-            None,
-            Some((release, ReleasedLane::Machine)),
-        )
-        .await?;
-    let crate::store::CreateResult::Created(operation_id) = result else {
-        panic!("expected a new Machine lifecycle receipt");
-    };
-    let request = sandbox_admission(store, &plan, owner, key, operation_id).await;
-    let SandboxAdmissionResult::Created(owned) = admit_at(store, request, NOW).await? else {
-        panic!("expected a newly owned Machine");
-    };
-    assert_eq!(owned.id, prepared.payload.id);
-    assert_eq!(owned.runtime, prepared.payload.runtime);
-    Ok(owned)
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn health_probe_scheduling_keeps_each_classes_other_reservation_admissible() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let agent = plan();
     let machine = machine_plan();
     let store = store
@@ -229,6 +193,7 @@ async fn two_prepared_classes_have_independent_caps_and_retirement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let agent = plan();
     let machine = machine_plan();
     let store = store
@@ -272,6 +237,7 @@ async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
         .await
         .unwrap();
     let spare = ready_machine(&store).await;
+    open_ready_fixture::install_admission_routing(&reopened);
     let request = admission(&reopened, &machine, "owner", "stale-machine-claim").await;
     let SandboxAdmissionResult::Created(cold) = admit_at(&reopened, request, NOW).await.unwrap()
     else {
@@ -287,6 +253,7 @@ async fn machine_claim_uses_prestarted_desktop_and_preserves_agent_spares() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_selected_image_cannot_consume_a_managed_machine_member() {
     let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
     let machine = machine_plan();
     let store = store.with_machine_runtime_version(Some(machine.warm.runtime_version.clone()));
     store

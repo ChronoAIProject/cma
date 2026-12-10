@@ -131,6 +131,8 @@ struct KeyRow {
     id: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    is_active: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -288,6 +290,35 @@ impl KeyIssuer {
         &self,
         owner_token: &str,
     ) -> Result<Vec<OwnedKey>, ProviderKeyListingError> {
+        let rows = self.key_rows(owner_token).await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                (valid_provider_key_id(&row.id))
+                    .then(|| credential_of(&self.deployment, &row.name))
+                    .flatten()
+                    .map(|credential_id| OwnedKey {
+                        id: row.id,
+                        credential_id,
+                    })
+            })
+            .collect())
+    }
+
+    /// Check the owner's inventory for an exact key even if it was renamed.
+    pub async fn owner_has_active_key(
+        &self,
+        id: &str,
+        owner_token: &str,
+    ) -> Result<bool, ProviderKeyListingError> {
+        Ok(self
+            .key_rows(owner_token)
+            .await?
+            .iter()
+            .any(|row| row.id == id && row.is_active != Some(false)))
+    }
+
+    async fn key_rows(&self, owner_token: &str) -> Result<Vec<KeyRow>, ProviderKeyListingError> {
         let response = self
             .http
             .get(format!("{}{KEYS_PATH}", self.base_url))
@@ -332,18 +363,7 @@ impl KeyIssuer {
                 limit: PROVIDER_KEY_LIST_MAX_ROWS,
             });
         }
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                (valid_provider_key_id(&row.id))
-                    .then(|| credential_of(&self.deployment, &row.name))
-                    .flatten()
-                    .map(|credential_id| OwnedKey {
-                        id: row.id,
-                        credential_id,
-                    })
-            })
-            .collect())
+        Ok(rows)
     }
 
     async fn resolve_exact(

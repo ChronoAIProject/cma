@@ -71,18 +71,27 @@ pub(super) async fn activate(
             return Err(super::unavailable(&format!("start activation: {error}")));
         }
         match activate_once(admissions, settings, initial, &mut session).await {
-            Ok(()) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(()),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(error) => {
-                    return Err(super::unavailable(&format!(
-                        "activation commit outcome is unknown: {error}"
-                    )))
+            Ok(()) => {
+                let database = client.database(&admissions.namespace().db);
+                let committed = cma_service_migrations::effect(
+                    &database,
+                    doc! {"prepareRegistrationCapacity":{"collection":admissions.name(),"id":super::capacity_key()}},
+                    async {
+                        match commit_transaction(&mut session).await {
+                            CommitOutcome::Committed => Ok(true),
+                            CommitOutcome::Retry(_) => Ok(false),
+                            // A later server reply cannot settle an earlier uncertain commit.
+                            CommitOutcome::Unknown(error) => Err(mongodb::error::Error::custom(
+                                format!("activation commit outcome is unknown: {error}"),
+                            )),
+                            CommitOutcome::Failed(error) => Err(error),
+                        }
+                    },
+                ).await.map_err(|error| super::unavailable(&format!("commit activation: {error}")))?;
+                if committed {
+                    return Ok(());
                 }
-                CommitOutcome::Failed(error) => {
-                    return Err(super::unavailable(&format!("commit activation: {error}")))
-                }
-            },
+            }
             Err(error) => {
                 let _ = session.abort_guarded().await;
                 if matches!(&error, Error::Driver(error) if is_transient(error) || is_duplicate_key(error))

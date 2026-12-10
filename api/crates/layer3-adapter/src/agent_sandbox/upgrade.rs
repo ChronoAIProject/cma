@@ -8,6 +8,12 @@ use crate::{
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpgradeMode {
+    Running,
+    Suspended,
+}
+
 impl AgentSandboxClient {
     /// Observe the exact stopped member and original home without admitting work.
     pub async fn observe_retained_startup_policy_predecessor(
@@ -19,9 +25,18 @@ impl AgentSandboxClient {
         let origin = self.native_runtime_home_origin(runtime, home)?;
         let (name, uid) = parse_handle(runtime)?;
         let member = self.pools.prove_native_home(home).await?;
+        let recorded_contract = member
+            .annotations()
+            .get("cma/runtime-contract")
+            .ok_or_else(|| rejected("stopped Sandbox runtime contract is absent"))?;
+        let digest = member
+            .annotations()
+            .get(super::pool::RUNTIME_REQUEST_ANNOTATION)
+            .ok_or_else(|| rejected("stopped Sandbox runtime request digest is absent"))?;
+        let previous = previous.retained_predecessor_for_digest(Some(recorded_contract), digest)?;
         let mut desired = self
             .pools
-            .runtime_desired_for_member(origin, home, previous, name, &member)?;
+            .runtime_desired_for_stopped_member(origin, home, &previous, name, &member)?;
         desired.data["spec"]["operatingMode"] = json!("Suspended");
         self.matches(&member, &desired)?;
         self.verify_explicit_runtime_policy(&member).await?;
@@ -29,13 +44,13 @@ impl AgentSandboxClient {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("Sandbox resource version is absent"))?;
-        self.pools.prove_member_pods_absent(uid).await?;
+        self.pools.prove_member_pods_absent(name, uid).await?;
         let current = self.pools.prove_native_home(home).await?;
         if current.resource_version().as_ref() != Some(&resource_version) {
             return Err(unavailable("stopped Sandbox changed during observation"));
         }
         self.matches(&current, &desired)?;
-        retained_predecessor(uid, &resource_version, previous, home)
+        retained_predecessor(uid, &resource_version, &previous, home)
     }
 
     pub(crate) async fn upgrade_with_home(
@@ -46,7 +61,7 @@ impl AgentSandboxClient {
         home: &HomeVolumeAttachment,
     ) -> Result<()> {
         validate_successor(previous, next)?;
-        self.upgrade_stopped_member(runtime, previous, next, home, None)
+        self.upgrade_stopped_member(runtime, previous, next, home, None, UpgradeMode::Running)
             .await
     }
 
@@ -58,10 +73,42 @@ impl AgentSandboxClient {
         home: &HomeVolumeAttachment,
         admission: &RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<()> {
+        self.apply_retained_startup_policy(runtime, previous, home, admission, UpgradeMode::Running)
+            .await
+    }
+
+    pub(crate) async fn park_retained_startup_policy(
+        &self,
+        runtime: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<()> {
+        self.apply_retained_startup_policy(
+            runtime,
+            previous,
+            home,
+            admission,
+            UpgradeMode::Suspended,
+        )
+        .await
+    }
+
+    async fn apply_retained_startup_policy(
+        &self,
+        runtime: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        admission: &RetainedStartupPolicyUpgrade<'_>,
+        mode: UpgradeMode,
+    ) -> Result<()> {
         let (_, uid) = parse_handle(runtime)?;
         let resource_version = &admission.predecessor.resource_version;
+        let previous = previous
+            .retained_predecessor_for_digest(None, &admission.predecessor.request_sha256)
+            .map_err(|_| rejected("retained startup policy predecessor differs from admission"))?;
         if resource_version.is_empty()
-            || retained_predecessor(uid, resource_version, previous, home)?
+            || retained_predecessor(uid, resource_version, &previous, home)?
                 != *admission.predecessor
         {
             return Err(rejected(
@@ -71,9 +118,8 @@ impl AgentSandboxClient {
         let next = previous.retained_startup_policy_successor(
             admission.target_image,
             admission.successor_generation,
-            admission.journal_recovery,
         )?;
-        self.upgrade_stopped_member(runtime, previous, &next, home, Some(admission))
+        self.upgrade_stopped_member(runtime, &previous, &next, home, Some(admission), mode)
             .await
     }
 
@@ -84,6 +130,7 @@ impl AgentSandboxClient {
         next: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
         admission: Option<&RetainedStartupPolicyUpgrade<'_>>,
+        mode: UpgradeMode,
     ) -> Result<()> {
         let origin = self.native_runtime_home_origin(runtime, home)?;
         let (name, _) = parse_handle(runtime)?;
@@ -95,12 +142,13 @@ impl AgentSandboxClient {
             operation_id: admission.operation_id.into(),
             predecessor_resource_version: admission.predecessor.resource_version.clone(),
             journal_recovery: admission.journal_recovery,
+            parked: mode == UpgradeMode::Suspended,
         });
         // A replay proves both exact requests and the original complete home graph.
         // It cannot dispatch another generation after the successor was admitted.
         if let Some(proof) = &prior {
             if proof.retained_policy() == policy.as_ref() && proof.is_transition(previous, next)? {
-                let desired = self.pools.runtime_desired_with_upgrade(
+                let mut desired = self.pools.runtime_desired_with_upgrade(
                     origin,
                     home,
                     next,
@@ -108,6 +156,10 @@ impl AgentSandboxClient {
                     Some(proof),
                 )?;
                 self.verify_explicit_runtime_policy(&member).await?;
+                if mode == UpgradeMode::Suspended {
+                    desired.data["spec"]["operatingMode"] = json!("Suspended");
+                    return self.verify_parked_member(home, &member, &desired).await;
+                }
                 let actual = self
                     .get(runtime)
                     .await?
@@ -125,19 +177,26 @@ impl AgentSandboxClient {
                 "retained startup policy requires a scoped runtime transition",
             ));
         }
-        let mut before = self
-            .pools
-            .runtime_desired_for_member(origin, home, previous, name, &member)?;
+        let mut before = if admission.is_some() {
+            self.pools
+                .runtime_desired_for_stopped_member(origin, home, previous, name, &member)?
+        } else {
+            self.pools
+                .runtime_desired_for_member(origin, home, previous, name, &member)?
+        };
         before.data["spec"]["operatingMode"] = json!("Suspended");
         self.matches(&member, &before)?;
         let proof = RuntimeUpgradeProof::create(origin, previous, next, prior.as_ref(), policy)?;
         let mut desired =
             self.pools
                 .runtime_desired_with_upgrade(origin, home, next, name, Some(&proof))?;
+        if mode == UpgradeMode::Suspended {
+            desired.data["spec"]["operatingMode"] = json!("Suspended");
+        }
         self.verify_explicit_runtime_policy(&member).await?;
         if let Some(admission) = admission {
             self.pools
-                .prove_member_pods_absent(&admission.predecessor.uid)
+                .prove_member_pods_absent(name, &admission.predecessor.uid)
                 .await?;
         } else {
             self.wait_suspended(runtime, &before).await?;
@@ -169,7 +228,34 @@ impl AgentSandboxClient {
                 "Sandbox UID changed during explicit runtime upgrade",
             ));
         }
+        if mode == UpgradeMode::Suspended {
+            return self.verify_parked_member(home, &updated, &desired).await;
+        }
         self.matches(&updated, &desired)
+    }
+
+    async fn verify_parked_member(
+        &self,
+        home: &HomeVolumeAttachment,
+        member: &kube::api::DynamicObject,
+        desired: &kube::api::DynamicObject,
+    ) -> Result<()> {
+        self.matches(member, desired)?;
+        let uid = member
+            .uid()
+            .ok_or_else(|| rejected("Sandbox UID is absent"))?;
+        let version = member
+            .resource_version()
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| rejected("Sandbox resource version is absent"))?;
+        self.pools
+            .prove_member_pods_absent(&member.name_any(), &uid)
+            .await?;
+        let current = self.pools.prove_native_home(home).await?;
+        if current.resource_version().as_deref() != Some(version.as_str()) {
+            return Err(unavailable("parked Sandbox changed during observation"));
+        }
+        self.matches(&current, desired)
     }
 }
 

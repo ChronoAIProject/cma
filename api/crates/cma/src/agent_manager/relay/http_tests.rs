@@ -62,3 +62,49 @@ fn settings_owner_route_is_exact_and_patch_only() {
         assert!(!needs_owner(path, &method), "{method} {path}");
     }
 }
+
+#[tokio::test]
+async fn legacy_reopen_route_is_unregistered_without_effects() {
+    let (store, instances) = crate::agent_manager::relay::tests::cluster(1).await;
+    let instance = &instances[0];
+    let id = AgentId("agt-removed-relay-route".into());
+    let uri: axum::http::Uri = format!("{PREFIX}/control/{id}/reopen").parse().unwrap();
+    let owner = OwnershipToken {
+        agent_id: id.clone(),
+        instance_id: instance.coordinator.instance_id.clone(),
+        epoch: 0,
+        protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+    };
+    let method = axum::http::Method::POST;
+    let body = b"{}";
+    let headers = instance
+        .relay
+        .authentication
+        .signed_headers(
+            &owner.instance_id,
+            &owner,
+            &method,
+            &uri,
+            axum::http::HeaderMap::new(),
+            body,
+        )
+        .unwrap();
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .request(method, format!("{}{uri}", instance.address))
+        .headers(headers)
+        .body(body.as_slice())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(
+        layer2_core::agent_ownership::OwnershipStore::owner(store.as_ref(), &id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(instance.relay.available_slots(capacity::Class::Control), 84);
+}

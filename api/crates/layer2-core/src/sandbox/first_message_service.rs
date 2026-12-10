@@ -1,3 +1,4 @@
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
@@ -5,8 +6,7 @@ use super::first_message_dispatch::PreparedFirstMessage;
 use super::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, AgentOperationService,
-    AgentRuntimeTarget, AgentStatus, AgentWorkStep, FirstMessageDelivery, FirstMessageFailure,
-    FirstMessageRecord,
+    AgentRuntimeTarget, AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
 };
 
 #[path = "first_message_budget.rs"]
@@ -334,9 +334,12 @@ pub(super) fn require_work_authority(
     agent: &Agent,
     authority: &AgentWorkAuthority,
 ) -> Result<(), AgentOperationError> {
-    if agent.work.step != AgentWorkStep::DispatchFirstMessage
-        || !agent.work.owns(&authority.holder, authority.fence)
-    {
+    if agent.operation_lease().is_none_or(|lease| {
+        lease.op_kind != MajorOpKind::Turn
+            || lease.phase != OpExecPhase::Executing
+            || lease.owner_member != authority.holder
+            || lease.op_fence != authority.fence
+    }) {
         return Err(AgentOperationError::StaleWorkAuthority);
     }
     Ok(())

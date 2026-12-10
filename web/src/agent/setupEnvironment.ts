@@ -19,7 +19,7 @@ export function setupEnvironmentRoute(
     observation?.stale !== false ||
     sandbox.id !== sandboxId ||
     sandbox.owner !== viewerId ||
-    !['provisioning', 'installing'].includes(sandbox.status)
+    sandbox.status !== 'provisioning'
   )
     return undefined;
   return { kind: 'sandbox', sandboxId: sandbox.id } as const;

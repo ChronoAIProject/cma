@@ -1,204 +1,176 @@
 use super::*;
-use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
-use layer2_core::sandbox::store::{
-    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
-    SandboxTransaction, SandboxTransactionStore,
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::CompensationDebtKind;
+use std::time::{Duration, SystemTime};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() {
+async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     let (client, name) = database("missing_runtime_stop").await;
-    let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    store.missing_runtime_stop_enabled = true;
-    let mut cases = Vec::new();
-    for suffix in ["missing_runtime", "overlap", "other_parent"] {
-        let (mut parent, mut tree, agent) = claimed_agent_work_fixture(&store, suffix).await;
-        let mut agent = ready_publication_claim(agent, "retained-conversation");
-        agent.status = AgentStatus::Ready;
-        agent.ready_at = Some(NOW.into());
-        agent.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-        let due = if suffix == "overlap" {
-            NOW
-        } else {
-            "9999-12-31T23:59:59Z"
-        };
-        agent.work.schedule(AgentWorkStep::CloseProcess, due.into());
-        agent.work.attempts = 13;
-        replace_agent_fixture(&store, &agent).await;
-        tree.transition(WorktreeStatus::Ready).unwrap();
-        replace_worktree_fixture(&store, &tree).await;
-        let previous = parent.revision;
-        parent.begin_retirement(NOW.into()).unwrap();
-        parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
-        parent.lifecycle.runtime_generation_high_water = 1;
-        parent.work.ready_at = "9999-12-31T23:59:59Z".into();
-        parent.work.attempts = 13;
-        store.save_sandbox(previous, parent.clone()).await.unwrap();
-        cases.push((parent, tree, agent));
-    }
-    let (parent, tree, before) = cases.remove(0);
-    let (overlap_parent, _, overlap_agent) = cases.remove(0);
-    let (_, _, other) = cases.remove(0);
-    let now = std::time::SystemTime::now();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (mut parent, mut tree, claimed) =
+        claimed_agent_work_fixture(&store, "missing_runtime").await;
+    let (_, _, unrelated) = claimed_agent_work_fixture(&store, "other_parent").await;
+    let mut child = ready_publication_claim(claimed, "retained-conversation");
+    let predecessor = child.operation_lease().cloned().unwrap();
+    child.status = AgentStatus::Ready;
+    child.ready_at = Some(NOW.into());
+    let now = SystemTime::now();
     let at = layer2_core::rfc3339_at(now);
-    let expires = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(120));
-    let overlap_claim = store
-        .claim_agent_work(&overlap_agent.id, "worker", at.clone(), expires.clone())
+    child
+        .request_stop(AgentStopReason::SandboxRetired, at.clone())
+        .unwrap();
+    child.work.settle(at.clone());
+    let lease = ActiveOpLease::successor(
+        Some(&predecessor),
+        "fixture-missing-runtime-stop".into(),
+        MajorOpKind::StopAgent,
+        "worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    replace_agent_fixture(&store, &child).await;
+    let result = store
+        .agents
+        .update_one(
+            doc! {"_id": child.id.as_str(), "revision": i64::try_from(child.revision).unwrap()},
+            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()}},
+        )
         .await
-        .unwrap()
         .unwrap();
-    let lease = overlap_claim.work.lease.as_ref().unwrap();
-    let backoff = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(1800));
-    let mut denied = overlap_claim.clone();
-    denied
-        .work
-        .retry("worker", lease.fence, backoff.clone())
+    assert_eq!(result.matched_count, 1);
+    child.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(
+        store.get_agent(&child.id).await.unwrap().as_ref(),
+        Some(&child)
+    );
+    tree.transition(WorktreeStatus::Ready).unwrap();
+    replace_worktree_fixture(&store, &tree).await;
+
+    let home = native_home(&parent.id);
+    parent.lifecycle.home = Some(Box::new(home.clone()));
+    parent.runtime = None;
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.credential.current = None;
+    parent.credential.delivered = false;
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()},
+        )
+        .await
         .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    assert!(parent.runtime.is_none());
+
+    let backoff = layer2_core::rfc3339_at(now + Duration::from_secs(1800));
+    let fence = lease.op_fence;
+    let mut denied = child.clone();
+    denied.work.attempts += 1;
+    denied.work.ready_at.clone_from(&backoff);
     denied.revision += 1;
     denied.updated_at.clone_from(&at);
-    denied.conversation.last_seq += 1;
     let refusal = AgentWorkMutation {
-        expected_agent_revision: overlap_claim.revision,
+        expected_agent_revision: child.revision,
         holder: "worker".into(),
-        fence: lease.fence,
+        fence,
         agent: denied,
         worktree: None,
         appended_at: at.clone(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "agent_cleanup_unavailable".into(),
-                detail: "provider read refused".into(),
-            },
-        }],
+        agent_logs: Vec::new(),
     };
     let capacity = layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry(
-        &overlap_claim,
-        None,
-        "worker",
-        lease.fence,
-        &at,
-        &backoff,
+        &child, None, "worker", fence, &at, &backoff,
     )
     .unwrap();
-    resume(&store, overlap_parent, &at).await;
-    assert_eq!(
-        store.commit_agent_work(refusal).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        store.commit_agent_work(capacity).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let expected_revision = parent.revision;
-    let parent = resume(&store, parent, &at).await;
-    drop(store);
-    let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    store.missing_runtime_stop_enabled = true;
-    let resumed_overlap = store.get_agent(&overlap_claim.id).await.unwrap().unwrap();
-    assert!(resumed_overlap.work.lease.is_none());
-    assert_eq!(resumed_overlap.work.ready_at, at);
-    assert_eq!(resumed_overlap.work.attempts, overlap_claim.work.attempts);
-    assert_eq!(
-        resumed_overlap.conversation.last_seq,
-        overlap_claim.conversation.last_seq
-    );
-    let fresh = store
-        .claim_agent_work(
-            &overlap_claim.id,
-            "replacement",
-            at.clone(),
-            expires.clone(),
-        )
+    let before = store.agent_log(&child.id, 0, 20).await.unwrap();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retire-missing-runtime",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = store
+        .seal_retirement_with_wake(&request, |id, _| assert_eq!(id, &parent.id))
         .await
         .unwrap()
-        .unwrap();
-    assert!(at < backoff && fresh.work.ready_at == at);
-    assert!(fresh.work.lease.as_ref().unwrap().fence > lease.fence);
-    let woken = store.get_agent(&before.id).await.unwrap().unwrap();
-    assert_eq!(woken.revision, before.revision + 1);
-    assert_eq!(woken.work.ready_at, at);
-    assert_eq!(woken.work.attempts, before.work.attempts);
-    assert_eq!(store.get_agent(&other.id).await.unwrap(), Some(other));
+    else {
+        panic!("the original parent must seal");
+    };
 
-    let claimed = store
-        .claim_agent_work(&woken.id, "worker", at.clone(), expires)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace = store
-        .get_workspace(&claimed.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut next = claimed.clone();
-    next.work
-        .advance("worker", fence, AgentWorkStep::PublishStopped, at.clone())
-        .unwrap();
-    next.revision += 1;
-    next.updated_at.clone_from(&at);
-    next.conversation.last_seq += 1;
-    let mutation = AgentWorkMutation {
-        expected_agent_revision: claimed.revision,
-        holder: "worker".into(),
-        fence,
-        agent: next.clone(),
-        worktree: None,
-        appended_at: at,
-        sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::CloseProcess,
-        }],
-    };
-    let mut parents = AgentWorkPublicationParents {
-        sandbox_revision: expected_revision,
-        workspace_revision: workspace.revision,
-        worktree_revision: tree.revision,
-        lineage: AgentWorkPublicationLineage::Authorized,
-    };
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
-        store
-            .try_publish_agent_work(mutation.clone(), parents)
-            .await,
+        peer.commit_agent_work(refusal).await,
         Err(SandboxStoreError::Conflict)
     );
-    parents.sandbox_revision = parent.revision;
-    let mut stale_child = mutation.clone();
-    stale_child.expected_agent_revision -= 1;
     assert_eq!(
-        store.try_publish_agent_work(stale_child, parents).await,
-        Ok(AgentWorkPublication::KnownAborted)
+        peer.commit_agent_work(capacity).await,
+        Err(SandboxStoreError::Conflict)
     );
-    assert_eq!(store.get_agent(&claimed.id).await.unwrap(), Some(claimed));
+    let closed = peer.get_agent(&child.id).await.unwrap().unwrap();
+    assert_eq!(closed.status, AgentStatus::Deleted);
+    assert_eq!(closed.worktree_id, child.worktree_id);
+    assert!(closed.work.lease.is_none());
+    assert!(closed.operation_lease().is_none());
     assert_eq!(
-        store.try_publish_agent_work(mutation, parents).await,
-        Ok(AgentWorkPublication::Published)
+        peer.get_agent(&unrelated.id).await.unwrap(),
+        Some(unrelated)
     );
-    assert_eq!(store.get_agent(&next.id).await.unwrap(), Some(next));
+    assert_eq!(
+        peer.get_worktree(&tree.id).await.unwrap().unwrap().status,
+        WorktreeStatus::Removed
+    );
+    let after = peer.agent_log(&child.id, 0, 20).await.unwrap();
+    assert!(after.starts_with(&before));
+    assert_eq!(
+        after
+            .iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::Deleted))
+            .count(),
+        1
+    );
+
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let pending = peer
+        .outbox_debts()
+        .due_in(&[shard], now_ms, 10)
+        .await
+        .unwrap();
+    let [debt] = pending.as_slice() else {
+        panic!("missing runtime must preserve the original home obligation");
+    };
+    assert_eq!(debt.kind, CompensationDebtKind::HomeStorageRelease);
+    assert_eq!(debt.origin_fence, Some(receipt.op_fence));
+    let target = RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        peer.publish_retirement(&target, now_ms, Duration::ZERO)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    let held = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(held.status, SandboxStatus::Retiring);
+    assert_eq!(held.lifecycle.home.as_deref(), Some(&home));
+    assert!(held.purge_after.is_none());
+    assert_eq!(
+        peer.seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    assert_eq!(peer.agent_log(&child.id, 0, 20).await.unwrap(), after);
     client.database(&name).drop().await.unwrap();
-}
-
-async fn resume(store: &MongoSandboxStore, mut parent: Sandbox, at: &str) -> Sandbox {
-    let expected_revision = parent.revision;
-    parent.work.schedule(SandboxWorkStep::StopAgents, at.into());
-    parent.revision += 1;
-    parent.updated_at = at.into();
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision,
-            sandbox: Box::new(parent.clone()),
-            event_at: at.into(),
-            event: SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Retiring,
-                to: SandboxStatus::Retiring,
-            },
-        })
-        .await
-        .unwrap();
-    parent
 }

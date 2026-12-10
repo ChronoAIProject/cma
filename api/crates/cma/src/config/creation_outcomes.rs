@@ -25,7 +25,7 @@ impl CreationOutcomesConfig {
         Ok(value)
     }
 
-    pub(super) fn from_lookup(
+    pub(crate) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         if !super::features::flag(lookup, "CHRONO_SANDBOX_CREATION_OUTCOME_LOOKUP_ENABLED")? {
