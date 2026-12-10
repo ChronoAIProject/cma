@@ -422,6 +422,7 @@ FROM runtime-application-inputs AS runtime-qualification
 RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma-codex-source,readonly \
     --mount=type=bind,source=api/crates/layer3-adapter/src/runtime_control_relay.py,target=/tmp/runtime_control_relay.py,readonly \
     cp -a /payload/. / \
+    && q() { "$@" || echo "QUALFAIL exit=$? :: $*" >> /tmp/qualfail; } \
     && test -x /usr/local/bin/codex-acp \
     && test "$(/usr/local/bin/codex-acp --version)" = "cma-codex-acp ${CODEX_ACP_VERSION}" \
     && case "${TARGETARCH}" in \
@@ -431,15 +432,17 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     esac \
     && export CMA_CODEX_TEST_NATIVE_BINARY="/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-${platform}/vendor/${target}/bin/codex" \
     && export CMA_ACP_TEST_BRIDGE=/usr/local/bin/codex-acp \
-    && node --test /tmp/cma-codex-source/native_stop_seal.test.cjs /tmp/cma-codex-source/interrupt_reap.test.cjs \
-    && env CMA_RUNTIME_TEST_BINARY=/usr/local/bin/layer4-runtime CMA_CODEX_TEST_BINARY=/usr/local/bin/codex CMA_ACP_TEST_BRIDGE=/usr/local/bin/codex-acp \
+    && q node --test /tmp/cma-codex-source/native_stop_seal.test.cjs /tmp/cma-codex-source/interrupt_reap.test.cjs \
+    && q env CMA_RUNTIME_TEST_BINARY=/usr/local/bin/layer4-runtime CMA_CODEX_TEST_BINARY=/usr/local/bin/codex CMA_ACP_TEST_BRIDGE=/usr/local/bin/codex-acp \
       node --test /tmp/cma-codex-source/repository_task.test.cjs /tmp/cma-codex-source/initial_task.test.cjs /tmp/cma-codex-source/suggested_reply.test.cjs /tmp/cma-codex-source/recorded_output.test.cjs /tmp/cma-codex-source/composer_completion.test.cjs /tmp/cma-codex-source/plan_progress.test.cjs \
-    && node --test /tmp/cma-codex-source/native_process_identity.test.cjs \
-    && node --test /tmp/cma-codex-source/persist_conversations.test.cjs /tmp/cma-codex-source/subscription_auth.test.cjs /tmp/cma-codex-source/native_tools.test.cjs /tmp/cma-codex-source/managed_model_catalog.test.cjs /tmp/cma-codex-source/live_skill_install.test.cjs /tmp/cma-codex-source/runtime_observations.test.cjs /tmp/cma-codex-source/required_access_tool.test.cjs /tmp/cma-codex-source/session_commands.test.cjs /tmp/cma-codex-source/agent_instructions.test.cjs /tmp/cma-codex-source/retained_context.test.cjs /tmp/cma-codex-source/endpoint_migration.test.cjs /tmp/cma-codex-source/turn_steering.test.cjs /tmp/cma-codex-source/open_completion_native.test.cjs /tmp/cma-codex-source/recovery_rejoin_native.test.cjs \
-    && python3 /tmp/cma-codex-source/recovery_test.py \
-    && python3 /tmp/cma-codex-source/recovery_desktop_test.py \
-    && node --test /tmp/cma-codex-source/recovery_native.test.cjs \
+    && q node --test /tmp/cma-codex-source/native_process_identity.test.cjs \
+    && q node --test /tmp/cma-codex-source/persist_conversations.test.cjs /tmp/cma-codex-source/subscription_auth.test.cjs /tmp/cma-codex-source/native_tools.test.cjs /tmp/cma-codex-source/managed_model_catalog.test.cjs /tmp/cma-codex-source/live_skill_install.test.cjs /tmp/cma-codex-source/runtime_observations.test.cjs /tmp/cma-codex-source/required_access_tool.test.cjs /tmp/cma-codex-source/session_commands.test.cjs /tmp/cma-codex-source/agent_instructions.test.cjs /tmp/cma-codex-source/retained_context.test.cjs /tmp/cma-codex-source/endpoint_migration.test.cjs /tmp/cma-codex-source/turn_steering.test.cjs /tmp/cma-codex-source/open_completion_native.test.cjs /tmp/cma-codex-source/recovery_rejoin_native.test.cjs \
+    && q python3 /tmp/cma-codex-source/recovery_test.py \
+    && q python3 /tmp/cma-codex-source/recovery_desktop_test.py \
+    && q node --test /tmp/cma-codex-source/recovery_native.test.cjs \
+    && { echo "===== QUALIFICATION SUMMARY ====="; cat /tmp/qualfail 2>/dev/null || echo "no failing command"; echo "===== END SUMMARY ====="; } \
     && test ! -e /tmp/cma-checkpoints \
+    && test ! -s /tmp/qualfail \
     && mkdir /out && printf 'qualified\n' > /out/qualification
 
 FROM runtime-tools AS runtime-tool-payload
