@@ -124,31 +124,63 @@ async fn repeated_replacement_failures_leave_the_desktop_terminal() {
 }
 
 #[tokio::test]
-async fn exit_before_initial_readiness_does_not_start_recovery() {
+async fn reaped_initial_failure_can_be_replaced_by_an_authenticated_display() {
+    let root = TestDirectory::new();
+    let ready = root.0.join("ready");
+    std::fs::write(&ready, b"").unwrap();
     let mut command = Command::new("/bin/sh");
     command.args(["-c", r#"printf '\001\002'"#]);
-    let (first_ready, confirmed) = oneshot::channel();
-    let (state, current) = watch::channel(State::Starting);
-    let (_stop, shutdown) = watch::channel(false);
-    let mut driver = Recovery {
-        state,
-        shutdown,
-        budget: RestartBudget::new(),
-        identity: watch::Sender::new(None),
-        startup_limit: SHORT_STARTUP_LIMIT,
-    };
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        driver.run(
-            fixture_process(command),
-            || async { panic!("exit before initial readiness cannot authorize launch") },
-            Some(first_ready),
-        ),
-    )
-    .await
-    .unwrap();
-    assert!(confirmed.await.is_err());
-    assert!(matches!(*current.borrow(), State::Failed));
+    let initial = fixture_process(command);
+    let first_pid = initial.child.id().unwrap() as i32;
+    let first_token = initial.websocket_token().to_owned();
+    let (state, mut current) = watch::channel(State::Starting);
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        let mut driver = Recovery {
+            state,
+            shutdown,
+            budget: RestartBudget::new(),
+            identity: watch::Sender::new(None),
+            startup_limit: SHORT_STARTUP_LIMIT,
+        };
+        driver
+            .run(
+                initial,
+                || {
+                    assert_eq!(unsafe { libc::kill(first_pid, 0) }, -1);
+                    assert_eq!(
+                        std::io::Error::last_os_error().raw_os_error(),
+                        Some(libc::ESRCH)
+                    );
+                    std::future::ready(Ok(Some(serving_process(&ready, None, false))))
+                },
+                None,
+            )
+            .await;
+    });
+    {
+        let state = current
+            .wait_for(|state| !matches!(state, State::Starting))
+            .await
+            .unwrap();
+        assert!(
+            matches!(*state, State::Restarting),
+            "a proved initial exit must enter recovery"
+        );
+    }
+    let replacement = ready_generation(&mut current).await;
+    assert_ne!(replacement.token(), first_token);
+    let mut stream = connect(&replacement, DISPLAY_URL).await.unwrap();
+    assert_eq!(
+        stream.next().await.unwrap().unwrap(),
+        Message::Binary(b"RFB 003.008\n".to_vec())
+    );
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!replacement.active());
 }
 
 #[tokio::test]
