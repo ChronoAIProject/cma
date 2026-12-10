@@ -104,7 +104,7 @@ for (const width of [390, 1440]) {
   }
 }
 
-test('the emitted shell authorizes its exact renderer bytes', async ({ request }) => {
+test('the emitted shell authorizes its exact renderer bytes', async ({ page, request }) => {
   const response = await request.get('/html-preview-renderer.html');
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-security-policy']).toBe(
@@ -113,7 +113,12 @@ test('the emitted shell authorizes its exact renderer bytes', async ({ request }
   expect(response.headers()['referrer-policy']).toBe('no-referrer');
   expect(response.headers()['cache-control']).toBe('no-store');
   const html = await response.text();
-  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
+  const scripts = await page.evaluate((markup) => {
+    const document = new DOMParser().parseFromString(markup, 'text/html');
+    return Array.from(document.querySelectorAll('script'), (script) => script.textContent);
+  }, html);
+  expect(scripts).toHaveLength(1);
+  const [script] = scripts;
   expect(script).toBeTruthy();
   expect(html).toContain(`'sha256-${createHash('sha256').update(script!).digest('base64')}'`);
   expect(html).not.toContain("'unsafe-inline'");
