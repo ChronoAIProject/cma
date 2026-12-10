@@ -1,4 +1,6 @@
 use super::*;
+use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
+use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
 
 async fn failpoint_fixture() -> (Client, Client, String, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
@@ -17,6 +19,103 @@ async fn disable(admin: &Client) {
         .run_command(doc! {"configureFailPoint":"failCommand", "mode":"off"})
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn queued_cancellation_retries_two_streaming_write_conflicts_back_to_back() {
+    let (admin, client, name, app) = failpoint_fixture().await;
+    let (stream, agent, parent) = fixture(&name, &admin).await;
+    stream
+        .reserve_command(live_request(&agent, &parent, "active-turn"))
+        .await
+        .unwrap();
+    let claimed = stream
+        .claim_next_command(claim_request(&agent, "worker", &layer2_core::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = &claimed.work.lease.as_ref().unwrap().claim;
+    stream
+        .commit_agent_conversation(message_mutation(&agent, &parent, claim))
+        .await
+        .unwrap();
+    let agent = stream.get_agent(&agent.id).await.unwrap().unwrap();
+    let active_turn = agent.conversation.active_turn.unwrap();
+    let runtime_generation = agent.conversation.runtime_generation.unwrap();
+    let mut requests = Vec::new();
+    for (source_key, cancellation_key) in [("first", "cancel-first"), ("second", "cancel-second")] {
+        let source = record(
+            stream
+                .reserve_command(live_request(&agent, &parent, source_key))
+                .await
+                .unwrap(),
+        );
+        requests.push(cancellation(&agent, &parent, &source, cancellation_key));
+    }
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        std::sync::Arc::new(stream.clone()),
+        std::sync::Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
+    let mut assembly = AgentMessageAssembly::default();
+    let mut previous_revision = agent.revision;
+    for request in requests {
+        let configured = admin.database("admin").run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
+            "data": {"failCommands": ["update"], "appName": &app, "blockConnection": true,
+                "blockTimeMS": 2000_i32, "errorCode": 112_i32,
+                "errorLabels": ["TransientTransactionError"]},
+        }).await.unwrap();
+        let count = configured.get_i64("count")
+            .or_else(|_| configured.get_i32("count").map(i64::from))
+            .unwrap();
+        let command_id = request.target.source_command_id.clone();
+        let (cancelled, streamed) = tokio::join!(
+            store.cancel_queued_response(request),
+            async {
+                admin.database("admin").run_command(doc! {
+                    "waitForFailPoint": "failCommand", "timesEntered": count + 1, "maxTimeMS": 5000_i32,
+                }).await.unwrap();
+                for _ in 0..32 {
+                    let result = recorder
+                        .record_update(
+                            &agent.id,
+                            runtime_generation,
+                            &mut assembly,
+                            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                                ContentChunk::new(ContentBlock::from("streamed text ")),
+                            )),
+                            layer2_core::now_rfc3339(),
+                        )
+                        .await
+                        .unwrap();
+                    assert!(result.appended.iter().any(|entry| matches!(
+                        &entry.kind,
+                        AgentLogKind::AgentMessageDelta { content, .. } if content == "streamed text "
+                    )));
+                }
+                stream.get_agent(&agent.id).await.unwrap().unwrap()
+            }
+        );
+        disable(&admin).await;
+        assert_eq!(streamed.revision, previous_revision + 32);
+        previous_revision = streamed.revision;
+        let result = applied(cancelled.unwrap());
+        assert_eq!(result.response.status, AgentResponseStatus::Cancelled);
+        assert_eq!(result.response.receipt.envelope.command_id, command_id);
+        assert_eq!(result.record.receipt.event_cursor, streamed.conversation.last_seq);
+    }
+    assert_eq!(
+        stream.get_agent(&agent.id).await.unwrap().unwrap().conversation.active_turn,
+        Some(active_turn)
+    );
+    admin.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]

@@ -21,15 +21,25 @@ pub(super) async fn queued(
             .await
             .unwrap(),
     );
-    let mut command = live_request(&agent, &parent, "queued-cancel");
+    let request = cancellation(&agent, &parent, &source, "queued-cancel");
+    (store, agent, parent, request, source)
+}
+
+fn cancellation(
+    agent: &Agent,
+    parent: &Sandbox,
+    source: &AdmittedAgentCommand,
+    key: &str,
+) -> QueuedCancellationReservation {
+    let mut command = live_request(agent, parent, key);
     command.envelope.command = AgentCommand::Interrupt;
     command.envelope.request_fingerprint = command.envelope.command.fingerprint().unwrap();
     command.response_id = None;
-    let mut audit = super::audit_tests::personal_audit(&agent, &parent);
+    let mut audit = super::audit_tests::personal_audit(agent, parent);
     audit.capability = layer2_core::resource_access::ResourceCapability::OperateAgent;
     audit.observations[0].capabilities = vec![audit.capability];
     command.admission_audit = Some(audit);
-    let request = QueuedCancellationReservation {
+    QueuedCancellationReservation {
         command,
         target: QueuedCancellationTarget {
             response_id: source.receipt.response_id.clone().unwrap(),
@@ -38,8 +48,7 @@ pub(super) async fn queued(
         },
         observed_agent_revision: agent.revision,
         agent_created_at: agent.created_at.clone(),
-    };
-    (store, agent, parent, request, source)
+    }
 }
 
 fn applied(outcome: QueuedCancellationOutcome) -> AdmittedQueuedCancellation {
@@ -178,7 +187,7 @@ async fn queued_cancellation_releases_only_the_exact_claim_and_old_worker_cannot
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_cancellation_cannot_replace_a_dispatch_binding_or_stale_authority() {
+async fn queued_cancellation_preserves_a_dispatch_binding_across_source_revisions() {
     let (client, name) = database("queued_cancellation_bound").await;
     let (store, agent, parent, mut request, _) = queued(&name, &client).await;
     let claimed = store
@@ -193,15 +202,12 @@ async fn queued_cancellation_cannot_replace_a_dispatch_binding_or_stale_authorit
         .unwrap();
     let bound = store.get_command(&claim.command_id).await.unwrap().unwrap();
     let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
-    request.target.expected_command_revision = bound.revision;
+    assert_ne!(request.observed_agent_revision, agent.revision);
     assert_eq!(
-        store
-            .cancel_queued_response(request.clone())
-            .await
-            .unwrap_err(),
-        CommandLedgerError::Conflict
+        store.cancel_queued_response(request.clone()).await.unwrap(),
+        QueuedCancellationOutcome::NotAdmitted
     );
-    request.observed_agent_revision = agent.revision;
+    request.target.expected_command_revision = bound.revision;
     assert_eq!(
         store.cancel_queued_response(request).await.unwrap_err(),
         CommandLedgerError::Conflict
