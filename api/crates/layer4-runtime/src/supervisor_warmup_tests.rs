@@ -412,6 +412,23 @@ done
         use std::os::unix::fs::MetadataExt;
 
         let (fixture, supervisor, request) = retained_batch().await;
+        let right_home = fixture.config.agent_home("right");
+        let transcript = right_home.join("sessions/retained.jsonl");
+        let git_file = std::path::Path::new(&request.request.agents[2].cwd).join(".git");
+        let git_bytes = std::fs::read(&git_file).unwrap();
+        let registration = git_file
+            .parent()
+            .unwrap()
+            .join(
+                std::str::from_utf8(&git_bytes)
+                    .unwrap()
+                    .trim()
+                    .strip_prefix("gitdir: ")
+                    .unwrap(),
+            )
+            .join("gitdir");
+        let registration_bytes = std::fs::read(&registration).unwrap();
+        let history = std::fs::read(&transcript).unwrap();
         for name in ["left", "right"] {
             let home = fixture.config.agent_home(name);
             let path = home.parent().unwrap().join("slot.json");
@@ -436,9 +453,17 @@ done
         else {
             panic!("expected retained conversation after device renumbering and refusal for changed inode: {:?}", response.receipt.agents);
         };
-        assert_eq!(left.conversation_id, request.request.agents[0].conversation_id);
+        assert_eq!(
+            left.conversation_id,
+            request.request.agents[0].conversation_id
+        );
         assert_eq!(right.agent_id.as_str(), "right");
         assert_eq!(right.code, "agent_slot_identity_changed");
+        assert!(!supervisor.has_dormant_slot("right").await);
+        assert!(supervisor.bridge("right").await.is_none());
+        assert_eq!(std::fs::read(transcript).unwrap(), history);
+        assert_eq!(std::fs::read(git_file).unwrap(), git_bytes);
+        assert_eq!(std::fs::read(registration).unwrap(), registration_bytes);
     }
 
     #[tokio::test]

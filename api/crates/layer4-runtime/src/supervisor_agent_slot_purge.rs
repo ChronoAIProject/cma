@@ -89,7 +89,7 @@ impl Supervisor {
             {
                 return Err(invalid_slot_record());
             }
-            expected_home.require(&self.config.agent_home(slot.as_str()))
+            expected_home.require(&self.config.home, &self.config.agent_home(slot.as_str()))
         };
         let installed = crate::agent_skill_install::install_guarded(
             &self.config,
@@ -136,7 +136,7 @@ impl Supervisor {
                     || current.conversation.is_some()
                     || current.writer.is_some()
                     || (current.home_identity.is_none()
-                        && DirectoryIdentity::inspect(&home)?.is_some())
+                        && DirectoryIdentity::inspect(&config.home, &home)?.is_some())
                 {
                     return Err(invalid_slot_record());
                 }
@@ -229,7 +229,7 @@ impl Supervisor {
                     &target.workspace,
                     &target.name,
                 );
-                if DirectoryIdentity::inspect(&path)?.is_some() {
+                if DirectoryIdentity::inspect(&self.config.home, &path)?.is_some() {
                     match self
                         .verify_purge_conflict_cleanup_absence(
                             permit,
@@ -275,8 +275,11 @@ impl Supervisor {
             {
                 return Ok(Err(refusal));
             }
-        } else if DirectoryIdentity::inspect(&self.config.agent_home(request.slot.as_str()))?
-            .is_some()
+        } else if DirectoryIdentity::inspect(
+            &self.config.home,
+            &self.config.agent_home(request.slot.as_str()),
+        )?
+        .is_some()
         {
             return Err(invalid_slot_record());
         }
