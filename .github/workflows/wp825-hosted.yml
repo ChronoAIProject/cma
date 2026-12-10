@@ -48,7 +48,7 @@ jobs:
           export B5_OUT="$RUNNER_TEMP/b5"
           mkdir "$B5_OUT"
           git rev-parse HEAD HEAD:api > "$B5_OUT/source.txt"
-          for run in {1..20}; do
+          for run in {1..35}; do
             mode=trace$run
             export B5_MODE="$mode"
             runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
@@ -81,7 +81,7 @@ jobs:
               if (e.op==="query" && e.nreturned===1 && !c.projection) continue;
               const changes=Object.keys(u.$set||{}), values={};
               for(const k of changes.filter(k=>/^op_(retry_at_ms|attempt|rollback_cause|committed_phase|lease)(\.|$)/.test(k))) values[k]=u.$set[k];
-              print(EJSON.stringify({at:e.ts,op:e.op,opname:Object.keys(c)[0],fields:Object.keys(c.projection||{}),predicate:e.nreturned===0||e.nMatched===0?q:undefined,changes,values,unset:Object.keys(u.$unset||{}),nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
+              print(EJSON.stringify({at:e.ts,op:e.op,opname:Object.keys(c)[0],fields:Object.keys(c.projection||{}),predicate:e.nreturned===0||e.nMatched===0?q:undefined,changes,values,pipeline:Array.isArray(u)?u.map(stage=>Object.keys(stage.$set||stage)):undefined,error:e.errCode,errorName:e.errName,writeConflicts:e.writeConflicts,txnNumber:e.txnNumber,unset:Object.keys(u.$unset||{}),nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
             }
           }
           })()
