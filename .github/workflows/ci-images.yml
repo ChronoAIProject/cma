@@ -283,6 +283,7 @@ jobs:
           path: |
             ${{ runner.temp }}/runtime-image-evidence.json
             ${{ runner.temp }}/runtime-layer-hygiene.json
+            ${{ runner.temp }}/runtime-vulnerabilities.json
           if-no-files-found: "error"
           retention-days: 90
       -
