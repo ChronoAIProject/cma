@@ -63,7 +63,7 @@ async fn binding_recorded_manifest_survives_runtime_policy_and_refuses_checksum_
 }
 
 async fn fixture_collections(database: &mongodb::Database) {
-    // Model the pre-existing namespaces independently of either migration.
+    // Explicit disposable setup; no production bootstrap executor is shipped.
     for &collection in bindings::COLLECTIONS {
         database.create_collection(collection).await.unwrap();
     }

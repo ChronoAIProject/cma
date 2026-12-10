@@ -1,4 +1,3 @@
-use super::super::binding_collections as bootstrap;
 use super::*;
 use crate::store::{
     bindings::{binding_fixture, schema::COLLECTIONS, BindingCollections},
@@ -14,7 +13,7 @@ const PARTIAL: &str = "binding collection bootstrap refused: partial binding sch
 async fn apply_bootstrap(db: &Database) -> Result<Value> {
     let step = Step::parse(ID)?;
     let ledger = ledger::Ledger::for_step(db.client().clone(), db.clone(), step);
-    bootstrap::apply(&ledger, db, &identity()).await
+    apply_indexes(&ledger, db, &identity()).await
 }
 
 async fn serving_store(db: &Database) -> MongoSandboxStore {
@@ -29,11 +28,6 @@ async fn serving_store(db: &Database) -> MongoSandboxStore {
 #[ignore = "requires disposable replica-set MongoDB"]
 async fn fresh_binding_collections_then_indexes_admit_the_first_binding() {
     let (_, db, _) = fixture().await;
-    assert_eq!(
-        bootstrap::plan(&db).await.unwrap()["missing_collections"],
-        5
-    );
-    assert!(db.list_collection_names().await.unwrap().is_empty());
     let bootstrap = apply_bootstrap(&db)
         .await
         .expect("bootstrap a fresh database");
@@ -79,7 +73,6 @@ async fn fresh_binding_collections_then_indexes_admit_the_first_binding() {
 async fn partial_binding_collections_refuse_before_writing() {
     let (_, db, _) = fixture().await;
     db.create_collection(COLLECTIONS[0]).await.unwrap();
-    assert_eq!(bootstrap::plan(&db).await.unwrap_err(), PARTIAL);
     assert_eq!(apply_bootstrap(&db).await.unwrap_err(), PARTIAL);
     assert_eq!(db.list_collection_names().await.unwrap(), [COLLECTIONS[0]]);
     db.drop().await.unwrap();
@@ -95,10 +88,6 @@ async fn upgraded_binding_collections_need_no_bootstrap() {
     startup_ddl::apply_binding_indexes_for_test(&db)
         .await
         .unwrap();
-    assert_eq!(
-        bootstrap::plan(&db).await.unwrap()["missing_collections"],
-        0
-    );
     let first = binding_fixture();
     serving_store(&db)
         .await
@@ -118,47 +107,4 @@ async fn upgraded_binding_collections_need_no_bootstrap() {
         Some(first)
     );
     db.drop().await.unwrap();
-}
-
-#[test]
-fn bootstrap_authority_only_creates_its_five_namespaces() {
-    let step = Step::parse(ID).unwrap();
-    assert!(Step::ALL
-        .windows(2)
-        .any(|w| w == [step, Step::BindingIndexes]));
-    for apply in [false, true] {
-        let role = authority::role_for("fixture", apply, step);
-        let privileges = role.get_array("privileges").unwrap();
-        let grant = |collection: &str| {
-            privileges
-                .iter()
-                .filter_map(|v| v.as_document())
-                .find(|v| {
-                    v.get_document("resource")
-                        .unwrap()
-                        .get_str("collection")
-                        .unwrap()
-                        == collection
-                })
-                .map(|v| v.get_array("actions").unwrap().as_slice())
-        };
-        assert_eq!(
-            privileges.len(),
-            2 + if apply { COLLECTIONS.len() } else { 0 }
-        );
-        assert_eq!(
-            grant(""),
-            Some([mongodb::bson::Bson::from("listCollections")].as_slice())
-        );
-        for name in COLLECTIONS {
-            if apply {
-                assert_eq!(
-                    grant(name),
-                    Some([mongodb::bson::Bson::from("createCollection")].as_slice())
-                );
-            } else {
-                assert!(grant(name).is_none());
-            }
-        }
-    }
 }

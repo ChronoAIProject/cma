@@ -1,10 +1,10 @@
 //! The explicit manifest registry is also the migrator's reader floor.
 use super::{
     activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
-    agent_log_segments, agent_log_source_keys, agent_owner_index, binding_collections,
-    binding_indexes, collection_indexes, command_cohort_index, command_review_index,
-    legacy_answer_proofs, measured_batches, measured_custody, measured_index, opening_index,
-    runtime_switches, sandbox_usage_capture, turn_policy_index, usage_projections, Result,
+    agent_log_segments, agent_log_source_keys, agent_owner_index, binding_indexes,
+    collection_indexes, command_cohort_index, command_review_index, legacy_answer_proofs,
+    measured_batches, measured_custody, measured_index, opening_index, runtime_switches,
+    sandbox_usage_capture, turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -23,7 +23,6 @@ pub(super) enum Step {
     AgentLogSourceKeys,
     AgentLogActiveProofs,
     LegacyAnswerProofs,
-    BindingCollections,
     BindingIndexes,
     CommandCohort,
     CommandReview,
@@ -37,7 +36,7 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 22] = [
+    pub(super) const ALL: [Self; 21] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
         Self::MeasuredIndex,
@@ -54,7 +53,6 @@ impl Step {
         Self::TurnPolicyDue,
         Self::AgentLogSegments,
         Self::AgentLogSourceKeys,
-        Self::BindingCollections,
         Self::BindingIndexes,
         Self::CommandCohort,
         Self::CommandReview,
@@ -78,7 +76,6 @@ impl Step {
             Self::MeasuredIndex => measured_index::ID,
             Self::SandboxUsageCapture => sandbox_usage_capture::ID,
             Self::PlatformRuntimeSwitches => runtime_switches::ID,
-            Self::BindingCollections => binding_collections::ID,
             Self::BindingIndexes => binding_indexes::ID,
             Self::Activity => activity_indexes::ID,
             Self::ActivityPage => activity_page_index::ID,
@@ -104,7 +101,6 @@ impl Step {
             Self::MeasuredIndex => measured_index::checksum(),
             Self::SandboxUsageCapture => sandbox_usage_capture::checksum(),
             Self::PlatformRuntimeSwitches => runtime_switches::checksum(),
-            Self::BindingCollections => binding_collections::checksum(),
             Self::BindingIndexes => binding_indexes::checksum(),
             Self::Activity => activity_indexes::checksum(),
             Self::ActivityPage => activity_page_index::checksum(),
@@ -134,7 +130,6 @@ impl Step {
             Self::UsageProjections => usage_projections::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
             Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
-            Self::BindingCollections => self.collections().len() as i64,
             Self::BindingIndexes => 11,
             Self::Activity => 2,
             Self::ActivityPage | Self::ActivityAudit => 1,
@@ -161,9 +156,7 @@ impl Step {
             Self::LegacyAnswerProofs => &[legacy_answer_proofs::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
-            Self::BindingCollections | Self::BindingIndexes => {
-                crate::store::bindings::schema::COLLECTIONS
-            }
+            Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
             Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,
             Self::AgentOpening => &opening_index::COLLECTIONS,
@@ -175,7 +168,6 @@ impl Step {
     }
     pub(super) fn effect_field(self) -> &'static str {
         match self {
-            Self::BindingCollections => "created_collections",
             Self::AgentLogSegments | Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
                 "applied_schema_steps"
             }
@@ -221,9 +213,9 @@ impl Step {
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
             Self::LegacyAnswerProofs => legacy_answer_proofs::inspect(database).await,
-            Self::BindingCollections
-            | Self::SandboxUsageCapture
-            | Self::PlatformRuntimeSwitches => Err("migration requires schema-unit inspection"),
+            Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
+                Err("migration requires schema-unit inspection")
+            }
             Self::BindingIndexes => binding_indexes::inspect(database).await,
             Self::Activity => Ok(activity_indexes::inspect(database)
                 .await?

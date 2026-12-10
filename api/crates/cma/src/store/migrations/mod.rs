@@ -13,7 +13,6 @@ mod agent_log_segments;
 pub(in crate::store) mod agent_log_source_keys;
 mod agent_owner_index;
 mod billing_authority;
-mod binding_collections;
 mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
@@ -217,12 +216,6 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     ledger.preflight().await?;
     if command == "--migration-status" {
         return ledger.status().await;
-    }
-    if step == Step::BindingCollections {
-        return match identity {
-            Some(identity) => binding_collections::apply(&ledger, &database, &identity).await,
-            None => binding_collections::plan(&database).await,
-        };
     }
     if step == Step::AgentLogSegments {
         return match identity {

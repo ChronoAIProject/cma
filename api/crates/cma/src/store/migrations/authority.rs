@@ -12,12 +12,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
     let mut grants = vec![doc! {"resource":{"db":database,"collection":COLLECTION},
     "actions":if apply {vec!["find","insert","update","createCollection"]} else {vec!["find"]}}];
     for collection in step.collections() {
-        let actions = if step == Step::BindingCollections {
-            if !apply {
-                continue;
-            }
-            vec!["createCollection"]
-        } else if matches!(step, Step::BindingIndexes | Step::SandboxUsageCapture) {
+        let actions = if matches!(step, Step::BindingIndexes | Step::SandboxUsageCapture) {
             let mut actions = vec!["listIndexes", "find"];
             if apply {
                 actions.push("createIndex");
@@ -50,7 +45,6 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
     if matches!(
         step,
         Step::AgentLogSegments
-            | Step::BindingCollections
             | Step::BindingIndexes
             | Step::SandboxUsageCapture
             | Step::MeasuredCustody
