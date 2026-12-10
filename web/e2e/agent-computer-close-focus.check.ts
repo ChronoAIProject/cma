@@ -3,6 +3,50 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { files } from './agent-files-sharing.fixture';
 
+for (const activation of ['click', 'Enter', 'click without native button focus'] as const) {
+  test(`LOCAL Computer keeps focus when opened from Details with ${activation}`, async ({
+    page,
+    baseURL,
+    browserName,
+  }) => {
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    }
+    const boundary = new LocalStartup();
+    await boundary.route(page, baseURL!);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto(`/agents/${boundary.agent.id}`);
+
+    const details = page.getByRole('complementary', { name: 'Agent details', exact: true });
+    const showDetails = page.getByRole('button', { name: 'Show Agent details', exact: true });
+    const showComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const hideComputer = page.getByRole('button', { name: 'Hide Agent computer', exact: true });
+    const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+
+    await showDetails.press('Enter');
+    await expect(details.getByRole('heading', { name: 'Details', exact: true })).toBeFocused();
+    if (activation === 'click without native button focus') {
+      await showComputer.evaluate((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault(), { once: true });
+      });
+    }
+    if (activation === 'Enter') await showComputer.press('Enter');
+    else await showComputer.click();
+
+    await expect(details).toBeHidden();
+    await expect(computer).toBeVisible();
+    await expect(hideComputer).toBeFocused();
+    await computer.getByRole('button', { name: 'Close computer', exact: true }).press('Enter');
+    await expect(showComputer).toBeFocused();
+
+    await showComputer.press('Enter');
+    await expect(computer).toBeVisible();
+    await expect(hideComputer).toBeFocused();
+    expect(boundary.writes).toEqual([]);
+  });
+}
+
 test('LOCAL shared Desktop switches from Files to Screen and restores focus', async ({
   page,
   baseURL,
@@ -42,7 +86,12 @@ test('LOCAL shared Desktop switches from Files to Screen and restores focus', as
   const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
   const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
   const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
+  await page.getByRole('button', { name: 'Show Agent details', exact: true }).press('Enter');
+  const details = page.getByRole('complementary', { name: 'Agent details', exact: true });
+  await expect(details.getByRole('heading', { name: 'Details', exact: true })).toBeFocused();
   await desktop.press('Enter');
+  await expect(details).toBeHidden();
+  await expect(desktop).toBeFocused();
   await expect(screen).toHaveAttribute('aria-selected', 'true');
   await filesTab.click();
   await expect(filesTab).toHaveAttribute('aria-selected', 'true');
