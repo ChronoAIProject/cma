@@ -105,7 +105,9 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
     await check('Agent detail', 'agent-detail.png', async (page) => {
       await allowStagingAgentReadiness(page, baseURL, path, blocked);
       await open(page, path);
-      await expect(page.getByRole('button', { name: /^(Show|Hide) Agent details$/ })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'More Agent actions', exact: true }),
+      ).toBeVisible();
     });
   } else {
     results.push({ step: 'Agent detail', failure: 'An existing Agent in the list is required' });
