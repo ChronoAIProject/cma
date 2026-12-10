@@ -67,13 +67,17 @@ for (const [theme, width] of [
       'Visitor Sandboxes',
       'Visitor launches per day',
     ]) {
+      const card = label === 'Agent log retention (days)' ? 'Agent log retention' : label;
+      await page.getByRole('button', { name: `Edit ${card}`, exact: true }).click();
       const input = page.getByRole('spinbutton', { name: label, exact: true });
       const original = await input.inputValue();
       await input.fill('-1');
       await expect(input).toHaveAttribute('aria-invalid', 'true');
       const error = await input.evaluate((element: HTMLInputElement) => element.validationMessage);
       await expect(input).toHaveAccessibleDescription(error);
-      await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+      const save = page.getByRole('button', { name: 'Save settings', exact: true });
+      await expect(save).toBeDisabled();
+      await save.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit());
       expect(writes).toEqual([]);
       await input.fill(original);
       await expect(input).toHaveAttribute('aria-invalid', 'false');
