@@ -18,13 +18,14 @@ async function pauseFixture(page: Page, origin: string) {
     agents: boundary.workspace.agents.map((agent) => ({ ...agent, status: 'working' })),
   };
   const path = `/api/v1/sandboxes/${boundary.sandbox.id}`;
+  const pauseId = 'pause-fixture';
   const pausing: NonNullable<typeof boundary.sandbox.lifecycle> = {
     pause: { allowed: false, reason: 'not_active' },
     revive: { allowed: false, reason: 'not_paused' },
-    operation: { purpose: 'pause', phase: 'pause_agents', started_at: localTime },
+    operation: { op_id: pauseId, op_kind: 'pause_sandbox', phase: 'executing' },
     result: {
       state: 'in_progress',
-      operation_id: 'pause-fixture',
+      operation_id: pauseId,
       started_at: localTime,
       result_due_at: '2026-09-05T00:01:30Z',
       continuing: true,
