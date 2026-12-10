@@ -481,6 +481,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     stopped,
                     provider_replay,
                     initial_receiver: Arc::new(std::sync::Mutex::new(initial_receiver)),
+                    shielded: Arc::default(),
                 },
             }),
         }))

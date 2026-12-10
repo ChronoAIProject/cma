@@ -253,13 +253,16 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
     }
 }
 
-/// The Create's one credential dispatch.
+/// The Create's one credential dispatch. Its reservation, request and stored
+/// result are shielded from a placement revision change: abandoning them
+/// midway loses the key value for good.
 pub(super) async fn issue_create_credential(
     credentials: &crate::sandbox::credential::ManagedSandboxCredentials,
     custody: &crate::store::MongoSandboxCredentialStore,
     parent: &layer2_core::sandbox::Sandbox,
     ctx: &OperationContext,
 ) -> Result<CredentialMaterial, CredentialError> {
+    let _shield = super::scheduling::receiver_authority::shield_dispatch();
     credentials
         .issue_for_create(custody, parent, ctx, std::time::SystemTime::now())
         .await

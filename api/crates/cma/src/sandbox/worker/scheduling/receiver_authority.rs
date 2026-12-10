@@ -1,6 +1,6 @@
-use std::future::{poll_fn, Future};
+use std::future::Future;
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
-use std::task::Poll;
 
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -8,7 +8,9 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
-use tokio::time::{sleep_until, Instant};
+#[cfg(test)]
+use tokio::time::sleep_until;
+use tokio::time::Instant;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
@@ -20,8 +22,11 @@ use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
 
 mod acquire;
+mod placed;
 mod provider_replay;
 mod reuse;
+pub(in crate::sandbox::worker) use placed::shield_dispatch;
+use placed::while_placed;
 pub(in crate::sandbox) use provider_replay::{
     image_update_replay_permit, pause_suspend_replay_permit, revive_resume_replay_permit,
 };
@@ -80,6 +85,7 @@ struct ReceiverScope {
     stopped: Option<RetainedStartupPolicyPredecessor>,
     provider_replay: Option<ProviderReplay>,
     initial_receiver: Arc<std::sync::Mutex<Option<ConfirmedSandboxReceiver>>>,
+    shielded: Arc<AtomicUsize>,
 }
 
 tokio::task_local! {
@@ -400,6 +406,7 @@ impl SandboxDispatchAuthority {
         };
         let placed = while_placed(
             || self.scope.placement_deadline(),
+            || self.scope.shield_deadline(),
             RECEIVER_SCOPE.scope(self.scope.clone(), effect),
         );
         tokio::pin!(placed);
@@ -408,7 +415,11 @@ impl SandboxDispatchAuthority {
                 biased;
                 output = &mut placed => return output.flatten(),
                 changed = revisions.changed() => {
-                    if changed.is_err() || self.scope.placement_deadline().is_none() {
+                    // A shielded step ends inside `placed`, which then drops the effect.
+                    if changed.is_err()
+                        || (self.scope.placement_deadline().is_none()
+                            && self.scope.shield_deadline().is_none())
+                    {
                         return None;
                     }
                 }
@@ -454,29 +465,10 @@ pub(in crate::sandbox) async fn with_fixture_receiver_scope<F: Future>(
             stopped,
             provider_replay,
             initial_receiver: Arc::default(),
+            shielded: Arc::default(),
         },
     };
     Ok(authority.run(effect).await)
-}
-
-async fn while_placed<F: Future>(
-    placement_deadline: impl Fn() -> Option<Instant>,
-    effect: F,
-) -> Option<F::Output> {
-    let mut effect = std::pin::pin!(effect);
-    let mut expiry = std::pin::pin!(sleep_until(Instant::now()));
-    poll_fn(|cx| loop {
-        let Some(deadline) = placement_deadline().filter(|until| Instant::now() < *until) else {
-            return Poll::Ready(None);
-        };
-        if expiry.deadline() != deadline {
-            expiry.as_mut().reset(deadline);
-        }
-        if expiry.as_mut().poll(cx).is_pending() {
-            return effect.as_mut().poll(cx).map(Some);
-        }
-    })
-    .await
 }
 
 #[cfg(test)]
