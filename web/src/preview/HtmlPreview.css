@@ -133,6 +133,12 @@
   background: var(--dsw-alias-bg-layer-2);
   text-align: center;
 }
+.html-preview__header + .html-preview .html-preview__message:has(> button) {
+  flex: 1 0 auto;
+  align-content: center;
+  margin-block: 0;
+  border-style: dashed;
+}
 .html-preview__message p {
   margin: 0;
 }

@@ -69,6 +69,37 @@ for (const width of [390, 1440]) {
         await expect(frame.locator('a[href], script')).toHaveCount(0);
         await expect(panel.getByRole('status').filter({ hasText: warning })).toBeVisible();
       });
+
+      test('fills the preview stage during a failed file read and recovers on Retry', async ({
+        page,
+        baseURL,
+      }) => {
+        await setupHtmlPreview(page, baseURL!, [[name, Buffer.from(clean)]]);
+        await page.route(
+          '**/answers/**/download',
+          (route) => route.fulfill({ status: 503, json: { message: 'Temporarily unavailable' } }),
+          { times: 1 },
+        );
+        await page.goto('/agents/agt_contract');
+        await openDelivery(page, name);
+        const panel = page.getByRole('complementary', { name: 'Deliverable preview' });
+        const stage = panel.getByRole('tabpanel', { name: 'Preview' });
+        const retry = stage.getByRole('button', { name: 'Retry preview' });
+        await expect(retry).toBeVisible();
+
+        const [area, card, footer] = await Promise.all([
+          stage.boundingBox(),
+          stage.locator('.html-preview__message').boundingBox(),
+          stage.locator('footer').boundingBox(),
+        ]);
+        expect(card!.y - area!.y).toBeCloseTo(12);
+        expect(footer!.y - (card!.y + card!.height)).toBeCloseTo(12);
+        await retry.press('Enter');
+        await expect(
+          panel.frameLocator('iframe').getByRole('img', { name: 'Daily response time' }),
+        ).toBeVisible();
+        await expect(retry).toHaveCount(0);
+      });
     });
   }
 }
