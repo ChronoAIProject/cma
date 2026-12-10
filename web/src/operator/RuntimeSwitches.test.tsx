@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { renderWithQueryClient as render } from '../test/query';
 import { ApiError } from '@cma/client';
@@ -61,4 +62,29 @@ it.each([
   render(<RuntimeSwitches client={client} />);
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('table')).toBeNull();
+});
+
+it('refreshes a failed read and shows the switches the next read reports', async () => {
+  const client = operatorClient();
+  const user = userEvent.setup();
+  client.admin.readRuntimeSwitches
+    .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+    .mockResolvedValueOnce({
+      source: 'environment',
+      freshness: 'environment',
+      editable: false,
+      version: null,
+      source_age_ms: null,
+      registry,
+      values: { EXAMPLE_TRACE: true },
+      overrides: null,
+    });
+  render(<RuntimeSwitches client={client} />);
+  expect(await screen.findByText('Could not read runtime switches.')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Refresh switches' }));
+  const table = within(await screen.findByRole('table', { name: 'Runtime switch values' }));
+  expect(table.getByRole('row', { name: /EXAMPLE_TRACE/ })).toHaveTextContent('Enabled');
+  expect(client.admin.readRuntimeSwitches).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: 'Refresh switches' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Agent Manager runtime switches' })).toHaveFocus();
 });

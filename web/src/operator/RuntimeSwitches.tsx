@@ -1,6 +1,9 @@
+import { useId, useRef } from 'react';
 import { ApiError } from '@cma/client';
 import { useDomainQuery } from '../data/readScope';
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Table, TableCell } from '../ui/Table';
 import type { OperatorClient } from './client';
 
@@ -21,9 +24,23 @@ export function RuntimeSwitches({ client }: { readonly client: OperatorClient })
   );
   const data = query.error === null ? query.data : undefined;
   const error = query.error;
+  const unavailable = error instanceof ApiError && error.status === 404;
+  const denied = error instanceof ApiError && [401, 403].includes(error.status);
+  const failed = error !== null && !unavailable && !denied;
+  const statusId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const { itemRef } = useFocusRecovery({ rootRef, keys: ['refresh'], fallbackRef: heading });
   return (
-    <section className="operator-settings" aria-label="Agent Manager runtime switches">
-      <h2>Agent Manager runtime switches</h2>
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      className="operator-settings"
+      aria-label="Agent Manager runtime switches"
+    >
+      <h2 ref={heading} tabIndex={-1}>
+        Agent Manager runtime switches
+      </h2>
       {data ? (
         <>
           <p className="operator-notice">
@@ -53,16 +70,31 @@ export function RuntimeSwitches({ client }: { readonly client: OperatorClient })
           </Table>
         </>
       ) : (
-        <AsyncStatus as="p" live="polite" className="operator-notice">
-          {error instanceof ApiError && error.status === 404
+        <AsyncStatus as="p" id={statusId} live="polite" className="operator-notice">
+          {unavailable
             ? 'Runtime switches are unavailable on this server.'
-            : error instanceof ApiError && [401, 403].includes(error.status)
+            : denied
               ? 'Permission to read runtime switches was denied.'
-              : error
+              : failed && !query.isFetching
                 ? 'Could not read runtime switches.'
                 : 'Reading runtime switches…'}
         </AsyncStatus>
       )}
+      {failed ? (
+        <div className="operator-actions">
+          <Button
+            variant="outline"
+            ref={itemRef('refresh')}
+            aria-describedby={statusId}
+            aria-disabled={query.isFetching || undefined}
+            onClick={() => {
+              if (!query.isFetching) void query.refetch();
+            }}
+          >
+            Refresh switches
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
