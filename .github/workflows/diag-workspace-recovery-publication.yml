@@ -1,0 +1,72 @@
+name: "Workspace recovery publication"
+on:
+  push:
+    branches: ["diag/workspace-recovery-publication"]
+permissions:
+  contents: "read"
+jobs:
+  tests:
+    name: "Recovered Workspace reaches Ready"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "1"
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+    defaults:
+      run:
+        shell: "bash"
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          persist-credentials: false
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        run: "sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo \"::warning::Backend capacity preparation unavailable\""
+      -
+        name: "Reserve space for linking the Agent Manager controls"
+        run: |
+          sudo fallocate -l 24G /var/tmp/agent-controls.swap
+          sudo chmod 600 /var/tmp/agent-controls.swap
+          sudo mkswap /var/tmp/agent-controls.swap
+          sudo swapon /var/tmp/agent-controls.swap
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          save-if: "false"
+      -
+        name: Build the two test binaries on the hosted runner
+        run: |
+          set -euo pipefail
+          for pkg in layer4-runtime cma; do
+            bin=$(cargo test --locked -p "$pkg" --bin "$pkg" --no-run --message-format=json | jq -r --arg name "$pkg" 'select(.reason == "compiler-artifact" and .target.name == $name and .profile.test) | .executable' | tail -1)
+            test -x "$bin"
+            echo "$bin" > "$RUNNER_TEMP/$pkg.bin"
+          done
+      -
+        name: Publish the exact recovery receipt through the Workspace worker
+        run: |
+          set -euo pipefail
+          export WORKSPACE_RECOVERY_HANDOFF=$(mktemp -d)
+          export RUST_MIN_STACK=33554432
+          sudo --preserve-env=WORKSPACE_RECOVERY_HANDOFF,RUST_MIN_STACK unshare --pid --fork --mount-proc "$(cat "$RUNNER_TEMP/layer4-runtime.bin")" interrupted_source_publication_runtime_peer --nocapture > "$RUNNER_TEMP/peer.log" 2>&1 &
+          peer=$!
+          trap 'cat "$RUNNER_TEMP/peer.log"' EXIT
+          "$(cat "$RUNNER_TEMP/cma.bin")" interrupted_source_publishes_one_ready_through_worker --nocapture | tee "$RUNNER_TEMP/worker.log"
+          wait "$peer"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/worker.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/peer.log"

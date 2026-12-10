@@ -44,6 +44,25 @@ impl HostedBackend for RecordingBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
+        if std::env::var_os("WORKSPACE_RECOVERY_HANDOFF").is_some()
+            && matches!(&request, RequestFrame::RuntimeStatus(_))
+        {
+            let ready = proof_read("ready").await;
+            let url = format!(
+                "http://{}/runtime/control",
+                ready["address"].as_str().unwrap()
+            );
+            let response = reqwest::Client::new()
+                .post(url)
+                .header("x-cma-runtime-token", "1".repeat(64))
+                .json(&request)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            return Ok(response.json().await.unwrap());
+        }
         self.backend.exchange(handle, request).await
     }
 
@@ -57,6 +76,12 @@ impl HostedBackend for RecordingBackend {
                 .lock()
                 .unwrap()
                 .push(initialize.clone());
+            if std::env::var_os("WORKSPACE_RECOVERY_HANDOFF").is_some() {
+                proof_write("request", &serde_json::to_value(initialize).unwrap());
+                return Ok(HostedMutationReceipt::InitializeWorkspace(
+                    serde_json::from_value(proof_read("receipt").await).unwrap(),
+                ));
+            }
         }
         let result = self.backend.exchange_mutation(handle, request).await;
         if let (HostedMutation::InitializeWorkspace(_), Some(gate)) =
@@ -401,4 +426,93 @@ async fn claim(store: &MongoSandboxStore, workspace: &Workspace, holder: &str) -
         .await
         .unwrap()
         .unwrap()
+}
+
+fn proof_path(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("WORKSPACE_RECOVERY_HANDOFF").unwrap()).join(name)
+}
+
+fn proof_write(name: &str, data: &serde_json::Value) {
+    let tmp = proof_path(&format!("{name}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(data).unwrap()).unwrap();
+    std::fs::rename(tmp, proof_path(name)).unwrap();
+}
+
+async fn proof_read(name: &str) -> serde_json::Value {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let path = proof_path(name);
+        while !path.is_file() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    })
+    .await
+    .expect(name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_source_publishes_one_ready_through_worker() {
+    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let (pools, mut parent, mut workspace, _, _) = owned(&h, None).await;
+    let binding = parent.runtime.as_ref().unwrap();
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap()
+        .identity()
+        .unwrap();
+    proof_write(
+        "parent",
+        &serde_json::json!({"sandbox_id":parent.id,"generation":binding.provision_generation,"home_identity":home}),
+    );
+    let real = proof_read("ready").await;
+    parent.runtime.as_mut().unwrap().boot_id = Some(real["boot"].as_str().unwrap().into());
+    parent.revision += 1;
+    h.store
+        .save_sandbox(parent.revision - 1, parent.clone())
+        .await
+        .unwrap();
+
+    workspace.id = layer2_core::WorkspaceId("wks_recovery".into());
+    workspace.name = "recovered".into();
+    workspace.path = "/home/cma/recovered".into();
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    workspace.source = layer2_core::sandbox::WorkspaceSource::GitRepository {
+        url: real["source"].as_str().unwrap().into(),
+        reference: Some("trunk".into()),
+    };
+    workspace.work.ready_at = rfc3339_at(SystemTime::now());
+    h.store.create_workspace(workspace.clone()).await.unwrap();
+    let initializations = Arc::new(Mutex::new(Vec::new()));
+    let adapter = CodexAdapter::with_backend(
+        RecordingBackend {
+            backend: h.backend.clone(),
+            initializations: initializations.clone(),
+            initialization_gate: None,
+        },
+        CodexSandboxSpec::default(),
+    )
+    .with_home_volumes(pools);
+    let worker = WorkspaceWorker::new(
+        WorkspaceWorkerDependencies {
+            store: h.store.clone(),
+            adapter: Arc::new(adapter),
+        },
+        WorkspaceWorkerConfig::new("publication", "test"),
+    );
+    let now = SystemTime::now();
+    assert!(worker.run_one(&workspace.id, now).await.unwrap());
+    let stored = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, WorkspaceStatus::Ready, "{stored:?}");
+    assert_eq!(initializations.lock().unwrap().len(), 1);
+    assert!(!worker
+        .run_one(&workspace.id, SystemTime::now())
+        .await
+        .unwrap());
+    let events = h.store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    assert_eq!(events.iter().filter(|e|matches!(&e.kind,SandboxEventKind::WorkspaceReady{workspace_id,..} if workspace_id==&workspace.id)).count(),1);
+    proof_write("done", &serde_json::json!({"ready_events":1}));
 }

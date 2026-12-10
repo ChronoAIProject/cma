@@ -193,3 +193,96 @@ async fn incomplete_checkout_recovers_under_successor_after_materializer_joins()
         receipt
     );
 }
+
+#[tokio::test]
+async fn interrupted_source_publication_runtime_peer() {
+    use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
+    use std::fs;
+    let dir = PathBuf::from(std::env::var_os("WORKSPACE_RECOVERY_HANDOFF").unwrap());
+    let read = |name: &'static str| {
+        let path = dir.join(name);
+        async move {
+            timeout(Duration::from_secs(90), async {
+                while !path.is_file() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(std::process::id(), 1);
+    let seed = read("parent").await;
+    let mut f = RecoveryFixture::unstarted();
+    f.config.sandbox_id = seed["sandbox_id"].as_str().unwrap().to_owned();
+    f.config.generation = seed["generation"].as_u64().unwrap();
+    f.config.home_identity = Some(seed["home_identity"].as_str().unwrap().to_owned());
+    // This dedicated runner supplies the same home location the AM publishes.
+    f.config.home = PathBuf::from("/home/cma");
+    fs::create_dir(&f.config.home).unwrap();
+    f.config
+        .process_env
+        .insert("HOME".into(), "/home/cma".into());
+    let source = fixture(&f.config.home);
+    f.restart().await;
+    f.bootstrap().await;
+    let owner = confirm(&f, 2).await;
+    let _sweep = crate::supervisor::Supervisor::pause_workspace_sweep_for_test(&f.config.home);
+    fs::write(
+        dir.join("ready.tmp"),
+        serde_json::to_vec(&serde_json::json!({
+            "boot": owner.runtime.boot_id, "address": f.address, "source": source
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::rename(dir.join("ready.tmp"), dir.join("ready")).unwrap();
+    let wire = read("request").await;
+    let req: InitializeWorkspaceRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(req.provenance.as_ref().unwrap().runtime, owner.runtime);
+    let stage = f
+        .config
+        .home
+        .join(".cma/staging")
+        .join(&req.request.rt_op_id);
+    let checkout = stage.join("checkout").join(&req.request.workspace.name);
+    fs::create_dir_all(checkout.join(".git")).unwrap();
+    fs::write(checkout.join("displaced"), b"kept in trash").unwrap();
+    let intent = crate::workspace_removal_intent::StagingIntent {
+        rt_op_id: req.request.rt_op_id.clone(),
+        request_sha256: crate::workspace_source::staging_digest(&req.request).unwrap(),
+        tracks_setup: true,
+    };
+    fs::write(
+        stage.join("intent.json"),
+        serde_json::to_vec(&intent).unwrap(),
+    )
+    .unwrap();
+    // Present the exact AM envelope to the installed owner over the real HTTP route.
+    let owner = confirm(&f, 2).await;
+    let response = initialize(&f, &wire, &owner).send().await.unwrap();
+    let status = response.status();
+    let bytes = response.bytes().await.unwrap();
+    assert!(
+        status.is_success(),
+        "{status} {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let receipt: InitializeWorkspaceResponse = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        fs::read(Path::new(&receipt.receipt.workspace.path).join("README.md")).unwrap(),
+        b"fixture\n"
+    );
+    let isolated = fs::read_dir(f.config.home.join(".trash"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("displaced"))
+        .filter(|p| p.is_file())
+        .collect::<Vec<_>>();
+    assert_eq!(isolated.len(), 1);
+    assert_eq!(fs::read(&isolated[0]).unwrap(), b"kept in trash");
+    fs::write(dir.join("receipt.tmp"), bytes).unwrap();
+    fs::rename(dir.join("receipt.tmp"), dir.join("receipt")).unwrap();
+    // Remain available for any closing status read before AM publication.
+    read("done").await;
+}
