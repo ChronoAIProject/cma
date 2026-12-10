@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [baseline, cma-256]
+        profile: [baseline-repeat, two-jobs]
     runs-on: "ubuntu-latest"
     timeout-minutes: 110
     env:
@@ -55,7 +55,7 @@ jobs:
           EXPERIMENT: ${{ matrix.profile }}
         run: |
           options=()
-          if [[ "$EXPERIMENT" == cma-256 ]]; then options+=(--config profile.test.package.cma.codegen-units=256); fi
+          if [[ "$EXPERIMENT" == two-jobs ]]; then options+=(--build-jobs 2); fi
           # Only the workspace crate name, target kind, PID, time and RSS enter the log.
           python3 -u - <<'PYTHON' &
           import os, time
