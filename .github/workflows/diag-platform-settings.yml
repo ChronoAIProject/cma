@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 3614a744961c1c9b99e90fd23c2eac62522c882a
+          ref: 43f49c555ea359523639ec5cba5c6b292b028875
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -32,8 +32,8 @@ jobs:
         id: build
         if: always() && !cancelled()
         env:
-          CHRONO_BUILD: git-3614a744961c
-          CHRONO_BUILD_SHA: 3614a744961c1c9b99e90fd23c2eac62522c882a
+          CHRONO_BUILD: git-43f49c555ea3
+          CHRONO_BUILD_SHA: 43f49c555ea359523639ec5cba5c6b292b028875
           CHRONO_BUILD_ARTIFACT: promotable
         run: npm run build
       - name: Install pinned browser
@@ -57,4 +57,4 @@ jobs:
         run: npx playwright test --config e2e/usage.config.ts usage-settings.check.ts
       - name: Settings draft and conflict journeys
         if: always() && steps.browser.outcome == 'success'
-        run: npx playwright test --config e2e/ui-primitives.config.ts s3f-07.check.ts s2b-03a.check.ts --project chromium
+        run: npx playwright test --config e2e/ui-primitives.config.ts s3f-07.check.ts s2b-03a.check.ts --project chromium --reporter=list
