@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   contracts:
-    name: Reviewed pool workers
+    name: Pool selection and prepared-worker contracts
     runs-on: ubuntu-latest
     timeout-minutes: 80
     env:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: b0e13c184fb05b2c30f9fee6a03317cd79b1d4b5
+          ref: 5fab86b652201eed3b5a7965832ba7108dae9b61
       - name: Prepare backend runner capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
       # The monolithic AM test binary exceeded the runner's RAM and default swap.
@@ -43,6 +43,7 @@ jobs:
         working-directory: api
         run: cargo test --locked -p cma --bin cma --no-run
       - name: Start disposable replica set
+        id: mongo
         run: |
           docker run -d --name pool-mongo -p 127.0.0.1:27017:27017 mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c --replSet rs0 --bind_ip_all
           for i in {1..60}; do
@@ -56,8 +57,14 @@ jobs:
         run: |
           cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
       - name: Run ordinary pool and admission tests
+        if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
         working-directory: api
-        run: |
-          cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
-          cargo test --locked -p layer1-public warm_pool
-          cargo test --locked -p cma --bin cma release_admin_txn_tests:: -- --ignored --test-threads=1
+        run: cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
+      - name: Run Mongo pool release transaction controls
+        if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
+        working-directory: api
+        run: cargo test --locked -p cma --bin cma release_admin_txn_tests:: -- --ignored --test-threads=1
+      - name: Run public route controls
+        if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
+        working-directory: api
+        run: cargo test --locked -p layer1-public warm_pool
