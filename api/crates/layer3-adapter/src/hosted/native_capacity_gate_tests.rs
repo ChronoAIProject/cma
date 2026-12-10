@@ -47,7 +47,10 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
     })
     .await
     .expect("12 ordinary Opens reached wire before flipping duplicate owned Pod");
-    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 12);
+    // One Open reuses the Control session warmed above; the other 11 are ephemeral.
+    // Together they fill the 12 ordinary sessions left above the 4-session reserve.
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 11);
+    assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
 
     let ambiguous_open_op = "f".repeat(64);
     let queued_open = tokio::spawn({
