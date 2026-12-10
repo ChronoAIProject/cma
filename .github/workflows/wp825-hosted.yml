@@ -1,42 +1,168 @@
-name: Gateway startup refusal regression
+name: B5 contract roster
 on:
   push:
     branches: [tmp/wp825-b5-trace-542572bb]
 permissions:
   contents: read
+  actions: read
+
+env:
+  CI: "false"
+  RUST_MIN_STACK: "33554432"
+  RUST_BACKTRACE: "1"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  B5_FILTER: >-
+    test(=document_storage::failure_tests::retirement_archive_reader_requests_no_creation_scope_and_refuses_writes)
+    | test(=retirement_archive::tests::bson_restore_refuses_truncation_duplicate_identity_and_invalid_frame)
+    | test(=retirement_archive::tests::d5_retirement_archive_rejects_retired_writes_before_db_or_custody_access)
+    | test(=retirement_archive::tests::disabled_command_refuses_before_database_or_source_access)
+    | test(=retirement_archive::tests::exclusion_refuses_expired_wrong_source_epoch_and_root_authority)
+    | test(=retirement_archive::tests::sockets::d5_retirement_archive_historical_readback_does_not_reactivate_debts)
+    | test(=retirement_archive::tests::sockets::socket_placement_and_final_census_failures_never_return_verification)
+    | test(=retirement_archive::tests::sockets::socket_restore_verification_retains_the_original_manifest_and_complete_census)
+    | test(=sandbox::worker_tests::native_suspension_tests::custom_runtime_tests::custom_runtime_adoption_contracts::custom_runtime_invalid_authority_fails_before_provider_inspection)
+    | test(=sandbox::worker_tests::native_suspension_tests::custom_runtime_tests::custom_runtime_adoption_contracts::custom_runtime_queued_target_preserves_exact_source_adoption)
+    | test(=sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart)
+    | test(=sandbox::worker_tests::native_suspension_tests::fenced_retained_retirement::deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_home)
+    | test(=sandbox::worker_tests::native_suspension_tests::fenced_retained_retirement::retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_settles_agents)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::binding_authority_tests::binding_authority_contract::due_reserved_native_status_rechecks_every_authority_and_protects_cleanup)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::binding_opportunity_tests::due_reserved_composite_adoption_finishes_in_six_to_nineteen_seconds_with_unchanged_boot)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::binding_opportunity_tests::parent_races::due_reserved_status_proof_preserves_concurrent_parent_revision_and_children)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::missing_original_home_or_provider_object_never_creates_an_empty_replacement)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::older_recovery_without_retained_binding_fails_without_reclaiming_original_home)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
+    | test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::k1_mongo::conversation_reopen_rejection_then_owner_delete_converges_after_lost_reply)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::k1_mongo::owner_delete_fences_a_silent_inflight_reopen_and_competing_worker)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::b5_reopen_mongo::issue_1164_peer_reopen_stops_when_the_original_claim_expires)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::dispatch::issue_1164_peer_delete_fences_reconnect_and_settings_dispatch)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::dispatch::peer_reopen_observes_renewal_of_a_short_initial_lease)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::k1_mongo::issue_1164_idle_pause_failed_revive_and_public_retire)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::k1_mongo::issue_1164_owner_delete_fences_a_held_peer_reopen)
+    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::k1_mongo::issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines)
+    | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::legacy_missing_reservation_requires_independent_provider_request_and_quiet_worker)
+    | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
+    | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::unreserved_provider_generation_cannot_be_admitted_or_suspend_the_retained_home)
+    | test(=sandbox::worker_tests::native_suspension_tests::retire_action_matrix_tests::b5b_mongo_contracts::advertised_retire_matches_owner_delete_for_every_status_and_operation_kind)
+    | test(=sandbox::worker_tests::native_suspension_tests::retire_action_matrix_tests::b5b_mongo_contracts::b5b_agent_only_stop_still_validates_exact_process_finality)
+    | test(=sandbox::worker_tests::native_suspension_tests::retire_action_matrix_tests::b5b_mongo_contracts::b5b_old_creator_receipt_cannot_publish_after_retire)
+    | test(=sandbox::worker_tests::native_suspension_tests::retire_action_matrix_tests::b5b_mongo_contracts::b5b_process_loss_after_seal_replays_three_debts_and_no_receiver_close)
+    | test(=sandbox::worker_tests::native_suspension_tests::retire_action_matrix_tests::b5b_mongo_contracts::two_managers_delete_then_create_at_disk_ceiling)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_retry_tests::retirement_after_lost_resume_response_deletes_the_same_crd_without_adopting_a_new_process)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::b5_all_three_debts_commit_with_fence_and_owner_slot_release)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::finality_worker_stack::settled_debt_finality_on_two_mib_workers)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::finality_worker_stack::shared_home_finality_on_two_mib_workers)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retire_preempts_each_nonterminal_state_and_replay_keeps_three_keys)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retired_and_erasure_require_settled_debts_and_physical_finality)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_across_restart_preserves_history_without_snapshot_cleanup)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_reads_current_policy_when_it_sets_the_purge_deadline)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_refuses_quarantined_and_inconsistent_parent_rows)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_replays_reserved_mints)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_wake_requires_an_exact_seal_after_an_unknown_commit)
+    | test(=sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::unreachable_runtime_seals_every_child_command_trigger_and_three_debts)
+    | test(=sandbox::worker_tests::native_suspension_tests::reviewer_boundary_retained::fresh_retained_home_loss_still_recovers_after_old_boundary)
+    | test(=sandbox::worker_tests::native_suspension_tests::reviewer_boundary_retained::future_durable_timestamp_holds_retained_home_loss)
+    | test(=sandbox::worker_tests::native_suspension_tests::reviewer_boundary_retained::newer_agent_after_pending_snapshot_holds_retained_home_loss)
+    | test(=sandbox::worker_tests::native_suspension_tests::service_access::hot_scope_keeps_original_native_request_until_explicit_resume_then_pins_new_request)
+    | test(=sandbox::worker_tests::native_suspension_tests::service_access::native_scope_grants_resume_exact_old_identity_with_new_scope_after_each_restart)
+    | test(=sandbox::worker_tests::retirement_checkpoint_tests::unavailable_runtime_observations_preserve_historical_retirement_authority)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::exhausted_retirement_records_unresolved_issuance_and_retains_the_slot)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::missing_owner_credential_without_issuance_scope_stays_parked_for_operations)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_metadata)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::operator_can_resume_waiting_retirement_without_clearing_debt)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::permanent_revocation_outage_finishes_retry_budget_and_retains_custody)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::retirement_reauthorization_disable_tests::disabling_reauthorization_restores_stopped_retirement)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::retirement_reauthorization_replacement_tests::retirement_reauthorization_replaces_an_admission_after_the_owner_callback)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::unavailable_or_untrusted_retirement_census_retains_authority_and_paces_retry)
+    | test(=sandbox::worker_tests::retirement_credentials_tests::verified_reauthorization_requeues_parked_retirement_once_across_workers)
+    | test(=sandbox::worker_tests::workspace_retired_parent_tests::pre_retirement_claim_defers_and_fresh_post_retirement_claim_fails_terminally)
+    | test(=sandbox::worker_tests::workspace_retired_parent_tests::preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents)
+    | test(=sandbox::worker_tests::workspace_retired_parent_tests::preparing_workspace_on_retired_parent_fails_terminally_across_all_preparing_steps)
+    | test(=sandbox::worker_tests::workspace_retired_parent_tests::preparing_workspace_on_retiring_parent_fails_terminally_and_stops_polling)
+    | test(=sandbox::worker_tests::workspace_retired_parent_tests::removing_workspace_stays_retryable_while_parent_is_retiring_and_completes_when_retired)
+    | test(=store::native_retirement_action::capture::tests::child_settlement::retired_agent_settlement_requires_exact_terminal_revision_and_lease)
+    | test(=store::native_retirement_action::capture::tests::historical_key_coverage_preserves_issuer_ambiguity)
+    | test(=store::native_retirement_action::capture::tests::independent_debt_references_can_cross_the_parent_fence)
+    | test(=store::native_retirement_action::capture::tests::migrated_mint::marked_retirement_requires_valid_original_migrated_mint_evidence)
+    | test(=store::native_retirement_action::capture::tests::migrated_slot_release_remains_anchored_to_the_original_counter)
+    | test(=store::native_retirement_action::capture::tests::only_the_outbox_identity_duplicate_can_replay_a_retirement_body)
+    | test(=store::native_retirement_action::capture::tests::retirement_empty_inventory_preserves_original_custody_across_takeover)
+    | test(=store::native_retirement_action::capture::tests::retirement_inventory_neither_duplicates_old_debt_nor_creates_a_no_effect_proof)
+    | test(=store::native_retirement_action::capture::tests::retirement_inventory_rejects_superseded_operation_and_wrong_groups)
+    | test(=store::native_retirement_action::capture::tests::retirement_inventory_round_trips_exact_expected_groups_and_refuses_extra_fields)
+    | test(=store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence)
+    | test(=store::native_retirement_action::capture::tests::startup::retirement_snapshot_failure_preserves_the_original_error_and_never_wakes)
+    | test(=store::retained_reopen::suspended::tests::repeat::retained_repeat_receipt_replays_from_retirement_archive)
+    | test(=store::retirement_archive::completion::tests::database_time_refuses_expired_future_and_wrong_operation_release)
+    | test(=store::retirement_archive::export::tests::external_document_source_is_retained_and_missing_corrupt_future_sources_refuse)
+    | test(=store::retirement_archive::schema::tests::exact_current_and_legacy_censuses_refuse_unknown_duplicate_and_missing_names)
+    | test(=store::retirement_archive::schema::tests::frozen_census_before_legal_receipts_still_matches)
+    | test(=store::retirement_archive::schema::tests::frozen_legacy_census_matches_the_exact_pre_allocation_descriptor)
+    | test(=store::retirement_archive::schema::tests::frozen_pre_capture_census_requires_new_evidence_namespaces_to_be_empty)
+    | test(=store::retirement_archive::schema::tests::pre_backup_account_tests::account_pre_backup_archive_requires_exact_census_and_empty_new_backup_inventory)
+    | test(=store::retirement_archive::schema::tests::pre_backup_account_tests::frozen_account_pre_backup_census_matches_the_exact_develop_descriptor)
+    | test(=store::retirement_archive::schema::tests::pre_backup_tests::frozen_pre_backup_census_matches_the_previous_release_descriptor)
+    | test(=store::retirement_archive::schema::tests::pre_backup_tests::previous_archive_census_only_reconciles_canonically_empty_backup_collections)
+    | test(=store::retirement_archive::tests::ambiguous_hold_commit_reconciles_same_original_without_duplicate_usage)
+    | test(=store::retirement_archive::tests::backup_compatibility_tests::account_pre_backup_archive_readback_preserves_owned_backup_debt_in_current_census)
+    | test(=store::retirement_archive::tests::backup_compatibility_tests::pre_backup_archive_readback_preserves_owned_backup_debt_in_current_census)
+    | test(=store::retirement_archive::tests::canary_compatibility_tests::populated_canary_receipt_roundtrips_with_only_its_own_sandbox)
+    | test(=store::retirement_archive::tests::census_tests::budget::malformed_platform_accounting_keys_refuse_without_releasing_the_hold)
+    | test(=store::retirement_archive::tests::census_tests::budget::malformed_stop_evidence_refuses_without_releasing_the_hold)
+    | test(=store::retirement_archive::tests::census_tests::budget::platform_accounting_allows_capture_without_entering_the_archive)
+    | test(=store::retirement_archive::tests::census_tests::budget::platform_accounting_ignores_incidental_agent_ownership_fields)
+    | test(=store::retirement_archive::tests::census_tests::budget::stop_evidence_roundtrips_exactly_and_excludes_other_agents_and_prefix_neighbours)
+    | test(=store::retirement_archive::tests::census_tests::counters::malformed_platform_counter_keys_refuse_without_releasing_the_hold)
+    | test(=store::retirement_archive::tests::census_tests::counters::platform_counter_bindings_remain_byte_exact_in_reservation_archives)
+    | test(=store::retirement_archive::tests::census_tests::counters::platform_counter_keys_allow_capture_without_incidental_owner_selection)
+    | test(=store::retirement_archive::tests::census_tests::documents::document_origin_annotation_cannot_archive_another_accounts_body)
+    | test(=store::retirement_archive::tests::census_tests::every_declared_namespace_has_exactly_one_explicit_policy)
+    | test(=store::retirement_archive::tests::census_tests::every_unsupported_nonempty_namespace_refuses_and_never_copies_unrelated_auth)
+    | test(=store::retirement_archive::tests::census_tests::full_capture_restores_real_access_request_consent_and_excludes_identity_collisions)
+    | test(=store::retirement_archive::tests::census_tests::full_capture_restores_real_request_turn_and_command_budget_ledgers_and_audits)
+    | test(=store::retirement_archive::tests::census_tests::populated_observer_epochs_stay_in_place_and_outside_sandbox_capture_and_restore)
+    | test(=store::retirement_archive::tests::census_tests::real_activity_store_keeps_prefixed_and_concrete_path_resource_history)
+    | test(=store::retirement_archive::tests::census_tests::retained_consent_and_provenance_keep_removed_agent_history_in_the_archive)
+    | test(=store::retirement_archive::tests::census_tests::unknown_ownership_schema_cannot_hide_behind_an_unmatched_selector)
+    | test(=store::retirement_archive::tests::census_tests::unsupported_budget_keys_and_missing_nested_ownership_refuse_certification)
+    | test(=store::retirement_archive::tests::checkpoint_tombstone_retry_is_held_and_wrong_epoch_cannot_replace_original)
+    | test(=store::retirement_archive::tests::completion_tests::changed_or_unreadable_final_authority_preserves_hold_and_committed_replay)
+    | test(=store::retirement_archive::tests::completion_tests::exclusion_expiring_during_final_census_cannot_release_the_hold)
+    | test(=store::retirement_archive::tests::durable_hold_refuses_stale_workers_saves_and_unverified_completion)
+    | test(=store::retirement_archive::tests::full_archive_reconstructs_home_conversations_and_ledgers_before_gate_release)
+    | test(=store::retirement_archive::tests::schema_compatibility_tests::historical_readback_refuses_unsettled_or_ambiguous_debt_without_replaying_it)
+    | test(=store::retirement_archive::tests::schema_compatibility_tests::legacy_archive_readback_survives_upgrade_without_omitting_new_owned_data)
+    | test(=store::retirement_archive::tests::schema_compatibility_tests::populated_release_lanes_preserve_pre_pointer_archive_readback)
+    | test(=store::retirement_archive::tests::schema_compatibility_tests::pre_capture_archive_preserves_owned_backups_and_refuses_new_billing_evidence)
+    | test(=store::retirement_archive::tests::schema_compatibility_tests::pre_proof_manifest_reconciles_without_capturing_live_creation_evidence)
+    | test(=store::retirement_archive::tests::unsupported_external_objects_refuse_without_certifying_metadata)
+    | test(=store::retirement_archive::tests::wrong_original_changed_source_and_missing_custody_never_release_hold)
+  B5_PAIR: >-
+    test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
+    | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
 jobs:
-  startup:
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [parent, change]
+  build:
+    name: Compile the 126-contract binary
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      RUST_MIN_STACK: "33554432"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 0d44da92f944411f3527853d42204f3deaf1294b
-          fetch-depth: 2
-      - name: Keep the same assertions on the parent
-        if: matrix.code == 'parent'
+          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
+      - name: Add compiler swap
         run: |
-          cp api/crates/cmaeg/tests/startup_guard.rs "$RUNNER_TEMP/startup_guard.rs"
-          git checkout --detach e738d92011b1619147189457aba4342ca75927e7
-          cp "$RUNNER_TEMP/startup_guard.rs" api/crates/cmaeg/tests/startup_guard.rs
+          sudo fallocate -l 8G /b5.swap
+          sudo chmod 600 /b5.swap
+          sudo mkswap /b5.swap
+          sudo swapon /b5.swap
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: "1.96.1"
-      - name: Install pinned nextest
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
-        with:
-          tool: cargo-nextest@0.9.151
-          fallback: none
-      - name: Normalize checkout times for the dependency cache
+      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
         run: git ls-files -z api | xargs -0 touch -d @1500000000 --
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -46,32 +172,149 @@ jobs:
             api/target/debug
             ~/.cargo/registry
             ~/.cargo/git
-      - name: Recompile the changed gateway sources after restoring dependencies
-        run: git diff --name-only e738d92011b1619147189457aba4342ca75927e7 0d44da92f944411f3527853d42204f3deaf1294b -- api/crates/cmaeg | while read -r file; do if [[ -f "$file" ]]; then touch "$file"; fi; done
-      - name: Check the compiled gateway refusal
+      - name: Install pinned nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: cargo-nextest@0.9.151
+          fallback: none
+      - name: Archive the immutable test binary
         working-directory: api
+        run: /usr/bin/time -v cargo nextest archive --locked -p cma --bin cma --archive-file "$RUNNER_TEMP/b5.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: b5-test-binary
+          path: ${{ runner.temp }}/b5.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  original-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 6bd268a4880375344132b90f372c09ef90b13932
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.96.1"
+      - name: Install pinned nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: cargo-nextest@0.9.151
+          fallback: none
+      - name: Restore original compiled tests and verify their identity
         env:
-          CODE_REVISION: ${{ matrix.code }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          args=(--locked -p cmaeg --test startup_guard --no-fail-fast --no-tests fail --retries 0 --status-level pass --color never)
-          if [[ "$CODE_REVISION" == parent ]]; then
-            args+=(-E 'test(=compiled_binary_refuses_uncoordinated_kubernetes_before_storage_setup)')
-          fi
+          test "$(git rev-parse HEAD:api)" = bd3474ab6957de5af4071d2452c7c9ea941e07e2
+          cd "$RUNNER_TEMP"
+          gh api repos/ChronoAIProject/cma/actions/artifacts/16385092858/zip > tests.zip
+          echo 'd832feceb06a56f227bf5ead27d7fe3df4f1668e33553f9491c5dfeaf25e6b56  tests.zip' | sha256sum --check
+          unzip -q tests.zip backend-tests.tar.zst
+          cd "$GITHUB_WORKSPACE/api"
+          cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only > "$RUNNER_TEMP/binaries.txt"
+      - name: Run all 126 against the disposable replica set
+        shell: bash
+        run: |
+          set -euo pipefail
+          export B5_OUT="$RUNNER_TEMP/b5"
+          mkdir "$B5_OUT"
+          cat > "$RUNNER_TEMP/b5-realtime.c" <<'C'
+          #define _GNU_SOURCE
+          #include <dlfcn.h>
+          #include <time.h>
+          int clock_gettime(clockid_t id, struct timespec *ts) {
+            static int (*original)(clockid_t, struct timespec *);
+            if (!original) original = dlsym(RTLD_NEXT, "clock_gettime");
+            int rc = original(id, ts);
+            if (!rc && id == CLOCK_REALTIME) {
+              ts->tv_nsec += 120000000;
+              if (ts->tv_nsec >= 1000000000) { ++ts->tv_sec; ts->tv_nsec -= 1000000000; }
+            }
+            return rc;
+          }
+          C
+          gcc -Wall -Wextra -shared -fPIC -o "$RUNNER_TEMP/b5-realtime.so" "$RUNNER_TEMP/b5-realtime.c" -ldl
+          printf '%s\n' "$B5_FILTER" > "$B5_OUT/b5.filter"
+          git rev-parse HEAD 'HEAD^{tree}' HEAD:api > "$B5_OUT/source-and-tree.txt"
+          echo '16385092858 sha256:d832feceb06a56f227bf5ead27d7fe3df4f1668e33553f9491c5dfeaf25e6b56' > "$B5_OUT/input-archive.txt"
+          runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
+          # Keep the file beside the original so BASH_SOURCE resolves the fixture's helpers.
+          awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' \
+            .github/scripts/authenticated-mongo-contract.sh > "$runner"
+          cat >> "$runner" <<'CONTRACT'
+          export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
+          export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
+          docker exec "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --eval '
+            (async () => {
+            await db.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
+            const {config} = await db.adminCommand({replSetGetConfig: 1});
+            print(JSON.stringify({name: config._id, id: config.settings.replicaSetId.toHexString()}));
+            })()' \
+            > "$B5_OUT/replica-set.json"
+          common=(--binaries-metadata "$PWD/target/nextest/binaries-metadata.json"
+                  --cargo-metadata "$PWD/target/nextest/cargo-metadata.json" --profile mongo-ordinary --run-ignored all)
+          target='package(=cma) and kind(bin) and binary(=cma)'
+          pair_rc=0
+          env LD_PRELOAD="$RUNNER_TEMP/b5-realtime.so" cargo nextest run "${common[@]}" --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$target and ($B5_PAIR)" \
+            > "$B5_OUT/pair-ahead120.log" 2>&1 || pair_rc=$?
+          printf '%s\n' "$pair_rc" > "$B5_OUT/pair-ahead120.exit"
+          cat "$B5_OUT/pair-ahead120.log"
+          cargo nextest list "${common[@]}" -E "$target and ($B5_FILTER)" --message-format json > "$B5_OUT/b5.list.json"
+          python3 - "$B5_OUT" <<'PY'
+          import json, os, pathlib, re, sys
+          out = pathlib.Path(sys.argv[1])
+          suite = json.loads((out / "b5.list.json").read_text())["rust-suites"]["cma::bin/cma"]
+          wanted = re.findall(r"test\(=([\w:]+)\)", os.environ["B5_FILTER"])
+          matched = sorted(n for n, c in suite["testcases"].items()
+                           if c["kind"] == "test" and c["filter-match"]["status"] == "matches")
+          if len(wanted) != 126 or len(set(wanted)) != 126 or matched != wanted:
+              sys.exit("B5 discovery differs from the 126-name roster")
+          (out / "binary-path").write_text(suite["binary-path"] + "\n")
+          PY
+          sha256sum "$(cat "$B5_OUT/binary-path")" > "$B5_OUT/binary.sha256"
+          run=(cargo nextest run "${common[@]}" --no-tests fail --retries 0 --test-threads 1
+               --no-fail-fast --color never --show-progress none --status-level pass -E "$target and ($B5_FILTER)")
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${run[@]}" > "$B5_OUT/argv.json"
+          date -u '+%FT%TZ' > "$B5_OUT/start.utc"
           rc=0
-          cargo nextest run "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/startup.log" || rc=$?
-          if [[ "$CODE_REVISION" == parent ]]; then
-            [[ "$rc" == 100 ]]
-            grep -F 'left: ""' "$RUNNER_TEMP/startup.log"
-            grep -F 'cmaeg startup refused: validate_replica_mode' "$RUNNER_TEMP/startup.log"
-          else
-            [[ "$rc" == 0 ]]
-            grep -F '3 tests run: 3 passed' "$RUNNER_TEMP/startup.log"
+          "${run[@]}" > "$B5_OUT/b5.log" 2>&1 &
+          suite_pid=$!
+          while kill -0 "$suite_pid" 2>/dev/null; do
+            docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$contract_name" >> "$B5_OUT/mongo-state.log"
+            if [[ $(docker inspect -f '{{.State.Running}}' "$contract_name") != true ]]; then
+              docker logs --tail 180 "$contract_name" 2>&1 | grep -Ei 'No space left|WiredTiger error|WT_PANIC|fatal assertion|out of memory|aborting after' | cut -c1-1200 > "$B5_OUT/mongo-stop.log" || :
+              kill -TERM "$suite_pid" 2>/dev/null || :
+              break
+            fi
+            docker exec "$contract_name" sh -c 'date -u; df -k /data/db; cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.events 2>/dev/null' >> "$B5_OUT/mongo-capacity.log" || :
+            sleep 5
+          done
+          wait "$suite_pid" || rc=$?
+          date -u '+%FT%TZ' > "$B5_OUT/end.utc"
+          printf '%s\n' "$rc" > "$B5_OUT/exit-code"
+          sha256sum -c "$B5_OUT/binary.sha256"
+          cat "$B5_OUT/b5.log"
+          if (( rc == 0 )); then
+            python3 - "$B5_OUT" <<'PY'
+          import os, pathlib, re, sys
+          log = (pathlib.Path(sys.argv[1]) / "b5.log").read_text()
+          expected = re.findall(r"test\(=([\w:]+)\)", os.environ["B5_FILTER"])
+          passed = re.findall(r"^\s*PASS\s+\[[^\]]+\]\s+(?:\(\d+/\d+\)\s+)?cma::bin/cma\s+(\S+)\s*$", log, re.M)
+          if sorted(passed) != expected:
+              sys.exit(f"expected 126 exact PASS records, observed {len(passed)}")
+          PY
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          (( rc == 0 )) || exit "$rc"
+          exit "$pair_rc"
+          CONTRACT
+          bash "$runner" am
+      - name: Upload discovery and run evidence
         if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: startup-${{ matrix.code }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/startup.log
+          name: b5-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/b5/
           if-no-files-found: error
           retention-days: 7
