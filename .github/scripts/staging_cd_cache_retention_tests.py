@@ -273,7 +273,7 @@ class Contracts(unittest.TestCase):
         self.assertNotIn("concurrency", cd)
         # Cargo bundles travel as run artifacts; no job reserves Actions cache bytes.
         self.assertNotIn("cargo_budget", cd["jobs"])
-        for name, job in (("ci-images", "images"), ("ci-omarchy", "omarchy"), ("migration-harness", "contracts")):
+        for name, job in (("ci-images", "images"), ("ci-omarchy", "omarchy")):
             gate = load(name)["jobs"][job]["concurrency"]
             self.assertNotIn(lock["group"], gate["group"])
             self.assertEqual((gate["queue"], gate["cancel-in-progress"]), ("max", False))
@@ -390,7 +390,7 @@ class Contracts(unittest.TestCase):
         trigger = workflow[True]["workflow_run"]
         self.assertEqual(trigger["types"], ["completed"])
         self.assertEqual(trigger["branches"], ["develop"])
-        self.assertEqual(set(trigger["workflows"]), {"Staging CD", "Runtime Omarchy", "Migration harness"})
+        self.assertEqual(set(trigger["workflows"]), {"Staging CD"})
         self.assertEqual(workflow["permissions"], {})
         job = workflow["jobs"]["sweep"]
         self.assertEqual(job["permissions"], {"actions": "read"})

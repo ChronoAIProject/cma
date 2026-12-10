@@ -159,6 +159,8 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(policy.PolicyRefusal, "differs from the pinned review"):
                 self.check()
 
+
+class RuntimePackageProofTests(unittest.TestCase):
     def test_runtime_package_proofs_match_reserved_build_inputs(self):
         root = Path(__file__).resolve().parents[2]
         checked = set()

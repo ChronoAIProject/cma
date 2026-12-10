@@ -10,9 +10,7 @@ on:
     types:
       - "checks_requested"
   schedule:
-    # Full verification often takes over an hour. Sample develop every 90 minutes.
-    - cron: "17 0-23/3 * * *"
-    - cron: "47 1-23/3 * * *"
+    - cron: "17 0 * * *"
   workflow_dispatch: {}
 concurrency:
   # Keep one pending snapshot during push bursts while the active develop run finishes.

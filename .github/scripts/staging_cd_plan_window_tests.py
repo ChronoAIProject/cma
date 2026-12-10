@@ -452,7 +452,7 @@ class Repository:
             fixture_source(self.root)
             current = {path: (self.root / path).read_text() for path in (RECIPE, VERSION_FILE)}
             for path, content in current.items():
-                (self.root / path).write_text(content.replace('"3"', '"2"'))
+                (self.root / path).write_text(content.replace('"4"', '"3"'))
         self.manifest(names)
         self.base = self.commit("Base")
         self.commits = []

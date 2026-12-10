@@ -1,7 +1,6 @@
 # Shared validation for CI workflow regression and mutation tests.
 require 'date'
 require 'json'
-require_relative 'omarchy-ci-contract'
 require_relative 'key-provider-ci-contract'
 require_relative 'ci-track-security-validation'
 require_relative 'ci-track-build-validation'
@@ -113,79 +112,18 @@ end
 # fixed UTC date. The policy step is the only source of a nonzero count; PR
 # and push runs and the isolated shard skip it and pass an empty count. Every
 # pass on retry is reported and retained for the tracker's single issue.
-FLAKY_UNTIL = 'CMA_MONGO_FLAKY_RETRY_UNTIL'
-FLAKY_REGRESSIONS = "python3 -B -m unittest discover -s .github/scripts -p 'mongo_flaky_retry_tests.py'"
-FLAKY_POLICY_IF = "github.event_name == 'merge_group' && matrix.shard != 'isolated'"
-FLAKY_STEPS = [
-  {'name' => 'Merge-queue flaky retry policy', 'id' => 'flaky-retry', 'if' => FLAKY_POLICY_IF, 'working-directory' => '.',
-   'env' => {'EVENT_NAME' => '${{ github.event_name }}', 'TRACK' => '${{ inputs.track }}', 'MONGO_SHARD' => '${{ matrix.shard }}'},
-   'run' => 'python3 -B .github/scripts/mongo_flaky_retry.py policy'},
-  {'name' => "Install the Web SDK's locked dependencies", 'if' => "matrix.shard == 'isolated'",
-   'working-directory' => '.', 'run' => 'npm ci --prefix web --ignore-scripts --no-audit --no-fund'},
-  {'name' => 'Disposable real Mongo persistence contracts', 'id' => 'contracts', 'timeout-minutes' => 75,
-   'env' => {'MONGO_SHARD' => '${{ matrix.shard }}', 'CMA_MONGO_FLAKY_RETRIES' => '${{ steps.flaky-retry.outputs.retries }}',
-             'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}',
-             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'}.merge(KnownFailureCIContract::MONGO_ENV),
-   'run' => 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'},
-  {'name' => 'Flag tests that passed only on their retry', 'id' => 'flaky-report',
-   'if' => "always() && steps.flaky-retry.outputs.retries == '1'", 'timeout-minutes' => 5, 'working-directory' => '.',
-   'env' => {'EVENT_NAME' => '${{ github.event_name }}', 'MONGO_SHARD' => '${{ matrix.shard }}',
-             'TESTS_OUTCOME' => '${{ steps.contracts.outcome }}', 'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}'},
-   'run' => 'python3 -B .github/scripts/mongo_flaky_retry.py report'},
-  {'name' => 'Retain the flaky test record for the tracking issue', 'if' => "always() && steps.flaky-report.outputs.upload == 'true'",
-   'uses' => 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
-   'with' => {'name' => '${{ steps.flaky-retry.outputs.artifact }}', 'path' => '${{ steps.flaky-retry.outputs.report-dir }}/flaky-tests.json',
-              'retention-days' => 3, 'if-no-files-found' => 'error'}}
-].freeze
-
-def check_mongo_flaky_retry(documents, shards)
-  date = shards.fetch('env')[FLAKY_UNTIL]
-  valid = date.is_a?(String) && date.match?(/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/) && (Date.iso8601(date) rescue false)
-  require_check(valid, 'merge-queue flaky retry needs exactly one fixed YYYY-MM-DD expiry')
+def check_mongo_execution(documents, shards)
   require_check(shards['permissions'] == {'contents' => 'read', 'actions' => 'read'}, 'Mongo shards must stay read-only')
   steps = shards.fetch('steps')
-  archive = steps.index { |s| s['uses'] == './.github/actions/rust-archive' }
-  require_check(archive && steps.drop(archive + 1) == FLAKY_STEPS + KnownFailureCIContract::MONGO_STEPS,
-    'Mongo shard execution, merge-queue retry, or known-failure evidence changed')
-  # The count and expiry belong to this job alone: no other job, nextest
-  # environment or command line may retry a test.
-  serialized = JSON.generate(documents)
-  require_check(serialized.scan(FLAKY_UNTIL).length == 1 && serialized.scan('steps.flaky-retry.outputs.retries').length == 2 &&
-    serialized.scan('CMA_MONGO_FLAKY_RETRIES').length == 1 && !serialized.match?(/NEXTEST_RETRIES|NEXTEST_FLAKY_RESULT|--retries|--flaky-result/),
-    'only the merge-queue Mongo shards may retry a test')
-  regressions = documents.dig('ci-repo', 'jobs', 'structure', 'steps').find { |s| s['name'] == 'Track selection and workflow regressions' }
-  require_check(regressions && !regressions.key?('if') && !regressions.key?('continue-on-error') &&
-    regressions['run'].lines.map(&:strip).include?(FLAKY_REGRESSIONS), 'merge-queue flaky retry regressions must run in Repository checks')
-end
-
-# CI keeps contents: read and issues: read, so the tracking issue is written
-# only by this scheduled collector, from develop, never from PR code.
-TRACKER = 'mongo-flaky-tracker'
-TRACKER_JOB = {
-  'name' => 'Track tests retried in the merge queue',
-  'if' => "github.repository == 'ChronoAIProject/cma' && github.ref == 'refs/heads/develop'",
-  'runs-on' => 'ubuntu-24.04', 'timeout-minutes' => 10,
-  'permissions' => {'contents' => 'read', 'actions' => 'read', 'issues' => 'write'},
-  'steps' => [
-    {'uses' => 'actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09', 'with' => {'persist-credentials' => false}},
-    {'name' => 'Collect retried tests into the tracking issue', 'timeout-minutes' => 8,
-     'env' => {'GH_TOKEN' => '${{ github.token }}'}, 'run' => 'python3 -B .github/scripts/mongo_flaky_tracker.py'}
-  ]
-}.freeze
-
-def check_flaky_tracker(workflows)
-  tracker = workflows.fetch(TRACKER)
-  events = tracker.fetch('on', tracker[true])
-  require_check(events == {'schedule' => [{'cron' => '23 * * * *'}], 'workflow_dispatch' => {}},
-    'flaky tracker runs only hourly or on dispatch')
-  require_check(tracker['permissions'] == {} && tracker['concurrency'] == {'group' => TRACKER, 'cancel-in-progress' => false} &&
-    tracker.fetch('jobs') == {'track' => TRACKER_JOB}, 'flaky tracker authority changed')
-  writers = workflows.select do |_, workflow|
-    [workflow['permissions'], *workflow.fetch('jobs').values.map { |job| job['permissions'] }].any? do |grant|
-      grant == 'write-all' || (grant.is_a?(Hash) && grant['issues'] == 'write')
-    end
-  end
-  require_check(writers.keys == [TRACKER], 'only the flaky tracker may write issues')
+  contracts = steps.find { |step| step['id'] == 'contracts' }
+  require_check(contracts && !contracts.key?('if') && !contracts.key?('continue-on-error') &&
+    contracts['run'] == 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"',
+    'every Mongo shard must execute its real persistence contracts')
+  sdk = steps.find { |step| step['run'] == 'npm ci --prefix web --ignore-scripts --no-audit --no-fund' }
+  require_check(sdk && sdk['if'] == "matrix.shard == 'isolated'" && !sdk.key?('continue-on-error'),
+    'isolated Mongo requires its locked Web dependencies')
+  require_check(!JSON.generate(documents).match?(/CMA_MONGO_FLAKY_RETRIES|CMA_MONGO_FLAKY_RETRY_UNTIL|NEXTEST_RETRIES|NEXTEST_FLAKY_RESULT|--retries|--flaky-result/),
+    'CI may not retry failed tests')
 end
 
 SWITCH_REGISTRY_STEP = 'Validate the switch registry'
@@ -220,9 +158,9 @@ def validate(documents, actions)
   ci = documents.fetch('ci')
   events = ci.fetch('on', ci[true])
   require_check(events.keys.sort == %w[merge_group push schedule workflow_dispatch], 'post-merge CI must cover pushes and verification events')
-  verification_schedule = [{'cron' => '17 0-23/3 * * *'}, {'cron' => '47 1-23/3 * * *'}]
+  verification_schedule = [{'cron' => '17 0 * * *'}]
   require_check(events['schedule'] == verification_schedule && events['workflow_dispatch'] == {},
-    'develop verification must use a 90-minute schedule or the manually selected GitHub revision')
+    'develop verification must use a daily schedule or the manually selected GitHub revision')
   require_check(events['push'] == {'branches' => ['develop', 'tl/release/**']}, 'CI push must cover develop and isolated candidates without path filters')
   # Without a branch or path filter every queue entry creates the required
   # checks; a non-develop queue is refused by the selector, not left pending.
@@ -295,7 +233,7 @@ def validate(documents, actions)
                   'two-AM verification must use its own archive, exact images and trusted CI events')
   end
   check_version_label(ci, "!cancelled() && (#{verification_ref})")
-  check_version_label(documents.fetch('ci-pr-repo'))
+  check_pr_version_label(documents.fetch('ci-pr-version-label'))
   selector = jobs.fetch('changes').fetch('steps').find { |step| step['id'] == 'select' }
   require_check(selector && selector['run'] == 'python3 -B .github/scripts/ci_tracks/selection.py --ci' &&
     !selector.key?('if') && !selector.key?('continue-on-error'), 'CI-specific selection must be required')
@@ -353,11 +291,11 @@ def validate(documents, actions)
   shards = rust.fetch('mongo-shards')
   require_check(shards.fetch('strategy') == {'fail-fast' => false,
     'matrix' => {'shard' => ['isolated'] + (1..8).map { |i| "#{i}/8" }}}, 'complete Mongo matrix required')
-  require_check(shards.fetch('env').reject { |key, _| key == FLAKY_UNTIL } == {'BASH_ENV' => '${{ github.workspace }}/.github/scripts/backend-resource-env.sh',
+  require_check(shards.fetch('env') == {'BASH_ENV' => '${{ github.workspace }}/.github/scripts/backend-resource-env.sh',
     'RUST_MIN_STACK' => 33554432, 'CMA_NEXTEST_REUSE' => '1'}, 'Mongo resource or archive guard omitted')
   require_check(shards.fetch('defaults') == {'run' => {'working-directory' => 'api'}}, 'Mongo workspace differs')
   require_check(shards.fetch('steps').any? { |s| s['uses'] == './.github/actions/rust-archive' }, 'Mongo archive reuse omitted')
-  check_mongo_flaky_retry(documents, shards)
+  check_mongo_execution(documents, shards)
   %w[mongo mongo-harness mongo-shards mongo-eg].each do |id|
     require_check(rust[id]['runs-on'] == 'ubuntu-latest' && !rust[id].key?('continue-on-error') &&
       !rust[id].key?('environment'), 'Mongo runner or mandatory execution differs')
@@ -436,16 +374,11 @@ def check_os_refresh(steps, label)
 end
 
 def check_omarchy_archive(steps)
-  restore = steps.find { |s| s['id'] == 'omarchy-cache-restore' }
   build = steps.find { |s| s['id'] == 'build' }.fetch('with')
   epochs = build.fetch('build-args', '').lines.map(&:strip).grep(/\ASOURCE_DATE_EPOCH=/)
   require_check(build['outputs'] == 'type=docker,rewrite-timestamp=true' && epochs == ['SOURCE_DATE_EPOCH=0'],
     'Omarchy must rewrite layer timestamps to the fixed epoch')
-  storage = {'path' => OmarchyCIContract::CACHE_PATH, 'key' => OmarchyCIContract::CACHE_KEY}
-  require_check(restore && restore['if'] == STAGING_IMAGE_FALLBACK && restore['uses'].start_with?('actions/cache/restore@') &&
-    restore['with'] == storage.merge('fail-on-cache-miss' => false), 'PRs must restore only an exact Omarchy archive')
-  hit = "steps.omarchy-cache-restore.outcome == 'success' && steps.omarchy-cache-restore.outputs.cache-hit == 'true'"
-  protected_cache = "${{ #{OmarchyCIContract::DEVELOP_PUSH} }}"
+  protected_cache = "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}"
   {'actions/setup-node' => ['package-manager-cache', false],
    'docker/setup-buildx-action' => ['cache-binary', protected_cache],
    'aquasecurity/trivy-action' => ['cache', protected_cache]}.each do |action, (key, expected)|
@@ -458,7 +391,7 @@ def check_omarchy_archive(steps)
     db['if'] == "github.event_name != 'push' || github.ref != 'refs/heads/develop'" &&
     db.dig('with', 'restore-keys') == 'cache-trivy-', 'Omarchy PR scans must restore the Trivy database')
   bounded = "${{ steps.layer-validate.outcome == 'success' && format('type=local,src={0}/cma-layer-cache/restored', runner.temp) || '' }}"
-  require_check(build['cache-from'].to_s.lines.map(&:strip) == ["${{ #{hit} && format('type=local,src={0}/omarchy-layer-cache', runner.temp) || '' }}", bounded],
+  require_check(build['cache-from'].to_s.lines.map(&:strip) == [bounded],
     'a partial restore must build Omarchy cold')
   require_check(!build.key?('cache-to'), 'Omarchy layers use the bounded publication archive')
   writers = steps.select { |s| s.fetch('uses', '').match?(%r{\Aactions/cache(?:/save)?@}) }

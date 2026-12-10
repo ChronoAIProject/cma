@@ -2,7 +2,6 @@
 import copy
 import json
 from pathlib import Path
-import runpy
 import unittest
 
 import yaml
@@ -55,15 +54,12 @@ class PublicationScopeTests(unittest.TestCase):
         build = next(step for step in workflow['jobs']['omarchy']['steps'] if step.get('id') == 'build')
         self.assertEqual(build['with']['target'], recipe['target'])
 
-    def test_omarchy_archive_producer_tracks_exactly_its_dependency_paths(self):
+    def test_omarchy_uses_the_main_ci_scheduler_without_a_duplicate_push(self):
         workflow = yaml.safe_load((ROOT / 'workflows/ci-omarchy.yml').read_text())
         events = workflow.get('on', workflow.get(True))
-        self.assertEqual(set(events), {'workflow_call', 'push'})
-        policy = runpy.run_path(str(ROOT / 'scripts/omarchy-cache-key.py'))
-        inputs = policy['manifest'](ROOT.parent)['inputs']
-        self.assertEqual(set(events['push']), {'branches', 'paths'})
-        self.assertEqual(events['push']['branches'], ['develop'])
-        self.assertCountEqual(events['push']['paths'], [policy['DOCKERFILE'], *inputs])
+        self.assertEqual(set(events), {'workflow_call'})
+        job = self.ci['jobs']['omarchy']
+        self.assertEqual(job['if'], "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'")
 
     def test_retired_matrix_entries_and_missing_omarchy_are_rejected(self):
         for job in ('am-images', 'runtime-images'):

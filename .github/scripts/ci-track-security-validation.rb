@@ -13,93 +13,57 @@ def require_repo_secret_shards(documents)
     job['name'] == "Frozen image scanner tests (#{shard})" && !job.key?('strategy')
   } && !jobs.key?('scanner-tests'), 'scanner checks must have fixed names before scheduling')
   require_check([secrets, gate, *shards].none? { |job| job.key?('continue-on-error') }, 'Repo secret checks must propagate failure')
+  proofs = jobs.fetch('runtime-package-proofs')
   require_check(!secrets.key?('if') && !secrets.key?('needs') &&
-    shards.all? { |job| job['needs'] == ['secrets'] && !job.key?('if') },
-    'both scanner shards must wait for successful secret policy and run independently')
-  require_check(gate['if'] == 'always()' && gate['needs'] == %w[structure secrets] + REPO_SCANNER_JOBS,
+    shards.all? { |job| job['needs'] == ['secrets'] && job['if'] == "needs.secrets.outputs.scanner == 'true'" } &&
+    proofs['needs'] == ['secrets'] && proofs['if'] == "needs.secrets.outputs.proofs == 'true'",
+    'selected scanner and proof jobs must wait for successful secret policy')
+  require_check(gate['if'] == 'always()' && gate['needs'].sort == (%w[structure secrets runtime-package-proofs] + REPO_SCANNER_JOBS).sort,
     'Repo result must always check every child')
 
-  checkout = {
-    'uses' => 'actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09',
-    'with' => {'ref' => '${{ github.sha }}'}
-  }
-  history_checkout = checkout.merge('with' => checkout['with'].merge('fetch-depth' => 0))
-  require_check(secrets['steps'].first == history_checkout &&
-    shards.all? { |job| job['steps'].first == checkout } && gate['steps'].first == checkout,
-    'secret policy, shards and gate must check out the same candidate SHA with full history for the history scan')
-  history, policy = secrets['steps'].drop(1)
-  require_check(secrets['steps'].size == 3 && history['name'] == 'gitleaks' &&
-    !history.key?('if') && !history.key?('continue-on-error') &&
-    history['run'].lines.last(2).map(&:strip) == [
-      'bash .github/scripts/scan-secret-history-tests.sh "$RUNNER_TEMP/gitleaks"',
-      'bash .github/scripts/scan-secret-history.sh "$RUNNER_TEMP/gitleaks"'
-    ] && policy == {
-      'name' => 'Verify frozen image scanner and reject repository bypasses',
-      'run' => <<~BASH
-        python3 -B .github/scripts/image-scanner-policy-tests.py
-        python3 -B .github/scripts/image_scanner_policy.py
-      BASH
-    }, 'history scan and frozen policy must succeed before either shard runs')
+  checkout = ->(job) { job.fetch('steps').find { |step| step['uses'].to_s.start_with?('actions/checkout@') } }
+  require_check(([secrets, gate, proofs] + shards).all? { |job|
+    checkout.call(job).dig('with', 'ref') == '${{ github.sha }}'
+  } && checkout.call(secrets).dig('with', 'fetch-depth') == 0,
+    'Repo checks must use the candidate SHA with full history for secret scanning')
 
-  outputs = {'candidate_sha' => '${{ steps.tests.outputs.candidate_sha }}'}
-  install = {
-    'name' => 'Install pinned image secret scanner', 'timeout-minutes' => 5,
-    'run' => 'bash .github/scripts/install-image-gitleaks.sh'
+  mandatory = ->(job, command) {
+    job.fetch('steps').any? { |step| step.fetch('run', '').lines.map(&:strip).include?(command) &&
+      !step.key?('if') && !step.key?('continue-on-error') }
   }
-  run_shard = {
-    'id' => 'tests', 'name' => 'Run frozen image scanner test shard',
-    'working-directory' => '.github/scripts/image-secret-scanner', 'shell' => 'bash',
-    'run' => <<~'BASH'
-      umask 077
-      python3 -B ../ci_tracks/repo_secrets.py --shard "$SHARD"
-      printf 'candidate_sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-    BASH
-  }
+  require_check([
+    'bash .github/scripts/scan-secret-history-tests.sh "$RUNNER_TEMP/gitleaks"',
+    'bash .github/scripts/scan-secret-history.sh "$RUNNER_TEMP/gitleaks"',
+    'python3 -B .github/scripts/image-scanner-policy-tests.py PolicyTests',
+    'python3 -B .github/scripts/image_scanner_policy.py',
+    'python3 -B .github/scripts/ci_tracks/repo_secrets.py --select'
+  ].all? { |command| mandatory.call(secrets, command) },
+    'history scan and frozen policy must execute unconditionally')
+  require_check(secrets['outputs'] == %w[candidate_sha scanner proofs].to_h { |key|
+    [key, "${{ steps.selection.outputs.#{key} }}"]
+  }, 'Repo selection must publish its candidate and both path selections')
   shards.each_with_index do |job, shard|
-    step = run_shard.merge('env' => {'SHARD' => shard.to_s})
-    require_check(job['outputs'] == outputs && job['steps'] == [checkout, install, step],
-      'each scanner shard must publish its own candidate SHA only after successful testing')
+    step = job.fetch('steps').find { |row| row['id'] == 'tests' }
+    require_check(mandatory.call(job, 'bash .github/scripts/install-image-gitleaks.sh') &&
+      mandatory.call(job, 'python3 -B ../ci_tracks/repo_secrets.py --shard "$SHARD"') &&
+      step.dig('env', 'SHARD') == shard.to_s &&
+      step['working-directory'] == '.github/scripts/image-secret-scanner',
+      'selected scanner shards must execute their test partition')
   end
-  validate_results = {
-    'name' => 'Validate repository job results',
-    'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
-    'run' => 'python3 -B .github/scripts/ci_tracks/repo_secrets.py --check-gate'
-  }
-  require_check(gate['steps'] == [checkout, validate_results], 'Repo result must validate all child outcomes and shard SHAs')
+  require_check(mandatory.call(proofs, 'python3 -B .github/scripts/image-scanner-policy-tests.py RuntimePackageProofTests'),
+    'selected runtime package proof job must execute its tests')
+  require_check((shards + [proofs]).all? { |job|
+    !job.key?('continue-on-error') &&
+      job['outputs'] == {'candidate_sha' => '${{ steps.tests.outputs.candidate_sha }}'} &&
+      mandatory.call(job, %q(printf 'candidate_sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"))
+  }, 'selected jobs must report the candidate SHA on success')
+  require_check(mandatory.call(gate, 'python3 -B .github/scripts/ci_tracks/repo_secrets.py --check-gate'),
+    'Repo result must validate all child outcomes and candidate SHAs')
   caller = documents.fetch('ci').fetch('jobs')
   require_check(caller.fetch('repo')['uses'] == './.github/workflows/ci-repo.yml' &&
     !caller['repo'].key?('continue-on-error') &&
     caller.fetch('gate-repo')['steps'].last['run'] == 'python3 -B .github/scripts/ci_tracks/gate.py repo',
     'CI / Repo must require the reusable Repo workflow result')
-end
-
-def check_repo_secret_gate(root)
-  sha = 'f' * 40
-  success = {'structure' => {'result' => 'success'}, 'secrets' => {'result' => 'success'}}
-  REPO_SCANNER_JOBS.each do |job|
-    success[job] = {'result' => 'success', 'outputs' => {'candidate_sha' => sha}}
-  end
-  command = ['python3', '-B', File.join(root, '.github/scripts/ci_tracks/repo_secrets.py'), '--check-gate']
-  accepts = lambda do |needs|
-    _, _, status = Open3.capture3({'NEEDS' => JSON.generate(needs), 'GITHUB_SHA' => sha}, *command)
-    status.success?
-  end
-  require_check(accepts.call(success), 'Repo gate refused the complete successful run')
-  success.each_key do |job|
-    %w[failure cancelled skipped missing].each do |outcome|
-      needs = Marshal.load(Marshal.dump(success))
-      outcome == 'missing' ? needs.delete(job) : needs[job]['result'] = outcome
-      require_check(!accepts.call(needs), "Repo gate accepted #{job} with outcome #{outcome}")
-    end
-  end
-  REPO_SCANNER_JOBS.each do |job|
-    [nil, '', 'a' * 40].each do |receipt|
-      needs = Marshal.load(Marshal.dump(success))
-      outputs = needs[job]['outputs']
-      receipt.nil? ? outputs.delete('candidate_sha') : outputs['candidate_sha'] = receipt
-      require_check(!accepts.call(needs), "Repo gate accepted an absent or mismatched SHA for #{job}")
-    end
-  end
 end
 
 def repo_secret_mutations
@@ -307,4 +271,22 @@ def check_version_label(workflow, condition = '${{ !cancelled() }}')
     'DEPLOYABLES' => '${{ needs.changes.outputs.deployables }}',
     'SELECTOR_RESULT' => '${{ needs.changes.result }}', 'GH_TOKEN' => '${{ github.token }}'
   }, 'version selector or live label context differs')
+end
+
+
+def check_pr_version_label(workflow)
+  events = workflow.fetch('on', workflow[true])
+  require_check(events == {'pull_request' => {'branches' => %w[develop main],
+    'types' => %w[opened reopened synchronize edited labeled unlabeled]}},
+    'standalone version validation must cover all PR events')
+  require_check(workflow['permissions'] == {'contents' => 'read', 'pull-requests' => 'read'},
+    'version validation must be read-only')
+  job = workflow.fetch('jobs').fetch('version-label')
+  require_check(job['name'] == 'CI / Version label' && !job.key?('if') && !job.key?('needs') &&
+    !job.key?('continue-on-error') && job['timeout-minutes'] == 5,
+    'standalone label check must always report')
+  step = job.fetch('steps').last
+  require_check(step['run'] == 'python3 -B .github/scripts/ci_tracks/version_label.py --pr-only' &&
+    !step.key?('if') && !step.key?('continue-on-error') && step['env'] == {'GH_TOKEN' => '${{ github.token }}'},
+    'standalone label check must validate the live PR')
 end

@@ -258,8 +258,7 @@ def authorized_completion(env):
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
     run = event["workflow_run"]
     return (event["action"] == "completed" and run["status"] == "completed" and run["event"] == "push"
-            and run["path"] in {".github/workflows/staging-cd.yml", ".github/workflows/ci-omarchy.yml",
-                                ".github/workflows/migration-harness.yml"}
+            and run["path"] == ".github/workflows/staging-cd.yml"
             and run["head_branch"] == "develop" and run["head_repository"]["full_name"] == REPOSITORY)
 
 

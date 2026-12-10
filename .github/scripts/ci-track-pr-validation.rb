@@ -5,7 +5,7 @@ def check_pr_workflows(documents, required)
     workflow = documents.fetch("ci-pr-#{workflow_name}")
     events = workflow.fetch('on', workflow[true])
     require_check(events == {'pull_request' => {'branches' => %w[develop main],
-      'types' => %w[opened reopened synchronize edited labeled unlabeled]}},
+      'types' => %w[opened reopened synchronize]}},
       'PR workflows must report required checks for all supported events without path filters')
     track_jobs = workflow.fetch('jobs')
     require_check(track_jobs.fetch('changes')['uses'] == './.github/workflows/ci-track-selection.yml',
@@ -14,6 +14,7 @@ def check_pr_workflows(documents, required)
       gate_key = "gate-#{track}"
       check_name, prerequisites = required.fetch(gate_key)
       prerequisites -= %w[runtime-images omarchy] if track == 'eg'
+      prerequisites -= %w[version-label] if track == 'repo'
       gate = track_jobs.fetch(gate_key)
       require_check(gate['name'] == check_name && gate['if'] == 'always()' &&
         gate['needs'].sort == prerequisites.sort && !gate.key?('continue-on-error') &&
@@ -57,8 +58,8 @@ def pr_workflow_mutations
   jobs = ->(d) { d.fetch('ci-pr-am').fetch('jobs') }
   pr_events = ->(d, track) { d.fetch("ci-pr-#{track}").fetch(true).fetch('pull_request') }
   [
-    ->(d) { pr_events.call(d, 'am')['types'].delete('labeled') },
-    ->(d) { pr_events.call(d, 'am')['types'].delete('unlabeled') },
+    ->(d) { pr_events.call(d, 'am')['types'].delete('opened') },
+    ->(d) { pr_events.call(d, 'am')['types'].delete('synchronize') },
     ->(d) { pr_events.call(d, 'web')['paths-ignore'] = ['README.md'] },
     ->(d) { jobs.call(d)['runtime-images']['if'] = "needs.changes.outputs.am == 'true'" },
     ->(d) { jobs.call(d)['gate-eg']['needs'] << 'runtime-images' },

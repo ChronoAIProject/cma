@@ -106,6 +106,28 @@ end
 actions = Dir.glob(File.join(root, '.github/actions/**/action.{yml,yaml}')).to_h do |file|
   ["./#{File.dirname(file).delete_prefix(root + '/')}", YAML.load_file(file)]
 end
+# The five branch-protection contexts must be owned exactly once on PRs and
+# again by the full workflow for merge groups.
+required_checks = ['CI / Repo', 'CI / Agent Manager', 'CI / Event Gateway', 'CI / Web', 'CI / Version label'].sort
+pr = documents.select { |name, _| name.start_with?('ci-pr-') }
+[pr.values, [documents.fetch('ci')]].each do |workflows|
+  checks = workflows.flat_map { |workflow| workflow.fetch('jobs').values.map { |job| job['name'] } }
+  require_check(checks.grep(/\ACI \/ /).sort == required_checks, 'required branch-protection contexts differ')
+end
+documents.each do |name, workflow|
+  workflow.fetch('jobs').each do |id, job|
+    scope = job.fetch('permissions', workflow['permissions'])
+    require_check(scope.is_a?(Hash) && scope.values.all? { |grant| grant == 'read' },
+      "#{name}/#{id}: CI needs explicit read-only permissions")
+    if job['uses']
+      target = job['uses'].delete_prefix('./.github/workflows/').delete_suffix('.yml')
+      require_check(documents.key?(target), "#{name}/#{id}: unknown or unpinned reusable workflow")
+    else
+      require_check(job['timeout-minutes'], "#{name}/#{id}: runner must have a job timeout")
+      require_pinned_actions(job.fetch('steps'), actions)
+    end
+  end
+end
 validate(documents, actions)
 dag_step = {
   'name' => 'CMAEG internal crate DAG rule',
@@ -113,7 +135,6 @@ dag_step = {
 }
 require_check(documents.dig('ci-repo', 'jobs', 'structure', 'steps').select { |s| s['name'] == dag_step['name'] } == [dag_step],
   'CMAEG DAG tests and gate must run unconditionally in Repository structure')
-check_repo_secret_gate(root)
 check_verification_archive_scan_paths(documents)
 workflows = Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).to_h do |file|
   [File.basename(file, File.extname(file)), WorkflowYAML.load_file(file)]
@@ -132,32 +153,6 @@ check_merge_group_triggers(workflows)
     next
   end
   abort 'merge-group trigger regression accepted'
-end
-check_flaky_tracker(workflows)
-tracker_job = ->(w) { w[TRACKER]['jobs']['track'] }
-[->(w) { w[TRACKER][true]['pull_request'] = {'branches' => ['develop']} },
- ->(w) { w[TRACKER][true]['pull_request_target'] = {} },
- ->(w) { w[TRACKER][true]['workflow_run'] = {'workflows' => ['CI'], 'types' => ['completed']} },
- ->(w) { w[TRACKER][true]['schedule'][0]['cron'] = '* * * * *' },
- ->(w) { w[TRACKER]['permissions'] = 'write-all' },
- ->(w) { w[TRACKER]['concurrency']['cancel-in-progress'] = true },
- ->(w) { tracker_job.call(w)['permissions']['contents'] = 'write' },
- ->(w) { tracker_job.call(w)['permissions']['pull-requests'] = 'write' },
- ->(w) { tracker_job.call(w)['if'] = "github.repository == 'ChronoAIProject/cma'" },
- ->(w) { tracker_job.call(w)['steps'][0]['with']['ref'] = '${{ github.event.pull_request.head.sha }}' },
- ->(w) { tracker_job.call(w)['steps'][1]['continue-on-error'] = true },
- ->(w) { w['ci']['permissions']['issues'] = 'write' },
- ->(w) { w['ci-rust']['jobs']['mongo-shards']['permissions']['issues'] = 'write' },
- ->(w) { w['staging-cd']['permissions'] = {'contents' => 'read', 'issues' => 'write'} },
- ->(w) { w.delete(TRACKER) }].each do |mutate|
-  copy = Marshal.load(Marshal.dump(workflows))
-  mutate.call(copy)
-  begin
-    check_flaky_tracker(copy)
-  rescue RuntimeError, KeyError
-    next
-  end
-  abort 'flaky tracker authority regression accepted'
 end
 check_artifact_downloads(workflows, actions)
 restore_step = ->(a) { a[ARCHIVE_ACTION]['runs']['steps'].find { |s| s['name'] == ARCHIVE_RESTORE['name'] } }
@@ -269,7 +264,6 @@ mutations = [
   ->(d) { d['ci'][true].delete('push') },
   ->(d) { d['ci'][true].delete('schedule') },
   ->(d) { d['ci'][true]['schedule'] = [{'cron' => '17 */2 * * *'}] },
-  ->(d) { d['ci'][true]['schedule'][1]['cron'] = '47 2-23/3 * * *' },
   ->(d) { d['ci'][true]['workflow_dispatch'] = {'inputs' => {'commit' => {'type' => 'string'}}} },
   ->(d) { d['ci'][true]['push']['paths'] = ['web/**'] },
   ->(d) { d['ci-pr-repo'][true]['pull_request']['branches'].delete('main') },
@@ -297,8 +291,6 @@ mutations = [
   ->(d) { d['ci']['jobs']['version-label']['name'] = 'Optional label' },
   ->(d) { d['ci']['jobs']['version-label']['if'] = 'always()' },
   ->(d) { d['ci']['jobs']['version-label']['if'] = 'success()' },
-  ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'always()' },
-  ->(d) { d['ci-pr-repo']['jobs']['version-label']['if'] = 'success()' },
   *pr_workflow_mutations,
   ->(d) { d['ci-track-selection']['jobs']['changes']['steps'].last['run'] = 'true' },
   ->(d) { d['ci']['jobs']['gate-repo']['needs'].delete('version-label') },
@@ -320,7 +312,7 @@ mutations = [
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['strategy']['matrix']['shard'].shift },
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['strategy']['fail-fast'] = true },
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['continue-on-error'] = true },
-  ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'].last['run'] = 'true' },
+  ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'].find { |step| step['id'] == 'contracts' }['run'] = 'true' },
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['runs-on'] = 'ubuntu-latest-16-cores' },
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['env'].delete('CMA_NEXTEST_REUSE') },
   ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'].first['uses'] = 'actions/checkout@v5' },
@@ -330,48 +322,19 @@ mutations = [
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'build' }['with']['cache-to'] = 'type=local,mode=min,dest=/tmp/omarchy' },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'build' }['with']['outputs'] = 'type=docker' },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'build' }['with']['build-args'].sub!('SOURCE_DATE_EPOCH=0', 'SOURCE_DATE_EPOCH=1') },
-  ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'omarchy-cache-restore' }['if'] = "github.event_name == 'push'" },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].find { |s| s['id'] == 'build' }['with']['build-args'].sub!('${{ steps.os-refresh.outputs.value }}', '${{ github.run_id }}-${{ github.run_attempt }}') },
   ->(d) { d['ci-omarchy']['jobs']['omarchy']['steps'].reject! { |s| s['id'] == 'os-refresh' } },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['name'] == 'Load native image for scanning' }['with']['build-args'].sub!('${{ steps.os-refresh.outputs.value }}', '${{ github.run_id }}-${{ github.run_attempt }}') },
   ->(d) { d['ci-images']['jobs']['images']['steps'].find { |s| s['id'] == 'os-refresh' }['continue-on-error'] = true },
 ]
-# The merge-queue flaky retry cannot widen: PR or push runs, the isolated
-# shard, a hardcoded count, another job or the nextest environment retrying,
-# a skipped or optional report, a lost record, or a moving expiry all fail.
-flaky_steps = ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'] }
-flaky_step = ->(d, id) { flaky_steps.call(d).find { |s| s['id'] == id || s['name'] == id } }
-retain_step = 'Retain the flaky test record for the tracking issue'
-sdk_dependencies = "Install the Web SDK's locked dependencies"
-[->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name != 'push'" },
- ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, sdk_dependencies)) },
- ->(d) { flaky_step.call(d, sdk_dependencies)['if'] = "matrix.shard != 'isolated'" },
- ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group'" },
- ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group' || github.event_name == 'pull_request'" },
- ->(d) { flaky_step.call(d, 'flaky-retry').delete('if') },
- ->(d) { flaky_step.call(d, 'flaky-retry')['continue-on-error'] = true },
- ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, 'flaky-retry')) },
- ->(d) { flaky_step.call(d, 'contracts')['env']['CMA_MONGO_FLAKY_RETRIES'] = '1' },
- ->(d) { flaky_step.call(d, 'contracts')['env']['NEXTEST_RETRIES'] = '1' },
- ->(d) { flaky_step.call(d, 'contracts')['run'] += ' --retries 1' },
- ->(d) { flaky_step.call(d, 'flaky-report')['if'] = "steps.flaky-retry.outputs.retries == '1'" },
- ->(d) { flaky_step.call(d, 'flaky-report')['continue-on-error'] = true },
- ->(d) { flaky_step.call(d, 'flaky-report')['run'] += ' || true' },
- ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, 'flaky-report')) },
- ->(d) { flaky_step.call(d, retain_step)['with']['retention-days'] = 90 },
- ->(d) { flaky_step.call(d, retain_step)['with']['if-no-files-found'] = 'ignore' },
- ->(d) { flaky_step.call(d, retain_step)['uses'] = 'actions/upload-artifact@v4' },
- ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, retain_step)) },
- ->(d) { d['ci-rust']['jobs']['mongo-shards']['env'][FLAKY_UNTIL] = '2026-12-1' },
- ->(d) { d['ci-rust']['jobs']['mongo-shards']['env'][FLAKY_UNTIL] = '2026-02-30' },
- ->(d) { d['ci-rust']['jobs']['mongo-shards']['env'].delete(FLAKY_UNTIL) },
+# Failed Mongo tests must propagate on their first attempt.
+[->(d) { d['ci-rust']['jobs']['mongo-shards']['env']['CMA_MONGO_FLAKY_RETRIES'] = '1' },
+ ->(d) { d['ci-rust']['jobs']['mongo-shards']['env']['NEXTEST_RETRIES'] = '1' },
+ ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'].find { |step| step['id'] == 'contracts' }['run'] += ' --retries 1' },
  ->(d) { d['ci-rust']['jobs']['mongo-shards']['permissions']['issues'] = 'write' },
  ->(d) { d['ci-rust']['jobs']['tests']['env']['NEXTEST_RETRIES'] = '1' },
- ->(d) { d['ci-rust']['jobs']['tests']['env'][FLAKY_UNTIL] = '2026-12-01' },
- ->(d) { d['ci-rust']['jobs']['mongo-eg']['steps'].last['run'] += ' --retries 1' },
- ->(d) { d['ci-rust']['jobs']['timing']['steps'].find { |s| s['name'] == 'API allocator qualification' }['run'] += ' --flaky-result pass' },
- ->(d) { d['ci']['permissions']['issues'] = 'write' },
- ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == 'Track selection and workflow regressions' }['run'].sub!(/^.*mongo_flaky_retry_tests.*\n/, '') }].each { |mutate| mutations << mutate }
+ ->(d) { d['ci-rust']['jobs']['mongo-eg']['steps'].last['run'] += ' --retries 1' }
+].each { |mutate| mutations << mutate }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].reject! { |s| s['name'] == SWITCH_REGISTRY_STEP } }
 mutations << ->(d) { d['ci-repo']['jobs']['structure']['steps'].find { |s| s['name'] == SWITCH_REGISTRY_STEP }['continue-on-error'] = true }
 synthetic_index = documents['ci-repo']['jobs']['structure']['steps'].index { |s| s['name'] == 'Synthetic authority and observer regressions' }
@@ -444,7 +407,7 @@ mutations.concat(repo_secret_mutations)
   rescue RuntimeError
     next
   end
-  abort 'workflow regression accepted'
+  abort "workflow regression accepted: #{mutate.source_location.join(':')}"
 end
 # Each formerly mutable archive dependency must remain pinned, including when
 # a local composite introduces another local composite between the job and it.

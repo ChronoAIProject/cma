@@ -8,9 +8,6 @@ on:
       - "opened"
       - "reopened"
       - "synchronize"
-      - "edited"
-      - "labeled"
-      - "unlabeled"
 concurrency:
   group: "pr-validation-${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: true

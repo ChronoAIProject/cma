@@ -1,7 +1,7 @@
 name: "Hosted cache retention"
 on:
   workflow_run:
-    workflows: ["Staging CD", "Runtime Omarchy", "Migration harness"]
+    workflows: ["Staging CD"]
     types: [completed]
     branches: [develop]
   workflow_dispatch:

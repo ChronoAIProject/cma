@@ -3,7 +3,7 @@ name: Staging CD catch-up
 # Allocation skips a lane while another run owns it. When that owner fails and
 # no push follows, nothing re-plans the lane; nor does anything re-deploy a
 # published final whose staging deployment failed. Check after every Staging CD
-# run and every ten minutes. A completion that needs to settle schedules a
+# run. A completion that needs to settle schedules a
 # fresh check. If a lane was left behind, re-run the develop head's own push
 # run once. A re-run attempt is the same develop push event, so
 # staging-cd.yml stays push-only and keeps every authority check.
@@ -12,8 +12,6 @@ on:
     workflows: [Staging CD]
     types: [completed]
     branches: [develop]
-  schedule:
-    - cron: '3-59/10 * * * *'
 
 permissions: {}
 
@@ -24,9 +22,9 @@ jobs:
   catch_up:
     if: >-
       github.repository == 'ChronoAIProject/cma' && github.ref == 'refs/heads/develop' &&
-      (github.event_name == 'schedule' ||
-       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     # Both checks share the write queue so a check never displaces a pending one.
     concurrency:
       group: cma-staging-cd-catch-up

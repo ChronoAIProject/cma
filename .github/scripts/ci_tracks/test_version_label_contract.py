@@ -45,6 +45,18 @@ class VersionLabelContractTests(unittest.TestCase):
             check=True, capture_output=True, text=True, timeout=30)
         return code, output.getvalue()
 
+    def test_standalone_pr_check_reads_live_label_without_selector(self):
+        self.event_path.write_text(json.dumps(self.event))
+        environment = {key: value for key, value in self.environment.items() if key != 'SELECTOR_RESULT'}
+        for labels, expected in (([], 1), ([{'name': 'version-upgrade:patch'}], 0),
+                                 ([{'name': 'version-upgrade:patch'}, {'name': 'version-upgrade:minor'}], 1)):
+            current = dict(self.pull, labels=labels)
+            response = subprocess.CompletedProcess([], 0, json.dumps(current), '')
+            with self.subTest(labels=labels), patch.dict(os.environ, environment, clear=True), \
+                    patch.object(version_label.subprocess, 'run', return_value=response), \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(version_label.main(pr_only=True), expected)
+
     def test_unsuccessful_selection_never_reaches_labels_or_passes(self):
         # The workflow suppresses superseded jobs; the validator remains strict
         # if an active job receives cancelled, missing or otherwise invalid input.

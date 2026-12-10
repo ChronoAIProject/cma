@@ -21,6 +21,8 @@ PRODUCT_IMAGES = RUNTIME | {"am-images", "eg-images", "web-images"}
 
 def evaluate(track, needs, *, full=False, split=False, image_skip_enabled=False):
     expected = EXPECTED[track]
+    if split and track == "repo":
+        expected = expected - {"version-label"}
     if split and track == "eg":
         expected = expected - RUNTIME
     if set(needs) != expected | {"changes"}:

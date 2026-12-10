@@ -1,12 +1,5 @@
 name: "Web screenshots"
 on:
-  pull_request:
-    branches: ["tl/fe-migration/integration"]
-    paths:
-      - "web/**"
-      - "api/crates/layer1-public/tests/fixtures/public-contract/**"
-      - ".github/scripts/install-contract-browser.mjs"
-      - ".github/workflows/ci-web-screenshots.yml"
   workflow_dispatch: {}
   workflow_call:
     inputs:

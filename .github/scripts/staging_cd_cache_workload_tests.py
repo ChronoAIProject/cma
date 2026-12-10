@@ -104,7 +104,7 @@ class CacheWorkloadTests(unittest.TestCase):
     def test_failures_manual_and_other_workflows_need_no_activity_lookup(self):
         client = Mock()
         for changes in ({"conclusion": "failure"}, {"path": ".github/workflows/ci-omarchy.yml"},
-                        {"path": ".github/workflows/migration-harness.yml"}, {"head_sha": "bad"},
+                        {"head_sha": "bad"},
                         {"run_attempt": None}, {"head_repository": {"full_name": "other/cma"}}):
             with self.subTest(changes=changes):
                 self.event(**changes)

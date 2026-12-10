@@ -5,21 +5,8 @@ script_directory=$(dirname -- "${BASH_SOURCE[0]}")
 repo_root=$(CDPATH='' cd -- "${script_directory}/../.." && pwd -P)
 readonly repo_root
 unset CHRONO_TEST_MONGODB_URI CHRONO_TEST_MONGODB_FAILPOINT_URI CMA_AUTHENTICATED_TEST_MONGODB_URI
-# Retries come only from the explicit merge-queue flag below, never the environment.
+# A failed Mongo test remains a required failure in every run.
 unset NEXTEST_RETRIES NEXTEST_FLAKY_RESULT
-# Owner-approved merge-queue flaky retry: only the workflow's policy step
-# (.github/scripts/mongo_flaky_retry.py policy) sets 1, for an ordinary
-# merge-group shard before CMA_MONGO_FLAKY_RETRY_UNTIL. Unset or 0 runs none.
-case "${CMA_MONGO_FLAKY_RETRIES:-}" in
-  ''|0) ;;
-  1)
-    if [[ ! "${CMA_MONGO_FLAKY_REPORT_DIR:-}" =~ ^/[A-Za-z0-9._/-]+$ || ! -d "$CMA_MONGO_FLAKY_REPORT_DIR" ]]; then
-      echo 'CMA_MONGO_FLAKY_RETRIES=1 needs an existing absolute CMA_MONGO_FLAKY_REPORT_DIR' >&2
-      exit 2
-    fi
-    ;;
-  *) echo 'CMA_MONGO_FLAKY_RETRIES must be unset, 0 or 1' >&2; exit 2 ;;
-esac
 # shellcheck source=.github/scripts/backend-nextest.sh
 source "$script_directory/backend-nextest.sh"
 
@@ -95,17 +82,6 @@ nextest_contracts() {
   fi
   if [[ "$selection" == ordinary || "$selection" == ranked-projection || "$selection" == response-replay ]]; then
     set -- "$@" --profile "$ordinary_profile"
-  fi
-  # One retry, for ordinary partitions only and never for a dedicated mode.
-  # The partition's JUnit report records each pass on retry as flakyFailure,
-  # which the workflow flags; the tool config sets only that report's path.
-  if [[ "$selection" == ordinary && "$1" == run && "${CMA_MONGO_FLAKY_RETRIES:-}" == 1 ]]; then
-    local flaky_stem=${partition//[:\/]/-}
-    local flaky_config="$CMA_MONGO_FLAKY_REPORT_DIR/nextest-$flaky_stem.toml"
-    CMA_NEXTEST_KNOWN_FAILURE_REPORT="$CMA_MONGO_FLAKY_REPORT_DIR/junit-$flaky_stem.xml"
-    printf '[profile.%s.junit]\npath = "%s"\n' "$ordinary_profile" \
-      "$CMA_NEXTEST_KNOWN_FAILURE_REPORT" > "$flaky_config"
-    set -- "$@" --retries 1 --flaky-result pass --tool-config-file "cma-flaky-retry:$flaky_config"
   fi
   if [[ "$selection" == ordinary && "$1" == run && -n "${CMA_MONGO_KNOWN_FAILURE_EVIDENCE_DIR:-}" ]]; then
     local evidence_stem=${partition//[:\/]/-}

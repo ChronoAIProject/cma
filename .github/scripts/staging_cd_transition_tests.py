@@ -46,7 +46,7 @@ class TransitionTests(unittest.TestCase):
         fixture_source(self.root)
         current = {key: (self.root / key).read_text() for key in (RECIPE, VERSION_FILE)}
         for path, content in current.items():
-            (self.root / path).write_text(content.replace('"3"', '"2"'))
+            (self.root / path).write_text(content.replace('"4"', '"3"'))
         git("add", ".")
         git("commit", "-qm", "Old contract")
         base = git("rev-parse", "HEAD")

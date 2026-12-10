@@ -7,6 +7,7 @@ jobs:
   structure:
     name: "Repository structure"
     runs-on: "ubuntu-latest"
+    timeout-minutes: 30
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" # v5
@@ -23,7 +24,6 @@ jobs:
         name: "Track selection and workflow regressions"
         run: |
           python3 -B -m unittest discover -s .github/scripts/ci_tracks -p "test_*.py"
-          python3 -B -m unittest discover -s .github/scripts -p 'mongo_flaky_retry_tests.py'
           ruby .github/scripts/ci-tracks-workflow-tests.rb
           python3 -B .github/scripts/omarchy-ci-scan-tests.py
           python3 -B .github/scripts/effective_config_reads_tests.py
@@ -111,9 +111,6 @@ jobs:
         name: "Public repository boundary"
         run: "ruby .github/scripts/check-public-tree.rb"
       -
-        name: "Nightly smoke workflow regressions"
-        run: "ruby .github/scripts/nightly-staging-workflow-tests.rb"
-      -
         name: "Root contains only permitted entries"
         run: |
           allowed=".git .github api config web CLAUDE.md AGENTS.md CONTRIBUTING.md README.md LICENSE NOTICE .gitignore .dockerignore"
@@ -177,7 +174,12 @@ jobs:
           fi
   secrets:
     name: "Secret scanning"
+    outputs:
+      candidate_sha: "${{ steps.selection.outputs.candidate_sha }}"
+      scanner: "${{ steps.selection.outputs.scanner }}"
+      proofs: "${{ steps.selection.outputs.proofs }}"
     runs-on: "ubuntu-latest"
+    timeout-minutes: 30
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" # v5
@@ -203,13 +205,19 @@ jobs:
       -
         name: "Verify frozen image scanner and reject repository bypasses"
         run: |
-          python3 -B .github/scripts/image-scanner-policy-tests.py
+          python3 -B .github/scripts/image-scanner-policy-tests.py PolicyTests
           python3 -B .github/scripts/image_scanner_policy.py
+      -
+        id: selection
+        name: "Select repository test jobs"
+        run: "python3 -B .github/scripts/ci_tracks/repo_secrets.py --select"
   # Fixed names are available even if a run is cancelled before scheduling.
   scanner-tests-0:
     name: "Frozen image scanner tests (0)"
     needs: ["secrets"]
+    if: "needs.secrets.outputs.scanner == 'true'"
     runs-on: "ubuntu-latest"
+    timeout-minutes: 30
     outputs:
       candidate_sha: "${{ steps.tests.outputs.candidate_sha }}"
     steps:
@@ -235,7 +243,9 @@ jobs:
   scanner-tests-1:
     name: "Frozen image scanner tests (1)"
     needs: ["secrets"]
+    if: "needs.secrets.outputs.scanner == 'true'"
     runs-on: "ubuntu-latest"
+    timeout-minutes: 30
     outputs:
       candidate_sha: "${{ steps.tests.outputs.candidate_sha }}"
     steps:
@@ -258,10 +268,28 @@ jobs:
           umask 077
           python3 -B ../ci_tracks/repo_secrets.py --shard "$SHARD"
           printf 'candidate_sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+  runtime-package-proofs:
+    name: "Runtime package proofs"
+    needs: ["secrets"]
+    if: "needs.secrets.outputs.proofs == 'true'"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 5
+    outputs:
+      candidate_sha: "${{ steps.tests.outputs.candidate_sha }}"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" # v5
+        with:
+          ref: "${{ github.sha }}"
+      -
+        id: tests
+        run: |
+          python3 -B .github/scripts/image-scanner-policy-tests.py RuntimePackageProofTests
+          printf 'candidate_sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
   result:
     name: "Repo result"
     if: "always()"
-    needs: ["structure", "secrets", "scanner-tests-0", "scanner-tests-1"]
+    needs: ["structure", "secrets", "scanner-tests-0", "scanner-tests-1", "runtime-package-proofs"]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:

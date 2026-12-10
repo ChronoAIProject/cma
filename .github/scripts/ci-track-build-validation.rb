@@ -11,7 +11,7 @@ def check_staging_image_adoption(documents)
     'ci-images' => ['images', '${{ matrix.component }}',
       "((#{changed_am}) || (matrix.component == 'runtime' && contains(fromJSON(inputs.changed_deployables), 'cma-runtime')))",
       "${{ matrix.component == 'api' && 64 || 32 }}"],
-    'ci-omarchy' => ['omarchy', 'runtime-omarchy', "(inputs.staging_lane_changed || github.workflow == 'Runtime Omarchy')", 32]
+    'ci-omarchy' => ['omarchy', 'runtime-omarchy', "inputs.staging_lane_changed", 32]
   }
   inputs.each do |file, (job, component, changed, timeout)|
     steps = documents.fetch(file).fetch('jobs').fetch(job).fetch('steps')
