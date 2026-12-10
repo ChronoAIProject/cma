@@ -217,7 +217,7 @@ assert_status 2 'missing root'
 assert_contains "${stderr_file}" 'repository root is not a directory' 'missing root'
 run_checker "${case_root}" extra
 assert_status 2 'extra argument'
-assert_contains "${stderr_file}" 'usage: check-file-size.sh [repository-root]' \
+assert_contains "${stderr_file}" 'usage: check-file-size.sh [--ci|--full] [repository-root]' \
   'extra argument'
 pass 'invalid invocations fail before scanning'
 
@@ -227,5 +227,76 @@ assert_status 0 'empty source tree'
 assert_contains "${stdout_file}" 'Source file size check passed: 0 files checked.' \
   'empty source tree'
 pass 'a repository with no matching source files passes'
+
+fixture_git() {
+  git -C "${case_root}" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgSign=false "$@"
+}
+
+commit_fixture() {
+  fixture_git add .
+  fixture_git commit -qm "$1"
+}
+
+run_ci_checker() {
+  local event=$1
+  local base=$2
+  GITHUB_EVENT_NAME="${event}" GITHUB_SHA="$(fixture_git rev-parse HEAD)" \
+    CMA_FILE_SIZE_BASE="${base}" run_checker --ci "${case_root}"
+}
+
+new_case
+fixture_git init -q
+make_lines "${case_root}/api/crates/core/src/legacy.rs" 502
+commit_fixture base
+base=$(fixture_git rev-parse HEAD)
+
+make_lines "${case_root}/web/src/new.ts" 501
+commit_fixture added
+run_ci_checker pull_request "${base}"
+assert_status 1 'new production overflow'
+assert_contains "${stderr_file}" 'web/src/new.ts has 501 lines' 'new production overflow'
+assert_not_contains "${stderr_file}" 'legacy.rs' 'untouched production overflow'
+pass 'new oversized production files fail and untouched legacy files are ignored'
+
+fixture_git rm -q web/src/new.ts
+make_lines "${case_root}/api/crates/core/src/legacy.rs" 502 no
+commit_fixture modified
+run_ci_checker push "${base}"
+assert_status 1 'modified production overflow'
+assert_contains "${stderr_file}" 'legacy.rs has 502 lines' 'modified production overflow'
+pass 'a modified legacy production file must meet the 500-line limit'
+
+base=$(fixture_git rev-parse HEAD)
+make_lines "${case_root}/api/crates/core/src/tests/fixture.rs" 1999
+make_lines "${case_root}/api/crates/core/src/contract_tests/nested/cases.rs" 1999
+make_lines "${case_root}/api/crates/layer3-adapter/src/agent_sandbox/pool/v2_mock.rs" 506
+commit_fixture tests
+run_ci_checker pull_request "${base}"
+assert_status 0 'test directory boundary'
+assert_contains "${stdout_file}" '3 files checked' 'test directory boundary'
+pass 'test directories and the explicit in-memory adapter fixture use the 2,000-line tier'
+
+run_ci_checker push "${base}"
+assert_status 0 'untouched legacy push'
+pass 'untouched oversized source passes the push ratchet'
+
+make_lines "${case_root}/api/crates/core/src/tests/fixture.rs" 2001
+commit_fixture too-large-test
+run_ci_checker pull_request "${base}"
+assert_status 1 'test directory overflow'
+assert_contains "${stderr_file}" 'fixture.rs has 2001 lines; the test source limit is 2000' 'test directory overflow'
+pass 'test directory files still have the finite test-source limit'
+
+run_ci_checker push 0000000000000000000000000000000000000000
+assert_status 1 'missing push base'
+assert_contains "${stderr_file}" 'legacy.rs has 502 lines' 'missing push base'
+run_ci_checker pull_request aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+assert_status 1 'unavailable PR base'
+assert_contains "${stderr_file}" 'legacy.rs has 502 lines' 'unavailable PR base'
+run_checker --full "${case_root}"
+assert_status 1 'full audit'
+assert_contains "${stderr_file}" 'legacy.rs has 502 lines' 'full audit'
+pass 'missing bases and explicit full scans audit every source file'
 
 printf '1..%d\n' "${tests}"
