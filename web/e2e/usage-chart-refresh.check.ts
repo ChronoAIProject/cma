@@ -2,8 +2,72 @@ import { expect, test } from '@playwright/test';
 import type { UsageMetricQuery } from '@cma/client';
 import { setupUsageRedesign } from './redesign-usage.fixture';
 import { reportFixture, seriesFixture } from '../src/usage/metrics/fixtures.test-support';
+import { LocalStartup } from './agent-startup-fixtures';
+import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 test.use({ timezoneId: 'Asia/Singapore' });
+
+test('LOCAL fixed historical Usage restores the Agent disclosure after scheduled refresh', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page);
+  await page.route(/\/api\/v1\/agents(?:\?|$)/, (route) => {
+    if (new URL(route.request().url()).searchParams.get('sandbox') !== 'sbx-1')
+      return route.fallback();
+    const agent = boundary.agent;
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            ...agent,
+            owner_title: 'Research Agent',
+            sandbox_id: 'sbx-1',
+            workspace_id: agent.workspace.id,
+            worktree_id: agent.worktree.id,
+          },
+        ],
+      },
+    });
+  });
+  let reads = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/usage/metrics/reports', async (route) => {
+    if (route.request().method() === 'POST' && ++reads === 2) await held;
+    await route.fallback();
+  });
+  await page.clock.install({ time: new Date('2026-12-04T00:00:00Z') });
+  await page.goto(
+    '/usage?range=custom&from=2026-11-25T00%3A00&to=2026-12-01T00%3A00&sandbox=sbx-1',
+  );
+  const dialog = page.getByRole('dialog', { name: 'Your usage' });
+  const toggle = dialog.getByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+  await toggle.click();
+  const picker = dialog.getByRole('button', { name: 'Usage Agent', exact: true });
+  await expect(picker).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(reads).toBe(1);
+
+  await page.clock.fastForward(60_001);
+  await expect.poll(() => reads).toBe(2);
+  await expect(toggle).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
+  release();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(picker).toBeVisible();
+  await picker.click();
+  await expect(page.getByRole('option', { name: /Research Agent/ })).toBeVisible();
+  expect(metrics.creates[1]?.input).toEqual(metrics.creates[0]?.input);
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+});
 
 test('LOCAL fixed historical Home PVC disk chart keeps page two and focus through background refresh (#5323)', async ({
   page,

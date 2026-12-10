@@ -1,5 +1,6 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import {
+  Fragment,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -8,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { Cma, UsageMetricRow } from '@cma/client';
+import type { Cma, UsageMetricReport, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument, focusTarget } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
 import { useWarmUsageRanges } from '../../data/warmUsageRanges';
@@ -23,6 +24,7 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { QueryIdentity } from '../../data/queryIdentity';
+import { resourceScopeId } from '../../data/sourceIdentity';
 import { useUsageReport, useUsageVisible } from '../../data/usageReport';
 import { clearReportOwner, reportKey } from '../../data/reportCache';
 import {
@@ -72,7 +74,11 @@ function MetricsDashboardContent({
   readonly active?: boolean;
   readonly measured?: boolean;
   readonly actions?: (row: UsageMetricRow, disabled: boolean, identity?: string) => ReactNode;
-  readonly agentPicker?: (draft: Selection, update: (value: Selection) => void) => ReactNode;
+  readonly agentPicker?: (
+    draft: Selection,
+    update: (value: Selection) => void,
+    authorized: boolean,
+  ) => ReactNode;
 }) {
   const effectiveSelection = useMemo(
     () => (measured ? selection : allocationSelection(selection)),
@@ -338,12 +344,21 @@ function MetricsDashboardContent({
           agentPicker={
             agentPicker
               ? (draft, update) => {
-                  const ownsSelection =
+                  const ownsSelection = (candidate: UsageMetricReport | undefined) =>
                     !admin &&
-                    sandboxReport?.query.filters.sandbox_id === draft.sandbox &&
-                    Number(sandboxReport.summary?.sandbox_count) > 0;
-                  return ownsSelection ? (
-                    agentPicker(draft, update)
+                    candidate?.scope.admin === false &&
+                    candidate.query.filters.sandbox_id === draft.sandbox &&
+                    Number(candidate.summary?.sandbox_count) > 0;
+                  const authorized = ownsSelection(sandboxReport);
+                  // Keep only the disclosure state while the same report revalidates ownership.
+                  const rechecking =
+                    !currentFailure && state.refreshing && ownsSelection(state.report);
+                  return authorized || rechecking ? (
+                    <Fragment
+                      key={JSON.stringify([detailScope, resourceScopeId(api), authority.epoch])}
+                    >
+                      {agentPicker(draft, update, authorized)}
+                    </Fragment>
                   ) : (
                     <p>Choose a Sandbox and apply filters to select an Agent.</p>
                   );

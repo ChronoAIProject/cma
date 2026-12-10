@@ -45,12 +45,13 @@ export function UsageDialog({
           active={open}
           selection={selection}
           onSelection={onSelection}
-          agentPicker={(draft, update) => (
+          agentPicker={(draft, update, authorized) => (
             <UsageAgentPicker
               client={client}
               sandbox={draft.sandbox}
               value={draft.agent}
               active={open}
+              authorized={authorized}
               onChange={(agent) => update({ ...draft, agent })}
             />
           )}

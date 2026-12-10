@@ -5,38 +5,53 @@ import type { UsageClient } from './client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import { useUsageAgentPage } from '../data/usageMembers';
+import { resourceScopeId } from '../data/sourceIdentity';
 import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';
 import { IconChevronDownOutline14 } from '../ui/icons';
 import { resourceLabelKey, useSelectedResourceLabel } from './metrics/selectedResourceLabel';
 
-export function UsageAgentPicker(props: {
+interface AgentPickerProps {
   readonly client: UsageClient;
   readonly sandbox: string;
   readonly value: string;
   readonly active: boolean;
+  readonly authorized?: boolean;
   readonly onChange: (agent: string) => void;
-}) {
+}
+
+export function UsageAgentPicker(props: AgentPickerProps) {
   return props.sandbox ? (
-    <AgentChoices key={props.sandbox} {...props} />
+    <AgentDisclosure
+      key={JSON.stringify([props.sandbox, resourceScopeId(props.client.agents)])}
+      {...props}
+    />
   ) : (
     <p>Select one of your Sandboxes to optionally choose an Agent.</p>
   );
 }
+
+function AgentDisclosure(props: AgentPickerProps) {
+  const [open, setOpen] = useState(false);
+  return props.authorized === false ? (
+    <p>Choose a Sandbox and apply filters to select an Agent.</p>
+  ) : (
+    <AgentChoices {...props} open={open} onToggle={() => setOpen((previous) => !previous)} />
+  );
+}
+
 function AgentChoices({
   client,
   sandbox,
   value,
   active,
   onChange,
-}: {
-  readonly client: UsageClient;
-  readonly sandbox: string;
-  readonly value: string;
-  readonly active: boolean;
-  readonly onChange: (agent: string) => void;
+  open,
+  onToggle,
+}: AgentPickerProps & {
+  readonly open: boolean;
+  readonly onToggle: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
   const visible = useUsageVisible(active && open);
@@ -70,7 +85,7 @@ function AgentChoices({
         placement="usage-discovery-control"
         aria-label={`Agent: ${name}`}
         aria-expanded={open}
-        onClick={() => setOpen((previous) => !previous)}
+        onClick={onToggle}
       >
         <span className="usage-discovery-value" title={name}>
           {name}
