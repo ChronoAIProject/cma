@@ -203,9 +203,11 @@ jobs:
           export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           docker exec "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --eval '
+            (async () => {
             await db.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
             const {config} = await db.adminCommand({replSetGetConfig: 1});
-            print(JSON.stringify({name: config._id, id: config.settings.replicaSetId.toHexString()}));' \
+            print(JSON.stringify({name: config._id, id: config.settings.replicaSetId.toHexString()}));
+            })()' \
             > "$B5_OUT/replica-set.json"
           common=(--binaries-metadata "$PWD/target/nextest/binaries-metadata.json"
                   --cargo-metadata "$PWD/target/nextest/cargo-metadata.json" --profile mongo-ordinary --run-ignored all)
