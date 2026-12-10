@@ -3,7 +3,7 @@ import type { OperatorClient } from './client';
 import { EffectiveConfig } from './EffectiveConfig';
 import { PlatformSettings } from './PlatformSettings';
 import { settingsSectionHref, settingsSections, type SettingsSection } from './settingsSections';
-import { openSettingsSection } from './useOperationsTab';
+import { navigateAppPath } from '../routing/navigationGuard';
 import { WarmPools } from './WarmPools';
 
 export function PlatformSettingsPage({
@@ -21,7 +21,7 @@ export function PlatformSettingsPage({
         label="Platform settings sections"
         current={section}
         items={settingsSections.map((item) => ({ ...item, href: settingsSectionHref(item.id) }))}
-        onNavigate={openSettingsSection}
+        onNavigate={navigateAppPath}
       />
       <div className="operator-settings-content">
         {section === 'warm-pools' ? (

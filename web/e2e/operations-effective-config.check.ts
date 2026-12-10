@@ -135,17 +135,35 @@ test('section links expose the current page, preserve history and separate deplo
   );
   await page.goto('/operations?tab=settings#setting-visitor_launches');
   const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
+  await expect(nav).toMatchAriaSnapshot(`
+      - navigation "Platform settings sections":
+        - list:
+          - listitem:
+            - link "Warm pools"
+          - listitem:
+            - link "Sandbox limits"
+          - listitem:
+            - link "Feature switches"
+          - listitem:
+            - link "Service configuration and spend"
+    `);
   const limits = nav.getByRole('link', { name: 'Sandbox limits' });
   const switches = nav.getByRole('link', { name: 'Feature switches' });
   await expect(limits).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
+  const content = page.getByRole('region', { name: 'Sandbox limits', exact: true });
+  const railBox = (await nav.boundingBox())!;
+  const contentBox = (await content.boundingBox())!;
+  if (page.viewportSize()!.width >= 1024)
+    expect(railBox.x + railBox.width).toBeLessThanOrEqual(contentBox.x + 1);
+  else expect(railBox.y + railBox.height).toBeLessThanOrEqual(contentBox.y + 1);
   await limits.focus();
   await page.keyboard.press('Tab');
   await expect(switches).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(switches).toBeFocused();
   await expect(switches).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('link', { current: 'page' })).toHaveCount(1);
+  await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
   await expect(page).toHaveURL(/tab=settings&section=feature-switches$/);
   const flag = page.getByRole('row', { name: 'EXAMPLE_FLAG false Default' });
   await expect(flag).toBeVisible();

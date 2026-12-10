@@ -81,3 +81,17 @@ it('keeps native Settings anchors and restores clean tabs through back/forward (
   expect(window.location.search + window.location.hash).toBe('?tab=activity');
   expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
 });
+
+it('opens the owning section of an old settings anchor and names the source of revision zero', async () => {
+  window.history.replaceState(null, '', '/operations?tab=settings#setting-visitor_sandboxes');
+  const client = operatorClient();
+  const initial = await client.admin.readSettings({});
+  client.admin.readSettings.mockResolvedValue({ ...initial, revision: 0 });
+  render(<Operations client={client} capabilities={['configure_platform']} />);
+  expect(
+    await screen.findByRole('link', { name: 'Sandbox limits', current: 'page' }),
+  ).toBeVisible();
+  expect(await screen.findByText('Agent Manager initial settings')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Visitor Sandboxes' })).toHaveFocus();
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+});

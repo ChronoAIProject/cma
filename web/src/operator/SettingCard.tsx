@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredPlatformSettings } from '@cma/client';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Button } from '../ui/Button';
 import { Timestamp } from './records';
 import type { Setting } from './settingsInventory';
@@ -61,6 +62,10 @@ export function SettingCard({
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const heading = 'setting-' + setting.id;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!hidden && window.location.hash === '#' + heading) focusWhenUnclaimed(headingRef.current);
+  }, [heading, hidden]);
   const focusEditor = useCallback((editor: HTMLDivElement | null) => {
     editor?.focus();
   }, []);
@@ -79,7 +84,7 @@ export function SettingCard({
     <section hidden={hidden} className="operator-setting-card" aria-labelledby={heading}>
       <header>
         <div>
-          <h3 id={heading} tabIndex={-1}>
+          <h3 ref={headingRef} id={heading} tabIndex={-1}>
             {setting.title}
           </h3>
           <p className="operator-setting-value">{setting.value}</p>

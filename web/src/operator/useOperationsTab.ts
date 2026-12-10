@@ -25,17 +25,6 @@ function replaceLocation(url: string) {
   window.dispatchEvent(new Event('cma:operations-tab'));
 }
 
-export function openSettingsSection(url: string) {
-  // The mounted app router owns indexed history and guarded Back/Forward.
-  const event = new CustomEvent('cma:route-request', { detail: url, cancelable: true });
-  if (!window.dispatchEvent(event)) return;
-  const state = window.history.state;
-  requestNavigation({ url, state }, () => {
-    window.history.pushState(state, '', url);
-    window.dispatchEvent(new Event('cma:operations-tab'));
-  });
-}
-
 export function useOperationsTab() {
   const href = useSyncExternalStore(subscribe, () => window.location.href);
   const url = new URL(href);

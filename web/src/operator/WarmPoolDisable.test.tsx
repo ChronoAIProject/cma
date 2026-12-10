@@ -47,6 +47,7 @@ it('holds confirmation after the recorded pool revision changes', async () => {
 });
 
 it('removes pending confirmation when configuration authority is revoked', async () => {
+  window.history.replaceState(null, '', '/operations?tab=settings&section=warm-pools');
   const client = operatorClient();
   const user = userEvent.setup();
   const view = render(<Operations client={client} capabilities={['configure_platform']} />);

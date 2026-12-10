@@ -367,7 +367,11 @@ function SettingsEditor({
       }}
     >
       <p className="operator-notice">Revision {displayed.revision}</p>
-      {section && <p className="operator-notice">Source: stored platform settings</p>}
+      {section && (
+        <p className="operator-notice">
+          {displayed.revision === 0 ? 'Agent Manager initial settings' : 'Stored platform settings'}
+        </p>
+      )}
       <SettingsOverview inventory={inventory.filter((item) => visible(item.id))} />
       <FailureNotice failure={failure} />
       {formErrors.root?.validation?.message ? (

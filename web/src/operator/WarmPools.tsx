@@ -88,7 +88,8 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
         <div>
           <h2>Warm pools</h2>
           <p className="operator-notice">
-            Prewarm runtime images with a fixed CPU and memory allocation to shorten Agent startup.
+            Agent Manager reports the selected pool, its resources and its available spares for each
+            runtime.
           </p>
         </div>
         <ActionButton action={refresh} icon={<IconRefreshOutline16 />}>

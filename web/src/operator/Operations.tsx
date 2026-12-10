@@ -84,7 +84,7 @@ export function Operations({
         <div className="operator-header">
           <PageHeader
             breadcrumb={[{ label: 'Operations' }, { label: selectedView.label }]}
-            title="Operations"
+            title={selectedView.id === 'settings' ? selectedView.label : 'Operations'}
             headingId={`${id}-heading`}
           />
         </div>
