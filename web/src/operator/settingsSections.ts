@@ -1,5 +1,3 @@
-import type { EffectiveConfigRow } from '@cma/client';
-
 export const settingsSections = [
   { id: 'warm-pools', label: 'Warm pools' },
   { id: 'sandbox-limits', label: 'Sandbox limits' },
@@ -25,29 +23,6 @@ export function storedSettingSection(id: string): SettingsSection {
     default:
       return 'service-configuration';
   }
-}
-
-export function startupSettingSection(row: EffectiveConfigRow): SettingsSection {
-  if (
-    row.name.includes('WARM_POOL') ||
-    row.name.startsWith('CHRONO_NATIVE_POOL_') ||
-    row.name.includes('_POOL_PREWARM_') ||
-    row.name === 'CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED'
-  )
-    return 'warm-pools';
-  if (
-    row.name.startsWith('CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT') ||
-    row.name === 'CHRONO_SANDBOX_GLOBAL_LIMIT'
-  )
-    return 'sandbox-limits';
-  if (
-    row.kind === 'bool' ||
-    row.kind === 'optional_bool' ||
-    row.name === 'CHRONO_FEATURE_SWITCHES' ||
-    row.bundle === 'CHRONO_FEATURE_SWITCHES'
-  )
-    return 'feature-switches';
-  return 'service-configuration';
 }
 
 export function settingsSection(url: URL): SettingsSection {

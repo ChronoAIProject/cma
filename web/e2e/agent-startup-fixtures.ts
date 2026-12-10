@@ -197,6 +197,7 @@ export class LocalStartup {
       switch (url.pathname.replace(agent.id, 'agt_contract')) {
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
+        case '/api/v1/admin/settings/runtime-switches':
         case '/api/v1/admin/effective-config':
           return reply({ code: 'not_found' }, 404);
         case '/api/v1/documents/quota':

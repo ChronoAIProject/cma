@@ -172,6 +172,9 @@ export function operatorClient() {
     retireProfile: vi
       .fn<OperatorClient['admin']['retireProfile']>()
       .mockResolvedValue({ ...profileRow, retired_at: now }),
+    readRuntimeSwitches: vi
+      .fn<OperatorClient['admin']['readRuntimeSwitches']>()
+      .mockRejectedValue(new ApiError(404, 'Unavailable')),
     readEffectiveConfig: vi
       .fn<OperatorClient['admin']['readEffectiveConfig']>()
       .mockRejectedValue(new ApiError(404, 'Unavailable')),

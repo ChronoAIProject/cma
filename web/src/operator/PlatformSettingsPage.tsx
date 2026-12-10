@@ -1,5 +1,6 @@
 import { SectionNavigation } from '../ui/SectionNavigation';
 import type { OperatorClient } from './client';
+import { RuntimeSwitches } from './RuntimeSwitches';
 import { EffectiveConfig } from './EffectiveConfig';
 import { PlatformSettings } from './PlatformSettings';
 import { settingsSectionHref, settingsSections, type SettingsSection } from './settingsSections';
@@ -29,7 +30,8 @@ export function PlatformSettingsPage({
         ) : (
           <PlatformSettings client={client} canReadAudit={canReadAudit} section={section} />
         )}
-        <EffectiveConfig client={client} section={section} />
+        {section === 'feature-switches' && <RuntimeSwitches client={client} />}
+        {section === 'service-configuration' && <EffectiveConfig client={client} />}
       </div>
     </section>
   );

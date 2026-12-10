@@ -1,3 +1,4 @@
+import { runtimeSwitches } from './runtime-switches.js';
 import { readEffectiveConfig, type EffectiveConfigService } from './effective-config.js';
 export type * from './effective-config.js';
 import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
@@ -287,6 +288,12 @@ export class Administration {
   }
   readSettings(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/settings', storedPlatformSettings, options);
+  }
+  readRuntimeSwitches(options: OperationOptions = {}) {
+    return read(this.config, '/api/v1/admin/settings/runtime-switches', runtimeSwitches, {
+      ...options,
+      cache: 'no-store',
+    });
   }
   readSpend(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/spend', platformSpend, options);

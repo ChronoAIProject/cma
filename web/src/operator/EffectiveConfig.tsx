@@ -4,7 +4,6 @@ import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
-import { startupSettingSection, type SettingsSection } from './settingsSections';
 import { WebBuildEvidence } from './WebBuildEvidence';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
 import { useEffectiveConfig } from '../data/operator';
@@ -50,13 +49,7 @@ type EffectiveConfigClient = {
   readonly admin: Pick<OperatorClient['admin'], 'readEffectiveConfig'>;
 };
 
-export function EffectiveConfig({
-  client,
-  section,
-}: {
-  readonly client: EffectiveConfigClient;
-  readonly section?: SettingsSection;
-}) {
+export function EffectiveConfig({ client }: { readonly client: EffectiveConfigClient }) {
   const [service, setService] = useState<EffectiveConfigService>('agent-manager');
   const query = useEffectiveConfig(client, service);
   const serviceLabel = services.find(({ value }) => value === service)!.label;
@@ -66,17 +59,7 @@ export function EffectiveConfig({
     if (query.error !== null) result = failure(query.error);
     else if (query.data === null) result = { kind: 'unsupported' };
     else if (query.data !== undefined) {
-      const snapshot = query.data;
-      result = {
-        kind: 'ready',
-        snapshot: section
-          ? {
-              ...snapshot,
-              settings: snapshot.settings.filter((row) => startupSettingSection(row) === section),
-              effects: snapshot.effects.filter((row) => startupSettingSection(row) === section),
-            }
-          : snapshot,
-      };
+      result = { kind: 'ready', snapshot: query.data };
     }
   }
   const unavailable =
@@ -115,17 +98,12 @@ export function EffectiveConfig({
         aria-atomic="true"
         className="operator-notice"
       >
-        {section &&
-        result?.kind === 'ready' &&
-        !result.snapshot.settings.length &&
-        !result.snapshot.effects.length
-          ? 'No startup settings were reported for this section.'
-          : snapshotStatus(result, serviceLabel)}
+        {snapshotStatus(result, serviceLabel)}
       </AsyncStatus>
       {result?.kind === 'ready' ? (
         <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />
       ) : null}
-      {(!section || section === 'service-configuration') && <WebBuildEvidence />}
+      <WebBuildEvidence />
     </section>
   );
 }
