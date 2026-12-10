@@ -153,7 +153,8 @@
       "read_contract": {"origin": "workflow", "default_sources": [], "boundary": "release"},
       "status": "retired",
       "removed_revision": "d3e4b039bc824c74abc8f441f12486b320898a54",
-      "removal_issue": 6270
+      "removal_issue": 6270,
+      "test_sites": [{"path": "api/crates/layer1-public/src/rest/public_contract_tests/native_deliverables.rs", "symbol": "prove_native_deliveries", "issue": 6270, "reason": "validation_only"}]
     },
     {
       "id": "release:CMA_E2E_FIXTURE_FILE",
