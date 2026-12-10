@@ -507,16 +507,7 @@ async fn fresh_ownership_endpoint_fences_control_installed_during_discovery() {
     let fixture = fixture().await;
     let old_endpoint = fixture.endpoint().await;
     let authority = TestAuthority::new(7);
-    let initial = scope(
-        authority.clone(),
-        fixture.transport.receiver_lease(&old_endpoint),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    drop(initial);
-    // Only OwnershipP1 exists. endpoint() observes no Control hint and must
-    // read Kubernetes. Hold that actual read while ControlP1 is installed.
+    // Start without a borrowable lane. Hold discovery while ControlP1 is installed.
     fixture
         .state
         .hold_next_pod_reply
