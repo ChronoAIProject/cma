@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { configSnapshot } from '../src/api-client/tests/effective-config.fixture';
-import { LocalStartup } from './agent-startup-fixtures';
+import { initialStoredSettings } from './operations-a11y-copy.fixture';
+import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
@@ -109,7 +110,89 @@ test('hides effective configuration from operators without settings capability',
   });
   await page.goto('/operations?tab=effective_config');
   await expect(page.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Effective configuration' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Platform settings' })).toHaveCount(0);
   await expect(page.getByText('No records to show in the retained history.')).toBeVisible();
   expect(snapshotRequests).toBe(0);
+});
+
+test('section links expose the current page, preserve history and separate deployment values from controls', async ({
+  page,
+  baseURL,
+}, info) => {
+  await new LocalStartup().route(page, baseURL!);
+  await new LocalUsageMetrics().session(page, ['configure_platform']);
+  await page.route('**/api/v1/admin/effective-config', (route) =>
+    route.fulfill({ json: configSnapshot('agent-manager') }),
+  );
+  await page.route('**/api/v1/admin/settings/runtime-switches', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: recorded('runtime-switches.json', 'runtime-switch-environment') });
+  });
+  await page.route('**/api/v1/admin/settings', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: initialStoredSettings() });
+  });
+  await page.route('**/api/v1/admin/spend', (route) =>
+    route.fulfill({
+      json: { metering_enabled: false, settings_revision: 1 },
+    }),
+  );
+  await page.goto('/operations?tab=settings#setting-visitor_launches');
+  const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
+  await expect(nav).toMatchAriaSnapshot(`
+      - navigation "Platform settings sections":
+        - list:
+          - listitem:
+            - link "Warm pools"
+          - listitem:
+            - link "Sandbox limits"
+          - listitem:
+            - link "Feature switches"
+          - listitem:
+            - link "Service configuration and spend"
+    `);
+  const limits = nav.getByRole('link', { name: 'Sandbox limits' });
+  const switches = nav.getByRole('link', { name: 'Feature switches' });
+  await expect(limits).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
+  const content = page.getByRole('region', { name: 'Sandbox limits', exact: true });
+  const railBox = (await nav.boundingBox())!;
+  const contentBox = (await content.boundingBox())!;
+  if (page.viewportSize()!.width >= 1024)
+    expect(railBox.x + railBox.width).toBeLessThanOrEqual(contentBox.x + 1);
+  else expect(railBox.y + railBox.height).toBeLessThanOrEqual(contentBox.y + 1);
+  await limits.focus();
+  await page.keyboard.press('Tab');
+  await expect(switches).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(switches).toBeFocused();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
+  await expect(page).toHaveURL(/tab=settings&section=feature-switches$/);
+  const runtimeTable = page.getByRole('table', { name: 'Runtime switch values' });
+  await expect(runtimeTable.getByRole('row')).toHaveCount(11);
+  await expect(
+    runtimeTable.getByRole('row', { name: /CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED/ }),
+  ).toContainText('Enabled');
+  await expect(runtimeTable.getByRole('checkbox')).toHaveCount(0);
+  await expect(page.getByText(/Read-only.*Environment/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Measured usage', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Marketplace', exact: true })).toBeVisible();
+  await expect(page.getByRole('rowheader', { name: 'EXAMPLE_FLAG' })).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Service configuration and spend' }).click();
+  const snapshot = page.getByRole('table', { name: 'Agent Manager settings' });
+  await expect(snapshot.getByRole('row', { name: 'EXAMPLE_FLAG false Default' })).toBeVisible();
+  await expect(snapshot.getByRole('row', { name: /EXAMPLE_TOKEN/ })).toContainText('[REDACTED]');
+  await page.goBack();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await page.goBack();
+  await expect(limits).toHaveAttribute('aria-current', 'page');
+  await page.goForward();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(switches).toHaveAttribute('aria-current', 'page');
+  await page.screenshot({
+    path: info.outputPath('platform-settings-sections.png'),
+    fullPage: true,
+  });
 });

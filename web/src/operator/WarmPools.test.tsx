@@ -11,19 +11,20 @@ import { cell } from './warmPoolTestHelpers';
 
 describe('native warm pool operations', () => {
   it('gates the view by platform configuration capability and revokes the form immediately', async () => {
+    window.history.replaceState(null, '', '/operations?tab=warm_pools');
     const client = operatorClient();
     const { rerender } = render(
       <Operations client={client} capabilities={['configure_platform']} />,
     );
     expect(await screen.findByRole('row', { name: /Warm pool/ })).toBeInTheDocument();
     expect(screen.getAllByText(warmPool.image).length).toBeGreaterThan(0);
-    expect(screen.getByRole('tab', { name: 'Warm pools' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.getByRole('link', { name: 'Warm pools' })).toHaveAttribute(
+      'aria-current',
+      'page',
     );
     expect(client.admin.listProfiles).not.toHaveBeenCalled();
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
-    expect(screen.queryByRole('tab', { name: 'Warm pools' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Warm pools' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Disable pool/ })).not.toBeInTheDocument();
     await screen.findByText('Alex Chen', { exact: true });
   });

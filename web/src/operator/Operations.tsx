@@ -9,10 +9,8 @@ import type { Capability } from '../auth/types';
 import type { OperatorClient } from './client';
 import { Sandboxes } from './Sandboxes';
 import { BindingHolds } from './BindingHolds';
-import { PlatformSettings } from './PlatformSettings';
-import { WarmPools } from './WarmPools';
+import { PlatformSettingsPage } from './PlatformSettingsPage';
 import { Activity } from './Activity';
-import { EffectiveConfig } from './EffectiveConfig';
 import { operatorViews } from './capabilities';
 import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
 import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
@@ -40,7 +38,7 @@ export function Operations({
 }) {
   const authority = useContext(QueryIdentity);
   const available = operatorViews.filter((view) => capabilities.includes(view.capability));
-  const [selected, setSelected] = useOperationsTab();
+  const [selected, setSelected, section] = useOperationsTab();
   const activeTab = resolveTabSelection(
     selected,
     available.map((view) => view.id),
@@ -86,7 +84,7 @@ export function Operations({
         <div className="operator-header">
           <PageHeader
             breadcrumb={[{ label: 'Operations' }, { label: selectedView.label }]}
-            title="Operations"
+            title={selectedView.id === 'settings' ? selectedView.label : 'Operations'}
             headingId={`${id}-heading`}
           />
         </div>
@@ -104,8 +102,7 @@ export function Operations({
                 onHover={view.id === 'sandboxes' ? warmDefault : undefined}
                 onFocus={(element) => {
                   if (view.id === 'sandboxes') warmDefault();
-                  focusedConfigurationControl.current =
-                    view.id === 'effective_config' ? element : null;
+                  focusedConfigurationControl.current = view.id === 'settings' ? element : null;
                 }}
               >
                 {view.label}
@@ -117,9 +114,7 @@ export function Operations({
             className="operator-scroll"
             onFocus={(target) => {
               focusedConfigurationControl.current =
-                selectedView.id === 'effective_config' && target instanceof HTMLElement
-                  ? target
-                  : null;
+                selectedView.id === 'settings' && target instanceof HTMLElement ? target : null;
             }}
           >
             {selectedView.id === 'sandboxes' ? (
@@ -131,14 +126,12 @@ export function Operations({
               </>
             ) : null}
             {selectedView.id === 'settings' ? (
-              <PlatformSettings
+              <PlatformSettingsPage
+                section={section}
                 key={principal.cacheKey}
                 client={client}
                 canReadAudit={capabilities.includes('read_activity_log')}
               />
-            ) : null}
-            {selectedView.id === 'warm_pools' ? (
-              <WarmPools key={principal.cacheKey} client={client} />
             ) : null}
             {selectedView.id === 'activity' ? (
               <Activity
@@ -146,9 +139,6 @@ export function Operations({
                 client={client}
                 canSearchActors={capabilities.includes('read_user_directory')}
               />
-            ) : null}
-            {selectedView.id === 'effective_config' ? (
-              <EffectiveConfig key={principal.cacheKey} client={client} />
             ) : null}
           </TabPanel>
         </Tabs>

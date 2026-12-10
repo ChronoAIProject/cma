@@ -18,7 +18,7 @@ describe('Effective configuration', () => {
     window.history.replaceState(null, '', '/operations?tab=effective_config');
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByRole('tab', { name: 'Activity', selected: true });
-    expect(screen.queryByRole('tab', { name: 'Effective configuration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
     expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
   });
 
@@ -33,7 +33,7 @@ describe('Effective configuration', () => {
         );
         window.history.replaceState(null, '', '/operations?tab=effective_config');
         render(<Operations client={client} capabilities={['configure_platform']} />);
-        await screen.findByText('EXAMPLE_FLAG');
+        await screen.findByText('EXAMPLE_LIMIT');
         const disclosure = screen.queryByText('Web build configuration', { selector: 'summary' });
         if (!enabled) {
           expect(disclosure).not.toBeInTheDocument();
@@ -65,11 +65,11 @@ describe('Effective configuration', () => {
     const { rerender } = render(
       <Operations client={client} capabilities={['configure_platform', 'read_activity_log']} />,
     );
-    await screen.findByText('EXAMPLE_FLAG');
+    await screen.findByText('EXAMPLE_LIMIT');
     screen.getByRole('button', { name: 'Refresh snapshot' }).focus();
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
     expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
-    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
+    expect(screen.queryByText('EXAMPLE_LIMIT')).not.toBeInTheDocument();
   });
 
   it('shows the available service independently from the missing one', async () => {

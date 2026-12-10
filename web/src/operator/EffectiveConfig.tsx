@@ -58,7 +58,9 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
   if (!query.isFetching) {
     if (query.error !== null) result = failure(query.error);
     else if (query.data === null) result = { kind: 'unsupported' };
-    else if (query.data !== undefined) result = { kind: 'ready', snapshot: query.data };
+    else if (query.data !== undefined) {
+      result = { kind: 'ready', snapshot: query.data };
+    }
   }
   const unavailable =
     result === undefined || result.kind === 'denied' || result.kind === 'unsupported';

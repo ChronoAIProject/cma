@@ -24,9 +24,7 @@ describe('operator capabilities and record views', () => {
       />,
     );
     await user.tab();
-    expect(
-      screen.getByRole('tab', { name: 'Effective configuration', selected: true }),
-    ).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Platform settings', selected: true })).toHaveFocus();
 
     view.rerender(
       <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
@@ -390,15 +388,13 @@ describe('operator record tables', () => {
     const layout = stubHorizontalStripLayout({
       containerSelector: '.operator-tabs',
       left: 0,
-      clientWidth: 375,
+      clientWidth: 290,
       paddingLeft: 16,
       paddingRight: 16,
       itemWidths: {
         'Sandboxes & usage': 170,
-        'Warm pools': 118,
         Activity: 88,
         'Platform settings': 152,
-        'Effective configuration': 190,
       },
     });
     const allCapabilities = [

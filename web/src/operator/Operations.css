@@ -185,7 +185,7 @@
   color: var(--dsw-alias-label-caption);
   font: var(--dsw-font-xxs-12);
 }
-.operator-scroll > .operator-settings {
+.operator-settings-content > .operator-settings {
   max-width: var(--read-column);
 }
 .operator-settings form > section {
@@ -318,5 +318,25 @@
   .operator-actions .button {
     min-height: 44px;
     min-width: 44px;
+  }
+}
+
+.operator-settings-layout {
+  display: grid;
+  grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-6);
+}
+.operator-settings-content {
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  display: grid;
+  gap: var(--space-6);
+}
+@media (max-width: 48rem) {
+  .operator-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
   }
 }
