@@ -7,7 +7,7 @@ jobs:
   build:
     name: "Build shared Rust test archive"
     runs-on: "ubuntu-latest"
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -46,6 +46,8 @@ jobs:
           fallback: "none"
       -
         name: "Archive workspace tests"
+        env:
+          RUSTC_WRAPPER: "${{ github.workspace }}/.github/scripts/archive-rustc.sh"
         run: "cargo nextest archive --workspace --locked --archive-file \"$RUNNER_TEMP/backend-tests.tar.zst\""
       -
         name: "Upload Backend test archive"
