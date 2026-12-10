@@ -82,6 +82,8 @@ export class LocalStartup {
           display_name: 'Local owner',
           capabilities: ['use_own_sandboxes', 'create_sandbox', 'delete_own_sandbox'],
         });
+      if (url.pathname === '/api/v1/account/sandbox-standing' && request.method() === 'GET')
+        return reply({ enabled: false });
       if (url.pathname === '/auth/connections/check')
         return reply({ owner: 'local-owner', ready: true, checked_at: localTime, services: [] });
       if (url.pathname === '/openapi.json')

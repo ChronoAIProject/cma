@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { SandboxFundingError } from '@cma/client';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { CommandKeys, type CommandOptions } from '../api/client';
 import { creationFailure, type CreationFailure } from './failure';
 
 /** The retained closure owns both the immutable body and the command key. */
 export function useCreationCommand<Result>(onCreated: (result: Result) => void) {
+  const funding = useContext(SandboxFundingContext);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<CreationFailure>();
   const active = useRef<AbortController | undefined>(undefined);
@@ -30,7 +33,18 @@ export function useCreationCommand<Result>(onCreated: (result: Result) => void) 
       onCreated(result);
     } catch (error: unknown) {
       if (request.signal.aborted) return;
-      const problem = creationFailure(error, unresolved.current);
+      funding?.reportRefusal(error);
+      const problem =
+        error instanceof SandboxFundingError && !unresolved.current
+          ? {
+              ...creationFailure(error),
+              uncertain: false,
+              message:
+                error.status === 402
+                  ? 'Your account is restricted. Recheck billing status before creating again.'
+                  : 'Billing status is temporarily unavailable. Your draft is saved.',
+            }
+          : creationFailure(error, unresolved.current);
       unresolved.current = problem.uncertain;
       setFailure(problem);
       if (!problem.uncertain) {

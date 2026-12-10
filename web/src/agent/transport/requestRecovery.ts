@@ -1,4 +1,4 @@
-import { ApiError, TransportError } from '@cma/client';
+import { ApiError, SandboxFundingError, TransportError } from '@cma/client';
 
 export interface RecoveryPolicy {
   readonly enabled: boolean;
@@ -26,6 +26,7 @@ const counts = { retries: 0, exhausted: 0, recovered: 0 };
 export const requestRecoveryDiagnostics = () => ({ ...counts });
 
 export function transientRequestFailure(error: unknown): boolean {
+  if (error instanceof SandboxFundingError) return false;
   return (
     error instanceof TransportError ||
     (error instanceof ApiError && [429, 502, 503, 504].includes(error.status))

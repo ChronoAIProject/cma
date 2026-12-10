@@ -1,0 +1,161 @@
+import { ApiError, type Cma, type SandboxStanding } from '@cma/client';
+import { focusManager } from '@tanstack/react-query';
+import { act, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { renderHookWithQueryClient as renderHook } from '../test/query';
+import { QueryIdentity } from './queryIdentity';
+import { useSandboxStanding } from './sandboxStanding';
+
+let subject = 'owner-a';
+vi.mock('../auth/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../auth/context')>()),
+  useAuthenticatedSubject: () => subject,
+}));
+
+const retained = ['read_history', 'download_files', 'delete_sandbox', 'top_up'] as const;
+const spending = [
+  'create_sandbox',
+  'resume_sandbox',
+  'new_conversation',
+  'continue_compute',
+] as const;
+
+function decision(funding_state: 'normal' | 'restricted', revision = '42', owner = subject) {
+  const standing: SandboxStanding = {
+    schema_version: 1,
+    owner_ref: { issuer: 'https://identity.example', subject: owner, kind: 'user' },
+    account_ref: 'account-' + owner,
+    service_id: 'cma-sandbox',
+    standing_revision: revision,
+    policy_version: 'fixture-policy',
+    funding_state,
+    reason_code: funding_state === 'normal' ? 'ok' : 'buffer_exceeded',
+    observed_at_ms: String(Date.now()),
+    valid_until_ms: String(Date.now() + 30_000),
+    allowed_actions: funding_state === 'normal' ? [...spending, ...retained] : retained,
+    usage_watermark: 'fixture-watermark',
+    top_up_url: 'https://identity.example/top-up',
+  };
+  return { enabled: true as const, standing };
+}
+
+type Read = Cma['sandboxStanding']['read'];
+type Reply = Awaited<ReturnType<Read>>;
+
+beforeEach(() => {
+  subject = 'owner-a';
+  focusManager.setFocused(true);
+});
+afterEach(() => focusManager.setFocused(undefined));
+
+it('keeps disabled enforcement quiet and never gates spending', async () => {
+  const read = vi.fn<Read>().mockResolvedValue({ enabled: false });
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.checking).toBe(false));
+  expect(hook.result.current).toMatchObject({
+    blocked: false,
+    unavailable: false,
+    standing: undefined,
+  });
+});
+
+it('withholds stale denials on recheck, then unlocks on fresh higher authority', async () => {
+  let reply!: (value: Reply) => void;
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(decision('restricted'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('restricted'));
+  act(() => {
+    void hook.result.current.recheck();
+  });
+  await waitFor(() => expect(hook.result.current.checking).toBe(true));
+  expect(hook.result.current.standing).toBeUndefined();
+  expect(hook.result.current.blocked).toBe(true);
+  expect(read.mock.calls.at(-1)?.[0]?.minStandingRevision).toBe('42');
+  await act(async () => reply(decision('normal', '43')));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('normal'));
+  expect(hook.result.current.blocked).toBe(false);
+});
+
+it('rejects older or contradictory revisions and accepts an equal renewed lease', async () => {
+  const initial = decision('restricted');
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(decision('normal', '41'))
+    .mockResolvedValueOnce(decision('normal'))
+    .mockResolvedValueOnce({
+      enabled: true,
+      standing: {
+        ...initial.standing,
+        valid_until_ms: String(Date.now() + 60_000),
+      },
+    });
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('restricted'));
+  for (const count of [2, 3]) {
+    await act(async () => hook.result.current.recheck());
+    expect(read).toHaveBeenCalledTimes(count);
+    await waitFor(() => expect(hook.result.current.unavailable).toBe(true));
+    expect(hook.result.current.standing).toBeUndefined();
+  }
+  await act(async () => hook.result.current.recheck());
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('restricted'));
+  expect(hook.result.current.unavailable).toBe(false);
+});
+
+it('cancels the previous owner’s observation and bootstraps the new scope', async () => {
+  let late!: (value: Reply) => void;
+  const read = vi
+    .fn<Read>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          late = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(decision('normal', '7', 'owner-b'));
+  const source = { read };
+  let epoch = 0;
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryIdentity value={{ ready: true, epoch, canRead: () => true }}>{children}</QueryIdentity>
+  );
+  const hook = renderHook(() => useSandboxStanding(source, true), { wrapper });
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  subject = 'owner-b';
+  epoch++;
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.standing?.owner_ref.subject).toBe('owner-b'));
+  expect(read.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+  expect(read.mock.calls[1]?.[0]?.minStandingRevision).toBeUndefined();
+  await act(async () => late(decision('restricted', '80', 'owner-a')));
+  expect(hook.result.current.standing?.owner_ref.subject).toBe('owner-b');
+});
+
+it('refreshes on foreground return and presents outages as unavailable', async () => {
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce(decision('restricted'))
+    .mockRejectedValueOnce(new ApiError(503, 'Dependency unavailable'));
+  const source = { read };
+  const hook = renderHook(() => useSandboxStanding(source, true));
+  await waitFor(() => expect(hook.result.current.standing?.funding_state).toBe('restricted'));
+  act(() => focusManager.setFocused(false));
+  expect(hook.result.current.standing).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  act(() => focusManager.setFocused(true));
+  await waitFor(() => expect(hook.result.current.unavailable).toBe(true));
+  expect(hook.result.current.standing).toBeUndefined();
+  expect(hook.result.current.blocked).toBe(true);
+});

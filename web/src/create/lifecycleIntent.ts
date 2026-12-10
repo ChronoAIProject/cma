@@ -1,7 +1,8 @@
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError } from '@cma/client';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ProtocolError, SandboxFundingError } from '@cma/client';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
@@ -32,6 +33,7 @@ export function useLifecycleIntent(
   enabled = true,
   authorizedReadStartedAt?: number,
 ) {
+  const funding = useContext(SandboxFundingContext);
   const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
@@ -244,6 +246,10 @@ export function useLifecycleIntent(
       saved.error
     )
       return;
+    if (funding?.blocked && !current.current?.receipt) {
+      void funding.recheck();
+      return;
+    }
     // A delayed connection action may only continue the request it was opened for.
     if (body ? current.current : saved.intent?.key !== current.current?.key) return;
     const intent =
@@ -271,7 +277,17 @@ export function useLifecycleIntent(
       }
     } catch (error: unknown) {
       if (abort.signal.aborted) return;
-      if (error instanceof AgentLifecycleCreateError && error.connection)
+      if (error instanceof SandboxFundingError) {
+        funding?.reportRefusal(error);
+        setFailure({
+          kind: 'message',
+          message:
+            error.status === 402
+              ? 'Your account is restricted. Recheck billing status before trying again.'
+              : 'Billing status is temporarily unavailable. Your draft is saved.',
+        });
+        if (body && !intent.receipt) retain(intent);
+      } else if (error instanceof AgentLifecycleCreateError && error.connection)
         setConnection(error.connection);
       else {
         setFailure(lifecycleFailure(error, 'submit', intent.body.initial_message !== undefined));

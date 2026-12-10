@@ -1,3 +1,8 @@
+import {
+  fundingProblem,
+  restrictedFundingCode,
+  unavailableFundingCode,
+} from './sandbox-funding.js';
 import { responseRequestId } from './config.js';
 import { ApiError, ProtocolError } from './errors.js';
 import { MAX_REVOCATION_LINK_LENGTH } from './resource-revocation-links.js';
@@ -51,6 +56,14 @@ export function errorFromBody(
     const value = error as Record<string, unknown>;
     const message = nonEmptyText(value.message);
     const code = nonEmptyText(value.code);
+    if (code === restrictedFundingCode || code === unavailableFundingCode) {
+      try {
+        return fundingProblem(response, raw, requestId);
+      } catch (cause) {
+        if (cause instanceof ProtocolError) return cause;
+        throw cause;
+      }
+    }
     if (
       message === undefined ||
       code === undefined ||

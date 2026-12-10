@@ -1,6 +1,8 @@
 import { useSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import type { TaskHomeProps } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { Button } from '../ui/Button';
@@ -68,6 +70,7 @@ function TaskHomeContent({
   home,
   onRefresh,
 }: TaskHomeProps & { readonly onRefresh: () => void }) {
+  const funding = useContext(SandboxFundingContext);
   const policy = useTaskExperience(client, viewerId);
   const titleModeSupported = useTaskTitleModeSupport(client);
   const capacity = useSandboxCapacity(client, viewerId);
@@ -176,6 +179,7 @@ function TaskHomeContent({
     },
   );
   const submissionDisabled =
+    funding?.blocked ||
     !policy.task_home_admission ||
     capacityUnavailable ||
     checkingCapacity ||
@@ -213,6 +217,7 @@ function TaskHomeContent({
       onNavigate={home?.onNavigate ?? onCreated}
       previews={previews}
     >
+      <SandboxFundingNotice funding={funding} />
       {policy.settled && !policy.task_home_admission && !intent ? (
         <>
           <p className="task-home__status" role="status">

@@ -1,4 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { SandboxFundingError } from '@cma/client';
+import { SandboxFundingContext } from './data/sandboxStanding';
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
 import { Button } from './ui/Button';
@@ -47,6 +49,7 @@ export function useResourceActions(
   settlements?: DeletionSettlements,
   noticeContext: DeletionNoticeContext = { view: '', environment: true },
 ) {
+  const funding = useContext(SandboxFundingContext);
   // Commands may settle after navigation; target matching belongs to the current view.
   const changed = useRef(onChanged);
   useLayoutEffect(() => {
@@ -136,6 +139,10 @@ export function useResourceActions(
   const history = useHistoryExport(client, viewerId, enabled);
   const execute = async (action: LifecycleAction) => {
     if (!enabled || inFlight.current) return;
+    if (action.kind === 'revive_sandbox' && funding?.blocked) {
+      void funding.recheck();
+      return;
+    }
     inFlight.current = true;
     setPending(true);
     setError(undefined);
@@ -180,6 +187,24 @@ export function useResourceActions(
         });
       changed.current(action);
     } catch (failure: unknown) {
+      if (failure instanceof SandboxFundingError && sandboxAction?.kind === 'revive_sandbox') {
+        funding?.reportRefusal(failure);
+        const recovering = sandboxRequests.some(
+          (request) => request.key === options.idempotencyKey && request.phase === 'uncertain',
+        );
+        if (!recovering) {
+          keys.current.settle(scope);
+          setSandboxRequests((requests) =>
+            requests.filter(({ key }) => key !== options.idempotencyKey),
+          );
+          setError(
+            failure.status === 402
+              ? 'Your account is restricted. Recheck billing status before selecting Resume.'
+              : 'Billing status is temporarily unavailable. Recheck before selecting Resume.',
+          );
+          return;
+        }
+      }
       if (sandboxAction)
         setSandboxRequest({
           action: sandboxAction,

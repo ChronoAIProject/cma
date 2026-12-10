@@ -1,4 +1,10 @@
-import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
+import {
+  ApiError,
+  SandboxFundingError,
+  type Cma,
+  type V2ResponseReceipt,
+  type AnswerContext,
+} from '@cma/client';
 import { isModelBudgetRefusal, rateLimitMessage } from '../../vocabulary/limits';
 import type { AgentTransportJournal } from './journal';
 import type { InputRecord } from './journalRecord';
@@ -260,7 +266,8 @@ async function submit(
           (['invalid_response_input', 'invalid_answer_context'].includes(error.code ?? '') ||
             (input.answerContext !== undefined && error.code === 'responses_field_unsupported'))) ||
           (error.status === 409 && error.code === 'agent_command_not_admissible') ||
-          isModelBudgetRefusal(error))
+          isModelBudgetRefusal(error) ||
+          error instanceof SandboxFundingError)
       )
         journal.refused(input.key);
       throw error;

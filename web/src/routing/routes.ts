@@ -247,11 +247,13 @@ export interface AppRouter {
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
+  readonly billingReturn?: boolean;
   readonly closeUsage?: () => void;
   readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
 }
 
 interface RouteState {
+  readonly billingReturn?: boolean;
   readonly route: AppRoute;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
@@ -291,6 +293,8 @@ function currentRoute(): RouteState {
   return {
     route,
     usageAppearanceNotice,
+    billingReturn:
+      path === '/usage' && window.location.search === '?billing_return=1' && !window.location.hash,
     backgroundRoute:
       route.kind === 'usage' ? (savedBackground() ?? SAFE_USAGE_BACKGROUND) : undefined,
   };

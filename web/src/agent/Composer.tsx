@@ -39,6 +39,7 @@ import {
   type ComposerSuggestionEditorHandle,
 } from './ComposerSuggestionEditor';
 interface ComposerProps {
+  readonly fundingBlocked?: boolean;
   readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;
@@ -78,6 +79,7 @@ interface ComposerProps {
 }
 export function Composer({
   editorRef,
+  fundingBlocked = false,
   suggestionScope,
   draft,
   availableCommands,
@@ -136,7 +138,7 @@ export function Composer({
     onStop,
   });
   const noticeId = useId();
-  const sendBlocked = busy || requestPending || inputCoolingDown;
+  const sendBlocked = fundingBlocked || busy || requestPending || inputCoolingDown;
   const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
   const preparing = status === 'starting' && queueWhileStarting;
   const notice = inputAvailability.notice ?? pausedNotice;
