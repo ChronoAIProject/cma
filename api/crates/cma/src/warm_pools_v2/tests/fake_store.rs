@@ -524,6 +524,7 @@ impl PoolStore for FakeStore {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        _ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
         super::fake_admin::admit(&mut self.state(), write)
     }

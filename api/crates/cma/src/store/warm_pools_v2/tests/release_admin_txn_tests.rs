@@ -218,9 +218,11 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
 
     // 1. Fresh admit -> Accepted { is_replay: false }, stored in operation_claims
     // without installing a foreign HTTP-pod op_lease.
-    let first = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let first = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     match first {
-        AdminAdmitOutcome::Accepted { target, is_replay } => {
+        AdminAdmitOutcome::Accepted {
+            target, is_replay, ..
+        } => {
             assert!(!is_replay);
             assert_eq!(target.target.target_replicas, 4);
             assert_eq!(target.target.op_lease, None);
@@ -237,7 +239,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
     );
 
     // 2. Identical replay before settlement -> Accepted { is_replay: true } (202).
-    let replay = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let replay = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     assert!(matches!(
         replay,
         AdminAdmitOutcome::Accepted {
@@ -255,7 +257,10 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         isolation_profile_sha256: profile_sha256(),
     };
     assert_eq!(
-        store.tx_admin_admit_pool_op(&conflicting).await.unwrap(),
+        store
+            .tx_admin_admit_pool_op(&conflicting, &|_| None)
+            .await
+            .unwrap(),
         AdminAdmitOutcome::PayloadMismatch
     );
 
@@ -293,7 +298,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         .unwrap();
     assert_eq!(obs, TransitionOutcome::Applied);
 
-    let settled = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let settled = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     match settled {
         AdminAdmitOutcome::SettledReplay { outcome, .. } => {
             assert_eq!(outcome.status_code, 200);
@@ -432,17 +437,20 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
 
     let created = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-create",
-                "admin-resize-1",
-                AdminPoolWriteKind::Create {
-                    image: "example.invalid/agent:v1".into(),
-                    lane: WarmPoolLane::Agent,
-                    target_replicas: 4,
-                    isolation_profile_sha256: profile_sha256(),
-                },
-                None,
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-create",
+                    "admin-resize-1",
+                    AdminPoolWriteKind::Create {
+                        image: "example.invalid/agent:v1".into(),
+                        lane: WarmPoolLane::Agent,
+                        target_replicas: 4,
+                        isolation_profile_sha256: profile_sha256(),
+                    },
+                    None,
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );
@@ -480,12 +488,15 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     // last_op_fence without installing a foreign HTTP-pod op_lease.
     let disabled = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-disable",
-                "admin-resize-2",
-                AdminPoolWriteKind::Resize { target_replicas: 0 },
-                Some(failing.revision),
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-disable",
+                    "admin-resize-2",
+                    AdminPoolWriteKind::Resize { target_replicas: 0 },
+                    Some(failing.revision),
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );
@@ -515,12 +526,15 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     // Enable keeps the failure cleared until the shard owner's successor fence records one.
     let enabled = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-enable",
-                "admin-resize-3",
-                AdminPoolWriteKind::Resize { target_replicas: 3 },
-                Some(after_stale.revision),
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-enable",
+                    "admin-resize-3",
+                    AdminPoolWriteKind::Resize { target_replicas: 3 },
+                    Some(after_stale.revision),
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );

@@ -196,18 +196,23 @@ pub(crate) struct AdminPoolWriteRequest {
     pub now_ms: i64,
 }
 
+pub(crate) use layer1_public::rest::admin::warm_pools::DisabledWarmPool;
+/// Synchronous lookup in the local informer, sampled for the transaction's actual predecessor.
+pub(crate) type PoolReadyCount<'a> = dyn Fn(&str) -> Option<u32> + Sync + 'a;
+
 /// Outcome of 3-state admin idempotency admission (`operation_claims`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminAdmitOutcome {
-    Active,
     Ambiguous,
     Accepted {
         target: WarmPoolTargetDoc,
         is_replay: bool,
+        disabled_pool: Option<DisabledWarmPool>,
     },
     SettledReplay {
         target: WarmPoolTargetDoc,
         outcome: AdminSettledOutcome,
+        disabled_pool: Option<DisabledWarmPool>,
     },
     PayloadMismatch,
     RevisionConflict,

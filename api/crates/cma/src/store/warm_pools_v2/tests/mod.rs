@@ -310,3 +310,9 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
     assert!(matches!(claim_bson.get("op_fence"), Some(Bson::Int64(1))));
     assert_eq!(decode_claim_lease(&claim_bson).unwrap().lease, claim);
 }
+
+impl super::MongoWarmPoolV2Store {
+    pub(crate) fn outbox(&self) -> &crate::store::outbox_debts::OutboxDebtStore {
+        &self.outbox
+    }
+}

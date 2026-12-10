@@ -423,7 +423,7 @@ pub(super) fn encode_serde<T: Serialize>(
     mongodb::bson::serialize_to_document(value).map_err(|_| WarmPoolV2StoreError::Invalid(field))
 }
 
-fn decode_opt_serde<T: serde::de::DeserializeOwned>(
+pub(super) fn decode_opt_serde<T: serde::de::DeserializeOwned>(
     raw: &Document,
     field: &'static str,
 ) -> Result<Option<T>, WarmPoolV2StoreError> {

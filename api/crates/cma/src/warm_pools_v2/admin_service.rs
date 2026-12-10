@@ -108,25 +108,46 @@ impl WarmPoolV2Administration {
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
         let admission = self
             .store
-            .admit_admin_write(&write)
+            .admit_admin_write(&write, &|id| {
+                self.control
+                    .observe(id)
+                    .filter(|o| o.observed && !o.deleting)
+                    .map(|o| o.ready_replicas)
+            })
             .await
             .map_err(|_| WarmPoolError::Unavailable)?;
         match admission {
-            AdminAdmission::Accepted(record) => {
-                self.wake.pool_committed(&record.target.pool_id);
-                if write.target_replicas.is_some() {
-                    self.wake.lane_committed(record.target.lane());
-                    self.wake.prepared_cutover(record.target.lane());
+            AdminAdmission::Written {
+                record,
+                status,
+                disabled_pool,
+                replay,
+            } => {
+                if !replay {
+                    self.wake.pool_committed(&record.target.pool_id);
+                    if let Some(old) = &disabled_pool {
+                        self.wake.pool_committed(&old.id);
+                    }
+                    if write.target_replicas.is_some() {
+                        self.wake.lane_committed(record.target.lane());
+                        self.wake.prepared_cutover(record.target.lane());
+                    }
                 }
-                let lanes = self.lanes().await.unwrap_or_default();
-                Ok(AdminPoolWriteOutcome::accepted(self.view(&record, &lanes)))
-            }
-            AdminAdmission::Settled(record) => {
-                let lanes = self.lanes().await.unwrap_or_default();
-                Ok(AdminPoolWriteOutcome::settled(self.view(&record, &lanes)))
+                let pool = if write.route == CONFIGURE_ROUTE {
+                    // This receipt describes the selection at its commit, including on replay.
+                    let mut view = project(&record, None, &[]);
+                    view.current_runtime = Some(true);
+                    view
+                } else {
+                    self.view(&record, &self.lanes().await.unwrap_or_default())
+                };
+                Ok(AdminPoolWriteOutcome {
+                    pool,
+                    status,
+                    disabled_pool,
+                })
             }
             AdminAdmission::PayloadMismatch => Err(AdminWriteError::IdempotencyKeyReused),
-            AdminAdmission::Active => Err(WarmPoolError::Active.into()),
             AdminAdmission::Ambiguous => Err(WarmPoolError::Ambiguous.into()),
             AdminAdmission::RevisionConflict => Err(WarmPoolError::Conflict.into()),
             AdminAdmission::NotWritable(status) => Err(lifecycle_refusal(
@@ -355,14 +376,24 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
         } else {
             // Pool identities are immutable across retirement and can also belong to another lane.
             for generation in 1..=1024 {
-                if self
+                match self
                     .store
                     .pool_target(&planned.configuration.config_sha256)
                     .await
                     .map_err(|_| WarmPoolError::Unavailable)?
-                    .is_none()
                 {
-                    break;
+                    None => break,
+                    Some(row)
+                        if row.target.lane() == lane
+                            && matches!(
+                                row.target.status,
+                                WarmPoolStatus::Preparing | WarmPoolStatus::Active
+                            )
+                            && row.configuration == planned.configuration =>
+                    {
+                        break
+                    }
+                    Some(_) => {}
                 }
                 if generation == 1024 {
                     return Err(WarmPoolError::Conflict.into());

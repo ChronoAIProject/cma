@@ -208,8 +208,8 @@ cleanup only; production no longer admits or prepares new Profile warmups.
 New spare native capacity uses only the configured runtime image and current
 home/Pod policy. Each runtime (Standard or Machine) has at most one enabled pool.
 That pool is the default, and its configured size is the size of new Agents.
-Operators must disable it before creating another pool for that runtime. A create
-while it is enabled returns 409 `warm_pool_active`. With no enabled pool, new
+Creating a pool disables that runtime’s previous enabled pool and selects the
+submitted definition in the same transaction. With no enabled pool, new
 Agents start cold at the last selected size, or at the initial size if that runtime
 has never had a pool. Image releases still prepare a candidate at the selected size
 and switch to it when ready. Operators cannot re-enable an obsolete target.

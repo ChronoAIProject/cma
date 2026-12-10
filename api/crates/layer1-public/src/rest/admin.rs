@@ -208,7 +208,6 @@ pub(crate) enum CollectionProblem {
     NotAnOperator,
     InvalidRequest,
     Conflict,
-    WarmPoolActive,
     WarmPoolAmbiguous,
     NotFound,
     Unavailable,
@@ -267,12 +266,6 @@ impl IntoResponse for CollectionProblem {
                 "invalid-admin-request",
                 "The operator request parameters are not valid.",
                 "invalid_admin_request",
-            ),
-            Self::WarmPoolActive => (
-                StatusCode::CONFLICT,
-                "warm-pool-active",
-                "Disable the current pool first.",
-                "warm_pool_active",
             ),
             Self::WarmPoolAmbiguous => (
                 StatusCode::CONFLICT,

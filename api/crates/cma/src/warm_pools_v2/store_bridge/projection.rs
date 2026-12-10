@@ -38,3 +38,33 @@ impl WarmPoolV2StoreBridge {
         })
     }
 }
+
+impl super::AdminPoolWrite {
+    pub(super) fn kind(
+        &self,
+    ) -> Result<crate::store::warm_pools_v2::AdminPoolWriteKind, WarmPoolV2Error> {
+        use crate::store::warm_pools_v2::AdminPoolWriteKind;
+        use crate::warm_pools_v2::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+        Ok(match self.route {
+            CONFIGURE_ROUTE => {
+                let config = self.configuration.as_ref().ok_or_else(|| {
+                    WarmPoolV2Error::Plan("missing warm pool configuration".into())
+                })?;
+                AdminPoolWriteKind::Create {
+                    image: config.spec.image.uri.clone(),
+                    lane: self.lane,
+                    target_replicas: self.target_replicas.unwrap_or(0),
+                    isolation_profile_sha256: self.isolation_profile_sha256.clone(),
+                }
+            }
+            RESIZE_ROUTE => AdminPoolWriteKind::Resize {
+                target_replicas: self.target_replicas.unwrap_or(0),
+            },
+            RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
+            "admin.warm_pools.delete" => AdminPoolWriteKind::Delete,
+            _ => AdminPoolWriteKind::Resize {
+                target_replicas: self.target_replicas.unwrap_or(0),
+            },
+        })
+    }
+}

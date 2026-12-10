@@ -1,4 +1,5 @@
 //! The fake store's three-state operator admission ledger.
+use layer1_public::rest::admin::warm_pools::AdminWriteStatus;
 use layer2_core::warm_pool::{pool_shard_id, WarmPoolStatus, WarmPoolTarget};
 
 use super::super::ports::{AdminAdmission, AdminPoolWrite, WarmPoolV2Error};
@@ -18,10 +19,15 @@ pub(super) fn admit(
                 return Ok(AdminAdmission::PayloadMismatch);
             }
             let record = state.targets[&admission.pool_id].clone();
-            return Ok(if admission.settled {
-                AdminAdmission::Settled(record)
-            } else {
-                AdminAdmission::Accepted(record)
+            return Ok(AdminAdmission::Written {
+                record,
+                status: if admission.settled {
+                    AdminWriteStatus::Ok200
+                } else {
+                    AdminWriteStatus::Accepted202
+                },
+                disabled_pool: None,
+                replay: true,
             });
         }
     }
@@ -112,5 +118,10 @@ pub(super) fn admit(
         state.pending_admin_ops.remove(&write.pool_id);
     }
     state.count_write();
-    Ok(AdminAdmission::Accepted(record))
+    Ok(AdminAdmission::Written {
+        record,
+        status: AdminWriteStatus::Accepted202,
+        disabled_pool: None,
+        replay: false,
+    })
 }

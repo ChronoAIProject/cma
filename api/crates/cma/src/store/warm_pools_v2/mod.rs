@@ -92,11 +92,6 @@ impl MongoWarmPoolV2Store {
         let database = store.client.database(&store.sandboxes.namespace().db);
         Self::new(&database, deployment_id)
     }
-
-    #[cfg(test)]
-    pub(crate) fn outbox(&self) -> &OutboxDebtStore {
-        &self.outbox
-    }
 }
 
 /// Durable Warm Pool v2 storage trait.
@@ -229,6 +224,7 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
     async fn tx_admin_admit_pool_op(
         &self,
         req: &AdminPoolWriteRequest,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError>;
 
     async fn list_owned_non_retired_targets(
@@ -444,8 +440,9 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
     async fn tx_admin_admit_pool_op(
         &self,
         req: &AdminPoolWriteRequest,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
-        self.tx_admin_admit_pool_op_impl(req).await
+        self.tx_admin_admit_pool_op_impl(req, ready).await
     }
 
     async fn list_owned_non_retired_targets(

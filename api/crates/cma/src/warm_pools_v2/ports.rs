@@ -128,12 +128,13 @@ pub(crate) struct AdminPoolWrite {
 /// The ledger's answer to an operator write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AdminAdmission {
-    Active,
     Ambiguous,
-    /// Newly admitted, or a replay of a write still executing.
-    Accepted(PoolTargetRecord),
-    /// A replay of a write whose reconcile already settled.
-    Settled(PoolTargetRecord),
+    Written {
+        record: PoolTargetRecord,
+        status: layer1_public::rest::admin::warm_pools::AdminWriteStatus,
+        disabled_pool: Option<layer1_public::rest::admin::warm_pools::DisabledWarmPool>,
+        replay: bool,
+    },
     /// The key was reused with a different request.
     PayloadMismatch,
     /// The record moved past the revision the caller read.
@@ -238,6 +239,7 @@ pub(crate) trait PoolStore: Send + Sync {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error>;
 }
 

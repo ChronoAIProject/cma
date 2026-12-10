@@ -22,6 +22,8 @@ pub(super) async fn insert_admin_claim_in_session(
     fingerprint: &[u8; 32],
     digest_hex: &str,
     immediate_settled: Option<&AdminSettledOutcome>,
+    selected: Option<&super::WarmPoolTargetDoc>,
+    disabled: Option<&super::types::DisabledWarmPool>,
 ) -> Result<(), WarmPoolV2StoreError> {
     let (outcome_bson, admin_state, expires_at) = match immediate_settled {
         Some(settled) => {
@@ -40,25 +42,32 @@ pub(super) async fn insert_admin_claim_in_session(
         }
         None => (Bson::Null, "accepted", Bson::Null),
     };
-    operation_claims
-        .insert_one(doc! {
-            "_id": id_doc.clone(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "claim_id": &req.op_id,
-            "fingerprint": Binary {
-                subtype: BinarySubtype::Generic,
-                bytes: fingerprint.to_vec(),
-            },
-            "payload_digest": digest_hex,
-            "outcome": outcome_bson,
-            "recovery_required": false,
-            "expires_at": expires_at,
-            "pool_id": &req.pool_id,
-            "admin_state": admin_state,
-            "created_at_ms": req.now_ms,
-        })
-        .session(tx)
-        .await?;
+    let mut claim = doc! {
+        "_id": id_doc.clone(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "claim_id": &req.op_id,
+        "fingerprint": Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: fingerprint.to_vec(),
+        },
+        "payload_digest": digest_hex,
+        "outcome": outcome_bson,
+        "recovery_required": false,
+        "expires_at": expires_at,
+        "pool_id": &req.pool_id,
+        "admin_state": admin_state,
+        "created_at_ms": req.now_ms,
+    };
+    if let Some(row) = selected {
+        claim.insert("selected_target", super::documents::encode_target(row)?);
+        if let Some(old) = disabled {
+            claim.insert(
+                "disabled_pool",
+                super::documents::encode_serde(old, "disabled_pool")?,
+            );
+        }
+    }
+    operation_claims.insert_one(claim).session(tx).await?;
     Ok(())
 }
 

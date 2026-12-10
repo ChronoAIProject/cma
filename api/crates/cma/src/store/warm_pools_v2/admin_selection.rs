@@ -4,13 +4,14 @@ use super::{
         decode_lane_release, decode_target, encode_target, signed_u64, PendingAdminSettlement,
     },
     lease_ops::clear_pool_lease_and_advance_fence,
+    types::{DisabledWarmPool, PoolReadyCount},
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, MongoWarmPoolV2Store,
     WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
-    DEFAULT_SUPERSEDED_COOLDOWN_MS, MAX_TARGET_REPLICAS,
+    MAX_TARGET_REPLICAS,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -23,7 +24,11 @@ impl MongoWarmPoolV2Store {
         tx: &mut ClientSession,
         req: &AdminPoolWriteRequest,
         pending: Option<&PendingAdminSettlement>,
-    ) -> Result<Result<WarmPoolTargetDoc, AdminAdmitOutcome>, WarmPoolV2StoreError> {
+        ready: &PoolReadyCount<'_>,
+    ) -> Result<
+        Result<(WarmPoolTargetDoc, Option<DisabledWarmPool>), AdminAdmitOutcome>,
+        WarmPoolV2StoreError,
+    > {
         let AdminPoolWriteKind::Create {
             image,
             lane,
@@ -56,9 +61,6 @@ impl MongoWarmPoolV2Store {
                 {
                     return Ok(Err(AdminAdmitOutcome::Ambiguous));
                 }
-                if row.target.target_replicas > 0 {
-                    return Ok(Err(AdminAdmitOutcome::Active));
-                }
                 Some(row)
             }
             None => None,
@@ -75,30 +77,22 @@ impl MongoWarmPoolV2Store {
         if let Some(active_image) = &release.active_image {
             legacy.insert("image", active_image);
         }
-        if self
-            .targets
-            .find_one(legacy)
-            .projection(doc! {"_id":1})
-            .session(&mut *tx)
-            .await?
-            .is_some()
+        if previous
+            .as_ref()
+            .is_none_or(|row| row.target.target_replicas == 0)
+            && self
+                .targets
+                .find_one(legacy)
+                .projection(doc! {"_id":1})
+                .session(&mut *tx)
+                .await?
+                .is_some()
         {
             return Ok(Err(AdminAdmitOutcome::Ambiguous));
         }
         let same = previous
             .as_ref()
             .is_some_and(|row| row.target.pool_id == req.pool_id);
-        if !same
-            && self
-                .targets
-                .find_one(doc! {"_id": &req.pool_id})
-                .projection(doc! {"_id":1})
-                .session(&mut *tx)
-                .await?
-                .is_some()
-        {
-            return Ok(Err(AdminAdmitOutcome::RevisionConflict));
-        }
         let config = req
             .configuration
             .as_ref()
@@ -112,6 +106,51 @@ impl MongoWarmPoolV2Store {
                 "selected configuration identity",
             ));
         }
+        let existing = if same {
+            previous.clone()
+        } else {
+            self.targets
+                .find_one(doc! {"_id": &req.pool_id})
+                .session(&mut *tx)
+                .await?
+                .as_ref()
+                .map(decode_target)
+                .transpose()?
+        };
+        if existing.as_ref().is_some_and(|row| {
+            row.target.lane() != *lane
+                || !matches!(
+                    row.target.status,
+                    WarmPoolStatus::Preparing | WarmPoolStatus::Active
+                )
+                || row.configuration.as_ref() != Some(config)
+        }) {
+            return Ok(Err(AdminAdmitOutcome::RevisionConflict));
+        }
+
+        let disabled = if let Some(old) = previous
+            .as_ref()
+            .filter(|old| !same && old.target.target_replicas > 0)
+        {
+            let old_config = old
+                .configuration
+                .as_ref()
+                .ok_or(WarmPoolV2StoreError::Invalid("previous pool configuration"))?;
+            let snapshot = DisabledWarmPool {
+                id: old.target.pool_id.clone(),
+                cpu_millis: old_config.spec.cpu_millis,
+                memory_mib: old_config.spec.memory_mib,
+                target_replicas: old.target.target_replicas,
+                ready_replicas: ready(&old.target.pool_id),
+            };
+            // Exactly the zero-target mutation used by PUT Disable. Claims keep their custody.
+            self.apply_resize_in_session(tx, req, old, 0, None, None)
+                .await?
+                .ok_or(WarmPoolV2StoreError::Superseded)?;
+            Some(snapshot)
+        } else {
+            None
+        };
         let seq = self
             .write_selection(
                 tx,
@@ -122,16 +161,12 @@ impl MongoWarmPoolV2Store {
                 req.now_ms,
             )
             .await?;
-        if let Some(old) = previous {
-            if same {
-                let row = self
-                    .apply_resize_in_session(tx, req, &old, *target_replicas, pending)
-                    .await?
-                    .ok_or(WarmPoolV2StoreError::Superseded)?;
-                return Ok(Ok(row));
-            }
-            self.drain_superseded(tx, &old, req.now_ms, DEFAULT_SUPERSEDED_COOLDOWN_MS)
-                .await?;
+        if let Some(current) = existing {
+            let row = self
+                .apply_resize_in_session(tx, req, &current, *target_replicas, pending, Some(seq))
+                .await?
+                .ok_or(WarmPoolV2StoreError::Superseded)?;
+            return Ok(Ok((row, disabled)));
         }
         let row = WarmPoolTargetDoc {
             target: WarmPoolTarget {
@@ -168,7 +203,7 @@ impl MongoWarmPoolV2Store {
             .insert_one(encode_target(&row)?)
             .session(tx)
             .await?;
-        Ok(Ok(row))
+        Ok(Ok((row, disabled)))
     }
 
     pub(super) async fn admin_lane(
@@ -204,14 +239,18 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Superseded);
         }
         // A CD worker racing this change must replan from the newly committed size and target.
-        if let Some(candidate) = &lane.candidate {
+        if let Some(candidate) = lane
+            .candidate
+            .as_ref()
+            .filter(|candidate| candidate.pool_id != id)
+        {
             let raw = self
                 .targets
                 .find_one(doc! {"_id":&candidate.pool_id})
                 .session(&mut *tx)
                 .await?
                 .ok_or(WarmPoolV2StoreError::NotFound)?;
-            self.drain_superseded(tx, &decode_target(&raw)?, now, 0)
+            self.drain_superseded(tx, &decode_target(&raw)?, now)
                 .await?;
         }
         Ok(seq)
@@ -222,10 +261,9 @@ impl MongoWarmPoolV2Store {
         tx: &mut ClientSession,
         old: &WarmPoolTargetDoc,
         now: i64,
-        cooldown: i64,
     ) -> Result<(), WarmPoolV2StoreError> {
         let set = doc! {"status":WarmPoolStatus::Draining.as_str(),"target_replicas":0_i64,
-        "retire_eligible_after_ms":now.saturating_add(cooldown),"updated_at_ms":now};
+        "retire_eligible_after_ms":now,"updated_at_ms":now};
         match clear_pool_lease_and_advance_fence(&self.targets, tx, old, set, true).await? {
             PreemptionOutcome::Applied { .. } => Ok(()),
             PreemptionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),

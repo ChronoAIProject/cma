@@ -147,11 +147,30 @@ impl AdminWriteStatus {
     }
 }
 
+/// Pre-disable configuration and Ready count from the provider watch at admission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisabledWarmPool {
+    pub id: String,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub target_replicas: u32,
+    pub ready_replicas: Option<u32>,
+}
+
+/// Result of selecting a runtime pool. Replays describe the original selection.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConfiguredWarmPool {
+    #[serde(flatten)]
+    pub pool: WarmPoolView,
+    pub disabled_pool: Option<DisabledWarmPool>,
+}
+
 /// The pool an operator write produced and how the request was answered.
 #[derive(Clone, Debug)]
 pub struct AdminPoolWriteOutcome {
     pub status: AdminWriteStatus,
     pub pool: WarmPoolView,
+    pub disabled_pool: Option<DisabledWarmPool>,
 }
 
 impl AdminPoolWriteOutcome {
@@ -159,6 +178,7 @@ impl AdminPoolWriteOutcome {
         Self {
             status: AdminWriteStatus::Accepted202,
             pool,
+            disabled_pool: None,
         }
     }
 
@@ -166,6 +186,7 @@ impl AdminPoolWriteOutcome {
         Self {
             status: AdminWriteStatus::Ok200,
             pool,
+            disabled_pool: None,
         }
     }
 }
@@ -201,7 +222,6 @@ pub enum WarmPoolError {
     Forbidden,
     Invalid,
     Conflict,
-    Active,
     Ambiguous,
     NotFound,
     Unavailable,
@@ -214,7 +234,6 @@ impl From<WarmPoolError> for CollectionProblem {
             WarmPoolError::Forbidden => Self::NotAnOperator,
             WarmPoolError::Invalid => Self::InvalidRequest,
             WarmPoolError::Conflict => Self::Conflict,
-            WarmPoolError::Active => Self::WarmPoolActive,
             WarmPoolError::Ambiguous => Self::WarmPoolAmbiguous,
             WarmPoolError::NotFound => Self::NotFound,
             WarmPoolError::Unavailable | WarmPoolError::ProviderConfigurationDrift => {
@@ -291,7 +310,7 @@ pub(crate) async fn list(
 
 #[utoipa::path(post, path = "/api/v1/admin/warm-pools", tag = "administration",
     params(("Idempotency-Key" = String, Header)), request_body = ConfigureWarmPoolBody,
-    responses((status = 200, body = WarmPoolView), (status = 202, body = WarmPoolView),
+    responses((status = 200, body = ConfiguredWarmPool), (status = 202, body = ConfiguredWarmPool),
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 410, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument)))]
@@ -300,7 +319,7 @@ pub(crate) async fn configure(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     headers: HeaderMap,
     body: Result<Json<ConfigureWarmPoolBody>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
+) -> Result<(StatusCode, Json<ConfiguredWarmPool>), CollectionProblem> {
     caller.require(Capability::ConfigurePlatform)?;
     let key = idempotency_key(&headers)?.ok_or(CollectionProblem::InvalidRequest)?;
     let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
@@ -309,7 +328,13 @@ pub(crate) async fn configure(
         .as_ref()
         .ok_or(CollectionProblem::Unavailable)?;
     let outcome = service.configure_outcome(&caller, key, body).await?;
-    Ok((outcome.status.status_code(), Json(outcome.pool)))
+    Ok((
+        outcome.status.status_code(),
+        Json(ConfiguredWarmPool {
+            pool: outcome.pool,
+            disabled_pool: outcome.disabled_pool,
+        }),
+    ))
 }
 
 #[utoipa::path(put, path = "/api/v1/admin/warm-pools/{id}", tag = "administration",

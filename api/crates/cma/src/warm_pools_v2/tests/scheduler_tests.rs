@@ -412,8 +412,9 @@ impl PoolStore for HoldAfterTakeStore {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
-        self.inner.admit_admin_write(write).await
+        self.inner.admit_admin_write(write, ready).await
     }
 }
 

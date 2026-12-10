@@ -19,7 +19,7 @@ use super::{
         admin_payload_digest, hex_to_32_bytes, insert_admin_claim_in_session, operation_claim_id,
     },
     documents::{
-        decode_lane_release, decode_target, encode_serde, AdminSettledOutcome,
+        decode_lane_release, decode_opt_serde, decode_target, encode_serde, AdminSettledOutcome,
         PendingAdminSettlement,
     },
     lease_ops::clear_pool_lease_and_advance_fence,
@@ -31,6 +31,7 @@ impl MongoWarmPoolV2Store {
     pub(super) async fn tx_admin_admit_pool_op_impl(
         &self,
         req: &AdminPoolWriteRequest,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
         if req.subject.is_empty()
             || req.route.is_empty()
@@ -71,23 +72,40 @@ impl MongoWarmPoolV2Store {
                         if stored_digest != digest_ref {
                             return Ok(AdminAdmitOutcome::PayloadMismatch);
                         }
-                        let target_raw = self
-                            .targets
-                            .find_one(doc! { "_id": existing.get_str("pool_id").map_err(|_| WarmPoolV2StoreError::Invalid("admin receipt pool_id"))? })
-                            .session(&mut *tx)
-                            .await?
-                            .ok_or(WarmPoolV2StoreError::NotFound)?;
-                        let target = decode_target(&target_raw)?;
+                        let disabled_pool = decode_opt_serde(&existing, "disabled_pool")?;
+                        let target = match existing.get("selected_target") {
+                            Some(Bson::Document(snapshot)) => decode_target(snapshot)?,
+                            Some(_) => {
+                                return Err(WarmPoolV2StoreError::Invalid("selected_target"))
+                            }
+                            None => {
+                                let pool_id = existing.get_str("pool_id").map_err(|_| {
+                                    WarmPoolV2StoreError::Invalid("admin receipt pool_id")
+                                })?;
+                                let raw = self
+                                    .targets
+                                    .find_one(doc! {"_id":pool_id})
+                                    .session(&mut *tx)
+                                    .await?
+                                    .ok_or(WarmPoolV2StoreError::NotFound)?;
+                                decode_target(&raw)?
+                            }
+                        };
                         if let Some(Bson::Binary(bin)) = existing.get("outcome") {
                             let outcome: AdminSettledOutcome = serde_json::from_slice(&bin.bytes)
                                 .map_err(|_| {
                                 WarmPoolV2StoreError::Invalid("operation_claim.outcome")
                             })?;
-                            return Ok(AdminAdmitOutcome::SettledReplay { target, outcome });
+                            return Ok(AdminAdmitOutcome::SettledReplay {
+                                target,
+                                outcome,
+                                disabled_pool,
+                            });
                         }
                         return Ok(AdminAdmitOutcome::Accepted {
                             target,
                             is_replay: true,
+                            disabled_pool,
                         });
                     }
                 }
@@ -106,9 +124,16 @@ impl MongoWarmPoolV2Store {
                         });
 
                 // 2. Apply domain mutation under revision CAS + 5-state concurrency matrix.
+                let mut disabled_pool = None;
                 let (target, immediate_settled) = match &req.kind {
-                    AdminPoolWriteKind::Create {..} => match self.create_selected(tx,req,pending_settlement.as_ref()).await? {
-                        Ok(row) => (row,None),
+                    AdminPoolWriteKind::Create { .. } => match self
+                        .create_selected(tx, req, pending_settlement.as_ref(), ready)
+                        .await?
+                    {
+                        Ok((row, previous)) => {
+                            disabled_pool = previous;
+                            (row, None)
+                        }
                         Err(refusal) => return Ok(refusal),
                     },
                     AdminPoolWriteKind::Resize { .. } | AdminPoolWriteKind::Reconcile => {
@@ -232,15 +257,22 @@ impl MongoWarmPoolV2Store {
                         fp_ref,
                         digest_ref,
                         immediate_settled.as_ref(),
+                        matches!(req.kind, AdminPoolWriteKind::Create { .. }).then_some(&target),
+                        disabled_pool.as_ref(),
                     )
                     .await?;
                 }
 
                 match immediate_settled {
-                    Some(outcome) => Ok(AdminAdmitOutcome::SettledReplay { target, outcome }),
+                    Some(outcome) => Ok(AdminAdmitOutcome::SettledReplay {
+                        target,
+                        outcome,
+                        disabled_pool,
+                    }),
                     None => Ok(AdminAdmitOutcome::Accepted {
                         target,
                         is_replay: false,
+                        disabled_pool,
                     }),
                 }
             })
@@ -255,8 +287,15 @@ impl MongoWarmPoolV2Store {
         current: &WarmPoolTargetDoc,
         target_replicas: u32,
         pending: Option<&PendingAdminSettlement>,
+        selection_seq: Option<u64>,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        let mut state = WarmPoolAdmissionState::new(current.target.status, current.target.mode);
+        let mut updated = current.clone();
+        if let Some(seq) = selection_seq {
+            updated.target.mode = WarmPoolMode::LaneDefault;
+            updated.target.release_seq = seq;
+            updated.target.idle_ttl_ms = None;
+        }
+        let mut state = WarmPoolAdmissionState::new(current.target.status, updated.target.mode);
         state.active_claims = current.target.active_claims;
         if admit(state, WarmPoolAdmissionRequest::Resize { target_replicas })
             != WarmPoolAdmissionDecision::Admit
@@ -270,7 +309,7 @@ impl MongoWarmPoolV2Store {
             Some(pending) => Bson::Document(encode_serde(pending, "pending_admin_settlement")?),
             None => Bson::Null,
         };
-        let extra_set = doc! {
+        let mut extra_set = doc! {
             "target_replicas": i64::from(target_replicas),
             "operator_replicas": i64::from(target_replicas),
             "last_error": Bson::Null,
@@ -278,6 +317,14 @@ impl MongoWarmPoolV2Store {
             "pending_admin_settlement": pending_bson,
             "updated_at_ms": req.now_ms,
         };
+        if let Some(seq) = selection_seq {
+            extra_set.insert("mode", updated.target.mode.as_str());
+            extra_set.insert(
+                "release_seq",
+                super::documents::signed_u64(seq, "release_seq")?,
+            );
+            extra_set.insert("idle_ttl_ms", Bson::Null);
+        }
         let outcome =
             clear_pool_lease_and_advance_fence(&self.targets, tx, current, extra_set, true).await?;
         let next_fence = match outcome {
@@ -286,7 +333,6 @@ impl MongoWarmPoolV2Store {
             PreemptionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
         };
 
-        let mut updated = current.clone();
         updated.target.target_replicas = target_replicas;
         updated.target.operator_replicas = Some(target_replicas);
         updated.target.op_lease = None;
@@ -368,7 +414,7 @@ impl MongoWarmPoolV2Store {
             }
         }
         match self
-            .apply_resize_in_session(tx, req, &current, replicas, pending)
+            .apply_resize_in_session(tx, req, &current, replicas, pending, None)
             .await?
         {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),

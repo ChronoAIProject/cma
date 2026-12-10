@@ -12,7 +12,7 @@ use layer2_core::warm_pool::{
 };
 use layer3_adapter::agent_sandbox::NativePoolBinding;
 
-use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+use super::admin_service::CONFIGURE_ROUTE;
 use super::commit_events;
 use super::metrics::timed_txn;
 use super::ports::{
@@ -21,15 +21,13 @@ use super::ports::{
 };
 use crate::store::warm_pools_v2::mutation_permits::MutationPermitStore;
 use crate::store::warm_pools_v2::{
-    AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, EnsureColdTargetInput,
-    OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PromoteLaneCandidateInput,
-    ReconcileObservation, StageLaneCandidateInput, WarmPoolV2Store, WarmPoolV2StoreError,
+    AdminAdmitOutcome, AdminPoolWriteRequest, EnsureColdTargetInput, OpLeaseTakeoverOutcome,
+    PoolStatusTransitionInput, PromoteLaneCandidateInput, ReconcileObservation,
+    StageLaneCandidateInput, WarmPoolV2Store, WarmPoolV2StoreError,
 };
 
 mod permits;
 mod projection;
-
-const DELETE_ROUTE: &str = "admin.warm_pools.delete";
 
 /// Implements the controller's `PoolStore` port using `WarmPoolV2Store`.
 pub(crate) struct WarmPoolV2StoreBridge {
@@ -421,28 +419,8 @@ impl PoolStore for WarmPoolV2StoreBridge {
     async fn admit_admin_write(
         &self,
         write: &AdminPoolWrite,
+        ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmission, WarmPoolV2Error> {
-        let kind = match write.route {
-            CONFIGURE_ROUTE => {
-                let config = write.configuration.as_ref().ok_or_else(|| {
-                    WarmPoolV2Error::Plan("missing warm pool configuration".into())
-                })?;
-                AdminPoolWriteKind::Create {
-                    image: config.spec.image.uri.clone(),
-                    lane: write.lane,
-                    target_replicas: write.target_replicas.unwrap_or(0),
-                    isolation_profile_sha256: write.isolation_profile_sha256.clone(),
-                }
-            }
-            RESIZE_ROUTE => AdminPoolWriteKind::Resize {
-                target_replicas: write.target_replicas.unwrap_or(0),
-            },
-            RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
-            DELETE_ROUTE => AdminPoolWriteKind::Delete,
-            _ => AdminPoolWriteKind::Resize {
-                target_replicas: write.target_replicas.unwrap_or(0),
-            },
-        };
         let req = AdminPoolWriteRequest {
             subject: write.caller_subject.clone(),
             route: write.route.to_owned(),
@@ -451,25 +429,48 @@ impl PoolStore for WarmPoolV2StoreBridge {
             pool_id: write.pool_id.clone(),
             op_id: self.next_op_id("admin-op"),
             owner_member: write.owner_member.clone(),
-            kind,
+            kind: write.kind()?,
             expected_revision: write.expected_revision,
             configuration: write.configuration.clone(),
             now_ms: write.now_ms,
         };
-        let admit = self.store.tx_admin_admit_pool_op(&req);
+        let admit = self.store.tx_admin_admit_pool_op(&req, ready);
         match timed_txn("admin_admit", admit)
             .await
             .map_err(map_store_err)?
         {
-            AdminAdmitOutcome::Accepted { target, is_replay } => {
-                tracing::debug!(pool_id = %target.target.pool_id, is_replay, "warm pool v2 admin write admitted");
-                Ok(AdminAdmission::Accepted(self.project_target(target)?))
+            AdminAdmitOutcome::Accepted {
+                target,
+                is_replay,
+                disabled_pool,
+            } => {
+                if write.route == CONFIGURE_ROUTE && !is_replay {
+                    commit_events::pool_selected(
+                        &target.target,
+                        &req.subject,
+                        disabled_pool.as_ref(),
+                    );
+                }
+                Ok(AdminAdmission::Written {
+                    record: self.project_target(target)?,
+                    status: layer1_public::rest::admin::warm_pools::AdminWriteStatus::Accepted202,
+                    disabled_pool,
+                    replay: is_replay,
+                })
             }
-            AdminAdmitOutcome::SettledReplay { target, outcome } => {
-                tracing::debug!(pool_id = %outcome.pool_id, status_code = outcome.status_code, status = %outcome.status, target_replicas = outcome.target_replicas, settled_at_ms = outcome.settled_at_ms, "warm pool v2 admin write settled replay");
-                Ok(AdminAdmission::Settled(self.project_target(target)?))
+            AdminAdmitOutcome::SettledReplay {
+                target,
+                outcome,
+                disabled_pool,
+            } => {
+                tracing::debug!(pool_id = %outcome.pool_id, status_code = outcome.status_code, "warm pool v2 admin write settled replay");
+                Ok(AdminAdmission::Written {
+                    record: self.project_target(target)?,
+                    status: layer1_public::rest::admin::warm_pools::AdminWriteStatus::Ok200,
+                    disabled_pool,
+                    replay: true,
+                })
             }
-            AdminAdmitOutcome::Active => Ok(AdminAdmission::Active),
             AdminAdmitOutcome::Ambiguous => Ok(AdminAdmission::Ambiguous),
             AdminAdmitOutcome::PayloadMismatch => Ok(AdminAdmission::PayloadMismatch),
             AdminAdmitOutcome::RevisionConflict => Ok(AdminAdmission::RevisionConflict),

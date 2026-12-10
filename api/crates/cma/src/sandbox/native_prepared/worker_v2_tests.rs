@@ -224,6 +224,7 @@ impl WarmPoolV2Store for MockStore {
     async fn tx_admin_admit_pool_op(
         &self,
         _: &AdminPoolWriteRequest,
+        _ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
         unreachable!()
     }
