@@ -12,14 +12,7 @@ pub(in crate::store) async fn proof(
     super::super::sandbox_mongo::start_transaction(&mut session)
         .await
         .map_err(unavailable)?;
-    let proof = read_proof(
-        store,
-        command,
-        &mut session,
-        ClaimRequirement::Execution,
-        false,
-    )
-    .await;
+    let proof = proof_in_session(store, command, &mut session).await;
     let _ = session.abort_guarded().await;
     proof
 }
@@ -29,7 +22,7 @@ pub(in crate::store) async fn proof_in_session(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> Result<TriggerExecutionProof, SandboxStoreError> {
-    read_proof(store, command, session, ClaimRequirement::Execution, true).await
+    read_proof(store, command, session, ClaimRequirement::Execution).await
 }
 
 pub(in crate::store) async fn ready_for_claim(
@@ -40,15 +33,9 @@ pub(in crate::store) async fn ready_for_claim(
     super::super::sandbox_mongo::start_transaction(&mut session)
         .await
         .map_err(unavailable)?;
-    let result = read_proof(
-        store,
-        command,
-        &mut session,
-        ClaimRequirement::Readiness,
-        false,
-    )
-    .await
-    .map(|_| ());
+    let result = read_proof(store, command, &mut session, ClaimRequirement::Readiness)
+        .await
+        .map(|_| ());
     let _ = session.abort_guarded().await;
     result
 }
@@ -63,7 +50,6 @@ async fn read_proof(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
     requirement: ClaimRequirement,
-    write_fence: bool,
 ) -> Result<TriggerExecutionProof, SandboxStoreError> {
     let row = store
         .agents
@@ -146,38 +132,24 @@ async fn read_proof(
     if parent_row.contains_key("channel_reuse_cleanup_execution") {
         return Err(SandboxStoreError::Conflict);
     }
-    if write_fence {
-        let open = store
-            .workspaces
-            .update_one(
-                doc! {
-                    "_id": agent.workspace_id.as_str(),
-                    "channel_reuse_cleanup_execution": {"$exists": false},
-                    "owned_workspace_cleanup_admission_v1": {"$exists": false},
-                },
-                doc! {"$inc": {"owned_workspace_execution_fence": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(unavailable)?;
-        if open.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict);
-        }
+    let open = store.workspaces.update_one(
+        doc! {"_id":agent.workspace_id.as_str(),"channel_reuse_cleanup_execution":{"$exists":false},
+            "owned_workspace_cleanup_admission_v1":{"$exists":false}},
+        doc! {"$inc":{"owned_workspace_execution_fence":1_i64}},
+    ).session(&mut *session).await.map_err(unavailable)?;
+    if open.matched_count != 1 {
+        return Err(SandboxStoreError::Conflict);
     }
-    let workspace_row = store
+    let workspace = store
         .workspaces
-        .find_one(doc! {"_id": agent.workspace_id.as_str()})
+        .find_one(doc! {"_id":agent.workspace_id.as_str()})
         .session(&mut *session)
         .await
         .map_err(unavailable)?
+        .as_ref()
+        .map(super::super::workspaces::read_workspace)
+        .transpose()?
         .ok_or(SandboxStoreError::NotFound)?;
-    if !write_fence
-        && (workspace_row.contains_key("channel_reuse_cleanup_execution")
-            || workspace_row.contains_key("owned_workspace_cleanup_admission_v1"))
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let workspace = super::super::workspaces::read_workspace(&workspace_row)?;
     let worktree = store
         .worktrees
         .find_one(doc! {"_id":agent.worktree_id.as_str()})

@@ -88,89 +88,13 @@ impl SandboxColorService {
         result
     }
 
-    /// Read-only lookup of one owner's persisted colour palette without
-    /// assigning missing colours. Used to overlap palette IO with inventory
-    /// reads before the page's Sandbox IDs are known; callers still fill any
-    /// missing colours post-fence via [`Self::colors_with_prefetched`].
-    pub async fn prefetch_owner_colors(
-        &self,
-        owner: &SubjectId,
-    ) -> Result<OwnerSandboxColors, SandboxStoreError> {
-        self.colors.owner_colors(owner).await
-    }
-
-    /// Same contract as [`Self::colors`], reusing a prefetched palette for
-    /// `caller` when all listed colour-wearing Sandboxes already have colours
-    /// or seeding post-fence assignment when any colour is missing.
-    pub async fn colors_with_prefetched(
-        &self,
-        caller: &SubjectId,
-        sandboxes: &[&Sandbox],
-        prefetched: Option<Result<OwnerSandboxColors, SandboxStoreError>>,
-    ) -> BTreeMap<SandboxId, SandboxColor> {
-        if sandboxes.is_empty() {
-            return BTreeMap::new();
-        }
-        let Some(prefetched) = prefetched else {
-            return self.colors(caller, sandboxes).await;
-        };
-        if !sandboxes.iter().all(|sandbox| &sandbox.owner == caller) {
-            return self.colors(caller, sandboxes).await;
-        }
-        let palette = match prefetched {
-            Ok(palette) => {
-                let has_missing = sandboxes.iter().any(|sandbox| {
-                    wears_color(sandbox.status) && !palette.colors.contains_key(&sandbox.id)
-                });
-                if !has_missing {
-                    Ok(palette)
-                } else {
-                    self.assign_missing_from(caller, sandboxes, Some(palette))
-                        .await
-                }
-            }
-            Err(error) => Err(AssignError::from(error)),
-        };
-        match palette {
-            Ok(palette) => sandboxes
-                .iter()
-                .filter_map(|sandbox| {
-                    palette
-                        .colors
-                        .get(&sandbox.id)
-                        .map(|color| (sandbox.id.clone(), *color))
-                })
-                .collect(),
-            Err(error) => {
-                tracing::warn!(
-                    sandboxes = sandboxes.len(),
-                    %error,
-                    "sandbox colours unavailable; showing these sandboxes uncoloured"
-                );
-                BTreeMap::new()
-            }
-        }
-    }
-
     async fn assign_missing(
         &self,
         owner: &SubjectId,
         listed: &[&Sandbox],
     ) -> Result<OwnerSandboxColors, AssignError> {
-        self.assign_missing_from(owner, listed, None).await
-    }
-
-    async fn assign_missing_from(
-        &self,
-        owner: &SubjectId,
-        listed: &[&Sandbox],
-        mut initial_palette: Option<OwnerSandboxColors>,
-    ) -> Result<OwnerSandboxColors, AssignError> {
         for _ in 0..RECORD_ATTEMPTS {
-            let mut palette = match initial_palette.take() {
-                Some(palette) => palette,
-                None => self.colors.owner_colors(owner).await?,
-            };
+            let mut palette = self.colors.owner_colors(owner).await?;
             let mut missing: Vec<&Sandbox> = listed
                 .iter()
                 .copied()

@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_ownership::{
-    test_support::MemoryOwnershipStore, HeartbeatError, Membership, RenewalBatch, PROTOCOL_VERSION,
+    test_support::MemoryOwnershipStore, Membership, RenewalBatch, PROTOCOL_VERSION,
 };
 use std::sync::Mutex as StdMutex;
 use tokio::sync::Notify;
@@ -17,7 +17,6 @@ pub(super) enum Reply {
 pub(super) enum BatchReply {
     Renew,
     Partial,
-    PartialOnce,
     DifferentToken,
     Failure(OwnershipError),
 }
@@ -25,8 +24,7 @@ pub(super) enum BatchReply {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RenewalEvent {
     Heartbeat,
-    Batch(Vec<AgentId>),
-    Observe(Vec<AgentId>),
+    Chunk(Vec<AgentId>),
     Individual(AgentId),
 }
 
@@ -57,13 +55,12 @@ impl Drop for Active<'_> {
     }
 }
 
-impl Store {
-    async fn observed_heartbeat(
-        &self,
-        id: &str,
-        draining: bool,
-        until: Option<tokio::time::Instant>,
-    ) -> Result<Membership, HeartbeatError> {
+#[async_trait::async_trait]
+impl OwnershipStore for Store {
+    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
+        self.inner.register(member).await
+    }
+    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
         self.heartbeat_starts.lock().unwrap().push(Instant::now());
         if self.batch_supported.load(Ordering::SeqCst) {
             self.batch_events
@@ -73,21 +70,22 @@ impl Store {
         }
         // Modes 7-11 fail before the store row changes; 1 and 6 lose a committed reply.
         match self.heartbeat_mode.load(Ordering::SeqCst) {
-            7 => return Err(OwnershipError::Unavailable("heartbeat not committed".into()).into()),
-            8 => return Err(OwnershipError::Stale.into()),
-            9 => return Err(OwnershipError::IncompatibleProtocol.into()),
-            10 => return Err(OwnershipError::Invalid("synthetic invalid member".into()).into()),
+            7 => {
+                return Err(OwnershipError::Unavailable(
+                    "heartbeat not committed".into(),
+                ))
+            }
+            8 => return Err(OwnershipError::Stale),
+            9 => return Err(OwnershipError::IncompatibleProtocol),
+            10 => return Err(OwnershipError::Invalid("synthetic invalid member".into())),
             11 => {
                 self.entered.notify_one();
                 self.resume.notified().await;
-                return Err(OwnershipError::Unavailable("gated heartbeat".into()).into());
+                return Err(OwnershipError::Unavailable("gated heartbeat".into()));
             }
             _ => (),
         }
-        let mut membership = match until {
-            Some(until) => self.inner.heartbeat_until(id, until).await?,
-            None => self.inner.heartbeat(id, draining).await?,
-        };
+        let mut membership = self.inner.heartbeat(id, draining).await?;
         match self.heartbeat_mode.load(Ordering::SeqCst) {
             12 => {
                 self.entered.notify_one();
@@ -98,7 +96,7 @@ impl Store {
             3 => membership.members[0].draining = true,
             4 => membership.members.clear(),
             5 => membership.members[0].expires_at_ms = membership.now_ms + 500,
-            6 => return Err(OwnershipError::Unavailable("heartbeat unavailable".into()).into()),
+            6 => return Err(OwnershipError::Unavailable("heartbeat unavailable".into())),
             13 => membership.members[0].instance_id = "wrong-member".into(),
             14 => membership.members[0].expires_at_ms = membership.now_ms,
             15 => membership.members.push(membership.members[0].clone()),
@@ -107,31 +105,6 @@ impl Store {
         }
         Ok(membership)
     }
-}
-
-#[async_trait::async_trait]
-impl OwnershipStore for Store {
-    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
-        self.inner.register(member).await
-    }
-    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
-        self.observed_heartbeat(id, draining, None)
-            .await
-            .map_err(HeartbeatError::into_ownership_error)
-    }
-    async fn heartbeat_until(
-        &self,
-        id: &str,
-        until: tokio::time::Instant,
-    ) -> Result<Membership, HeartbeatError> {
-        if tokio::time::Instant::now() >= until {
-            return Err(HeartbeatError::Deadline);
-        }
-        tokio::time::timeout_at(until, self.observed_heartbeat(id, false, Some(until)))
-            .await
-            .map_err(|_| HeartbeatError::Deadline)?
-    }
-
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -202,30 +175,9 @@ impl OwnershipStore for Store {
         self.batch_supported.load(Ordering::SeqCst)
     }
 
-    async fn observe_renewal_batch(
-        &self,
-        tokens: &[OwnershipToken],
-    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
-        self.batch_events
-            .lock()
-            .unwrap()
-            .push(RenewalEvent::Observe(
-                tokens.iter().map(|token| token.agent_id.clone()).collect(),
-            ));
-        let mut leases = Vec::with_capacity(tokens.len());
-        for token in tokens {
-            if let Some(lease) = self.inner.owner(&token.agent_id).await? {
-                if lease.token == *token {
-                    leases.push(lease);
-                }
-            }
-        }
-        Ok(leases)
-    }
-
     async fn renew_batch(&self, tokens: &[OwnershipToken]) -> Result<RenewalBatch, OwnershipError> {
         assert!(self.batch_supported.load(Ordering::SeqCst));
-        self.batch_events.lock().unwrap().push(RenewalEvent::Batch(
+        self.batch_events.lock().unwrap().push(RenewalEvent::Chunk(
             tokens.iter().map(|token| token.agent_id.clone()).collect(),
         ));
         if self.gate.load(Ordering::SeqCst) {
@@ -236,16 +188,9 @@ impl OwnershipStore for Store {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        let reply = {
-            let mut reply = self.batch_reply.lock().unwrap();
-            if matches!(*reply, BatchReply::PartialOnce) {
-                std::mem::replace(&mut *reply, BatchReply::Renew)
-            } else {
-                reply.clone()
-            }
-        };
+        let reply = self.batch_reply.lock().unwrap().clone();
         match reply {
-            BatchReply::Partial | BatchReply::PartialOnce => Ok(RenewalBatch::PartialMatchAborted),
+            BatchReply::Partial => Ok(RenewalBatch::PartialMatchAborted),
             BatchReply::Failure(error) => Err(error),
             BatchReply::Renew | BatchReply::DifferentToken => {
                 let mut leases = Vec::new();
@@ -275,11 +220,10 @@ impl Fixture {
     pub(super) async fn with_batch(count: usize, supported: bool, enabled: bool) -> Self {
         let store = Self::store(supported);
         let manager = if enabled {
-            let manager = OwnershipCoordinator::prepare_with_policy_options(
+            let manager = OwnershipCoordinator::prepare_with_options(
                 store.clone(),
                 Self::member(),
                 false,
-                MaintenancePolicy::Legacy,
                 true,
             );
             manager.activate().await.unwrap();

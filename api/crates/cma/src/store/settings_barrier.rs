@@ -31,7 +31,7 @@ impl ProtectedSettings {
     }
 }
 
-pub(super) async fn read_or_bootstrap(
+pub(super) async fn acquire(
     collection: &Collection<Document>,
     initial: InitialSettings,
     session: &mut ClientSession,
@@ -61,17 +61,8 @@ pub(super) async fn read_or_bootstrap(
     let settings = super::settings::read_settings(document.clone())
         .map_err(|_| Error::Unreadable)?
         .settings;
-    Ok(ProtectedSettings { document, settings })
-}
-
-pub(super) async fn acquire(
-    collection: &Collection<Document>,
-    initial: InitialSettings,
-    session: &mut ClientSession,
-) -> Result<ProtectedSettings, Error> {
-    let protected = read_or_bootstrap(collection, initial, session).await?;
     increment(collection, "admission_policy_fence", session).await?;
-    Ok(protected)
+    Ok(ProtectedSettings { document, settings })
 }
 
 /// Also used by existing model-budget writers. Missing/invalid evidence never

@@ -1,7 +1,10 @@
 //! Native persistent homes never acquire CMA archive authority or issue checkpoint commands.
 use super::*;
 use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
-use crate::hosted::HostedMutation;
+use crate::{
+    CheckpointHoldRequest, CheckpointRequest, CheckpointWriterResumeRequest,
+    RestoreBootstrapRequest, RestoreRequest,
+};
 
 pub(super) fn native_transport(address: std::net::SocketAddr) -> ProviderHostedControlTransport {
     let client = AgentSandboxClient::new(
@@ -86,7 +89,7 @@ async fn native_binding_and_control_work_without_an_archive_store() {
     let served = spawn_http(runtime, json_response(&response));
     assert_eq!(
         transport
-            .control(&endpoint, &RequestFrame::Resources)
+            .exchange_at(&handle, &endpoint, RequestFrame::Resources)
             .await
             .unwrap(),
         response
@@ -96,27 +99,53 @@ async fn native_binding_and_control_work_without_an_archive_store() {
     assert!(request
         .to_ascii_lowercase()
         .contains("x-cma-runtime-token: fixture-runtime-control"));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), api.accept())
-            .await
-            .is_err()
-    );
+    assert!(matches!(
+        transport.archive(&handle).await,
+        Err(AdapterError::Unsupported(_))
+    ));
     transport.retire(&handle).await.unwrap();
     transport.bind_runtime(&handle, "sandbox-b").await.unwrap();
 }
 
 #[tokio::test]
-async fn native_reopen_rejects_an_unbound_lineage_before_provider_io() {
+async fn native_checkpoint_and_restore_are_rejected_before_any_provider_or_runtime_io() {
     let api = listener().await;
     let transport = native_transport(api.local_addr().unwrap());
     let handle = RuntimeHandle::new("agent-sandbox:runtime-one:original-uid");
     transport.bind_runtime(&handle, "sandbox-a").await.unwrap();
-    let request = super::retirement::retained_reopen_request();
+    let checkpoint = CheckpointRequest {
+        epoch: 1,
+        exclusions: vec![],
+    };
+    let held = CheckpointHoldRequest {
+        checkpoint: checkpoint.clone(),
+        writer_resume_token: "a".repeat(64),
+    };
+    let restore = RestoreRequest {
+        object_reference: format!("home-{}.cma", "b".repeat(64)),
+        sha256: "b".repeat(64),
+    };
+    for frame in [
+        RequestFrame::Checkpoint(checkpoint),
+        RequestFrame::CheckpointForTeardown(held.clone()),
+        RequestFrame::ResumeCheckpointWriters(CheckpointWriterResumeRequest {
+            writer_resume_token: "a".repeat(64),
+        }),
+        RequestFrame::BootstrapRestore(RestoreBootstrapRequest::new(
+            "bootstrap-one",
+            "sandbox-a",
+            restore.clone(),
+        )),
+        RequestFrame::Restore(restore),
+    ] {
+        assert!(matches!(
+            transport.exchange(&handle, frame).await,
+            Err(AdapterError::Unsupported(_))
+        ));
+    }
     assert!(matches!(
-        transport
-            .exchange_mutation(&handle, &HostedMutation::RestoreAndReopen(request))
-            .await,
-        Err(AdapterError::Rejected(_))
+        transport.verify_checkpoint_hold(&handle, &held).await,
+        Err(AdapterError::Unsupported(_))
     ));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), api.accept())

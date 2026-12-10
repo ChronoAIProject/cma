@@ -1,6 +1,4 @@
 use super::*;
-use crate::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 async fn pending() -> (Arc<InMemorySandboxStore>, Agent) {
     let store = Arc::new(InMemorySandboxStore::default());
@@ -18,18 +16,22 @@ async fn pending() -> (Arc<InMemorySandboxStore>, Agent) {
     agent.conversation.conversation_id = Some("durably-opened-native-id".into());
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq += 1;
-    agent.work.original_open = Some(OriginalOpenReceipt::new(
-        format!("agent:{}:open:v1", agent.id),
-        "a".repeat(64),
-        NOW.into(),
-    ));
+    agent.work.step = AgentWorkStep::PublishReady;
+    agent.work.receipts.push(AgentWorkReceipt {
+        step: AgentWorkStep::OpenConversation,
+        operation_id: format!("agent:{}:open:v1", agent.id),
+        request_sha256: "a".repeat(64),
+        completed_at: NOW.into(),
+    });
     agent.revision += 1;
     store.save_agent(previous, agent.clone()).await.unwrap();
     store
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::Historical { payload: serde_json::json!({"type": "work_step_completed", "step": "open_conversation"}), preparation_failure: None, },
+            AgentLogKind::WorkStepCompleted {
+                step: AgentWorkStep::OpenConversation,
+            },
         )
         .await
         .unwrap();
@@ -47,6 +49,9 @@ async fn unpublished_open_reads_existing_history_without_inventing_conversation_
         let (store, mut agent) = pending().await;
         let previous = agent.revision;
         agent.status = status;
+        if status != AgentStatus::Starting {
+            agent.work.step = AgentWorkStep::None;
+        }
         agent.revision += 1;
         store.save_agent(previous, agent.clone()).await.unwrap();
         let reads = service(store.clone());
@@ -79,51 +84,28 @@ async fn unpublished_identity_requires_matching_open_evidence_and_cannot_hide_mi
         "timestamp",
         "generation",
         "ready",
-        "lease",
+        "step",
         "duplicate",
         "log",
     ] {
         let (store, mut agent) = pending().await;
         let previous = agent.revision;
         match change {
-            "receipt" => agent.work.original_open = None,
-            "operation" => {
-                agent.work.original_open.as_mut().unwrap().operation_id =
-                    "agent:other:open:v1".into()
-            }
-            "hash" => agent.work.original_open.as_mut().unwrap().request_sha256 = "invalid".into(),
-            "timestamp" => {
-                agent.work.original_open.as_mut().unwrap().completed_at =
-                    "2026-09-06T00:00:00Z".into()
-            }
+            "receipt" => agent.work.receipts.clear(),
+            "operation" => agent.work.receipts[0].operation_id = "agent:other:open:v1".into(),
+            "hash" => agent.work.receipts[0].request_sha256 = "invalid".into(),
+            "timestamp" => agent.work.receipts[0].completed_at = "2026-09-06T00:00:00Z".into(),
             "generation" => agent.conversation.runtime_generation = Some(2),
             "ready" => {
                 agent.status = AgentStatus::Ready;
                 agent.ready_at = Some(NOW.into());
             }
-            "lease" => agent.hydrate_operation_lease(Some(
-                ActiveOpLease::successor(
-                    None,
-                    "unrelated-restart".into(),
-                    MajorOpKind::RestartAgent,
-                    "fixture-member".into(),
-                    0,
-                )
-                .unwrap(),
-            )),
-            "duplicate" => {
-                let mut log = store.agent_log(&agent.id, 0, 100).await.unwrap();
-                let mut duplicate = log[1].clone();
-                duplicate.seq += 1;
-                agent.conversation.last_seq = duplicate.seq;
-                log.push(duplicate);
-                store.replace_agent_log_for_test(&agent.id, log);
-            }
+            "step" => agent.work.step = AgentWorkStep::OpenConversation,
+            "duplicate" => agent.work.receipts.push(agent.work.receipts[0].clone()),
             "log" => {
                 let mut log = store.agent_log(&agent.id, 0, 100).await.unwrap();
-                log[1].kind = AgentLogKind::Historical {
-                    payload: serde_json::json!({"type": "work_step_completed", "step": "materialize_home"}),
-                    preparation_failure: None,
+                log[1].kind = AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::MaterializeHome,
                 };
                 store.replace_agent_log_for_test(&agent.id, log);
             }

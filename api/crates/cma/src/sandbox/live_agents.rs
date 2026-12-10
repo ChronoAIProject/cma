@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use layer2_core::sandbox::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
@@ -12,23 +12,23 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 mod authority;
-use authority::{fence_authority, validate_authority, AuthorityWatermark};
+use authority::{accept_authority, fence_authority, validate_authority};
 mod budget;
 mod capacity;
 mod ownership;
 mod publication;
 mod recovery;
-#[cfg(test)]
-mod recovery_output_tests;
+mod recovery_output;
 mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
-    OnDemandAttachments,
 };
+#[cfg(test)]
+pub(crate) use updates::record_update as record_update_for_test;
+#[cfg(test)]
+pub(crate) use updates::spawn_update_task;
 #[cfg(not(test))]
 use updates::spawn_update_task;
-#[cfg(test)]
-pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiveAgentRegistryError {
@@ -63,6 +63,12 @@ pub(crate) struct LiveAgentAttachment {
     inserted: bool,
 }
 
+impl LiveAgentAttachment {
+    pub(crate) fn inserted(&self) -> bool {
+        self.inserted
+    }
+}
+
 struct RegistryEntry {
     manager_authority: Option<Arc<layer2_core::agent_ownership::Authority>>,
     conversation_id: String,
@@ -75,15 +81,28 @@ struct RegistryEntry {
     task: AbortHandle,
 }
 
-struct AttachmentInput {
-    input: ConversationInputSender,
-    activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
+enum AttachmentInput {
+    Opening,
+    Connected {
+        input: ConversationInputSender,
+        activation: Option<oneshot::Sender<LiveAgentAttachmentIdentity>>,
+    },
 }
 
 impl AttachmentInput {
     fn sender(&self) -> Option<&ConversationInputSender> {
-        (!self.input.is_closed()).then_some(&self.input)
+        match self {
+            Self::Connected { input, .. } if !input.is_closed() => Some(input),
+            Self::Opening | Self::Connected { .. } => None,
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct AuthorityWatermark {
+    runtime_generation: u64,
+    authority_fence: u64,
+    fenced: bool,
 }
 
 #[derive(Default)]
@@ -97,7 +116,6 @@ struct RegistryState {
 pub(crate) struct LiveAgentRegistry {
     ownership: OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     state: Mutex<RegistryState>,
-    verified_attachment_locks: Mutex<HashMap<AgentId, Weak<tokio::sync::Mutex<()>>>>,
     next_nonce: AtomicU64,
     loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
     #[cfg(test)]
@@ -106,29 +124,76 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
-    /// Serialize receiver replacement and publication for each Agent across workers.
-    pub(crate) async fn lock_verified_attachment(
-        &self,
-        id: &AgentId,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = {
-            let mut locks = self
-                .verified_attachment_locks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if locks.len() >= 64 {
-                locks.retain(|_, lock| lock.strong_count() > 0);
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn attach(
+        self: &Arc<Self>,
+        agent_id: AgentId,
+        conversation_id: String,
+        runtime_generation: u64,
+        authority_fence: u64,
+        capabilities: RuntimeCapabilities,
+        input: ConversationInputSender,
+        updates: mpsc::Receiver<ConversationUpdate>,
+        recorder: Arc<dyn AgentUpdateRecorder>,
+    ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
+        let manager_authority = self.attachment_owner(&agent_id)?;
+        if runtime_generation == 0 || authority_fence == 0 {
+            return Err(LiveAgentRegistryError::StaleGeneration);
+        }
+        let mut state = self.lock();
+        validate_authority(&state, &agent_id, runtime_generation, authority_fence)?;
+        if let Some(existing) = state.staged.get(&agent_id) {
+            validate_replacement(
+                existing,
+                &conversation_id,
+                runtime_generation,
+                authority_fence,
+            )?;
+            if exact_authority(existing, runtime_generation, authority_fence) {
+                return Ok(attachment(&agent_id, existing, false));
             }
-            match locks.get(id).and_then(Weak::upgrade) {
-                Some(lock) => lock,
-                None => {
-                    let lock = Arc::new(tokio::sync::Mutex::new(()));
-                    locks.insert(id.clone(), Arc::downgrade(&lock));
-                    lock
-                }
+        }
+        if let Some(existing) = state.entries.get(&agent_id) {
+            validate_replacement(
+                existing,
+                &conversation_id,
+                runtime_generation,
+                authority_fence,
+            )?;
+            if exact_authority(existing, runtime_generation, authority_fence) {
+                return Ok(attachment(&agent_id, existing, false));
             }
+        }
+        accept_authority(&mut state, &agent_id, runtime_generation, authority_fence);
+
+        let nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed) + 1;
+        let (activate, activated) = oneshot::channel();
+        let task = spawn_update_task(Arc::downgrade(self), activated, updates, recorder);
+        let entry = RegistryEntry {
+            manager_authority,
+            conversation_id: conversation_id.clone(),
+            runtime_generation,
+            authority_fence,
+            capabilities,
+            input: AttachmentInput::Connected {
+                input,
+                activation: Some(activate),
+            },
+            published: false,
+            nonce,
+            task,
         };
-        lock.lock_owned().await
+        if let Some(replaced) = state.staged.insert(agent_id.clone(), entry) {
+            replaced.task.abort();
+        }
+        Ok(LiveAgentAttachment {
+            agent_id,
+            conversation_id,
+            runtime_generation,
+            authority_fence,
+            nonce,
+            inserted: true,
+        })
     }
 
     #[cfg(test)]
@@ -142,6 +207,10 @@ impl LiveAgentRegistry {
                     capabilities: entry.capabilities.clone(),
                 })
         })
+    }
+
+    pub(crate) fn published_target_is_attached(&self, target: &LiveAgentTarget) -> bool {
+        target_matches_published(&self.lock().entries, target)
     }
 
     pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
@@ -162,6 +231,72 @@ impl LiveAgentRegistry {
     #[cfg(test)]
     pub(crate) fn target_is_staged(&self, target: &LiveAgentTarget) -> bool {
         target_matches(&self.lock().staged, target)
+    }
+
+    pub(crate) fn attachment(
+        &self,
+        target: &LiveAgentTarget,
+        authority_fence: u64,
+    ) -> Result<Option<LiveAgentAttachment>, LiveAgentRegistryError> {
+        if authority_fence == 0 {
+            return Err(LiveAgentRegistryError::StaleGeneration);
+        }
+        let mut state = self.lock();
+        validate_authority(
+            &state,
+            &target.agent_id,
+            target.runtime_generation,
+            authority_fence,
+        )?;
+        accept_authority(
+            &mut state,
+            &target.agent_id,
+            target.runtime_generation,
+            authority_fence,
+        );
+        if let Some(entry) = state.staged.get_mut(&target.agent_id).filter(|entry| {
+            entry.input.sender().is_some()
+                && (matches!(
+                    entry.input,
+                    AttachmentInput::Connected {
+                        activation: Some(_),
+                        ..
+                    }
+                ) || entry.authority_fence == authority_fence)
+                && entry.conversation_id == target.conversation_id
+                && entry.runtime_generation == target.runtime_generation
+        }) {
+            if entry.authority_fence > authority_fence {
+                return Err(LiveAgentRegistryError::StaleGeneration);
+            }
+            entry.authority_fence = authority_fence;
+            let attachment = attachment(&target.agent_id, entry, false);
+            accept_authority(
+                &mut state,
+                &target.agent_id,
+                target.runtime_generation,
+                authority_fence,
+            );
+            return Ok(Some(attachment));
+        }
+        let Some(entry) = state.entries.get(&target.agent_id).filter(|entry| {
+            entry.conversation_id == target.conversation_id
+                && entry.runtime_generation == target.runtime_generation
+                && entry.input.sender().is_some()
+        }) else {
+            return Ok(None);
+        };
+        if entry.authority_fence > authority_fence {
+            return Err(LiveAgentRegistryError::StaleGeneration);
+        }
+        let attachment = attachment(&target.agent_id, entry, false);
+        accept_authority(
+            &mut state,
+            &target.agent_id,
+            target.runtime_generation,
+            authority_fence,
+        );
+        Ok(Some(attachment))
     }
 
     pub(crate) fn rollback(&self, attachment: &LiveAgentAttachment) {

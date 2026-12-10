@@ -1,9 +1,6 @@
-use super::agent_lifecycle::startup::stage_startup;
 use super::*;
 use crate::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
-use crate::sandbox::{
-    AgentOrigin, SandboxEventKind, SandboxReviveCause, SandboxStatus, WorkspaceStatus,
-};
+use crate::sandbox::{AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus};
 
 #[async_trait]
 impl AgentAdmissionStore for InMemorySandboxStore {
@@ -125,26 +122,9 @@ impl InMemorySandboxStore {
             })?;
             let has_input = logs
                 .iter()
-                .any(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
-                || state
-                    .agent_commands
-                    .values()
-                    .any(|command| command.receipt.envelope.agent_id == agent.id);
+                .any(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }));
             let mut candidate = state.clone();
-            let first_event = admission.initialize_reused_agent(&mut agent, has_input)?;
-            if let Some(kind) = first_event.clone() {
-                if let (Some(input), Some(retained)) = (
-                    &admission.first_message,
-                    &mut agent.conversation.first_message,
-                ) {
-                    retained.desktop = input.desktop;
-                }
-                if agent.status == crate::sandbox::AgentStatus::Ready {
-                    if !agent.work.is_settled() {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    agent.work.settle(admission.event_at.clone());
-                }
+            if let Some(kind) = admission.initialize_reused_agent(&mut agent, has_input)? {
                 candidate
                     .agent_logs
                     .get_mut(&agent.id)
@@ -156,28 +136,18 @@ impl InMemorySandboxStore {
                         kind,
                     });
                 candidate.agents.insert(agent.id.clone(), agent.clone());
-                super::startup_commands::admit_first_command(&mut candidate, &admission, &agent)?;
-                agent = candidate.agents[&agent.id].clone();
-            }
-            if reuse_existing
-                || first_event.is_some()
-                || matches!(admission.origin, AgentOrigin::Trigger { .. })
-            {
-                candidate.agent_reuse_bindings.insert(
-                    (admission.owner.clone(), admission.creation_key.clone()),
-                    (agent.id.clone(), reuse_fingerprint(&admission)?),
-                );
             }
             if matches!(admission.origin, AgentOrigin::Trigger { .. }) {
-                let revive_lease = (sandbox.status == SandboxStatus::Paused)
-                    .then(|| super::retained_reopen::revive_lease(&sandbox))
-                    .transpose()?;
+                candidate.agent_reuse_bindings.insert(
+                    (admission.owner.clone(), admission.creation_key.clone()),
+                    (agent.id.clone(), admission.fingerprint()?),
+                );
                 let mut next_sandbox = sandbox.clone();
                 let revival = next_sandbox
-                    .record_creation_admission(
+                    .record_creation_admission_with_managed_runtime(
                         SandboxReviveCause::TriggerLaunch,
+                        self.managed_runtime_version().as_deref(),
                         admission.event_at.clone(),
-                        revive_lease,
                     )
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                 candidate
@@ -229,7 +199,7 @@ impl InMemorySandboxStore {
             });
         }
 
-        let mut creation = admission.materialize_for_parent(&workspace, &sandbox)?;
+        let creation = admission.materialize_for_parent(&workspace, &sandbox)?;
         let provenance = super::provenance::creation_record(
             &state,
             &admission,
@@ -277,14 +247,11 @@ impl InMemorySandboxStore {
             | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
             AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
         };
-        let revive_lease = (next_sandbox.status == SandboxStatus::Paused)
-            .then(|| super::retained_reopen::revive_lease(&next_sandbox))
-            .transpose()?;
         let revival = admission.record_parent_admission(
             &mut next_sandbox,
             &workspace,
             cause,
-            revive_lease,
+            self.managed_runtime_version().as_deref(),
         )?;
         candidate
             .sandboxes
@@ -300,8 +267,6 @@ impl InMemorySandboxStore {
             creation.agent.id.clone(),
             vec![creation.initial_log.clone()],
         );
-        stage_startup(&mut candidate, &admission, &creation.agent)?;
-        creation.agent = candidate.agents[&creation.agent.id].clone();
         if let Some(event) = revival {
             append_sandbox_event(
                 &mut candidate,
@@ -350,10 +315,11 @@ fn replay_agent_admission(
             "Agent reuse binding target is missing".into(),
         ));
     }
-    if let Some((_, fingerprint)) = &binding {
-        if &reuse_fingerprint(admission)? != fingerprint {
-            return Err(SandboxStoreError::AgentCreationConflict);
-        }
+    if binding
+        .as_ref()
+        .is_some_and(|(_, fingerprint)| admission.fingerprint().ok().as_ref() != Some(fingerprint))
+    {
+        return Err(SandboxStoreError::AgentCreationConflict);
     }
     if let Some(existing) = state
         .agents
@@ -384,24 +350,11 @@ fn replay_agent_admission(
             initial_log,
         };
         creation.validate_replay()?;
-        if binding.is_none() {
-            if !admission.matches(&creation)? {
-                return Err(SandboxStoreError::AgentCreationConflict);
-            }
-            super::agent_lifecycle::verify_startup_replay(state, &creation.agent.id, admission)?;
-        }
-        return Ok(Some(AgentAdmissionResult::Existing(creation)));
+        return if binding.is_some() || admission.matches(&creation)? {
+            Ok(Some(AgentAdmissionResult::Existing(creation)))
+        } else {
+            Err(SandboxStoreError::AgentCreationConflict)
+        };
     }
     Ok(None)
 }
-
-fn reuse_fingerprint(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
-    crate::profiles::content_digest(&(
-        admission.fingerprint()?,
-        admission.first_message.as_ref().map(|first| first.purpose),
-    ))
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-}
-
-#[cfg(test)]
-mod tests;

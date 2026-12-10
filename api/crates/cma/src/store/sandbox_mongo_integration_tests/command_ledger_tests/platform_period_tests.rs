@@ -112,7 +112,6 @@ async fn an_aborted_reservation_transaction_leaves_the_period_row_untouched() {
         seconds(NOW),
         layer2_core::admission::AdmissionCause::Fresh,
         false,
-        None,
         &mut session,
     )
     .await

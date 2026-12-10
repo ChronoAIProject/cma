@@ -1,5 +1,5 @@
 import { useNavigationFilterState } from './navigationFilterState';
-import { act, render, renderHook, screen, within } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -114,9 +114,7 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
   expect(summary.closest('.manager-navigation__list')).toBeNull();
   await user.click(summary);
   expect(screen.getByText('Deletion not confirmed')).toBeVisible();
-  expect(
-    within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText('Deleting'),
-  ).toBeVisible();
+  expect(screen.getByText('Deleting')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Environments' }));
   expect(screen.getAllByText('2 deletions need checking')).toHaveLength(1);
   expect(screen.getByText('sbx_unknown')).toBeVisible();
@@ -201,9 +199,7 @@ it('exposes the current retirement deadline in the persistent deletion footer', 
   expect(screen.getByRole('button', { name: 'View status for Atlas' })).toBeVisible();
   view.rerender(draw(delayed, 'Status unavailable'));
   expect(screen.queryByText('Cleanup taking longer')).not.toBeInTheDocument();
-  expect(
-    within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText('Deleting'),
-  ).toBeVisible();
+  expect(screen.getByText('Deleting')).toBeVisible();
   view.rerender(draw({ ...delayed, status: 'retired' }));
   expect(screen.queryByRole('button', { name: 'View status for Atlas' })).not.toBeInTheDocument();
 });

@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::agent_ownership::{ScopedCursor, WorkScope};
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     apply_sandbox_runtime_loss, validate_sandbox_runtime_loss_request, SandboxReconciliationStore,
     SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
@@ -13,45 +11,10 @@ impl SandboxReconciliationStore for InMemorySandboxStore {
         &self,
         request: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        self.runtime_authority_page(None, request)
-    }
-
-    async fn sandbox_runtime_authority_in(
-        &self,
-        scope: &WorkScope<'_>,
-        request: &ScopedCursor<PageRequest>,
-    ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        if !scope.accepts_cursor(request) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        self.runtime_authority_page(Some(scope.buckets), &request.after)
-    }
-
-    async fn recover_runtime_loss(
-        &self,
-        request: SandboxRuntimeLossRequest,
-    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
-        self.apply_runtime_loss(request)
-    }
-}
-
-impl InMemorySandboxStore {
-    fn runtime_authority_page(
-        &self,
-        buckets: Option<&[u16]>,
-        request: &PageRequest,
-    ) -> Result<Page<Sandbox>, SandboxStoreError> {
         let values = self
             .lock()
             .sandboxes
             .iter()
-            .filter(|(key, _)| {
-                buckets.is_none_or(|buckets| {
-                    buckets
-                        .binary_search(&crate::sandbox_shard_id(key.as_str()))
-                        .is_ok()
-                })
-            })
             .map(|(key, sandbox)| {
                 if key != &sandbox.id {
                     return Err(SandboxStoreError::Corrupt(
@@ -67,7 +30,7 @@ impl InMemorySandboxStore {
         page(values, request)
     }
 
-    fn apply_runtime_loss(
+    async fn recover_runtime_loss(
         &self,
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
@@ -126,12 +89,14 @@ impl InMemorySandboxStore {
         if let Some(image) = mutation.recovery_image {
             let operation = mutation
                 .sandbox
-                .in_flight_operation()
-                .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+                .lifecycle
+                .operation
+                .as_ref()
                 .ok_or_else(|| SandboxStoreError::Corrupt("recovery operation is absent".into()))?;
-            candidate
-                .runtime_loss_images
-                .insert(id.clone(), (operation.op_id.clone(), image));
+            candidate.runtime_loss_images.insert(
+                id.clone(),
+                (operation.authority().operation_id.clone(), image),
+            );
         } else {
             candidate.runtime_loss_images.remove(&id);
         }

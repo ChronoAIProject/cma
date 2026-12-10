@@ -4,11 +4,11 @@ use layer3_adapter::SandboxSpec;
 use tokio::time::Instant;
 
 #[path = "reconciliation_sweep_fixtures.rs"]
-pub(super) mod fixtures;
+mod fixtures;
 use fixtures::{sandbox, setup, Failure, Output};
 
 #[path = "reconciliation_sweep_policy_tests.rs"]
-pub(super) mod policy_tests;
+mod policy_tests;
 
 async fn complete(reconciler: &SandboxReconciler) -> usize {
     for attempt in 1..=30 {
@@ -22,6 +22,7 @@ async fn complete(reconciler: &SandboxReconciler) -> usize {
 #[tokio::test(start_paused = true)]
 async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates() {
     let (store, reconciler) = setup(8, Duration::from_secs(2)).await;
+    let reconciler = reconciler.with_runtime_version("fixture-image".into());
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -89,15 +90,14 @@ async fn slow_sweep_refreshes_bindings_without_replaying_maintenance_candidates(
         .filter(|line| line.contains("sandbox maintenance"))
         .collect::<Vec<_>>();
     assert!(sweep.iter().any(|line| line.contains("reason=\"yielded\"")));
-    // Native claim cleanup runs inside the home inventory phase, and the
-    // manual update phase replaced the daily runtime update phase.
     for phase in [
         "authority",
         "bindings",
         "runtime_cleanup",
-        "home_inventory",
+        "claim_cleanup",
+        "home_cleanup",
         "profiles",
-        "manual_update",
+        "runtime_updates",
         "idle_pause",
     ] {
         assert!(
@@ -379,7 +379,7 @@ mod binding_tests;
 mod binding_observation;
 
 #[path = "reconciliation_schedule_tests.rs"]
-pub(super) mod schedule_tests;
+mod schedule_tests;
 
 #[path = "reconciliation_opportunity_tests.rs"]
 mod opportunity_tests;
@@ -394,7 +394,4 @@ mod recovery_tests;
 mod supervision_tests;
 
 #[path = "reconciliation_cadence_tests.rs"]
-pub(super) mod cadence_tests;
-
-#[path = "reconciliation_runtime_update_wake_tests.rs"]
-mod runtime_update_wake_tests;
+mod cadence_tests;

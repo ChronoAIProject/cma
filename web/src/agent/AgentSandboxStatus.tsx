@@ -22,7 +22,7 @@ export function AgentSandboxStatus({
         {...observation}
         onDetails={() => onNavigate({ kind: 'sandbox', sandboxId: observation.sandbox.id })}
       />
-      {observation.sandbox.status === 'provisioning' ? (
+      {['provisioning', 'installing'].includes(observation.sandbox.status) ? (
         <LifecycleProgress {...observation} />
       ) : null}
       {onReviewEnvironment ? (

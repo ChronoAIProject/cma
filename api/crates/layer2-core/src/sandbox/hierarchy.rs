@@ -7,16 +7,13 @@ use crate::resource_access::{ResourceAccessError, ResourceAccessService};
 use crate::{AgentId, Caller, Capability, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
 mod agent_lineage;
-pub use agent_lineage::{
-    SandboxAgentLineage, SandboxDetailRecord, SandboxSummaryLineageRecord, SandboxWorkspaceLineage,
-    SandboxWorktreeLineage,
-};
+pub use agent_lineage::{SandboxAgentLineage, SandboxDetailRecord};
 mod authorized;
 mod timing;
 pub use timing::{SandboxDetailPhase, SandboxDetailTimer};
 mod inventory;
 mod projection;
-use projection::{sandbox_summary, sandbox_view, workspace_view};
+use projection::{sandbox_view, workspace_view};
 mod shared;
 pub use shared::*;
 
@@ -128,29 +125,6 @@ pub trait HierarchyReadStore: Send + Sync {
         _projection: bool,
     ) -> Result<Option<SandboxDetailRecord>, SandboxStoreError> {
         self.read_sandbox_detail(id).await
-    }
-
-    /// Read projected detail records for a bounded page of Sandboxes under one
-    /// consistent snapshot. `None` retains the per-Sandbox detail path; errors
-    /// never select fallback.
-    async fn read_sandbox_details_batch(
-        &self,
-        _ids: &[SandboxId],
-    ) -> Result<Option<Vec<Option<SandboxDetailRecord>>>, SandboxStoreError> {
-        Ok(None)
-    }
-
-    /// Select a bounded page of personal Sandboxes with minimal child lineage
-    /// records under one consistent snapshot. `None` retains the separate root
-    /// listing and detail-batch path; errors never select fallback.
-    async fn list_owner_sandbox_details_page(
-        &self,
-        _owner: &SubjectId,
-        _status: Option<SandboxStatus>,
-        _exclude_retired: bool,
-        _page: &PageRequest,
-    ) -> Result<Option<Page<SandboxSummaryLineageRecord>>, SandboxStoreError> {
-        Ok(None)
     }
 
     async fn read_workspace_hierarchy(
@@ -356,19 +330,9 @@ impl HierarchyReadService {
         caller: &Caller,
         query: &OwnerSandboxQuery,
     ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
-        self.list_sandboxes_with_opening_standing(caller, query, None)
-            .await
-    }
-
-    pub async fn list_sandboxes_with_opening_standing(
-        &self,
-        caller: &Caller,
-        query: &OwnerSandboxQuery,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
-    ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            self.personal_inventory(caller, query, opening),
+            self.personal_inventory(caller, query),
         )
         .await
         .map_err(|_| HierarchyReadError::Unavailable("hierarchy inventory timed out".into()))?

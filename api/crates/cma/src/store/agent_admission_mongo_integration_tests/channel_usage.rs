@@ -48,23 +48,6 @@ async fn append(
         .unwrap()
 }
 
-async fn append_observed_use(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> layer2_core::sandbox::Agent {
-    let request = mutation(
-        store,
-        id,
-        ChannelUsageChange::Use {
-            binding_id: "binding-one".into(),
-        },
-        ChannelBindingChangeReason::AcceptedCommand,
-        "use",
-    )
-    .await;
-    crate::store::agent_channel_usage::exercise_observed_use(store, &request).await
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn channel_usage_concurrent_retries_reopen_and_detach_retain_origin_and_complete_history() {
@@ -92,7 +75,16 @@ async fn channel_usage_concurrent_retries_reopen_and_detach_retain_origin_and_co
     );
     let original = left.unwrap();
     assert_eq!(right.unwrap(), original);
-    let before_use = append_observed_use(&store, id).await;
+    append(
+        &store,
+        id,
+        ChannelUsageChange::Use {
+            binding_id: "binding-one".into(),
+        },
+        ChannelBindingChangeReason::AcceptedCommand,
+        "use",
+    )
+    .await;
     append(
         &store,
         id,
@@ -152,7 +144,10 @@ async fn channel_usage_concurrent_retries_reopen_and_detach_retain_origin_and_co
             .unwrap(),
         4
     );
-    assert_eq!(reopened.get_agent(id).await.unwrap(), Some(before_use));
+    assert_eq!(
+        reopened.get_agent(id).await.unwrap(),
+        Some(creation.creation().agent.clone())
+    );
     assert_eq!(
         reopened
             .agent_log
@@ -270,7 +265,16 @@ async fn channel_usage_corrupt_lookahead_missing_event_and_summary_refuse_reads_
         "attach",
     )
     .await;
-    let before_use = append_observed_use(&store, id).await;
+    append(
+        &store,
+        id,
+        ChannelUsageChange::Use {
+            binding_id: "binding-one".into(),
+        },
+        ChannelBindingChangeReason::AcceptedCommand,
+        "use",
+    )
+    .await;
     append(
         &store,
         id,
@@ -324,7 +328,10 @@ async fn channel_usage_corrupt_lookahead_missing_event_and_summary_refuse_reads_
         reopened.agent_channel_usage_snapshot(id).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
-    assert_eq!(store.get_agent(id).await.unwrap(), Some(before_use));
+    assert_eq!(
+        store.get_agent(id).await.unwrap(),
+        Some(creation.creation().agent.clone())
+    );
     client.database(&database).drop().await.unwrap();
 }
 

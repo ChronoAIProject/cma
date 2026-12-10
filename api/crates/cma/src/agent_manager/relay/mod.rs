@@ -19,16 +19,14 @@ mod relay_diagnostics;
 pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
-mod poke;
-pub(crate) use poke::{
-    PreparedPickup, RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff, WakeAfterCommit,
-};
 pub(crate) mod public_access;
 pub(crate) use public_access::PublicAccess;
 mod queued_cancellation;
 pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
+mod reopen;
+pub(crate) use reopen::{output_refused, ReopenCall, OUTPUT_REFUSED};
 
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, OwnershipCoordinator, OwnershipToken,
@@ -49,37 +47,28 @@ pub(super) const PROOF: &str = "x-cma-agent-manager-relay";
 /// relay connection; an unanswered owner falls back to durable replay.
 pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
 #[cfg(test)]
-pub(super) const MAX_STREAMS: usize = 384;
+pub(super) const MAX_STREAMS: usize = 256;
 pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum WorkKind {
-    Sandbox = 0,
-    Workspace = 1,
-    Agent = 2,
-    Outbox = 3,
-    WarmPool = 4,
-    PreparedBuffer = 5,
-}
 
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,
     observation: std::sync::OnceLock<observation::Observation>,
     observation_open_trace: std::sync::OnceLock<Option<Arc<cma_runtime_policy::SnapshotCell>>>,
     maintenance: std::sync::OnceLock<maintenance::Maintenance>,
+    reopen: std::sync::OnceLock<Arc<crate::sandbox::worker::SandboxWorker>>,
     updates: Weak<DurableAgentUpdateRecorder>,
     authentication: authentication::Authentication,
     public_access: std::sync::OnceLock<Arc<dyn public_access::PublicAuthorization>>,
     settings_owner_routing: std::sync::OnceLock<()>,
     file_preview_peer_identity: std::sync::OnceLock<()>,
     client: reqwest::Client,
-    pools: capacity::Pools,
-    poke_wake: std::sync::OnceLock<WakeAfterCommit>,
+    reopen_client: reqwest::Client,
+    slots: Arc<Semaphore>,
+    capacity: crate::config::RelayCapacityConfig,
+    capacity_gate: std::sync::Mutex<()>,
     body_budget: Arc<Semaphore>,
-    control_body_budget: Arc<Semaphore>,
-    run_classification_budget: Arc<Semaphore>,
-    generation_tasks: crate::agent_lifecycle::LifecycleDrain,
+    generation_tasks: Option<crate::agent_lifecycle::LifecycleDrain>,
 }
 
 #[derive(Clone)]
@@ -109,6 +98,7 @@ impl Relay {
             observation: std::sync::OnceLock::new(),
             observation_open_trace: std::sync::OnceLock::new(),
             maintenance: std::sync::OnceLock::new(),
+            reopen: std::sync::OnceLock::new(),
             updates: Arc::downgrade(updates),
             authentication: authentication::Authentication::new(key),
             public_access: std::sync::OnceLock::new(),
@@ -118,12 +108,17 @@ impl Relay {
                 .read_timeout(Duration::from_secs(10))
                 .build()
                 .map_err(|_| "peer relay client is unavailable")?,
-            pools: capacity::Pools::new(capacity),
-            poke_wake: std::sync::OnceLock::new(),
-            generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
+            // The owner sends its reply only after the retained conversation
+            // opens. The reopen call supplies the absolute response deadline.
+            reopen_client: peer_client()
+                .build()
+                .map_err(|_| "peer reopen client is unavailable")?,
+            slots: Arc::new(Semaphore::new(capacity.limit)),
+            generation_tasks: crate::startup::Dependency::current()
+                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.limit)),
+            capacity,
+            capacity_gate: std::sync::Mutex::new(()),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
-            control_body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
-            run_classification_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES / 4)),
         }))
     }
 
@@ -131,13 +126,13 @@ impl Relay {
         &self,
         until: tokio::time::Instant,
     ) -> Result<(), String> {
-        if let Some(wake) = self.poke_wake.get() {
-            wake.drain(until).await?;
+        if let Some(tasks) = &self.generation_tasks {
+            tasks
+                .drain(until.saturating_duration_since(tokio::time::Instant::now()))
+                .await
+                .map_err(|error| error.to_string())?;
         }
-        self.generation_tasks
-            .drain(until.saturating_duration_since(tokio::time::Instant::now()))
-            .await
-            .map_err(|error| error.to_string())
+        Ok(())
     }
 
     pub(crate) fn install_public_access(&self, access: Arc<PublicAccess>) -> Result<(), String> {
@@ -156,44 +151,6 @@ impl Relay {
 
     pub(crate) fn enable_file_preview_peer_identity(&self) {
         self.file_preview_peer_identity.get_or_init(|| ());
-    }
-
-    async fn verify_peer_sender(
-        &self,
-        sender: &str,
-    ) -> Result<bool, layer2_core::agent_ownership::OwnershipError> {
-        let sender_live = |membership: &layer2_core::agent_ownership::Membership, now_ms| {
-            membership.require_compatible().is_ok()
-                && membership.members.iter().any(|member| {
-                    member.instance_id == sender && member.is_live(now_ms) && !member.draining
-                })
-        };
-        let confirmed_locally = {
-            let now = tokio::time::Instant::now();
-            let snapshot = self.coordinator.subscribe_membership();
-            let live = match &*snapshot.borrow() {
-                layer2_core::agent_ownership::MembershipUpdate::Confirmed(view)
-                    if now < view.valid_until =>
-                {
-                    let elapsed = i64::try_from(
-                        now.saturating_duration_since(view.sample_started_at)
-                            .as_millis(),
-                    )
-                    .unwrap_or(i64::MAX);
-                    sender_live(
-                        &view.membership,
-                        view.membership.now_ms.saturating_add(elapsed),
-                    )
-                }
-                _ => false,
-            };
-            live
-        };
-        if confirmed_locally {
-            return Ok(true);
-        }
-        let membership = bounded(self.coordinator.store.membership()).await?;
-        Ok(sender_live(&membership, membership.now_ms))
     }
 
     async fn destination(&self, id: &AgentId) -> Result<Destination, Refusal> {
@@ -346,29 +303,16 @@ impl Relay {
                         "/internal/agent-manager/v1/control/{agent}",
                         axum::routing::post(maintenance::serve),
                     )
+                    .route(
+                        "/internal/agent-manager/v1/control/{agent}/reopen",
+                        axum::routing::post(reopen::serve),
+                    )
                     .with_state(self.clone()),
             )
-            .route_layer(axum::middleware::from_fn_with_state(
+            .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 http::route,
             ))
-            .merge(
-                axum::Router::new()
-                    .route(poke::PATH, axum::routing::post(poke::serve))
-                    .route(
-                        poke::RECONCILE_PATH,
-                        axum::routing::post(poke::serve_reconcile),
-                    )
-                    .route(
-                        poke::RUNTIME_UPDATE_PATH,
-                        axum::routing::post(poke::serve_runtime_update),
-                    )
-                    .route(
-                        poke::PREPARED_PATH,
-                        axum::routing::post(poke::serve_prepared),
-                    )
-                    .with_state(self.clone()),
-            )
     }
 }
 

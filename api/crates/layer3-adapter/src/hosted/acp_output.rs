@@ -3,9 +3,10 @@
 use crate::ingress_budget::diagnostic::text;
 use std::sync::Arc;
 
-use crate::ingress_budget::IngressBudget;
+use crate::ingress_budget::{IngressBudget, IngressReservation};
 #[cfg(test)]
 use futures_util::SinkExt as _;
+use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 #[cfg(test)]
 use tokio::sync::mpsc;
@@ -17,16 +18,56 @@ use crate::hosted::update_relay::UpdateRelay;
 use crate::{AdapterError, ConversationUpdate, RuntimeOutputSource};
 
 const STARTUP_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const HEADER_BYTES: usize = 24;
+const HEADER_BYTES: usize = 24;
 
 #[path = "acp_output_memory.rs"]
 mod memory;
 use memory::OutputQueue;
-pub(super) use memory::{HeldOutput, OutputCapability};
 
 #[cfg(test)]
 #[path = "acp_output_component_tests.rs"]
 mod component_tests;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OutputCapability {
+    version: u32,
+    stream_id: uuid::Uuid,
+}
+
+impl OutputCapability {
+    pub(super) fn validate(self) -> crate::Result<uuid::Uuid> {
+        if self.version != 1 || self.stream_id.is_nil() {
+            return Err(AdapterError::Rejected(text(
+                "unsupported runtime output acknowledgement",
+            )));
+        }
+        Ok(self.stream_id)
+    }
+}
+
+pub(super) struct HeldOutput {
+    cursor: u64,
+    payload: Vec<u8>,
+    decoded: Option<crate::hosted::retained_json::JsonFrame>,
+    /// Bootstrap RPCs must run now; their domain effect still owns this cursor.
+    prepared: Option<Option<ConversationUpdate>>,
+    sign_in: Option<crate::hosted::sign_in_retention::Admission>,
+    observation: Option<crate::RuntimeOutputUpdate>,
+    // Last field: release only after the payload and queued node are gone.
+    _storage: Option<IngressReservation>,
+}
+
+impl HeldOutput {
+    fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
+        match &self.decoded {
+            Some(frame) => Some(std::borrow::Cow::Borrowed(frame)),
+            None => serde_json::from_slice(&self.payload)
+                .ok()
+                .map(std::borrow::Cow::Owned),
+        }
+    }
+}
 
 pub(super) struct ReliableOutput {
     stream: uuid::Uuid,
@@ -39,7 +80,6 @@ pub(super) struct ReliableOutput {
     queued_bytes: usize,
     acknowledgements: super::ingress::AckSender,
     durable_progress: super::progress::ProgressSender<u64>,
-    activated: super::progress::ProgressSender<bool>,
     session_storage: Option<crate::ingress_budget::ReservationBundle>,
 }
 
@@ -68,16 +108,8 @@ impl ReliableOutput {
             queued_bytes: 0,
             acknowledgements,
             durable_progress: super::progress::ProgressSender::new(0, policy)?,
-            activated: super::progress::ProgressSender::new(false, policy)?,
             session_storage: None,
         })
-    }
-
-    pub(super) fn set_acknowledged_prefix(&mut self, prefix: Option<u64>) {
-        if let Some(prefix) = prefix {
-            self.last_received = Some(prefix);
-            self.durable_progress.send_replace(prefix);
-        }
     }
 }
 
@@ -108,13 +140,6 @@ impl Bridge {
         Some(state.durable_progress.observe())
     }
 
-    pub(super) async fn output_activation(
-        &self,
-    ) -> Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>> {
-        let state = self.output.as_ref()?.lock().await;
-        Some(state.activated.observe())
-    }
-
     pub(super) async fn receive_output(
         &self,
         bytes: &[u8],
@@ -136,9 +161,6 @@ impl Bridge {
                 .is_some_and(|previous| previous.checked_add(1) != Some(cursor))
         {
             return Err(fail());
-        }
-        if state.session.is_some() {
-            self.drain_locked_output(&mut state, updates).await?;
         }
         if self.output_json_budget && state.json_pools.is_none() {
             super::super::output_json_budget::validate(&bytes[HEADER_BYTES..])
@@ -284,18 +306,15 @@ impl Bridge {
         Ok(effect)
     }
 
-    pub(super) async fn arm_output_activation(&self, session: &str) -> crate::Result<()> {
+    pub(super) async fn activate_output(
+        &self,
+        session: &str,
+        updates: &UpdateRelay,
+    ) -> crate::Result<()> {
         let Some(state) = &self.output else {
             return Ok(());
         };
         let mut state = state.lock().await;
-        state
-            .queued
-            .try_for_each(|held| held.validate_session(Some(session)))?;
-        if state.session.as_deref() == Some(session) {
-            state.activated.send_replace(true);
-            return Ok(());
-        }
         let storage = self
             .ingress
             .as_ref()
@@ -311,44 +330,12 @@ impl Bridge {
             .transpose()?;
         state.session = Some(session.to_owned());
         state.session_storage = storage;
-        state.activated.send_replace(true);
-        Ok(())
-    }
-
-    pub(super) async fn drain_queued_output(&self, updates: &UpdateRelay) -> crate::Result<()> {
-        let Some(state) = &self.output else {
-            return Ok(());
-        };
-        let mut state = state.lock().await;
-        self.drain_locked_output(&mut state, updates).await
-    }
-
-    async fn drain_locked_output(
-        &self,
-        state: &mut ReliableOutput,
-        updates: &UpdateRelay,
-    ) -> crate::Result<()> {
-        if state.session.is_none() {
-            return Ok(());
-        }
         while let Some(held) = state.queued.pop_front() {
-            state.queued_bytes = state
-                .queued_bytes
-                .saturating_sub(held.payload.len() + HEADER_BYTES);
-            self.deliver_output(state, held, updates).await?;
+            state.queued_bytes -= held.payload.len() + HEADER_BYTES;
+            self.deliver_output(&state, held, updates).await?;
         }
         state.queued_bytes = 0;
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) async fn activate_output(
-        &self,
-        session: &str,
-        updates: &UpdateRelay,
-    ) -> crate::Result<()> {
-        self.arm_output_activation(session).await?;
-        self.drain_queued_output(updates).await
     }
 
     async fn deliver_output(
@@ -357,7 +344,20 @@ impl Bridge {
         mut held: HeldOutput,
         updates: &UpdateRelay,
     ) -> crate::Result<()> {
-        held.validate_session(state.session.as_deref())?;
+        if let Some(frame) = held.frame() {
+            if matches!(
+                frame.get("method").and_then(serde_json::Value::as_str),
+                Some("session/update" | "session/request_permission")
+            ) && frame
+                .pointer("/params/sessionId")
+                .and_then(serde_json::Value::as_str)
+                != state.session.as_deref()
+            {
+                return Err(AdapterError::Rejected(text(
+                    "retained output changed the original conversation identity",
+                )));
+            }
+        }
         let update = match held.prepared.take() {
             Some(effect) => effect,
             None => self.capture_output(&mut held).await?,

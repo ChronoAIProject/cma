@@ -34,7 +34,7 @@ async fn records_are_public_deterministic_and_reference_each_other() {
         first
             .sandbox
             .draft
-            .service_scopes
+            .nyxid_services
             .iter()
             .map(layer2_core::ServiceId::as_str)
             .collect::<Vec<_>>(),

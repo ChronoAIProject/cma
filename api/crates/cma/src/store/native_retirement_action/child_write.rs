@@ -1,8 +1,5 @@
 use super::*;
 use crate::store::sandbox_mongo::is_duplicate_key;
-use cma_am_mongo_primitives::guarded::{
-    side_write_on_terminal, GuardedWriteError, TransitionOutcome,
-};
 
 /// Low-level child creation follows the same parent fence as public admissions.
 pub(in crate::store) async fn insert_child(
@@ -53,47 +50,6 @@ pub(in crate::store) async fn insert_child(
     Err(SandboxStoreError::Conflict)
 }
 
-/// Keep the raw retirement lease available to the command cutoff and retain
-/// its fence for future readers after the Agent's operation has settled.
-pub(in crate::store) async fn settle_retired_agent(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    agent: &Agent,
-    lease: &Document,
-    fence: u64,
-) -> Result<(), ApplyError> {
-    let stored_fence = signed(fence, "Agent retirement fence").map_err(transaction::child_error)?;
-    let revision =
-        signed(agent.revision, "Agent retirement revision").map_err(transaction::child_error)?;
-    let mut lease = lease.clone();
-    lease.insert("op_fence", stored_fence);
-    let op_id = lease.get_str("op_id").map_err(transaction::child_error)?;
-    let result = side_write_on_terminal(
-        &store.agents,
-        session,
-        agent.id.as_str(),
-        "deleted",
-        agent.revision,
-        &lease,
-        doc! {"$set": {"agent_settled_operation": {
-            "operation_id": op_id,
-            "op_fence": stored_fence,
-            "observation_generation": revision,
-        }}},
-    )
-    .await
-    .map_err(|error| match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(detail) => transaction::child_error(detail),
-    })?;
-    match result {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence | TransitionOutcome::Superseded => {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        }
-    }
-}
-
 pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
     next.work
         .cleanup_debt
@@ -116,8 +72,6 @@ pub(in crate::store) async fn fence_obligation(
                 "_id": sandbox.as_str(),
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 FIELD: { "$exists": false },
-                "retirement_seal": { "$exists": false },
-                "status": { "$nin": ["retiring", "retired"] },
             }),
             doc! { "$inc": { CHILD_WRITE_FENCE: 1_i64 } },
         )

@@ -1,5 +1,5 @@
 //! Bounded identity and duration only; never retain runtime payloads or credentials.
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, AgentWorkStep};
 use layer2_core::AgentId;
 use std::time::Instant;
 
@@ -13,6 +13,7 @@ pub(super) struct StartupPhaseDurations {
 
 pub(super) struct StartupTiming {
     agent_id: AgentId,
+    step: AgentWorkStep,
     started: Instant,
     last: Instant,
     durations: StartupPhaseDurations,
@@ -22,6 +23,7 @@ impl StartupTiming {
     pub(super) fn new(agent: &Agent) -> Self {
         Self {
             agent_id: agent.id.clone(),
+            step: agent.work.step,
             started: Instant::now(),
             last: Instant::now(),
             durations: StartupPhaseDurations::default(),
@@ -39,6 +41,7 @@ impl StartupTiming {
         }
         tracing::info!(
             agent_id = %self.agent_id,
+            step = ?self.step,
             phase,
             elapsed_ms,
             "Agent startup phase completed"

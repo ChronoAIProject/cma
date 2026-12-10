@@ -9,17 +9,14 @@ for (const uncertain of [false, true]) {
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
-      status: 'active',
+      status: 'rotating',
       lifecycle: {
         pause: { allowed: false, reason: 'not_active' },
         revive: { allowed: false, reason: 'not_paused' },
-        result: {
-          state: 'failed',
-          code: 'runtime_update_parked',
-          operation_id: 'original-runtime-update',
+        operation: {
+          purpose: 'image_rotation',
+          phase: 'conversation_reopen',
           started_at: localTime,
-          continuing: false,
-          actions: ['observe', 'retire'],
         },
       },
       runtime_update: {
@@ -29,8 +26,8 @@ for (const uncertain of [false, true]) {
         update_available: true,
         state: 'failed',
         can_update: true,
-        started_at: localTime,
         failure: { code: 'runtime_unavailable', message: 'The runtime could not be reopened.' },
+        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         preserves_home: true,
       },
     };

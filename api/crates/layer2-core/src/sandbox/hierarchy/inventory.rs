@@ -8,11 +8,10 @@ impl HierarchyReadService {
         &self,
         caller: &Caller,
         query: &OwnerSandboxQuery,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
         require(caller)?;
         PageRequest::new(query.page.limit, query.page.cursor.clone()).map_err(store_error)?;
-        let Some(access) = &self.access else {
+        if self.access.is_none() {
             let page = self
                 .store
                 .list_owner_sandbox_inventory(
@@ -40,85 +39,9 @@ impl HierarchyReadService {
                     .collect(),
                 next: page.next,
             });
-        };
-
-        let opening_checked =
-            opening.is_some_and(|proof| access.accepts_opening_standing(proof, &caller.subject));
-        let require_standing = || async {
-            tokio::time::timeout(
-                Duration::from_secs(15),
-                access.require_personal_caller_standing(caller),
-            )
-            .await
-            .map_err(|_| {
-                HierarchyReadError::Unavailable("hierarchy authorization timed out".into())
-            })?
-            .map_err(authorized::access_error)
-        };
-
-        let detail_page = tokio::time::timeout(
-            Duration::from_secs(15),
-            self.store.list_owner_sandbox_details_page(
-                &caller.subject,
-                query.status,
-                query.exclude_retired,
-                &query.page,
-            ),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))
-        .and_then(|result| result.map_err(store_error));
-        let detail_page = match detail_page {
-            Ok(page) => page,
-            Err(error) => {
-                if !opening_checked {
-                    require_standing().await?;
-                }
-                return Err(error);
-            }
-        };
-        if let Some(detail_page) = detail_page {
-            let selected: Vec<Sandbox> = detail_page
-                .items
-                .iter()
-                .map(|record| record.sandbox.clone())
-                .collect();
-            if let Err(error) =
-                validate_personal_page(caller, query, selected.iter(), detail_page.next.as_deref())
-            {
-                if !opening_checked {
-                    require_standing().await?;
-                }
-                return Err(error);
-            }
-            if selected.is_empty() {
-                if !opening_checked {
-                    require_standing().await?;
-                }
-                return Ok(Page {
-                    items: Vec::new(),
-                    next: detail_page.next,
-                });
-            }
-            let projected = detail_page
-                .items
-                .into_iter()
-                .map(sandbox_summary)
-                .collect::<Result<Vec<_>, HierarchyReadError>>();
-            tokio::time::timeout(
-                Duration::from_secs(15),
-                access.validate_personal_sandbox_page(caller, query, &selected),
-            )
-            .await
-            .map_err(|_| HierarchyReadError::Unavailable("hierarchy validation timed out".into()))?
-            .map_err(authorized::access_error)?;
-            return Ok(Page {
-                items: projected?,
-                next: detail_page.next,
-            });
         }
 
-        let page = match self
+        let page = self
             .store
             .list_owner_sandbox_roots(
                 &caller.subject,
@@ -127,107 +50,31 @@ impl HierarchyReadService {
                 &query.page,
             )
             .await
-            .map_err(store_error)
-        {
-            Ok(page) => page,
-            Err(error) => {
-                if !opening_checked {
-                    require_standing().await?;
+            .map_err(store_error)?;
+        validate_personal_page(caller, query, page.items.iter(), page.next.as_deref())?;
+        // Derive counts from the same validated hierarchy used to authorize each row.
+        let items = stream::iter(page.items)
+            .map(|sandbox| async move {
+                let current = self.sandbox_personal(caller, &sandbox.id).await?;
+                if current.sandbox.created_at != sandbox.created_at
+                    || !query.matches_status(current.sandbox.status)
+                {
+                    return Err(HierarchyReadError::Access(
+                        ResourceAccessStoreError::Conflict.into(),
+                    ));
                 }
-                return Err(error);
-            }
-        };
-        if let Err(error) =
-            validate_personal_page(caller, query, page.items.iter(), page.next.as_deref())
-        {
-            if !opening_checked {
-                require_standing().await?;
-            }
-            return Err(error);
-        }
-        if page.items.is_empty() {
-            if !opening_checked {
-                require_standing().await?;
-            }
-            return Ok(Page {
-                items: Vec::new(),
-                next: page.next,
-            });
-        }
-        // Derive counts from one batched hierarchy snapshot, then run one
-        // batched final authority and account-standing fence before release.
-        let projected = self
-            .personal_inventory_rows(caller, query, &page.items)
-            .await;
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            access.validate_personal_sandbox_page(caller, query, &page.items),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy validation timed out".into()))?
-        .map_err(authorized::access_error)?;
+                Ok(SandboxHierarchySummary {
+                    sandbox: current.sandbox,
+                    counts: current.counts,
+                })
+            })
+            .buffered(8)
+            .try_collect()
+            .await?;
         Ok(Page {
-            items: projected?,
+            items,
             next: page.next,
         })
-    }
-
-    async fn personal_inventory_rows(
-        &self,
-        caller: &Caller,
-        query: &OwnerSandboxQuery,
-        selected: &[Sandbox],
-    ) -> Result<Vec<SandboxHierarchySummary>, HierarchyReadError> {
-        let ids: Vec<SandboxId> = selected.iter().map(|sandbox| sandbox.id.clone()).collect();
-        let batched = tokio::time::timeout(
-            Duration::from_secs(15),
-            self.store.read_sandbox_details_batch(&ids),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))?
-        .map_err(store_error)?;
-        let records = match batched {
-            Some(records) => {
-                if records.len() != selected.len() {
-                    return Err(corrupt("batched Sandbox hierarchy page length mismatch"));
-                }
-                records
-            }
-            None => {
-                let reads = ids.into_iter().map(|id| async move {
-                    tokio::time::timeout(
-                        Duration::from_secs(15),
-                        self.store.read_sandbox_detail(&id),
-                    )
-                    .await
-                    .map_err(|_| {
-                        HierarchyReadError::Unavailable("hierarchy read timed out".into())
-                    })?
-                    .map_err(store_error)
-                });
-                stream::iter(reads).buffered(8).try_collect().await?
-            }
-        };
-        let mut items = Vec::with_capacity(selected.len());
-        for (expected, record) in selected.iter().zip(records) {
-            let record = record.ok_or(HierarchyReadError::NotFound)?;
-            if record.sandbox().id != expected.id || record.sandbox().owner != caller.subject {
-                return Err(corrupt("Sandbox hierarchy crossed its authorized root"));
-            }
-            if record.sandbox().created_at != expected.created_at
-                || !query.matches_status(record.sandbox().status)
-            {
-                return Err(HierarchyReadError::Access(
-                    ResourceAccessStoreError::Conflict.into(),
-                ));
-            }
-            let view = sandbox_view(record)?;
-            items.push(SandboxHierarchySummary {
-                sandbox: view.sandbox,
-                counts: view.counts,
-            });
-        }
-        Ok(items)
     }
 
     /// Current organization scope, with authorized counts and no narrow-grant

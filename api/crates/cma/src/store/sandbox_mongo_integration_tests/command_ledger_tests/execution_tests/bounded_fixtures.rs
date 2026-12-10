@@ -26,7 +26,9 @@ pub(in super::super) async fn prepare_history(
     ];
     kinds.resize(
         count as usize - 4,
-        AgentLogKind::AvailableCommandsSet { commands: vec![] },
+        AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::None,
+        },
     );
     kinds.extend([
         AgentLogKind::TurnStarted {

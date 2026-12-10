@@ -28,6 +28,14 @@ impl RuntimeStatusRequest {
     }
 }
 
+/// Pins the Supervisor that proves the predecessor process or accepts its successor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRestartRuntime {
+    pub runtime: RuntimeStatusRequest,
+    pub boot_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeStatus {
@@ -48,6 +56,12 @@ pub struct RuntimeStatus {
     /// Managed model selection can resolve current catalogue aliases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_model_catalog: bool,
+    /// One ordered request can acknowledge both fenced Agent resource operations.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_resource_preparation: bool,
+    /// This runtime accepts a new process for an Agent with a proved Close.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_process_restart: bool,
     /// The identified supervisor can install a generation-bound GitHub route.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact_github_credential_route: bool,
@@ -62,13 +76,21 @@ pub struct RuntimeStatus {
     pub credential_ready: bool,
     pub restore_pending: bool,
     pub agent_processes: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_watermark: Option<crate::owner_protocol::SandboxOwnerWatermark>,
 }
 
 impl RuntimeStatus {
-    /// Pin the exact boot and home before authorizing a slot mutation.
-    pub fn ready_process_identity(&self) -> Result<crate::wire::v4::RuntimeIdentity> {
+    pub fn restart_runtime(&self) -> Result<AgentRestartRuntime> {
+        if !self.agent_process_restart {
+            return Err(AdapterError::Unsupported(
+                "agent_process_restart_unsupported".into(),
+            ));
+        }
+        self.ready_process_identity()
+    }
+
+    /// Identify the exact ready Supervisor for a proof of an existing process.
+    /// Reading a Close proof does not authorize a successor process.
+    pub fn ready_process_identity(&self) -> Result<AgentRestartRuntime> {
         let runtime = RuntimeStatusRequest {
             sandbox_id: self.sandbox_id.clone(),
             generation: self.generation,
@@ -80,10 +102,8 @@ impl RuntimeStatus {
                 "agent_process_restart_runtime_unready".into(),
             ));
         }
-        Ok(crate::wire::v4::RuntimeIdentity {
-            sandbox_id: runtime.sandbox_id,
-            generation: runtime.generation,
-            home_identity: runtime.home_identity,
+        Ok(AgentRestartRuntime {
+            runtime,
             boot_id: self.boot_id.clone(),
         })
     }
@@ -123,7 +143,7 @@ mod compatibility_tests {
     use super::*;
 
     #[test]
-    fn process_identity_requires_ready_credentials_and_exact_boot() {
+    fn restart_runtime_requires_ready_negotiated_capability() {
         let requested = RuntimeStatusRequest {
             sandbox_id: "sandbox".into(),
             generation: 7,
@@ -137,22 +157,25 @@ mod compatibility_tests {
         }))
         .unwrap();
         assert!(matches!(
+            status.restart_runtime(),
+            Err(AdapterError::Unsupported(_))
+        ));
+        assert!(matches!(
             status.ready_process_identity(),
             Err(AdapterError::Unavailable(_))
         ));
         status.credential_ready = true;
-        let identity = crate::wire::v4::RuntimeIdentity {
-            sandbox_id: requested.sandbox_id,
-            generation: requested.generation,
-            home_identity: requested.home_identity,
+        let identity = AgentRestartRuntime {
+            runtime: requested,
             boot_id: "b".repeat(32),
         };
         assert_eq!(status.ready_process_identity().unwrap(), identity);
-        status.boot_id.clear();
         assert!(matches!(
-            status.ready_process_identity(),
-            Err(AdapterError::Rejected(_))
+            status.restart_runtime(),
+            Err(AdapterError::Unsupported(_))
         ));
+        status.agent_process_restart = true;
+        assert_eq!(status.restart_runtime().unwrap(), identity);
     }
 
     #[test]
@@ -169,36 +192,23 @@ mod compatibility_tests {
         assert!(!status.agent_skill_install);
         assert!(!status.agent_skill_upgrade);
         assert!(!status.agent_browser);
+        assert!(!status.agent_resource_preparation);
+        assert!(!status.agent_process_restart);
         assert!(!status.exact_github_credential_route);
         assert_eq!(serde_json::to_value(status).unwrap(), original);
     }
 
     #[test]
-    fn status_rejects_retired_lifecycle_opt_ins() {
-        for field in ["agent_resource_preparation", "agent_process_restart"] {
-            let mut old = serde_json::json!({
-                "sandbox_id": "sandbox", "generation": 1,
-                "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
-                "installation_ready": true, "credential_ready": true,
-                "restore_pending": false, "agent_processes": 0,
-            });
-            old[field] = true.into();
-            let error = serde_json::from_value::<RuntimeStatus>(old).unwrap_err();
-            assert!(error.to_string().contains("unknown field"));
-        }
-    }
-
-    #[test]
-    fn browser_and_filesystem_capabilities_are_independent() {
+    fn browser_and_resource_preparation_capabilities_are_independent() {
         for browser in [false, true] {
-            for filesystem in [false, true] {
+            for preparation in [false, true] {
                 let original = serde_json::json!({
                     "sandbox_id": "sandbox", "generation": 1,
                     "home_identity": "a".repeat(43), "boot_id": "a".repeat(32),
                     "installation_ready": true, "credential_ready": true,
                     "restore_pending": false, "agent_processes": 0,
                     "agent_browser": browser,
-                    "agent_filesystem": filesystem
+                    "agent_resource_preparation": preparation
                 });
                 let status: RuntimeStatus = serde_json::from_value(original).unwrap();
                 status
@@ -211,37 +221,8 @@ mod compatibility_tests {
                 let restored: RuntimeStatus =
                     serde_json::from_value(serde_json::to_value(status).unwrap()).unwrap();
                 assert_eq!(restored.agent_browser, browser);
-                assert_eq!(restored.agent_filesystem, filesystem);
+                assert_eq!(restored.agent_resource_preparation, preparation);
             }
         }
     }
-}
-
-/// One direct resource reading from the sandbox supervisor.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResourceReading {
-    pub uptime_ms: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_usage_usec: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_millis_limit: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_bytes_used: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_bytes_limit: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_bytes_peak: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stall_permille: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ceiling_hits: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub allocation_failures: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kills: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub received_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sent_bytes: Option<u64>,
 }

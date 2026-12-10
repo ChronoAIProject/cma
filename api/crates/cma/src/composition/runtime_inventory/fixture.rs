@@ -18,10 +18,11 @@ use layer2_core::{
 };
 use layer3_adapter::{
     codex::{CodexAdapter, CodexSandboxSpec},
-    hosted::{HostedBackend, HostedMutation, HostedMutationReceipt},
+    hosted::{HostedAgentOpenSettings, HostedBackend},
     provider::ProviderSandboxRequest,
-    wire::{RequestFrame, ResponseFrame},
-    AdapterError, RuntimeHandle, RuntimeLifecycle, RuntimeObservation,
+    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
+    RuntimeLifecycle, RuntimeObservation,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -90,12 +91,15 @@ impl HostedBackend for Provider {
     ) -> layer3_adapter::Result<ResponseFrame> {
         panic!("inventory cannot contact a runtime")
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        panic!("inventory cannot mutate a runtime")
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("inventory cannot open an Agent")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("inventory cannot delete a runtime")
@@ -142,15 +146,6 @@ pub(super) struct Manager {
 }
 impl Manager {
     pub fn new(source: &'static str, provider: Arc<Provider>, flags: FeatureFlags) -> Self {
-        Self::new_with_zero_list(source, provider, flags, false)
-    }
-
-    pub fn new_with_zero_list(
-        source: &'static str,
-        provider: Arc<Provider>,
-        flags: FeatureFlags,
-        zero_list: bool,
-    ) -> Self {
         let activity = ActivityService::new(Arc::new(UnusedStores));
         let settings = Arc::new(PlatformSettingsService::new(
             Arc::new(UnusedStores),
@@ -164,11 +159,7 @@ impl Manager {
             activity.clone(),
         ));
         let adapter = Arc::new(CodexAdapter::new(provider, CodexSandboxSpec::default()));
-        let state = if zero_list {
-            super::super::admin_state_for_mode(flags, settings, operators, activity, adapter, true)
-        } else {
-            super::super::admin_state(flags, settings, operators, activity, adapter)
-        };
+        let state = super::super::admin_state(flags, settings, operators, activity, adapter);
         Self {
             source,
             app: layer1_public::rest::admin::router(state),
@@ -202,7 +193,7 @@ pub(super) fn row(id: &str, generation: u64, state: &str) -> RuntimeObservation 
         handle: RuntimeHandle(format!("runtime-{id}")),
         image_sha256: "a".repeat(43),
         spec_fingerprint: "b".repeat(43),
-        runtime_contract: "4".into(),
+        runtime_contract: "3".into(),
         lifecycle: RuntimeLifecycle {
             state: state.into(),
             reason: Some("private provider diagnostic".into()),

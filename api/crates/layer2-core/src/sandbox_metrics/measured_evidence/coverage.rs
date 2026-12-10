@@ -16,7 +16,7 @@ pub const SUPPORT_WINDOW_MS: u64 = 10 * 60 * 1000;
 const BILLABLE_METRICS: [SourceMetric; 3] = [
     SourceMetric::CpuCounter,
     SourceMetric::WorkingSet,
-    SourceMetric::VolumeUsed,
+    SourceMetric::PvcUsed,
 ];
 #[path = "coverage_quantity.rs"]
 mod quantity;
@@ -42,8 +42,7 @@ pub enum MeasurementStatus {
 pub enum CoverageReason {
     MissingAllocation,
     NoObservation,
-    #[serde(rename = "no_usable_pvc_sample")]
-    NoUsableVolumeSample,
+    NoUsablePvcSample,
     AttributionUnresolved,
     CounterReset,
     Precision,
@@ -81,7 +80,7 @@ pub struct CoverageInterval {
     pub allocation_revision: Option<u64>,
     pub allocation_sha256: Option<String>,
     pub allocated_quantity: Option<ExactQuantity>,
-    /// Core-seconds for CPU and byte-milliseconds for RAM and retained volumes.
+    /// Core-seconds for CPU and byte-milliseconds for RAM and PVC.
     pub quantity: Option<ExactQuantity>,
     pub physical_series_sha256: Option<String>,
     pub runtime_generation: Option<u64>,
@@ -305,7 +304,7 @@ fn candidates(
                             timestamp_ms: sample.observation().timestamp_ms,
                         })
                         .collect(),
-                    runtime_generation: (!interval.metric.is_volume())
+                    runtime_generation: (!interval.metric.is_pvc())
                         .then_some(a.runtime_generation)
                         .flatten(),
                     interval,
@@ -317,7 +316,7 @@ fn candidates(
             })
             .collect();
         for candidate in &mut series_candidates {
-            if !candidate.interval.metric.is_volume() {
+            if !candidate.interval.metric.is_pvc() {
                 candidate.attributed &= continuously_allocated(allocation, candidate);
             }
         }
@@ -359,18 +358,18 @@ fn classify(
     let cap = allocation_quantity(metric, &allocation.event.allocation, duration);
     row.allocated_quantity = Some(cap.clone().into());
     row.reason = None;
-    if !metric.is_volume() && !allocation.event.allocation.running {
+    if !metric.is_pvc() && !allocation.event.allocation.running {
         row.measurement_status = MeasurementStatus::NotRunning;
         return row;
     }
-    if metric.is_volume() && allocation.event.allocation.disk_gib == 0 {
+    if metric.is_pvc() && allocation.event.allocation.disk_gib == 0 {
         row.measurement_status = MeasurementStatus::NotAllocated;
         return row;
     }
     row.expected_ms = duration;
     row.measurement_status = MeasurementStatus::Pending;
-    row.reason = Some(if metric.is_volume() {
-        CoverageReason::NoUsableVolumeSample
+    row.reason = Some(if metric.is_pvc() {
+        CoverageReason::NoUsablePvcSample
     } else {
         CoverageReason::NoObservation
     });

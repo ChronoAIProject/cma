@@ -100,11 +100,8 @@ async fn live_completion_restart_activates_exact_receipt_without_replaying_input
                     AgentStatus::Ready
                 }
             );
-            assert!(s.fixture.agent.work.is_settled());
-            assert_eq!(
-                s.fixture.agent.work.original_open,
-                original.work.original_open
-            );
+            assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
+            assert_eq!(s.fixture.agent.work.receipts, original.work.receipts);
             let mut conversation = s.fixture.agent.conversation.clone();
             conversation.last_seq = original.conversation.last_seq;
             assert_eq!(conversation, original.conversation);
@@ -112,7 +109,7 @@ async fn live_completion_restart_activates_exact_receipt_without_replaying_input
             assert_eq!(s.logs.len(), 2);
             assert!(matches!(
                 s.logs[0].kind,
-                AgentLogKind::LifecycleCapacityExhausted { .. }
+                AgentLogKind::WorkStepFailed { .. }
             ));
             assert!(matches!(s.logs[1].kind, AgentLogKind::StatusChanged { .. }));
             assert_eq!(s.successors, 1);
@@ -179,7 +176,7 @@ async fn unknown_completion_blocks_reconnect_until_exact_reconciliation() {
         let s = store.0.lock().unwrap();
         assert_eq!(s.successors, 1);
         assert_eq!(s.publications, 1);
-        assert!(s.fixture.agent.work.is_settled());
+        assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
         let r = runtime.0.lock().unwrap();
         assert_eq!(r.reconnects.len(), 2);
         assert!(r.reconnects.iter().all(|target| target == &r.reconnects[0]));

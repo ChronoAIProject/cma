@@ -60,7 +60,7 @@ impl Runner {
         }
     }
 
-    pub(super) async fn lock(&self) -> Result<Document> {
+    async fn lock(&self) -> Result<Document> {
         self.rows
             .find_one(doc! {"_id":"runner","service":self.service})
             .max_time(IO)

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{AgentStatus, Sandbox, SandboxAgentActivity, SandboxEventKind, SandboxStatus};
 use crate::{seconds_from_rfc3339, SubjectId};
 
@@ -18,7 +17,6 @@ pub fn apply_consented_quiet_pause(
     live_agents: &[SandboxAgentActivity],
     owner: &SubjectId,
     requested_at: &str,
-    issue_lease: impl FnOnce() -> Result<ActiveOpLease, SandboxStoreError>,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     let now = seconds_from_rfc3339(requested_at).ok_or(SandboxStoreError::InvalidTransaction(
         "consented pause time is invalid",
@@ -66,7 +64,6 @@ pub fn apply_consented_quiet_pause(
         .begin_pause(
             requested_at.to_owned(),
             Some("Applying your approved service access update.".into()),
-            issue_lease()?,
         )
         .is_err()
     {

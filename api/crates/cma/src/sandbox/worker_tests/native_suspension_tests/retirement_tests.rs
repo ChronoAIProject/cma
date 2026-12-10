@@ -1,151 +1,240 @@
 use super::*;
 
-pub(super) fn retirement_fixture_lease(
-    sandbox: &Sandbox,
-    kind: MajorOpKind,
-    member: &str,
-    at_ms: i64,
-) -> ActiveOpLease {
-    ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        format!("fixture:{}:{kind:?}", sandbox.id),
-        kind,
-        member.into(),
-        at_ms,
+pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::Agent, SystemTime) {
+    let mut fixture = Fixture::new().await;
+    let created = fixture.harness.create().await;
+    let mut now = start_time(&created);
+    let active = fixture
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
+        .await;
+    fixture.harness.adapter = fixture.adapter(&runtime_image());
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(
+        fixture.harness.adapter.as_ref(),
+        &active,
+        "test",
     )
-    .unwrap()
-}
-
-pub(super) fn seed_retained_retirement_predecessor(
-    sandbox: &mut Sandbox,
-    status: SandboxStatus,
-    member: &str,
-    at_ms: i64,
-) {
-    let at = sandbox.created_at.clone();
-    let home = sandbox.lifecycle.home.take().unwrap_or_else(|| {
-        super::retirement_retry_tests::confirmed_home(&sandbox.id, "fixture-retained-home")
-    });
-    let binding = layer2_core::sandbox::RuntimeBinding {
-        runtime_id: format!("fixture-runtime-{}", sandbox.id),
-        runtime_version: runtime_image(),
-        boot_id: Some("a".repeat(32)),
-        provision_generation: Some(1),
-        bound_at: at,
-    };
-    seed_retained_retirement_predecessor_with_pair(sandbox, status, member, at_ms, home, binding);
-}
-
-pub(super) fn seed_retained_retirement_predecessor_with_native_pair(
-    sandbox: &mut Sandbox,
-    status: SandboxStatus,
-    member: &str,
-    at_ms: i64,
-    home: Box<layer2_core::sandbox::SandboxHome>,
-    binding: layer2_core::sandbox::RuntimeBinding,
-) {
+    .await
+    .unwrap();
+    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
+    fixture
+        .harness
+        .store
+        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
+        .await
+        .unwrap();
+    let paused = fixture.pause(&active, &mut now).await;
+    fixture
+        .harness
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id.clone(),
+            paused.owner.clone(),
+            rfc3339_at(now),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
+    fixture
+        .backend
+        .reject_credential
+        .store(true, Ordering::SeqCst);
+    let failed = fixture
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Failed,
+            &runtime_image(),
+        )
+        .await;
+    assert!(failed.runtime.is_some());
+    assert!(failed.lifecycle.suspended_runtime.is_none());
+    // This durable flag records the old process's credential delivery.
+    assert!(failed.credential.delivered);
     assert_eq!(
-        crate::sandbox::native_retire::original_native_runtime_id(&home),
-        Some(binding.runtime_id.clone())
+        fixture
+            .harness
+            .store
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentStatus::Paused
     );
-    seed_retained_retirement_predecessor_with_pair(sandbox, status, member, at_ms, home, binding);
+    (fixture, failed, agent, now)
 }
 
-fn seed_retained_retirement_predecessor_with_pair(
-    sandbox: &mut Sandbox,
-    status: SandboxStatus,
-    member: &str,
-    at_ms: i64,
-    home: Box<layer2_core::sandbox::SandboxHome>,
-    mut binding: layer2_core::sandbox::RuntimeBinding,
+/// Retire a Sandbox whose native credential delivery failed, losing the first
+/// deletion reply, and return the original and final Agent.
+async fn retire_failed_credential_delivery(
+    admission: bool,
+) -> (
+    Fixture,
+    layer2_core::sandbox::Agent,
+    layer2_core::sandbox::Agent,
 ) {
-    use layer2_core::sandbox::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
+    let (fixture, failed, agent, mut now) = failed_revive().await;
+    let fixture = if admission {
+        fixture
+    } else {
+        fixture.without_retirement_admission()
+    };
+    let requests_before = fixture.harness.backend.requests().await.len();
+    fixture.backend.lose_delete.store(true, Ordering::SeqCst);
+    let mut retiring = failed.clone();
+    retiring.begin_retirement(rfc3339_at(now)).unwrap();
+    fixture
+        .harness
+        .store
+        .save_sandbox(failed.revision, retiring)
+        .await
+        .unwrap();
+    let retired = fixture
+        .drive(
+            &failed.id,
+            &mut now,
+            SandboxStatus::Retired,
+            &runtime_image(),
+        )
+        .await;
+    assert!(retired.runtime.is_none());
+    assert!(retired.lifecycle.home.as_ref().unwrap().released);
+    assert!(fixture
+        .adapter(&runtime_image())
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .is_empty());
+    let stopped = fixture
+        .harness
+        .store
+        .get_agent(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(
+        stopped.conversation.conversation_id,
+        agent.conversation.conversation_id
+    );
+    let requests = fixture.harness.backend.requests().await;
+    assert!(requests[requests_before..]
+        .iter()
+        .all(|(_, request)| !matches!(
+            request,
+            RequestFrame::Credential(_) | RequestFrame::CloseAgent(_) | RequestFrame::OpenAgent(_)
+        )));
+    assert_eq!(calls(&fixture, "create"), 1);
+    (fixture, agent, stopped)
+}
 
-    let at = sandbox.created_at.clone();
-    sandbox.status = SandboxStatus::Active;
-    settle_fixture_sandbox_work(at.clone(), sandbox);
-    sandbox.lifecycle.home = Some(home);
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    binding.provision_generation = Some(1);
-    binding.bound_at = at.clone();
-    sandbox.runtime = Some(binding);
+fn calls(fixture: &Fixture, name: &str) -> usize {
+    fixture
+        .backend
+        .calls
+        .snapshot()
+        .iter()
+        .filter(|call| *call == name)
+        .count()
+}
 
-    if status == SandboxStatus::Rotating {
-        let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-        sandbox.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
-            checked_at: at.clone(),
-            observed_version: target.clone(),
-            request: Some(SandboxRuntimeUpdateRequest {
-                target_version: target.clone(),
-                requested_at: at.clone(),
-                automatic: false,
-                started_at: None,
-                completed_at: None,
-                failed_at: None,
-                failure: None,
-                retained_transition: None,
-            }),
-        });
-        let lease =
-            retirement_fixture_lease(sandbox, MajorOpKind::UpdateSandboxImage, member, at_ms);
-        sandbox
-            .begin_image_rotation(target.clone(), at, lease)
+#[tokio::test]
+async fn failed_native_credential_delivery_retires_without_recredentialing_or_closing_old_agents() {
+    // The production default: finality admission off keeps the earlier path.
+    let (fixture, agent, stopped) = retire_failed_credential_delivery(false).await;
+    assert_eq!(stopped.work.receipts, agent.work.receipts);
+    assert_eq!(calls(&fixture, "delete-retained"), 2);
+}
+
+#[tokio::test]
+async fn admitted_finality_settles_a_lost_deletion_reply_without_deleting_again() {
+    let (fixture, agent, stopped) = retire_failed_credential_delivery(true).await;
+    // The lost deletion reply is settled through verified runtime loss. Obsolete
+    // process receipts are retired, without inventing a successful close receipt.
+    assert!(stopped.work.receipts.is_empty());
+    assert_eq!(
+        stopped.conversation.runtime_generation,
+        agent
+            .conversation
+            .runtime_generation
+            .map(|generation| generation + 1)
+    );
+    // Absence is reconciled by identity before any retry, so one deletion.
+    assert_eq!(calls(&fixture, "delete-retained"), 1);
+}
+
+#[tokio::test]
+async fn retiring_native_runtime_requires_exact_idle_uncredentialed_process_evidence() {
+    for changed in [
+        "credential",
+        "process",
+        "boot",
+        "generation",
+        "home",
+        "sandbox",
+    ] {
+        let (fixture, failed, _, now) = failed_revive().await;
+        let adapter = fixture.adapter(&runtime_image());
+        let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            adapter.as_ref(),
+            &failed,
+            "test",
+        )
+        .await
+        .unwrap();
+        let mut status = adapter.runtime_status(&handle).await.unwrap();
+        assert!(!status.credential_ready);
+        assert_eq!(status.agent_processes, 0);
+        match changed {
+            "credential" => status.credential_ready = true,
+            "process" => status.agent_processes = 1,
+            "boot" => status.boot_id = "f".repeat(32),
+            "generation" => status.generation += 1,
+            "home" => status.home_identity = "x".repeat(43),
+            "sandbox" => status.sandbox_id = "another-sandbox".into(),
+            _ => unreachable!(),
+        }
+        *fixture.backend.status_override.lock().unwrap() = Some(status);
+        let mut retiring = failed.clone();
+        retiring.begin_retirement(rfc3339_at(now)).unwrap();
+        fixture
+            .harness
+            .store
+            .save_sandbox(failed.revision, retiring)
+            .await
             .unwrap();
-        assert_eq!(
-            sandbox.admitted_runtime_update_target(),
-            Some(target.as_str())
+        let worker = fixture
+            .harness
+            .worker_with_adapter("retirement-guard", adapter);
+        assert!(worker.run_one(&failed.id, now).await.unwrap());
+        let pending = fixture.harness.stored(&failed.id).await;
+        assert_eq!(pending.runtime, failed.runtime, "{changed}");
+        assert!(
+            !pending.lifecycle.home.as_ref().unwrap().released,
+            "{changed}"
         );
-        return;
-    }
-
-    let pause = retirement_fixture_lease(sandbox, MajorOpKind::PauseSandbox, member, at_ms);
-    sandbox
-        .begin_pause(at.clone(), None, pause.clone())
-        .unwrap();
-    if status != SandboxStatus::Pausing {
-        sandbox
-            .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at.clone())
-            .unwrap();
-    }
-    if status == SandboxStatus::Reviving {
-        let revive = retirement_fixture_lease(sandbox, MajorOpKind::ReviveSandbox, member, at_ms);
-        sandbox.begin_revive(at, revive).unwrap();
+        assert!(
+            !fixture
+                .backend
+                .calls
+                .snapshot()
+                .contains(&"delete-retained".into()),
+            "{changed}"
+        );
+        assert_eq!(
+            pending.work.step,
+            if changed == "credential" {
+                // The fixture stopper completes immediately on the graceful path.
+                SandboxWorkStep::RevokeRetirementCredentials
+            } else {
+                SandboxWorkStep::StopAgents
+            },
+            "{changed}"
+        );
     }
 }
-
-pub(super) async fn assert_seal_rollback(
-    database: &mongodb::Database,
-    store: &crate::store::MongoSandboxStore,
-    parent: &Sandbox,
-    request: &crate::sandbox::native_retire::RetireRequest<'_>,
-) {
-    use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
-    use mongodb::bson::doc;
-
-    let before = retirement_snapshot(database, parent).await;
-    // The seal field is written after the parent, children, commands and debts.
-    database
-        .run_command(doc! {
-            "collMod": "sandboxes",
-            "validator": { "retirement_seal": { "$exists": false } }
-        })
-        .await
-        .unwrap();
-    let error = store
-        .seal_retirement_with_wake(request, |_, _| panic!("aborted seal woke outbox"))
-        .await
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("Document failed validation"),
-        "{error}"
-    );
-    assert_eq!(retirement_snapshot(database, parent).await, before);
-    database
-        .run_command(doc! { "collMod": "sandboxes", "validator": {} })
-        .await
-        .unwrap();
-}
-
-#[cfg(test)]
-#[path = "retirement_tests/mongo_contracts.rs"]
-mod b5_mongo_contracts;

@@ -48,7 +48,8 @@ pub(super) async fn selection(
     if matches!(policy, Policy::Budget) {
         budget::require_known_shapes(db, session).await?;
     }
-    // Check the whole namespace so an unknown ownership shape cannot evade selection.
+    // A future or unversioned ownership shape cannot disappear behind a v1
+    // selector. Inspect schema admission for the whole supported namespace.
     if matches!(policy, Policy::Documents) {
         require_known_document_shapes(db, name, session).await?;
     }
@@ -57,11 +58,7 @@ pub(super) async fn selection(
         Policy::Independent | Policy::Empty | Policy::Documents
     ) && db
         .collection::<Document>(name)
-        .find_one(if name == crate::store::sandbox_mongo::SANDBOXES {
-            crate::store::schema::unknown_version_filter(name)
-        } else {
-            doc! {"document_schema_version":{"$ne":1_i64}}
-        })
+        .find_one(doc! {"document_schema_version":{"$ne":1_i64}})
         .projection(doc! {"_id":1})
         .max_time(std::time::Duration::from_secs(30))
         .session(&mut *session)

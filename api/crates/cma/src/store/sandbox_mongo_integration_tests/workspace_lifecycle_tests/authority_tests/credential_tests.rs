@@ -1,19 +1,15 @@
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::dependency_test_support::{Exchange, Peer};
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::{
     CredentialError, ManagedSandboxCredentials, OwnerTokenSource, SandboxCredentialController,
 };
 use crate::store::sandbox_credentials::MongoSandboxCredentialStore;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod acknowledgements;
-mod erasure_gate_tests;
-mod late_mint_cleanup;
 mod legacy_admission_tests;
 mod legacy_tests;
 mod observation_tests;
@@ -45,7 +41,6 @@ struct Fixture {
     controller: Arc<ManagedSandboxCredentials>,
     peer: Peer,
     claim: Sandbox,
-    operation: Option<OperationContext>,
 }
 
 impl Fixture {
@@ -77,107 +72,66 @@ impl Fixture {
             .with_renewable_work(enabled);
         let mut row = provisioning_sandbox(Kind::Sandbox.id());
         row.credential.reaches = vec![layer2_core::ServiceId::new("fixture-service")];
-        row.profile.content.service_scopes = row.credential.reaches.clone();
-        row.work = SandboxWorkState::settled(at(-1));
-        if !enabled {
-            // Exercise the retained ordinary work row without an admitted
-            // numbered operation or a retired work-step discriminator.
-            row.hydrate_operation_lease(None);
-        }
-        if origin.is_some() {
-            assert!(enabled);
-            row.origin = SandboxOrigin::Lifecycle {
+        row.profile.content.nyxid_services = row.credential.reaches.clone();
+        let mint_step = SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, at(-1));
+        if let Some(origin) = origin {
+            use crate::store::work_schema::floor;
+            use layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine;
+
+            row.origin = layer2_core::sandbox::SandboxOrigin::Lifecycle {
                 operation_id: "fixture-operation".into(),
             };
             row.profile.content.runtime_image = Some(format!(
                 "registry.example/runtime@sha256:{}",
                 "a".repeat(64)
             ));
-        }
-        row.profile.digest = layer2_core::profiles::content_digest(&row.profile.content).unwrap();
-        let sandbox_id = row.id.clone();
-        let (claim, operation) = if enabled {
-            store.install_sandbox_admission_routing_fixture().unwrap();
-            crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles(&store).await;
+            row.lifecycle.runtime_image_origin = Some(origin);
+            row.profile.digest =
+                layer2_core::profiles::content_digest(&row.profile.content).unwrap();
             let name = SandboxAdmissionName::Exact(row.name.clone());
-            let admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
-            let SandboxAdmissionResult::Created(mut parent) =
-                store.admit_sandbox(admission).await.unwrap()
-            else {
-                panic!("fixture must admit a fresh managed Sandbox");
-            };
-            let operation = store
-                .read_admitted_sandbox_operation(
-                    &sandbox_id,
-                    layer2_core::sandbox_shard_id(sandbox_id.as_str()),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(operation.lease.op_kind, MajorOpKind::ProvisionSandbox);
-            assert_eq!(parent.operation_lease(), Some(&operation.lease));
-            assert_eq!(
-                operation.lease.originating_fence(),
-                operation.lease.op_fence
-            );
-            assert_create_mint_guard(&client, &store, &parent, &operation).await;
-
-            if let Some(origin) = origin {
-                use crate::store::work_schema::floor;
-                use layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine;
-
-                // Represent the retained image-origin rows after real create admission,
-                // preserving its operation and initial managed mint guard.
-                parent.lifecycle.runtime_image_origin = Some(origin);
-                let fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
-                let mut session = client.start_session().await.unwrap();
-                session.start_transaction().await.unwrap();
-                if origin == ManagedMachine {
-                    floor::retain_managed_machine_origin(&store, &mut session)
-                        .await
-                        .unwrap();
-                } else {
-                    floor::retain_runtime_image_origin(&store, &mut session)
-                        .await
-                        .unwrap();
-                }
-                let updated = Kind::Sandbox
-                    .rows(&store)
-                    .update_one(
-                        doc! {"_id": sandbox_id.as_str(), "op_lease.op_id": &operation.lease.op_id,
-                        "op_lease.op_fence": i64::try_from(operation.lease.op_fence).unwrap()},
-                        doc! {"$set": fields},
-                    )
-                    .session(&mut session)
+            let mut admission = SandboxAdmission::new(row, name, 1, at(0)).unwrap();
+            admission.sandbox.status = SandboxStatus::Installing;
+            admission.sandbox.work = mint_step;
+            let document = crate::store::sandboxes::admitted_sandbox_document(
+                &admission.sandbox,
+                0,
+                &admission.name,
+                &admission.admission_fingerprint,
+            )
+            .unwrap();
+            let mut session = client.start_session().await.unwrap();
+            session.start_transaction().await.unwrap();
+            if origin == ManagedMachine {
+                floor::retain_managed_machine_origin(&store, &mut session)
                     .await
                     .unwrap();
-                assert_eq!(updated.matched_count, 1);
-                session.commit_transaction().await.unwrap();
+            } else {
+                floor::retain_runtime_image_origin(&store, &mut session)
+                    .await
+                    .unwrap();
             }
-            let claim = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
-            assert_eq!(claim, parent);
-            (claim, Some(operation))
-        } else {
-            // These cases begin with already-retained ordinary custody.
-            // New provisioning no longer admits an ordinary work claim.
-            let claimed_at = at(0);
-            row.work
-                .claim("original".into(), &claimed_at, at(15))
-                .unwrap();
-            row.revision += 1;
-            row.updated_at = claimed_at;
-            store
-                .sandboxes
-                .insert_one(crate::store::sandboxes::sandbox_document(&row, 0).unwrap())
+            Kind::Sandbox
+                .rows(&store)
+                .insert_one(document)
+                .session(&mut session)
                 .await
                 .unwrap();
-            assert_eq!(
-                store.get_sandbox(&sandbox_id).await.unwrap(),
-                Some(row.clone())
-            );
-            (row, None)
-        };
-        assert_eq!(claim.status, SandboxStatus::Provisioning);
+            session.commit_transaction().await.unwrap();
+        } else {
+            row.status = SandboxStatus::Installing;
+            row.work = mint_step;
+            store.create_sandbox(row).await.unwrap();
+        }
+        let claim = store
+            .claim_sandbox_work(
+                &SandboxId(Kind::Sandbox.id().into()),
+                "original",
+                at(0),
+                at(15),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let custody = Arc::new(
             MongoSandboxCredentialStore::open(&client, &name, "work-contract", &key)
                 .await
@@ -204,7 +158,6 @@ impl Fixture {
             controller,
             peer,
             claim,
-            operation,
         }
     }
 
@@ -214,32 +167,19 @@ impl Fixture {
     ) -> tokio::task::JoinHandle<
         Result<Result<CredentialMaterial, CredentialError>, SandboxStoreError>,
     > {
-        self.issue_with(
-            self.store.clone(),
-            self.custody.clone(),
-            self.controller.clone(),
-            generation,
-        )
+        self.issue_with(self.store.clone(), self.controller.clone(), generation)
     }
 
     fn issue_with(
         &self,
         store: MongoSandboxStore,
-        custody: Arc<MongoSandboxCredentialStore>,
         controller: Arc<ManagedSandboxCredentials>,
         generation: u64,
     ) -> tokio::task::JoinHandle<
         Result<Result<CredentialMaterial, CredentialError>, SandboxStoreError>,
     > {
         let claim = self.claim.clone();
-        let operation = self.operation.clone();
         tokio::spawn(async move {
-            if let Some(operation) = operation {
-                // Initial create fixes generation 1 in its admitted operation.
-                return Ok(controller
-                    .issue_for_create(&custody, &claim, &operation, SystemTime::now())
-                    .await);
-            }
             WorkAuthority::new(
                 ClaimedWork::Sandbox(Box::new(claim.clone())),
                 tokio::time::Instant::now(),
@@ -279,42 +219,17 @@ impl Fixture {
         // Store-contract test only: the two-process timing runner uses natural
         // expiry. Independent clients and an expired predecessor are real here.
         let independent = peer(&self.name).await;
-        if let Some(mut predecessor) = self.operation.take() {
-            predecessor.lease.lease_until_ms = 0;
-            Kind::Sandbox
-                .set(&independent, doc! {"op_lease.lease_until_ms": 0_i64})
-                .await;
-            let result = independent
-                .sandbox_phases("provisioning")
-                .claim_expired_operation(&predecessor, "successor", predecessor.owner_epoch + 1)
-                .await
-                .unwrap();
-            let successor = match result {
-                Confirmed::Applied(operation) | Confirmed::Replayed(operation) => operation,
-                other => panic!("expected takeover, got {other:?}"),
-            };
-            assert_eq!(successor.lease.op_fence, predecessor.lease.op_fence + 1);
-            self.operation = Some(successor);
-            self.claim = independent
-                .get_sandbox(&self.claim.id)
-                .await
-                .unwrap()
-                .unwrap();
-        } else {
-            Kind::Sandbox
-                .set(
-                    &independent,
-                    doc! {
-                        "work_lease_expires_at": at(-1), "record.work.lease.expires_at": at(-1),
-                    },
-                )
-                .await;
-            self.claim = independent
-                .claim_sandbox_work(&self.claim.id, "successor", at(0), at(15))
-                .await
-                .unwrap()
-                .unwrap();
-        }
+        Kind::Sandbox
+            .set(
+                &independent,
+                doc! {"work_lease_expires_at":at(-1),"record.work.lease.expires_at":at(-1)},
+            )
+            .await;
+        self.claim = independent
+            .claim_sandbox_work(&self.claim.id, "successor", at(0), at(15))
+            .await
+            .unwrap()
+            .unwrap();
         self.store = independent;
         let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await
@@ -389,52 +304,6 @@ impl Fixture {
     async fn cleanup(self) {
         self.client.database(&self.name).drop().await.unwrap();
     }
-}
-
-async fn assert_create_mint_guard(
-    client: &Client,
-    store: &MongoSandboxStore,
-    parent: &Sandbox,
-    operation: &OperationContext,
-) {
-    use crate::store::outbox_debts::{DebtResource, GuardRef, Origin};
-    use layer2_core::{CompensationDebtKind, OutboxStatus};
-
-    let origin = Origin {
-        resource: DebtResource::Sandbox(parent.id.clone()),
-        sandbox_id: parent.id.clone(),
-        owner_id: parent.owner.clone(),
-        op_id: operation.lease.op_id.clone(),
-        op_fence: operation.lease.originating_fence(),
-        write_fence: operation.lease.op_fence,
-    };
-    let guard = GuardRef {
-        debt_key: origin.debt_key(CompensationDebtKind::CredentialRevoke),
-        mint_key: operation.keys().credential_issuance_key(),
-        origin,
-    };
-    let mut session = client.start_session().await.unwrap();
-    let row = store
-        .outbox_debts()
-        .read_guard(&mut session, &guard)
-        .await
-        .unwrap();
-    assert_eq!(
-        row.get_str("status").unwrap(),
-        OutboxStatus::GuardPending.as_str()
-    );
-    assert_eq!(row.get_str("op_id").unwrap(), operation.lease.op_id);
-    assert_eq!(
-        row.get_i64("op_fence").unwrap(),
-        i64::try_from(operation.lease.originating_fence()).unwrap()
-    );
-    assert_eq!(
-        row.get_document("payload")
-            .unwrap()
-            .get_str("mint_op_id")
-            .unwrap(),
-        guard.mint_key.as_str()
-    );
 }
 
 fn accepted(request: Exchange) -> String {

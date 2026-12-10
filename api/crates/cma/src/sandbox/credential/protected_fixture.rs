@@ -2,7 +2,6 @@ use super::*;
 use layer2_core::sandbox::store::{
     ClaimedWork, WorkAuthority, WorkAuthorityProtocol, WorkLeaseGrant,
 };
-use layer2_core::sandbox::SandboxWorkLease;
 
 impl MemoryCustody {
     pub(super) fn seed_retained(
@@ -27,14 +26,16 @@ pub(super) async fn protected_issue(
     let mut claim = sandbox.clone();
     let now = SystemTime::now();
     let stamp = rfc3339_at(now);
-    claim.work = SandboxWorkState::settled(stamp);
+    claim.work = SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, stamp.clone());
     claim.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
-    claim.work.next_fence = 2;
-    claim.work.lease = Some(SandboxWorkLease {
-        holder: "credential-test".into(),
-        fence: 1,
-        expires_at: rfc3339_at(now + std::time::Duration::from_secs(15)),
-    });
+    claim
+        .work
+        .claim(
+            "credential-test".into(),
+            &stamp,
+            rfc3339_at(now + std::time::Duration::from_secs(15)),
+        )
+        .unwrap();
     WorkAuthority::new(
         ClaimedWork::Sandbox(Box::new(claim.clone())),
         tokio::time::Instant::now(),

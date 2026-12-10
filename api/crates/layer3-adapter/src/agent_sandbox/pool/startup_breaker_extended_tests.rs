@@ -27,17 +27,21 @@ impl HostedControlTransport for Serving {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
+            agent_resource_preparation: false,
+            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             agent_processes: 0,
-            owner_watermark: None,
         }))
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         panic!("no Agent admission");
     }
 }

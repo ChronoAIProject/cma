@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { mkdir, mkdtemp, rm, chmod } = require('node:fs/promises');
+const { mkdir, rm, chmod } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
@@ -63,7 +63,7 @@ async function enable() {
   if (browser && !browser.closed) return status();
   await disable();
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  profile = await mkdtemp(join(directory, 'profile-'));
+  profile = join(directory, 'profile-' + randomUUID());
   browser = new DevTools(profile);
   try {
     await browser.call('Browser.getVersion');

@@ -103,9 +103,7 @@ pub async fn resolve_kubernetes_connection(
 
 pub(super) fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
     let retry_enabled = std::mem::take(&mut config.default_retry);
-    // Count below the retry layer so each resend is its own attempt.
-    let builder = kube::client::ClientBuilder::try_from(config)?
-        .with_layer(&crate::kube_requests::KubeRequestLayer);
+    let builder = kube::client::ClientBuilder::try_from(config)?;
     if retry_enabled {
         // The default builder erases its service type. A buffer lets the
         // retry layer share that single transport across attempts.

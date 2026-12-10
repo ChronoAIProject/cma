@@ -98,36 +98,6 @@ async fn original_ordinary_waiter_observes_durable_expiry_without_relay() {
 }
 
 #[tokio::test]
-async fn original_waiter_observes_remote_binding_refusal_before_start() {
-    for (code, status) in [
-        ("binding_not_found", 404),
-        ("binding_resources_unavailable", 409),
-    ] {
-        let (setup, monitor, _waiter) = setup().await;
-        let mut lease = setup
-            .journal()
-            .claim(&setup.plan, setup.target(), "other-worker")
-            .await
-            .unwrap();
-        setup
-            .journal()
-            .transition(&mut lease, Phase::Refused { code: code.into() })
-            .await
-            .unwrap();
-        let writes = setup.server.memory.writes.load(Ordering::SeqCst);
-        let problem = monitor
-            .observe(&setup.plan, setup.target())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(problem.code, ProblemCode::ProviderRejected);
-        assert_eq!(problem.status, status);
-        assert_eq!(problem.detail.as_deref(), Some(code));
-        assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
-    }
-}
-
-#[tokio::test]
 async fn failed_status_read_ends_with_uncertainty_without_rewriting_or_retrying_work() {
     let (setup, monitor, waiter) = setup().await;
     let _lease = accepted(&setup).await;

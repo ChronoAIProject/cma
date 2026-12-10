@@ -26,7 +26,7 @@ IMAGE = {
         'org.opencontainers.image.source': SOURCE,
         'org.opencontainers.image.revision': REVISION,
         'org.opencontainers.image.version': 'git-' + REVISION[:12],
-        'dev.chrono.cma.runtime-contract': '4',
+        'dev.chrono.cma.runtime-contract': '3',
     }},
 }
 
@@ -178,7 +178,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(attempts, [{'timeout': 10, 'allow_pending_image': True}] * 3 + [{'timeout': 10}])
 
     def test_mismatched_loaded_runtime_contract_fails_before_kind_import(self):
-        labels = {**IMAGE['Config']['Labels'], 'dev.chrono.cma.runtime-contract': '3'}
+        labels = {**IMAGE['Config']['Labels'], 'dev.chrono.cma.runtime-contract': '2'}
         calls, command, _ = self.loader({**IMAGE, 'Config': {'Labels': labels}})
         with self.assertRaisesRegex(ValueError, 'loaded_image_identity_mismatch'):
             self.load(command)

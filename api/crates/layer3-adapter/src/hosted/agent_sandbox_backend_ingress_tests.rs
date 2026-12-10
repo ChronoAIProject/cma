@@ -49,11 +49,14 @@ impl HostedControlTransport for Transport {
             sha256: "legacy".into(),
         })
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         panic!("exchange cannot open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

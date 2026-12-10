@@ -4,11 +4,9 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 
-use crate::agent_ownership::{ScopedCursor, WorkScope};
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::runtime_recovery_agents::recover_agent;
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
+    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
 };
 use crate::{seconds_from_rfc3339, SandboxId};
 
@@ -115,75 +113,12 @@ pub trait SandboxReconciliationStore: SandboxStore {
         Ok(false)
     }
 
-    /// Page global authority by stable ID. This scan is reserved for global
-    /// proof and must run under the current leader claim.
+    /// Page every Sandbox, regardless of owner or lifecycle state, by stable ID.
+    /// Cursors are exclusive. Runtime reclaim requires reaching the end of this scan.
     async fn sandbox_runtime_authority(
         &self,
         page: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError>;
-
-    /// Discover retained rows in the current placement before applying the
-    /// exclusive page cursor. The caller must discard cursors and candidates
-    /// when the placement revision changes. A local page grants no global proof.
-    async fn sandbox_runtime_authority_in(
-        &self,
-        _scope: &WorkScope<'_>,
-        _page: &ScopedCursor<PageRequest>,
-    ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        Err(SandboxStoreError::Unavailable(
-            "scoped runtime authority is unavailable".into(),
-        ))
-    }
-
-    async fn sandbox_maintenance_candidates_in(
-        &self,
-        scope: &WorkScope<'_>,
-        page: &ScopedCursor<PageRequest>,
-    ) -> Result<Page<SandboxId>, SandboxStoreError> {
-        let page = self.sandbox_runtime_authority_in(scope, page).await?;
-        Ok(Page {
-            items: page.items.into_iter().map(|sandbox| sandbox.id).collect(),
-            next: page.next,
-        })
-    }
-
-    /// Verify a durably admitted operation before notifying its executor.
-    async fn has_due_sandbox_operation(
-        &self,
-        _scope: &WorkScope<'_>,
-        _id: &SandboxId,
-    ) -> Result<bool, SandboxStoreError> {
-        Ok(false)
-    }
-
-    /// Wake the scheduler that acquires and executes the fenced operation.
-    fn wake_sandbox_executor(&self) {}
-
-    /// Admit a successor for a settled automatic Revive whose replacement boot was lost.
-    async fn recover_lost_revive(
-        &self,
-        _sandbox: &Sandbox,
-        _scope: &WorkScope<'_>,
-    ) -> Result<bool, SandboxStoreError> {
-        Ok(false)
-    }
-
-    async fn claim_global_reconciliation(
-        &self,
-        _namespace: &str,
-        _scope: &WorkScope<'_>,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        Ok(None)
-    }
-
-    async fn confirm_global_reconciliation(
-        &self,
-        _namespace: &str,
-        _scope: &WorkScope<'_>,
-        _fence: u64,
-    ) -> Result<bool, SandboxStoreError> {
-        Ok(false)
-    }
 
     /// Fence the observed Sandbox revision and runtime, read every Agent and exact
     /// log head, and atomically publish recovery plus the resulting logs/events.
@@ -243,7 +178,7 @@ pub fn apply_sandbox_runtime_loss(
         if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(SandboxRuntimeLossApplication::Complete(outcome));
         }
-        if !agent.status.is_live() && agent.status != AgentStatus::Stopping {
+        if !agent.status.is_live() {
             continue;
         }
         let (next, logs) = recover_agent(
@@ -274,29 +209,20 @@ pub fn apply_sandbox_runtime_loss(
         .collect::<Vec<_>>();
     let mut sandbox = current.clone();
     sandbox
-        .recover_runtime_loss_with_cause(
+        .recover_runtime_loss(
             &recovered,
             request.retain_runtime,
-            request.interruption_cause,
             request.observed_at.clone(),
         )
         .map_err(|error| corrupt(&error.to_string()))?;
-    // Native loss recovery admits a replacement incarnation on the retained
-    // Home. Reserve its generation at admission, before any provider effect.
-    if sandbox.status == SandboxStatus::Reviving
-        && request.retain_runtime
-        && sandbox.lifecycle.suspended_runtime.is_some()
-        && sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .is_some_and(|home| home.retained_native_claim().is_some())
-    {
-        sandbox.lifecycle.runtime_generation_high_water =
-            crate::sandbox::next_replacement_runtime_generation(
-                sandbox.lifecycle.runtime_generation_high_water,
-                &recovered,
-            )
+    if current.status != SandboxStatus::Retiring {
+        sandbox.lifecycle.interruption = Some(super::super::SandboxInterruption {
+            cause: request.interruption_cause,
+            detected_at: request.observed_at.clone(),
+            memory_limit_mib: current.profile.content.memory_mib,
+        });
+        sandbox
+            .validate()
             .map_err(|error| corrupt(&error.to_string()))?;
     }
     if sandbox.status != current.status {
@@ -317,11 +243,13 @@ pub fn apply_sandbox_runtime_loss(
         SandboxRuntimeLossOutcome::RecoveryScheduled
     };
     let recovery_image = if sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.status == SandboxStatus::Reviving
-        && sandbox
-            .operation_lease()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
-    {
+        && matches!(
+            sandbox.lifecycle.operation,
+            Some(crate::sandbox::SandboxLifecycleOperation::Revive {
+                cause: crate::sandbox::SandboxReviveCause::RuntimeLost,
+                ..
+            })
+        ) {
         current
             .runtime
             .as_ref()
@@ -363,7 +291,8 @@ pub fn precheck_sandbox_runtime_loss(
         return Ok(Some(SandboxRuntimeLossOutcome::Superseded));
     }
     if request.native_retirement_finality
-        && (!has_retirement_custody(current)
+        && (current.status != SandboxStatus::Retiring
+            || current.work.step != super::super::SandboxWorkStep::StopAgents
             || request.retain_runtime
             || current
                 .runtime
@@ -436,7 +365,8 @@ fn non_native_retirement_restart_eligible(
     sandbox: &Sandbox,
     request: &SandboxRuntimeLossRequest,
 ) -> bool {
-    has_retirement_custody(sandbox)
+    sandbox.status == SandboxStatus::Retiring
+        && sandbox.work.step == super::super::SandboxWorkStep::StopAgents
         && !request.native_retirement_finality
         && !request.retain_runtime
         && !is_native_retirement_sandbox(sandbox)
@@ -449,21 +379,17 @@ fn non_native_retirement_restart_eligible(
         })
 }
 
-fn has_retirement_custody(sandbox: &Sandbox) -> bool {
-    sandbox.status == SandboxStatus::Retiring
-        && sandbox
-            .operation_lease()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
-}
-
 fn precheck_agent_recovery(
     sandbox: &Sandbox,
     agent: &Agent,
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
     if sandbox.status == SandboxStatus::Retiring {
-        if agent.status == AgentStatus::Restarting
-            && !request.native_retirement_finality
+        if matches!(
+            agent.work.step,
+            crate::sandbox::AgentWorkStep::RestartConversation
+                | crate::sandbox::AgentWorkStep::RestartTeardown
+        ) && !request.native_retirement_finality
             && !non_native_retirement_restart_eligible(sandbox, request)
         {
             return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
@@ -488,9 +414,12 @@ mod tests;
 /// Keep this check in the aggregate transaction as well as before provider I/O.
 #[doc(hidden)]
 pub fn retirement_debt_is_local(agent: &Agent) -> bool {
-    agent
-        .work
-        .cleanup_debt
-        .iter()
-        .all(|debt| debt.is_retirement_local())
+    agent.work.cleanup_debt.iter().all(|debt| {
+        matches!(
+            debt.step,
+            crate::sandbox::AgentWorkStep::AddWorktree
+                | crate::sandbox::AgentWorkStep::MaterializeHome
+                | crate::sandbox::AgentWorkStep::OpenConversation
+        )
+    })
 }

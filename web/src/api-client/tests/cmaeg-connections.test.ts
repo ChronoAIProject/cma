@@ -157,16 +157,6 @@ describe('gateway connection client', () => {
     expect(fetch).toHaveBeenCalledTimes(6);
   });
 
-  it('reads the complete connection and channel counts for the selected owner', async () => {
-    const census = { connections: 2, channels: 0, complete: true };
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(json(census));
-    const client = new Cmaeg({ baseUrl: 'https://gateway.example', fetch });
-    expect(await client.getChannelConnectionCensus({ owner: 'org-id' })).toEqual(census);
-    const [url, init] = fetch.mock.calls[0]!;
-    expect(url).toBe('https://gateway.example/v1/channel-connection-census');
-    expect(new Headers(init?.headers).get('x-cmaeg-owner')).toBe('org-id');
-  });
-
   it('rejects malformed authority locally and retains native Telegram input fields', () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const client = new Cmaeg({

@@ -1,8 +1,6 @@
 //! Reuse only an acknowledged assignment to the same runtime container incarnation.
 use super::*;
 use crate::agent_sandbox::PodBinding;
-use std::future::Future;
-use std::pin::Pin;
 use std::time::Duration;
 
 pub(super) const MAX_ASSIGNMENTS: usize = 1024;
@@ -11,7 +9,6 @@ pub(super) struct Assignment {
     pub(super) pod: PodBinding,
     pub(super) request: ProviderSandboxRequest,
     pub(super) request_sha256: String,
-    pub(super) native_home: Option<HomeVolumeAttachment>,
     pub(super) file_read: tokio::sync::Mutex<super::file_read::FileReadBinding>,
 }
 
@@ -38,7 +35,6 @@ impl Assignment {
             pod: pod.clone(),
             request: request.clone(),
             request_sha256: crate::provider_request_digest(request)?,
-            native_home: None,
             file_read: Default::default(),
         }))
     }
@@ -58,7 +54,7 @@ impl AgentSandboxBackend {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
         let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let ready = if self.client.native_claim_guard_enabled() {
+        let pod = if self.client.native_claim_guard_enabled() {
             match self.client.wait_ready_for_create(handle).await {
                 Ok(pod) => pod,
                 Err(AdapterError::NativeClaimNotReady(
@@ -74,14 +70,15 @@ impl AgentSandboxBackend {
                 Err(error) => return Err(error),
             }
         } else {
-            self.wait_ready_with_breaker(handle, None, None).await?
+            self.wait_ready_with_breaker(handle, Duration::from_secs(180))
+                .await?
         };
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
             // Readiness can consume the remaining window; never bind expired work.
             crate::agent_sandbox::funding::deadline(until)?;
         }
-        let result = self.assign_and_bind(handle, &ready, request).await;
+        let result = self.assign_and_bind(handle, &pod, request).await;
         timing.completed("assign_and_bind");
         result
     }
@@ -118,31 +115,6 @@ impl AgentSandboxBackend {
         self.startup_breaker.reset(handle);
     }
 
-    /// Adopts a runtime that has no persisted native home attachment.
-    pub(super) async fn adopt_unattached(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> Result<Option<RuntimeObservation>> {
-        let Some(object) = timed(
-            Stage::NativeIdentity,
-            self.client.validate_request(handle, request),
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        self.bind_adopted(handle, request, &object, None).await?;
-        // The first object authorized binding, but readiness and assignment can
-        // change while that operation waits. Revalidate the exact provider
-        // object before exposing a current Running observation.
-        timed(
-            Stage::NativeIdentity,
-            self.refreshed_adoption_observation(handle, request, None),
-        )
-        .await
-    }
-
     /// Adopts a native VCT runtime from its persisted home attachment rather
     /// than rediscovering that home through Kubernetes reads.
     pub(super) async fn adopt_persisted_home(
@@ -174,54 +146,50 @@ impl AgentSandboxBackend {
         .await
     }
 
-    pub(super) fn bind_adopted<'a>(
-        &'a self,
-        handle: &'a RuntimeHandle,
-        request: &'a ProviderSandboxRequest,
-        observed: &'a DynamicObject,
-        retained_home: Option<&'a HomeVolumeAttachment>,
-    ) -> Pin<Box<impl Future<Output = Result<()>> + 'a>> {
-        // Keep the binding future out of the adoption caller's stack frame.
-        Box::pin(async move {
-            // The caller has freshly validated the original Claim/Sandbox/PVC and
-            // complete request. A receipt never replaces that current authority proof.
-            self.check_startup_hold_before_wait(handle, request, Some(observed))
-                .await?;
-            let ready = crate::reopen_diagnostics::measure(
-                "fallback_readiness",
-                timed(
-                    Stage::NativeReadiness,
-                    self.wait_ready_with_breaker(handle, None, None),
-                ),
-            )
+    pub(super) async fn bind_adopted(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        observed: &DynamicObject,
+        retained_home: Option<&HomeVolumeAttachment>,
+    ) -> Result<()> {
+        // The caller has freshly validated the original Claim/Sandbox/PVC and
+        // complete request. A receipt never replaces that current authority proof.
+        self.check_startup_hold_before_wait(handle, request, Some(observed))
             .await?;
-            let (_, _, pod) = &ready;
-            let candidate = Assignment::for_request(pod, request)?;
-            let acknowledged = candidate.as_ref().is_some_and(|candidate| {
-                self.assignments
-                    .lock()
-                    .unwrap()
-                    .get(handle)
-                    .map(Arc::as_ref)
-                    == Some(candidate)
-            });
-            if acknowledged {
-                // Policy is a live admission authority. Check it before binding
-                // transport; the post-bind refresh cannot make an old bind safe.
-                self.client.verify_explicit_runtime_policy(observed).await?;
-                return self.bind_transport(handle, request).await;
+        let pod = crate::reopen_diagnostics::measure(
+            "fallback_readiness",
+            timed(
+                Stage::NativeReadiness,
+                self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
+            ),
+        )
+        .await?;
+        let candidate = Assignment::for_request(&pod, request)?;
+        let acknowledged = candidate.as_ref().is_some_and(|candidate| {
+            self.assignments
+                .lock()
+                .unwrap()
+                .get(handle)
+                .map(Arc::as_ref)
+                == Some(candidate)
+        });
+        if acknowledged {
+            // Policy is a live admission authority. Check it before binding
+            // transport; the post-bind refresh cannot make an old bind safe.
+            self.client.verify_explicit_runtime_policy(observed).await?;
+            return self.bind_transport(handle, request).await;
+        }
+        if self.client.runtime_startup_breaker_enabled() {
+            if let Some(home) = retained_home {
+                self.recover_startup_hold(handle, request, home, &pod).await;
             }
-            if self.client.runtime_startup_breaker_enabled() {
-                if let Some(home) = retained_home {
-                    self.recover_startup_hold(handle, request, home, pod).await;
-                }
-            }
-            crate::reopen_diagnostics::measure(
-                "assignment_and_bind",
-                self.assign_and_bind(handle, &ready, request),
-            )
-            .await
-        })
+        }
+        crate::reopen_diagnostics::measure(
+            "assignment_and_bind",
+            self.assign_and_bind(handle, &pod, request),
+        )
+        .await
     }
 
     async fn recover_startup_hold(
@@ -305,33 +273,10 @@ impl AgentSandboxBackend {
     pub(super) async fn wait_ready_with_breaker(
         &self,
         handle: &RuntimeHandle,
-        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
-        resumed_generation: Option<u64>,
-    ) -> Result<(DynamicObject, Pod, PodBinding)> {
-        match self
-            .client
-            .wait_ready_for_target_generation(
-                handle,
-                Duration::from_secs(180),
-                target,
-                resumed_generation,
-            )
-            .await?
-        {
-            crate::agent_sandbox::WaitReadyOutcome::Ready(ready) => Ok(ready),
-            crate::agent_sandbox::WaitReadyOutcome::TargetStartupExited(exit) => {
-                tracing::warn!(
-                    sandbox_uid = %exit.sandbox_uid,
-                    pod_uid = %exit.pod_uid,
-                    generation = exit.generation,
-                    target_image = %exit.target_image,
-                    container_id = %exit.container_id,
-                    exit_code = exit.exit_code,
-                    reason = exit.reason.as_deref(),
-                    "admitted target runtime container exited nonzero before becoming ready"
-                );
-                Err(AdapterError::RuntimeTargetStartupExited(exit))
-            }
+        timeout: Duration,
+    ) -> Result<PodBinding> {
+        match self.client.wait_ready_outcome(handle, timeout).await? {
+            crate::agent_sandbox::WaitReadyOutcome::Ready(pod) => Ok(pod),
             crate::agent_sandbox::WaitReadyOutcome::WaitingBlocked {
                 reason,
                 boot,
@@ -397,10 +342,9 @@ impl AgentSandboxBackend {
     pub(super) async fn assign_and_bind(
         &self,
         handle: &RuntimeHandle,
-        ready: &(DynamicObject, Pod, PodBinding),
+        pod: &PodBinding,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
-        let (_, _, pod) = ready;
         let enabled = self.client.runtime_startup_breaker_enabled();
         let identity = enabled
             .then(|| super::super::deployment::provider_request_identity(request).ok())
@@ -423,10 +367,10 @@ impl AgentSandboxBackend {
         self.assignments.lock().unwrap().remove(handle);
         let assigned = timed(
             Stage::NativeAssignment,
-            self.client.assign_pool_runtime(handle, ready, request),
+            self.client.assign_pool_runtime(handle, pod, request),
         )
         .await?;
-        if let Some((receipt, confirmation, native_home)) = assigned {
+        if let Some((receipt, confirmation)) = assigned {
             if let (Some(incarnation), Some(identity)) = (incarnation, identity) {
                 self.startup_breaker.delivered(
                     handle,
@@ -436,8 +380,7 @@ impl AgentSandboxBackend {
                     std::time::SystemTime::now(),
                 );
             }
-            if let Some(mut candidate) = Assignment::for_request(pod, request)? {
-                candidate.native_home = native_home;
+            if let Some(candidate) = Assignment::for_request(pod, request)? {
                 let mut assignments = self.assignments.lock().unwrap();
                 if assignments.len() >= MAX_ASSIGNMENTS {
                     assignments.pop_first();

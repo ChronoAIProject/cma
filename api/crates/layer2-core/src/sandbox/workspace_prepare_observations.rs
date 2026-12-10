@@ -1,4 +1,4 @@
-use super::{RuntimeBinding, Workspace};
+use super::{RuntimeBinding, Workspace, WorkspaceWorkStep};
 use crate::profiles::content_digest;
 use layer3_adapter::workspace_prepare_observation::Observation;
 use serde::{Deserialize, Serialize};
@@ -68,18 +68,35 @@ impl Workspace {
         sample: WorkspacePrepareObservation,
         terminal: bool,
     ) {
-        if !self.is_initial_preparation() {
-            return;
-        }
-        let Ok(request) = self.original_prepare_request() else {
-            return;
+        let (slot, operation_id, request_sha256) = match self.work.step {
+            WorkspaceWorkStep::Prepare => {
+                let Ok(request) = self.original_prepare_request() else {
+                    return;
+                };
+                (
+                    &mut self.work.prepare_observations,
+                    request.operation_id,
+                    request.request_sha256,
+                )
+            }
+            WorkspaceWorkStep::RecoverPrepare => {
+                let Some(recovery) = &mut self.work.prepare_recovery else {
+                    return;
+                };
+                let Some(request) = recovery.current_request() else {
+                    return;
+                };
+                let Some(attempt) = recovery.attempts.last_mut() else {
+                    return;
+                };
+                (
+                    &mut attempt.observations,
+                    request.operation_id,
+                    request.request_sha256,
+                )
+            }
+            _ => return,
         };
-        WorkspacePrepareObservations::record(
-            &mut self.work.prepare_observations,
-            request.operation_id,
-            request.request_sha256,
-            sample,
-            terminal,
-        );
+        WorkspacePrepareObservations::record(slot, operation_id, request_sha256, sample, terminal);
     }
 }

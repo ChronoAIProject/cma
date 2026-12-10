@@ -14,10 +14,8 @@ fn paused() -> Sandbox {
     value.runtime = None;
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     value.revision = 1;
-    value.credential.reaches = vec![
-        ServiceId::new("model-service"),
-        ServiceId::new("skills-service"),
-    ];
+    value.credential.reaches = vec![ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
+    value.profile.content.nyxid_services = value.credential.reaches.clone();
     value.profile.digest = content_digest(&value.profile.content).unwrap();
     value.validate().unwrap();
     value
@@ -27,7 +25,7 @@ fn grant(value: &mut Sandbox) -> SandboxServiceGrant {
     value
         .grant_service_access(
             &value.owner.clone(),
-            &[ServiceId::new("repository-service")],
+            &[ServiceId::new("api-github")],
             NOW.into(),
         )
         .unwrap()
@@ -77,7 +75,7 @@ fn explicit_service_access_preserves_profile_creation_scope_and_admission_identi
     assert!(changed.needs_service_access_credential());
     assert_eq!(
         changed.credential.effective_reaches(),
-        ["model-service", "repository-service", "skills-service"].map(ServiceId::new)
+        ["api-github", "chrono-llm", "ornn-api"].map(ServiceId::new)
     );
     SandboxAdmissionReplay::new(changed, admission.name, admission.admission_fingerprint).unwrap();
 }
@@ -91,9 +89,9 @@ fn service_access_is_sorted_deduplicated_and_replayed_without_mutating_live_stat
             &owner,
             &[
                 ServiceId::new("z-service"),
-                ServiceId::new("repository-service"),
-                ServiceId::new("repository-service"),
-                ServiceId::new("skills-service"),
+                ServiceId::new("api-github"),
+                ServiceId::new("api-github"),
+                ServiceId::new("ornn-api"),
             ],
             NOW.into(),
         )
@@ -101,7 +99,7 @@ fn service_access_is_sorted_deduplicated_and_replayed_without_mutating_live_stat
         .unwrap();
     assert_eq!(
         added.services,
-        ["repository-service", "z-service"].map(ServiceId::new)
+        ["api-github", "z-service"].map(ServiceId::new)
     );
     value.status = SandboxStatus::Active;
     value.runtime = sandbox().runtime;
@@ -120,19 +118,19 @@ fn invalid_or_unsettled_service_access_requests_are_atomic_refusals() {
     for index in 0..13 {
         let mut value = paused();
         let mut owner = value.owner.clone();
-        let mut services = vec![ServiceId::new("repository-service")];
+        let mut services = vec![ServiceId::new("api-github")];
         let mut at = NOW.to_owned();
         match index {
             0 => owner = SubjectId::new("other-owner"),
             1 => services.clear(),
             2 => services = vec![ServiceId::new("bad\nservice")],
-            3 => services = vec![ServiceId::new(" repository-service")],
+            3 => services = vec![ServiceId::new(" api-github")],
             4 => services = vec![ServiceId::new("x".repeat(257))],
-            5 => services = vec![ServiceId::new("repository-service"); 33],
+            5 => services = vec![ServiceId::new("api-github"); 33],
             6 => at = "not-a-date".into(),
             7 => at = "2026-09-04T00:00:00Z".into(),
             8 => value.status = SandboxStatus::Active,
-            9 => value.status = SandboxStatus::Reviving,
+            9 => value.work.step = SandboxWorkStep::RunLifecycleOperation,
             10 => value.credential.pending = value.credential.current.clone(),
             11 => value.revision = u64::MAX,
             _ => value.credential.key_generation = u64::MAX,
@@ -173,7 +171,7 @@ fn service_access_has_a_cumulative_bound_and_rejects_forged_records() {
             2 => authorization.authorized_at = "2026-09-06T00:00:00Z".into(),
             3 => authorization.services.swap(0, 1),
             4 => authorization.services.clear(),
-            5 => authorization.services = vec![ServiceId::new("skills-service")],
+            5 => authorization.services = vec![ServiceId::new("ornn-api")],
             6 => authorization.credential_generation_floor = 0,
             _ => authorization.credential_generation_floor += 1,
         }

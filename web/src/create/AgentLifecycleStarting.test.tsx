@@ -4,7 +4,7 @@ import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
-import { BOOTSTRAP_AGENT, bootstrapSandbox, checkpointHeldSandbox } from '../test/bootstrap';
+import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../test/bootstrap';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
 import { lifecycleStorageKey } from './lifecycleIntent';
 import { lifecycleRecoveryKey } from './lifecycleIntentStorage';
@@ -78,12 +78,12 @@ it('does not open a late Agent observation after the owner closes creation', asy
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toContain('same-key');
 });
 
-it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
-  'opens the admitted bootstrap Agent during %s with its actual Starting status',
-  async (opKind) => {
+it.each(['provisioning', 'installing'] as const)(
+  'opens the admitted bootstrap Agent during parent %s with its actual Starting status',
+  async (status) => {
     const client = clientFor({
       readAgent: async () => BOOTSTRAP_AGENT,
-      readSandbox: async () => ({ ...bootstrapSandbox(opKind), owner: 'owner' }),
+      readSandbox: async () => ({ ...bootstrapSandbox(status), owner: 'owner' }),
     });
     const view = show(client, 'wsp_1', 'sbx_1');
     await advance();
@@ -134,27 +134,6 @@ it.each([
     BOOTSTRAP_AGENT,
     { ...bootstrapSandbox(), owner: 'owner', lifecycle: undefined },
   ],
-  [
-    'missing parent operation',
-    BOOTSTRAP_AGENT,
-    {
-      ...bootstrapSandbox(),
-      owner: 'owner',
-      lifecycle: { ...bootstrapSandbox().lifecycle!, operation: undefined },
-    },
-  ],
-  [
-    'parent operation is rolling back',
-    BOOTSTRAP_AGENT,
-    {
-      ...bootstrapSandbox(),
-      owner: 'owner',
-      lifecycle: {
-        ...bootstrapSandbox().lifecycle!,
-        operation: { ...bootstrapSandbox().lifecycle!.operation!, phase: 'fencing_rollback' },
-      },
-    },
-  ],
 ] as const)('does not open bootstrap creation with %s', async (_reason, agent, parent) => {
   const view = show(clientFor({ readAgent: async () => agent, readSandbox: async () => parent }));
   await advance();
@@ -185,28 +164,6 @@ it('opens the real Starting Agent once before lifecycle success without recreati
   expect(client.readAgentLifecycle).toHaveBeenCalledOnce();
 });
 
-it('holds creation handoff until a fresh Active observation releases the checkpoint hold', async () => {
-  const readSandbox = vi
-    .fn()
-    .mockResolvedValueOnce({ ...checkpointHeldSandbox(), owner: 'owner' })
-    .mockResolvedValue(active);
-  const client = clientFor({ readSandbox });
-  const { onCreated } = show(client, 'wsp_1', 'sbx_1');
-
-  await advance();
-  expect(onCreated).not.toHaveBeenCalled();
-  expect(sessionStorage.getItem(lifecycleStorageKey('owner', 'wsp_1', 'sbx_1'))).toContain(
-    'same-key',
-  );
-  await advance(499);
-  expect(readSandbox).toHaveBeenCalledTimes(1);
-  expect(onCreated).not.toHaveBeenCalled();
-  await advance(1);
-  expect(readSandbox).toHaveBeenCalledTimes(2);
-  expect(onCreated).toHaveBeenCalledExactlyOnceWith({ id: 'agt_1', status: 'starting' });
-  expect(client.createAgentLifecycle).not.toHaveBeenCalled();
-});
-
 it.each([
   ['Agent identity', { ...starting, id: 'other' }, active],
   ['Workspace scope', { ...starting, workspace: { ...starting.workspace, id: 'other' } }, active],
@@ -227,7 +184,7 @@ it.each([
       ...active,
       lifecycle: {
         ...active.lifecycle!,
-        operation: { opKind: 'pause_sandbox', phase: 'executing', opId: starting.createdAt },
+        operation: { purpose: 'pause', phase: 'pause_agents', startedAt: starting.createdAt },
       },
     },
   ],

@@ -74,7 +74,7 @@ class Packet:
         state = {
             "configuration": {"replicas": 2}, "flags": {"example": False}, "schema": {"version": 3},
             "external_versions": {"dependency": "1.0"}, "reader_floors": {"reader": "current"},
-            "runtime_contract": {"runtime_contract": "4", "bootstrap": "1", "home_layout": "2"},
+            "runtime_contract": {"runtime_contract": "3", "bootstrap": "1", "home_layout": "2"},
         }
         for key, value in state.items():
             ref = self.ref("state/" + key + ".json", value)

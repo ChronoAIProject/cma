@@ -11,50 +11,8 @@ pub(super) enum Policy {
     Independent,
     Empty,
 }
-use crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS as COLD_POOL_RETIREMENTS;
-use cma_service_migrations::{atomic_lifecycle as migration, warm_pool_v2};
-use mongodb::bson::{doc, Document};
-use std::sync::LazyLock;
+use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 use Policy::*;
-
-// Operational recovery authority is checked in the census snapshot and has
-// no archive payload. Leaving it out of the descriptor preserves old receipts.
-pub(super) const OPERATIONAL_ONLY: &[&str] = &[migration::OUTBOX_DEBTS, migration::LEDGER];
-
-pub(super) async fn require_settled_debt(
-    db: &mongodb::Database,
-    sandbox: &str,
-    session: &mut mongodb::ClientSession,
-) -> super::Result<()> {
-    let unsettled = db
-        .collection::<Document>(migration::OUTBOX_DEBTS)
-        .find_one(blocking_debt(sandbox))
-        .projection(doc! {"_id": 1})
-        .max_time(std::time::Duration::from_secs(5))
-        .session(session)
-        .await
-        .map_err(|_| super::REFUSED)?;
-    if unsettled.is_some() {
-        return Err(super::REFUSED);
-    }
-    Ok(())
-}
-
-fn blocking_debt(sandbox: &str) -> Document {
-    // Aggregation expressions check the BSON value itself. Query equality
-    // and query type checks can accept one element of a malformed array.
-    doc! {"$expr": {"$or": [
-        {"$ne": [{"$type": "$sandbox_id"}, "string"]},
-        {"$eq": ["$sandbox_id", ""]},
-        {"$and": [
-            {"$eq": ["$sandbox_id", {"$literal": sandbox}]},
-            {"$or": [
-                {"$ne": [{"$type": "$status"}, "string"]},
-                {"$ne": ["$status", "settled"]},
-            ]},
-        ]},
-    ]}}
-}
 
 // Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
 // of the persisted census so the preceding build can read these archives.
@@ -62,46 +20,25 @@ pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     crate::store::released_runtimes::COLLECTION,
     crate::store::released_runtimes::TRANSITIONS_COLLECTION,
     COLD_POOL_RETIREMENTS,
-    warm_pool_v2::LANE_RELEASES,
-    warm_pool_v2::WARM_POOL_TARGETS_V2,
-    warm_pool_v2::POOL_CLAIM_LEASES,
 ];
 
-// Detached custody, report projections, and declared operational recovery
-// collections have no Sandbox archive entry.
-pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-    [
-        super::super::retained_consents::COLLECTION,
-        crate::store::migrations::measured_custody::COLLECTION,
-        crate::store::migrations::usage_projections::COLLECTION,
-        crate::store::migrations::measured_batches::COLLECTION,
-        crate::store::migrations::measured_index::PROJECTIONS,
-        crate::store::migrations::measured_index::MANIFESTS,
-        crate::store::migrations::measured_index::BATCHES,
-        // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
-        crate::store::agent_log_segments::active_proof::COLLECTION,
-        // Legacy answer certificates are reconstructible from the archived source.
-        crate::store::legacy_answer::COLLECTION,
-        // Account erasure control is bound to receipts, never to a Sandbox.
-        crate::store::account_deletions::PROGRESS,
-        crate::store::account_deletions::DRAIN_EVIDENCE,
-        crate::store::account_erasure::qualification_record::QUALIFICATIONS,
-    ]
-    .into_iter()
-    .chain(
-        OPERATIONAL_ONLY
-            .iter()
-            .copied()
-            .filter(|namespace| super::super::isolation::COLLECTIONS.contains(namespace)),
-    )
-    .collect()
-});
+// Detached custody and disposable report projections have no Sandbox archive entry.
+pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
+    super::super::retained_consents::COLLECTION,
+    crate::store::migrations::measured_custody::COLLECTION,
+    crate::store::migrations::usage_projections::COLLECTION,
+    crate::store::migrations::measured_batches::COLLECTION,
+    crate::store::migrations::measured_index::PROJECTIONS,
+    crate::store::migrations::measured_index::MANIFESTS,
+    crate::store::migrations::measured_index::BATCHES,
+    // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
+    crate::store::agent_log_segments::active_proof::COLLECTION,
+    // Legacy answer certificates can be prepared again from the archived source.
+    crate::store::legacy_answer::COLLECTION,
+];
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),
-    (warm_pool_v2::LANE_RELEASES, Independent),
-    (warm_pool_v2::WARM_POOL_TARGETS_V2, Independent),
-    (warm_pool_v2::POOL_CLAIM_LEASES, Independent),
     ("model_budget_reservations", Budget),
     ("sandbox_metric_bindings", Sandbox(&["sandbox_id"])),
     ("sandbox_metric_rollups", Sandbox(&["sandbox_id"])),

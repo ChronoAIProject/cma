@@ -1,11 +1,9 @@
 use super::*;
-use futures_util::future::LocalBoxFuture;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_preserves_authority() {
     let (client, name, store) = database().await;
-    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -43,10 +41,6 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
         (created_b, b)
     };
     assert_eq!(warm.id, record.payload.id);
-    let warm_fence = ready_receiver_token(&record).get_i64("fence").unwrap() as u64;
-    let owned_lease = warm.operation_lease().expect("prepared Create authority");
-    assert_eq!(owned_lease.op_fence, warm_fence + 1);
-    assert_eq!(owned_lease.originating_fence(), owned_lease.op_fence);
     assert_eq!(warm.owner, request.sandbox.owner);
     assert_eq!(warm.profile, request.sandbox.profile);
     assert!(!warm.credential.delivered);
@@ -95,82 +89,10 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn native_prepared_adoption_request_creates_parent() {
-    let (client, name, store) = database().await;
-    open_ready_fixture::install_admission_routing(&store);
-    let plan = plan();
-    store
-        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
-        .await
-        .unwrap();
-    let record = publish_ready(&store).await;
-    let request = admission(&store, &plan, "owner", "adoption").await;
-    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW)
-        .await
-        .expect("production admission must accept the Prepared adoption request")
-    else {
-        panic!("Prepared adoption request must create a fresh Sandbox");
-    };
-    assert_eq!(parent.id, record.payload.id);
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt() {
-    adoption_waits_for_parent_scenario().await;
-}
-
-/// Build the scenario in this synchronous frame and pin it on the heap, so the
-/// libtest poll keeps only a pointer. Boxing inside an async caller would still
-/// reserve the construction temporary in that caller's poll frame.
-fn adoption_waits_for_parent_scenario() -> LocalBoxFuture<'static, ()> {
-    Box::pin(adoption_waits_for_parent())
-}
-
-/// Each phase starts from its own synchronous constructor, so its poll frame
-/// has returned before the next phase runs.
-async fn adoption_waits_for_parent() {
-    let RetainedParentSetup {
-        client,
-        name,
-        store,
-        plan,
-        record,
-        operation_id,
-        parent,
-    } = retained_parent_setup().await;
-    let (input, parent) =
-        prepared_workspace_admission(&store, plan, &record, operation_id, parent).await;
-    let opened = prepared_agent_admission(&store, &record, input, parent).await;
-    access_tool_marker_checks(client, name, store, opened).await;
-}
-
-struct RetainedParentSetup {
-    client: mongodb::Client,
-    name: String,
-    store: MongoSandboxStore,
-    plan: NativePreparedPlan,
-    record: Record,
-    operation_id: String,
-    parent: Sandbox,
-}
-
-struct OpenedAgent {
-    snapshot: layer2_core::sandbox::store::AgentProvenanceSnapshot,
-    open: layer3_adapter::AgentOpenRequest,
-    runtime: layer3_adapter::RuntimeHandle,
-    encryption: crate::store::AuthEncryptionKey,
-}
-
-/// Target reconciliation, the Ready seed and the retained parent.
-fn retained_parent_setup() -> LocalBoxFuture<'static, RetainedParentSetup> {
-    Box::pin(retained_parent_setup_phase())
-}
-
-async fn retained_parent_setup_phase() -> RetainedParentSetup {
+    use base64::Engine as _;
+    use layer3_adapter::hosted::HostedAccessToolSource;
     let (client, name, store) = database().await;
-    open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
@@ -181,51 +103,10 @@ async fn retained_parent_setup_phase() -> RetainedParentSetup {
     let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
         unreachable!()
     };
-    let parent = retained_parent(&store, request).await;
-    RetainedParentSetup {
-        client,
-        name,
-        store,
-        plan,
-        record,
-        operation_id,
-        parent,
-    }
-}
-
-/// The retained parent's own transaction, built and pinned before it is polled.
-fn retained_parent(
-    store: &MongoSandboxStore,
-    request: SandboxAdmission,
-) -> LocalBoxFuture<'_, Sandbox> {
-    Box::pin(admit_retained_prepared_parent(store, request))
-}
-
-/// Workspace admission, the expected initial `SandboxNotReady` Agent refusal,
-/// then the parent credential and the Workspace and parent becoming ready.
-fn prepared_workspace_admission<'a>(
-    store: &'a MongoSandboxStore,
-    plan: NativePreparedPlan,
-    record: &'a Record,
-    operation_id: String,
-    parent: Sandbox,
-) -> LocalBoxFuture<'a, (layer2_core::sandbox::store::AgentAdmission, Sandbox)> {
-    Box::pin(prepared_workspace_admission_phase(
-        store,
-        plan,
-        record,
-        operation_id,
-        parent,
-    ))
-}
-
-async fn prepared_workspace_admission_phase(
-    store: &MongoSandboxStore,
-    plan: NativePreparedPlan,
-    record: &Record,
-    operation_id: String,
-    parent: Sandbox,
-) -> (layer2_core::sandbox::store::AgentAdmission, Sandbox) {
+    let SandboxAdmissionResult::Created(mut parent) = admit_at(&store, request, NOW).await.unwrap()
+    else {
+        panic!("fresh")
+    };
     let (_, profile) = actual_profiles(&plan);
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "prepared");
     candidate.profile = profile;
@@ -235,7 +116,7 @@ async fn prepared_workspace_admission_phase(
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(NOW.into());
+    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
     let WorkspaceAdmissionResult::Created(mut workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -258,67 +139,52 @@ async fn prepared_workspace_admission_phase(
         store.admit_agent(input.clone()).await,
         Err(SandboxStoreError::SandboxNotReady)
     ));
-    assert_eq!(parent.status, SandboxStatus::Provisioning);
-    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
-    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
+    parent.status = SandboxStatus::Installing;
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    assert!(workspace.profile_bootstrap_is_ready(&parent));
-
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
+    workspace.work.step = WorkspaceWorkStep::None;
     workspace.revision += 1;
     store
         .save_workspace(workspace.revision - 1, workspace.clone())
         .await
         .unwrap();
-    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.work.settle(NOW.into());
+    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
+    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    (input, parent)
-}
-
-/// Agent admission and replay, startup custody and the open request.
-fn prepared_agent_admission<'a>(
-    store: &'a MongoSandboxStore,
-    record: &'a Record,
-    input: layer2_core::sandbox::store::AgentAdmission,
-    parent: Sandbox,
-) -> LocalBoxFuture<'a, OpenedAgent> {
-    Box::pin(prepared_agent_admission_phase(store, record, input, parent))
-}
-
-async fn prepared_agent_admission_phase(
-    store: &MongoSandboxStore,
-    record: &Record,
-    input: layer2_core::sandbox::store::AgentAdmission,
-    parent: Sandbox,
-) -> OpenedAgent {
-    use base64::Engine as _;
     let admitted = store.admit_agent(input.clone()).await.unwrap();
-    let agent = admitted.creation().agent.clone();
+    let mut agent = admitted.creation().agent.clone();
     assert_eq!(agent.id, record.payload.workspaces[0].agents[0].id);
     assert_eq!(
         agent.work.warm_conversation_id.as_deref(),
         Some("prepared-session")
     );
-    let admitted_agent = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let admission_lease = admitted_agent.operation_lease().unwrap();
-    assert_eq!(
-        admission_lease.op_kind,
-        layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
-    );
-    assert_eq!(admission_lease.op_fence, 1);
+    assert_ne!(agent.work.step, AgentWorkStep::WaitForWorkspace);
     assert_eq!(
         store.admit_agent(input).await.unwrap().creation().agent.id,
         agent.id
     );
-    let agent = open_ready_fixture::seed_startup_custody(store, &agent, "prepared-worker", 2).await;
+    agent.work.step = AgentWorkStep::OpenConversation;
+    agent.work.next_fence = 3;
+    agent.work.lease = Some(AgentWorkLease {
+        holder: "prepared-worker".into(),
+        fence: 2,
+        expires_at: layer2_core::rfc3339_at(
+            std::time::SystemTime::now() + std::time::Duration::from_secs(300),
+        ),
+    });
+    agent.revision += 1;
+    store
+        .save_agent(agent.revision - 1, agent.clone())
+        .await
+        .unwrap();
     let snapshot = store.agent_provenance_snapshot(&agent.id).await.unwrap();
     let open = layer3_adapter::AgentOpenRequest::new(
         format!("agent:{}:open:v1", agent.id),
@@ -335,37 +201,6 @@ async fn prepared_agent_admission_phase(
         &base64::engine::general_purpose::STANDARD.encode([9; 32]),
     )
     .unwrap();
-    OpenedAgent {
-        snapshot,
-        open,
-        runtime,
-        encryption,
-    }
-}
-
-/// Access-tool resolution and confirmation, then the exact-receipt marker checks.
-fn access_tool_marker_checks(
-    client: mongodb::Client,
-    name: String,
-    store: MongoSandboxStore,
-    opened: OpenedAgent,
-) -> LocalBoxFuture<'static, ()> {
-    Box::pin(access_tool_marker_phase(client, name, store, opened))
-}
-
-async fn access_tool_marker_phase(
-    client: mongodb::Client,
-    name: String,
-    store: MongoSandboxStore,
-    opened: OpenedAgent,
-) {
-    use layer3_adapter::hosted::HostedAccessToolSource;
-    let OpenedAgent {
-        snapshot,
-        open,
-        runtime,
-        encryption,
-    } = opened;
     let store = std::sync::Arc::new(store);
     let source = crate::store::agent_access_tools::MongoAgentAccessToolSource::new(
         store.clone(),
@@ -424,72 +259,4 @@ async fn access_tool_marker_phase(
             .is_none()
     );
     client.database(&name).drop().await.unwrap();
-}
-
-// A parent admitted before atomic child transfer can still have its original
-// Prepared Workspace and Agent adopted by separate admissions.
-pub(super) async fn admit_retained_prepared_parent(
-    store: &MongoSandboxStore,
-    request: SandboxAdmission,
-) -> Sandbox {
-    use crate::store::sandbox_admission::atomic_create::{
-        create_admission_context, insert_create_with_guard,
-    };
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-    use mongodb::bson::DateTime;
-
-    let mut parent = request.sandbox;
-    let mut session = store.client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    let claim = super::super::claim_ready(store, &mut parent, NOW, &mut session).await;
-    let Ok(super::super::ClaimOutcome::Claimed {
-        warm_receiver_fence,
-    }) = claim
-    else {
-        panic!("expected a fresh retained Prepared parent");
-    };
-    let admitted_at = DateTime::now();
-    let context =
-        create_admission_context(store, &parent, true, Some(warm_receiver_fence), admitted_at)
-            .unwrap();
-    let event = SandboxEvent {
-        sandbox_id: parent.id.clone(),
-        seq: 1,
-        appended_at: request.event_at,
-        kind: SandboxEventKind::Created,
-    };
-    let row = crate::store::sandboxes::admitted_sandbox_document(
-        &parent,
-        event.seq,
-        &request.name,
-        &request.admission_fingerprint,
-    )
-    .unwrap();
-    assert!(insert_create_with_guard(
-        store,
-        &mut session,
-        &parent,
-        &context,
-        row,
-        Some(warm_receiver_fence),
-        admitted_at.timestamp_millis(),
-    )
-    .await
-    .is_ok());
-    store
-        .sandbox_events
-        .insert_one(crate::store::sandbox_events::event_document(&event).unwrap())
-        .session(&mut session)
-        .await
-        .unwrap();
-    assert!(
-        crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
-            .await
-            .is_ok()
-    );
-    assert!(matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ));
-    store.get_sandbox(&parent.id).await.unwrap().unwrap()
 }

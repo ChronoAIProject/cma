@@ -24,11 +24,6 @@ pub struct MetricCandidates {
 }
 impl AgentSandboxClient {
     pub async fn metric_candidates(&self, after: Option<&str>) -> Result<MetricCandidates> {
-        if self.zero_list_enabled() {
-            return Err(super::unavailable(
-                "Pod LIST metric diagnostics are disabled under Warm Pool v2 zero-LIST mode",
-            ));
-        }
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             let mut params = ListParams::default().labels(&self.selector()).limit(100);
             if let Some(after) = after {

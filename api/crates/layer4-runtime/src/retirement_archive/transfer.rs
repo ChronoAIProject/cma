@@ -30,10 +30,7 @@ impl Archive {
         mut move_source: impl FnMut(&SourceRecord) -> Result<()> + Send + 'static,
     ) -> Result<Receipt> {
         self.verify()?;
-        if matches!(
-            self.version,
-            super::Version::Collection | super::Version::Bounded
-        ) {
+        if self.version == super::Version::Collection {
             return Err(invalid());
         }
         super::require_reserve(&self.path, self.anchor.as_deref())?;

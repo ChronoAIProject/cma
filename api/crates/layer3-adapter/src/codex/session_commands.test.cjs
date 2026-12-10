@@ -6,12 +6,17 @@ const { createInterface } = require("node:readline");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath, bridgeCommand, stop } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { sessionCommands } = require("./session_commands.cjs");
+const { stop } = require("./native_tools_fixture.cjs");
 const { controlledBinary, control } = require("./native_control_fixture.cjs");
 
+test("session catalogue patch refuses unknown provider source", () => {
+  assert.throws(() => sessionCommands("unknown"), /Unexpected ACP source/);
+});
+
 function connect(program, directory, home, binary) {
-  const [exec, args] = bridgeCommand(program);
-  const child = spawn(exec, args, { cwd: directory,
+  const child = spawn(process.execPath, [program], { cwd: directory,
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
     detached: true, stdio: ["pipe", "pipe", "pipe"] });
   child.stderr.resume();

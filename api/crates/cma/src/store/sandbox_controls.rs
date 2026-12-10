@@ -12,8 +12,6 @@ use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::store::{Page, PageRequest};
 use mongodb::bson::doc;
 use std::sync::Arc;
-#[path = "sandbox_transactions/atomic_pause_revive.rs"]
-pub(super) mod atomic_pause_revive;
 pub(super) mod records;
 mod transaction;
 pub(super) use records::ensure_indexes;
@@ -152,7 +150,7 @@ impl SandboxControlStore for MongoSandboxStore {
             .change_sandbox_control(Change::Apply(record, &authorization))
             .await?;
         if matches!(result.status, SandboxControlStatus::Applied { .. }) {
-            self.notify_sandbox_admitted(&result.envelope.sandbox_id);
+            self.sandbox_admitted.notify_one();
         }
         Ok(result)
     }

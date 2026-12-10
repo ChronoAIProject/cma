@@ -19,9 +19,8 @@ mod parent;
 pub(super) use context::enqueue;
 
 pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(
-        collection,
-        [
+    collection
+        .create_indexes([
             IndexModel::builder()
                 .keys(doc! {"owner":1,"agent_id":1,"answer_sequence":1,"version":1})
                 .options(
@@ -37,10 +36,9 @@ pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<
             IndexModel::builder()
                 .keys(doc! {"version":1,"status":1,"deadline_ms":1})
                 .build(),
-        ],
-    )
-    .await
-    .map_err(|_| StoreError::Unavailable("initialize suggestion indexes".into()))?;
+        ])
+        .await
+        .map_err(|_| StoreError::Unavailable("initialize suggestion indexes".into()))?;
     Ok(())
 }
 

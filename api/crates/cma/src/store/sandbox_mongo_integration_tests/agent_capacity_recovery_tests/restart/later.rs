@@ -1,7 +1,6 @@
 //! Real worker/loss consumers after a current publication. Native is a counted
 //! no-input protocol stub, never a production activation qualification.
 use super::*;
-use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 pub(super) mod support;
 
 #[tokio::test]
@@ -34,19 +33,11 @@ async fn capacity_later_progress_restarts_with_current_target_without_rewriting_
             "current-restart".into(),
         ));
         let worker = support::worker(&reopened, router.clone());
-        let connections = worker.scoped_connections(Arc::new(reopened.clone()));
-        let buckets = [layer2_core::sandbox_shard_id(advanced.sandbox_id.as_str())];
-        let scope = WorkScope {
-            member_instance_id: "current-restart",
-            protocol: PROTOCOL_VERSION,
-            buckets: &buckets,
-            placement_revision: 1,
-        };
         if turn {
             native.stale_confirmation.store(true, Ordering::SeqCst);
             assert_eq!(
-                connections
-                    .reconcile_in(&scope, SystemTime::now())
+                worker
+                    .reconcile_connections(SystemTime::now())
                     .await
                     .unwrap(),
                 0
@@ -56,8 +47,8 @@ async fn capacity_later_progress_restarts_with_current_target_without_rewriting_
             native.stale_confirmation.store(false, Ordering::SeqCst);
         }
         assert_eq!(
-            connections
-                .reconcile_in(&scope, SystemTime::now())
+            worker
+                .reconcile_connections(SystemTime::now())
                 .await
                 .unwrap(),
             1
@@ -153,17 +144,9 @@ async fn capacity_later_progress_refuses_missing_old_or_foreign_current_witness_
             "unproved".into(),
         ));
         let worker = support::worker(&store, router);
-        let connections = worker.scoped_connections(Arc::new(store.clone()));
-        let buckets = [layer2_core::sandbox_shard_id(current.sandbox_id.as_str())];
-        let scope = WorkScope {
-            member_instance_id: "current-restart",
-            protocol: PROTOCOL_VERSION,
-            buckets: &buckets,
-            placement_revision: 1,
-        };
         assert_eq!(
-            connections
-                .reconcile_in(&scope, SystemTime::now())
+            worker
+                .reconcile_connections(SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -239,7 +222,7 @@ async fn capacity_later_progress_recaptures_parent_and_publication_before_acknow
         let (client, name) = database("capacity_later_race").await;
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let (request, completed) = support::complete(&store).await;
-        let advanced = support::progress(&store, &request, false).await;
+        support::progress(&store, &request, false).await;
         let before = support::snapshot(&store, &completed).await;
         let native = Native::default();
         let service = Arc::new(RecoveryService::new(
@@ -256,17 +239,9 @@ async fn capacity_later_progress_recaptures_parent_and_publication_before_acknow
             "race".into(),
         ));
         let worker = support::worker(&store, router);
-        let connections = worker.scoped_connections(Arc::new(store.clone()));
-        let buckets = [layer2_core::sandbox_shard_id(advanced.sandbox_id.as_str())];
-        let scope = WorkScope {
-            member_instance_id: "current-restart",
-            protocol: PROTOCOL_VERSION,
-            buckets: &buckets,
-            placement_revision: 1,
-        };
         assert_eq!(
-            connections
-                .reconcile_in(&scope, SystemTime::now())
+            worker
+                .reconcile_connections(SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -276,7 +251,7 @@ async fn capacity_later_progress_recaptures_parent_and_publication_before_acknow
         let after = support::snapshot(&store, &completed).await;
         assert_eq!(after.carrier, before.carrier);
         assert_eq!(after.original_publication, before.original_publication);
-        assert!(after.agent.work.is_settled());
+        assert_eq!(after.agent.work.step, AgentWorkStep::None);
         assert_eq!(after.publications, before.publications + u64::from(!retire));
         client.database(&name).drop().await.unwrap();
     }

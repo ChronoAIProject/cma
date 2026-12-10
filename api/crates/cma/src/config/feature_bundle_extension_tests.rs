@@ -6,7 +6,7 @@ use super::runtime_canaries::{agent_catalog, native_config};
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const OWNER: &str = "synthetic-owner";
 const WARM_POOL: &str = "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED";
-const COLD_POOL: &str = "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED";
+const STARTUP_HEALTH: &str = "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED";
 const SIGNED: &str = "CHRONO_USAGE_SIGNED_CURSORS_ENABLED";
 const STRICT: &str = "CHRONO_USAGE_STRICT_CURSORS_ENABLED";
 const SNAPSHOT: &str = "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED";
@@ -28,7 +28,7 @@ const NYXID_DEFAULTS: &[(&str, &str)] = &[
 type Switch = (&'static str, fn(&Config) -> bool);
 
 // The approved additions and their expected effective configuration fields.
-const SWITCHES: [Switch; 55] = [
+const SWITCHES: [Switch; 57] = [
     ("CHRONO_ADMIN_RUNTIME_INVENTORY_ENABLED", |config| {
         config.features.admin_runtime_inventory
     }),
@@ -93,6 +93,9 @@ const SWITCHES: [Switch; 55] = [
     ("CHRONO_AGUI_BOUNDED_REPLAY_ENABLED", |config| {
         config.features.agui_bounded_replay
     }),
+    ("CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED", |config| {
+        config.features.am_empty_warm_pool_startup
+    }),
     ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", |config| {
         config.features.am_startup_health_serving
     }),
@@ -119,6 +122,9 @@ const SWITCHES: [Switch; 55] = [
     }),
     ("CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS", |config| {
         config.retain_legal_consents
+    }),
+    ("CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED", |config| {
+        config.features.fixed_pin_cold_pool_discovery
     }),
     ("CHRONO_NATIVE_RETIREMENT_CAPTURE_ENABLED", |config| {
         config.features.native_retirement_capture_enabled
@@ -363,7 +369,11 @@ fn all_57_enabled_switches_match_in_native_startup() {
 fn every_switch_preserves_explicit_values_and_standalone_precedence() {
     for (key, effective) in SWITCHES {
         let mut standalone = all_switches("true");
-        standalone.retain(|(name, _)| *name != key && !(key == SIGNED && *name == STRICT));
+        standalone.retain(|(name, _)| {
+            *name != key
+                && !(key == STARTUP_HEALTH && *name == WARM_POOL)
+                && !(key == SIGNED && *name == STRICT)
+        });
         standalone.push((key, "false"));
         let bundled_off = bundle(&standalone);
         assert!(

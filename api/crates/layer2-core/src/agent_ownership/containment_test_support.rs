@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_ownership::HeartbeatError;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -23,14 +22,6 @@ impl OwnershipStore for Store {
     async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
         self.inner.heartbeat(id, draining).await
     }
-    async fn heartbeat_until(
-        &self,
-        id: &str,
-        until: tokio::time::Instant,
-    ) -> Result<Membership, HeartbeatError> {
-        self.inner.heartbeat_until(id, until).await
-    }
-
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -109,6 +100,7 @@ impl ReceiverRevocation for Receiver {
     }
     async fn settle_typed(
         &self,
+        _: layer3_adapter::owner_protocol::ReceiverConfirmationCustody,
         _: &layer3_adapter::owner_protocol::ReceiverSettlementWatch,
     ) -> Result<
         layer3_adapter::owner_protocol::ReceiverCleanup,

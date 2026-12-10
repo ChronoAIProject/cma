@@ -143,7 +143,8 @@ pub fn work_is_current(
         && work.owner == agent.owner
         && agent.sandbox_id == sandbox.id
         && agent.status == crate::sandbox::AgentStatus::Ready
-        && sandbox.status.accepts_work()
+        && sandbox.status == crate::sandbox::SandboxStatus::Active
+        && sandbox.lifecycle.operation.is_none()
         && agent.conversation.active_turn.is_none()
         && agent
             .conversation

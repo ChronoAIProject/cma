@@ -4,7 +4,7 @@ pub(crate) struct Instance {
     pub(crate) coordinator: Arc<OwnershipCoordinator>,
     pub(crate) relay: Arc<Relay>,
     pub(super) updates: Arc<DurableAgentUpdateRecorder>,
-    pub(in crate::agent_manager::relay) address: String,
+    pub(super) address: String,
     pub(super) server: JoinHandle<()>,
 }
 
@@ -30,23 +30,21 @@ pub(super) async fn cluster_with_middleware(
     wrap: impl Fn(Router) -> Router,
 ) -> (Arc<MemoryOwnershipStore>, Vec<Instance>) {
     let store = Arc::new(MemoryOwnershipStore::default());
-    let instances = spawn_cluster(count, capacity, false, wrap, || store.client()).await;
+    let instances = spawn_cluster(count, capacity, wrap, || store.client()).await;
     (store, instances)
 }
 
-pub(super) async fn audited_cluster(
+pub(crate) async fn cluster_with_store(
     count: usize,
-    capacity: crate::config::RelayCapacityConfig,
-) -> (Arc<MemoryOwnershipStore>, Vec<Instance>) {
-    let store = Arc::new(MemoryOwnershipStore::default());
-    let instances = spawn_cluster(count, capacity, true, |router| router, || store.client()).await;
-    (store, instances)
+    store: Arc<dyn OwnershipStore>,
+    wrap: impl Fn(Router) -> Router,
+) -> Vec<Instance> {
+    spawn_cluster(count, Default::default(), wrap, || store.clone()).await
 }
 
 async fn spawn_cluster(
     count: usize,
     capacity: crate::config::RelayCapacityConfig,
-    audited: bool,
     wrap: impl Fn(Router) -> Router,
     store: impl Fn() -> Arc<dyn OwnershipStore>,
 ) -> Vec<Instance> {
@@ -76,7 +74,10 @@ async fn spawn_cluster(
             capacity,
         )
         .unwrap();
-        install_fixture_policy(&relay, layer2_core::SubjectId::new("synthetic-caller"));
+        assert!(relay
+            .public_access
+            .set(Arc::new(transport_auth::TransportPolicy))
+            .is_ok());
         updates.install_live_source(relay.live_source());
         let router = relay.routes(
             Router::new()
@@ -107,26 +108,6 @@ async fn spawn_cluster(
                     }),
                 )
                 .route(
-                    "/api/v1/agents/{agent}/stop",
-                    axum::routing::post(|| async { fixture_control_body() }),
-                )
-                .route(
-                    "/api/v2/agents/{agent}/responses/{response}/queued-cancellation",
-                    axum::routing::post(|axum::extract::Path((_, response)): axum::extract::Path<(String, String)>, charged: Option<axum::Extension<ChargedQueuedCancellation>>, body: axum::body::Bytes| async move {
-                        if response == "resp_unclaimed" {
-                            return StatusCode::NO_CONTENT.into_response();
-                        }
-                        if charged.is_some() {
-                            assert_eq!(body.as_ref(), b"{}");
-                            fixture_control_body()
-                        } else {
-                            let mut response = StatusCode::SERVICE_UNAVAILABLE.into_response();
-                            response.extensions_mut().insert(layer1_public::responses::v2::QueuedCancellationNeedsOwner);
-                            response
-                        }
-                    }),
-                )
-                .route(
                     "/api/v1/agents/{agent}/files/slow",
                     get(|| async {
                         use futures_util::StreamExt;
@@ -140,11 +121,6 @@ async fn spawn_cluster(
         ).layer(axum::middleware::from_fn(test_auth));
         // Production serves the relay behind the request context, which
         // normalizes or assigns the signed request ID before verification.
-        let router = if audited {
-            with_fixture_ingress_audit(router, &relay)
-        } else {
-            router
-        };
         let router = crate::with_request_context(wrap(router));
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -173,7 +149,9 @@ pub(crate) async fn acquire_for_store(
     instances: &[Instance],
     id: &AgentId,
 ) -> (usize, Arc<Authority>) {
-    let preferred = preferred_member(store, id).await;
+    let preferred = candidates(id, &store.membership().await.unwrap(), None).unwrap()[0]
+        .instance_id
+        .clone();
     let index = instances
         .iter()
         .position(|instance| instance.coordinator.instance_id == preferred)
@@ -185,33 +163,4 @@ pub(crate) async fn acquire_for_store(
         .unwrap()
         .unwrap();
     (index, authority)
-}
-
-pub(in crate::agent_manager::relay) async fn preferred_member(
-    store: &dyn OwnershipStore,
-    agent: &AgentId,
-) -> String {
-    let membership = store.membership().await.unwrap();
-    let target = store.placement_target(agent).await.unwrap().unwrap();
-    store
-        .parent_placement()
-        .unwrap()
-        .preferred_member(&target.sandbox_id, &membership)
-        .unwrap()
-        .unwrap()
-        .instance_id
-        .clone()
-}
-
-pub(crate) fn public_routes(relay: &Arc<Relay>, router: Router) -> Router {
-    relay.routes(router)
-}
-
-fn fixture_control_body() -> axum::response::Response {
-    use futures_util::StreamExt as _;
-    axum::body::Body::from_stream(
-        futures_util::stream::once(async { Ok::<_, std::io::Error>("control entered") })
-            .chain(futures_util::stream::pending()),
-    )
-    .into_response()
 }

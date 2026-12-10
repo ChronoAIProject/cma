@@ -68,18 +68,7 @@ impl ExpiryWorker {
                     }
                 })
             },
-            |(_, tasks)| {
-                Box::pin(async move {
-                    if tokio::time::timeout(Duration::from_secs(3), async {
-                        while tasks.join_next().await.is_some() {}
-                    })
-                    .await
-                    .is_err()
-                    {
-                        tasks.shutdown().await;
-                    }
-                })
-            },
+            |(_, tasks)| Box::pin(async move { while tasks.join_next().await.is_some() {} }),
         )
     }
 }

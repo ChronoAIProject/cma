@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::PageRequest;
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 use layer3_adapter::agent_sandbox::*;
@@ -27,14 +26,10 @@ pub(super) fn retained(id: &str, native: bool) -> Sandbox {
                     pool: NativePoolBinding {
                         spec: NativePoolSpec {
                             cold_canary: false,
-                            generation: 0,
                             image: layer3_adapter::RuntimeImage {
                                 uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                                 labels: BTreeMap::from([
-                                    (
-                                        layer3_adapter::RUNTIME_CONTRACT_LABEL.into(),
-                                        layer3_adapter::RUNTIME_CONTRACT_VERSION.into(),
-                                    ),
+                                    (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                                     ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                                 ]),
                             },
@@ -80,13 +75,7 @@ pub(super) fn retained(id: &str, native: bool) -> Sandbox {
 }
 
 async fn insert(fixture: &Fixture, sandbox: &Sandbox) -> Document {
-    let mut row = crate::store::sandboxes::sandbox_document(sandbox, 0).unwrap();
-    if let Some(lease) = sandbox.operation_lease() {
-        row.insert(
-            "op_lease",
-            mongodb::bson::serialize_to_document(lease).unwrap(),
-        );
-    }
+    let row = crate::store::sandboxes::sandbox_document(sandbox, 0).unwrap();
     fixture
         .client
         .database(&fixture.database)
@@ -97,20 +86,6 @@ async fn insert(fixture: &Fixture, sandbox: &Sandbox) -> Document {
     row
 }
 
-fn begin_retirement(sandbox: &mut Sandbox, at: String) {
-    let lease = ActiveOpLease::successor(
-        sandbox.operation_lease(),
-        format!("fixture-retire-{}", sandbox.id),
-        MajorOpKind::RetireSandbox,
-        "fixture-worker".into(),
-        mongodb::bson::DateTime::parse_rfc3339_str(&at)
-            .unwrap()
-            .timestamp_millis(),
-    )
-    .unwrap();
-    sandbox.begin_retirement(at, lease).unwrap();
-}
-
 #[tokio::test]
 #[ignore = "requires a real isolated Mongo replica set"]
 async fn keyset_backfill_keeps_legacy_in_denominator_and_never_mutates_sandbox() {
@@ -119,7 +94,8 @@ async fn keyset_backfill_keeps_legacy_in_denominator_and_never_mutates_sandbox()
     let original = insert(&fixture, &native).await;
     insert(&fixture, &retained("b-legacy", false)).await;
     let mut released = retained("c-released", false);
-    begin_retirement(&mut released, layer2_core::now_rfc3339());
+    released.status = layer2_core::sandbox::SandboxStatus::Retiring;
+    released.work.step = layer2_core::sandbox::SandboxWorkStep::StopAgents;
     released.lifecycle.home.as_mut().unwrap().released = true;
     insert(&fixture, &released).await;
     let mut unbound = retained("d-unbound", false);
@@ -310,7 +286,7 @@ async fn backfill_of_retiring_parent_never_admits_a_capture() {
     let fixture = Fixture::new().await;
     let now = layer2_core::now_rfc3339();
     let mut parent = retained("retiring-native", true);
-    begin_retirement(&mut parent, now.clone());
+    parent.begin_retirement(now.clone()).unwrap();
     insert(&fixture, &parent).await;
     let first = fixture
         .store

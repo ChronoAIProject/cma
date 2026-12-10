@@ -5,7 +5,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::{Agent, AgentOperationDelivery, Sandbox};
 
 impl AgentAccessWorker {
-    pub(crate) async fn notify(
+    pub(super) async fn notify(
         &self,
         record: &AgentAccessRecord,
         context: &CallerContext,
@@ -14,9 +14,11 @@ impl AgentAccessWorker {
         sandbox: &Sandbox,
     ) -> Result<(), AgentAccessError> {
         let lease = record.lease.as_ref().ok_or(AgentAccessError::Conflict)?;
-        let prepared = self.store.prepare_access_notification(lease).await?;
-        if prepared.phase != record.phase || prepared.progress != record.progress {
-            return Ok(());
+        if record.progress.hot_update.is_some() {
+            let prepared = self.store.prepare_access_notification(lease).await?;
+            if prepared.phase != record.phase || prepared.progress != record.progress {
+                return Ok(());
+            }
         }
         let status = if let Some(id) = &record.progress.notification_command_id {
             self.commands
@@ -58,10 +60,6 @@ impl AgentAccessWorker {
             {
                 Some(status) => status,
                 None => {
-                    let expected_fence = record
-                        .progress
-                        .sandbox_operation_fence
-                        .ok_or(AgentAccessError::Conflict)?;
                     if matches!(
                         sandbox.status,
                         SandboxStatus::Pausing | SandboxStatus::Paused
@@ -82,29 +80,15 @@ impl AgentAccessWorker {
                     {
                         return Err(AgentAccessError::Conflict);
                     }
-                    match self
-                        .commands
-                        .admit_at_sandbox_fence(
+                    self.commands
+                        .admit(
                             context,
                             credential,
                             CommandSubmissionSource::Api,
                             submission,
-                            Some(expected_fence),
                         )
                         .await
-                    {
-                        Ok(status) => status,
-                        Err(CommandAdmissionError::Ledger(CommandLedgerError::StaleClaim)) => {
-                            let prepared = self.store.prepare_access_notification(lease).await?;
-                            if prepared.phase != record.phase
-                                || prepared.progress != record.progress
-                            {
-                                return Ok(());
-                            }
-                            return Err(AgentAccessError::Conflict);
-                        }
-                        Err(error) => return Err(command_error(error)),
-                    }
+                        .map_err(command_error)?
                 }
             };
             let mut progress = record.progress.clone();
@@ -123,9 +107,15 @@ impl AgentAccessWorker {
         ) {
             self.advance(record, Phase::Succeeded).await?;
         } else if status.status.is_terminal() {
-            self.store
-                .settle_access_notification(lease, record, &status.receipt.command_id)
-                .await?;
+            if record.progress.hot_update.is_some() {
+                self.store
+                    .settle_access_notification(lease, record, &status.receipt.command_id)
+                    .await?;
+            } else {
+                self.store
+                    .fail_access_request(lease, "agent_notification_not_delivered")
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -187,7 +177,6 @@ fn notification_ready(
         && sandbox.status == SandboxStatus::Active
         && effects::settled(sandbox)
         && sandbox.runtime.is_some()
-        && sandbox.runtime == record.progress.delivered_runtime
         && sandbox.credential.delivered
         && valid_generation
         && unexpired
@@ -199,7 +188,10 @@ fn notification_ready(
             .iter()
             .all(|service| sandbox.credential.effective_reaches().contains(service))
         && agent.conversation.runtime_generation
-            == record.progress.delivered_conversation_generation())
+            == sandbox
+                .runtime
+                .as_ref()
+                .and_then(|value| value.provision_generation))
 }
 
 #[cfg(test)]
@@ -217,7 +209,6 @@ fn command_error(error: CommandAdmissionError) -> AgentAccessError {
             AgentAccessError::Forbidden
         }
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => AgentAccessError::NotFound,
-        CommandAdmissionError::Ledger(CommandLedgerError::StaleClaim) => AgentAccessError::Conflict,
         CommandAdmissionError::Ledger(
             CommandLedgerError::Invalid
             | CommandLedgerError::IdempotencyConflict

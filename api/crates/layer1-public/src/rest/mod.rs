@@ -212,13 +212,12 @@ mod worktrees;
 use crate::{InterfaceProfile, Operation};
 pub use agent_history::{AgentHistoryExportError, AgentHistoryExporter};
 pub use agent_lifecycle::{
-    AgentLifecycleConnectionRequired, AgentLifecycleCreateOutcome, AgentLifecycleCreateReceipt,
-    AgentLifecycleCreateRequest, AgentLifecycleCreateSubmission, AgentLifecycleEventView,
-    AgentLifecycleFailure, AgentLifecycleImageReference, AgentLifecycleOperationReadError,
-    AgentLifecycleOperationReader, AgentLifecycleOperationView, AgentLifecyclePermissions,
-    AgentLifecycleProfile, AgentLifecycleProvisioner, AgentLifecycleProvisioningError,
-    AgentLifecycleRepository, AgentLifecycleSkill, AgentLifecycleTitleMode, GitHubRepositoryNeed,
-    RepositoryAccessRefusal, RepositoryScopeRepair,
+    AgentLifecycleConnectionRequired, AgentLifecycleCreateReceipt, AgentLifecycleCreateRequest,
+    AgentLifecycleEventView, AgentLifecycleFailure, AgentLifecycleImageReference,
+    AgentLifecycleOperationReadError, AgentLifecycleOperationReader, AgentLifecycleOperationView,
+    AgentLifecyclePermissions, AgentLifecycleProfile, AgentLifecycleProvisioner,
+    AgentLifecycleProvisioningError, AgentLifecycleRepository, AgentLifecycleSkill,
+    AgentLifecycleTitleMode, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
 };
 pub use agent_source::agent_source_router;
 pub use agents::{

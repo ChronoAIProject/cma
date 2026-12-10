@@ -8,7 +8,6 @@ import {
   ConnectionPageSchema,
   ConnectionViewSchema,
   CreateConnectionSchema,
-  OwnerCensusSchema,
   ResourceConnectionListSchema,
   ResourcePlatformSchema,
   type ResourcePlatform,
@@ -59,13 +58,6 @@ export class CmaegConnections {
         ...ownerHeaders(options.owner),
         'X-CMAEG-Agent-Authorization': `Bearer ${options.agentKey}`,
       },
-    });
-  }
-
-  getChannelConnectionCensus(options: ConnectionOptions = {}) {
-    return read(this.config, '/v1/channel-connection-census', OwnerCensusSchema, {
-      ...options,
-      headers: ownerHeaders(options.owner),
     });
   }
 

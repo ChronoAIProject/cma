@@ -11,13 +11,7 @@ mod inventory;
 mod io;
 #[path = "workspace_journal_validation.rs"]
 mod validation;
-#[cfg(test)]
-pub(crate) use inventory::SweepCursor;
-pub(crate) use inventory::{
-    has_reclaim_authorization, reclaim_path, run_sweeper, validate_inventory,
-};
-pub(crate) use io::{recover_shared_move, shared_move_lock, SharedMove};
-pub(crate) use validation::{IndexedTrashEvidence, LegacyTrash};
+pub(crate) use inventory::validate_inventory;
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;
@@ -59,7 +53,6 @@ pub(super) struct Record {
     failure: Option<StoredFailure>,
 }
 
-#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -80,7 +73,6 @@ pub(crate) struct Pending {
     pub ticket: Ticket,
 }
 
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn begin<T: DeserializeOwned, R: Serialize>(
     state_root: &Path,
@@ -131,7 +123,6 @@ pub(crate) fn begin<T: DeserializeOwned, R: Serialize>(
     }
 }
 
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn create_started<T: DeserializeOwned>(
     state_root: &Path,
@@ -303,7 +294,6 @@ impl Ticket {
         Ok(error)
     }
 
-    #[cfg(test)]
     fn persist_new(&self) -> Result<()> {
         io::persist_new(&self.path, &encode_record(&self.record)?)
     }
@@ -313,7 +303,6 @@ impl Ticket {
     }
 }
 
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn resolve_existing<T: DeserializeOwned>(
     path: PathBuf,
@@ -469,7 +458,6 @@ fn failure(error: &RuntimeError) -> StoredFailure {
     }
 }
 
-#[cfg(test)]
 fn stored_error(record: &Record) -> Result<RuntimeError> {
     record
         .failure
@@ -494,6 +482,10 @@ pub(super) fn io_error(operation: &'static str, error: std::io::Error) -> Runtim
         format!("{operation}: {error}"),
     )
 }
+
+#[path = "workspace_journal_recovery.rs"]
+mod recovery;
+pub(crate) use recovery::indeterminate_prepare_digest;
 
 #[cfg(test)]
 #[path = "workspace_journal_tests.rs"]

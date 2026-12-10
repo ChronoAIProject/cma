@@ -1,22 +1,20 @@
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
 
-mod backend;
-mod fixture;
-mod pool;
-
-use fixture::{ScopeFixture, CHANGED_DEFAULT_IMAGE, SCOPE_IMAGE};
-
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_scope_grants_resume_exact_old_identity_with_new_scope_after_each_restart() {
-    let mut fixture = ScopeFixture::new().await;
-    let created = fixture.create().await;
+    let mut fixture = Fixture::new().await;
+    let created = fixture.harness.create().await;
+    let mut now = start_time(&created);
     let mut active = fixture
-        .drive(&created.id, SandboxStatus::Active, SCOPE_IMAGE)
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
         .await;
-    fixture.harness.adapter = fixture.adapter(SCOPE_IMAGE);
+    fixture.harness.adapter = fixture.adapter(&runtime_image());
     crate::sandbox::runtime_attachment::adopt_bound_runtime(
         fixture.harness.adapter.as_ref(),
         &active,
@@ -24,27 +22,27 @@ async fn native_scope_grants_resume_exact_old_identity_with_new_scope_after_each
     )
     .await
     .unwrap();
-    let agent = fixture.prepare_agent(&active, SystemTime::now()).await;
+    let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
     let initial = fixture.backend.snapshot().await;
     let original_request = fixture.backend.request().await;
     for service in ["api-github", "api-linear"] {
         let previous = active.clone();
-        let paused = fixture.pause(&active).await;
-        let grant_at = layer2_core::now_rfc3339();
+        let paused = fixture.pause(&active, &mut now).await;
         let mut granted = paused.clone();
         let grant = granted
-            .grant_service_access(&active.owner, &[ServiceId::new(service)], grant_at.clone())
+            .grant_service_access(&active.owner, &[ServiceId::new(service)], rfc3339_at(now))
             .unwrap()
             .unwrap();
         let generation_floor = grant.credential_generation_floor;
         fixture
+            .harness
             .store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
                 released_runtime: None,
                 expected_revision: paused.revision,
                 sandbox: Box::new(granted.clone()),
-                event_at: grant_at,
+                event_at: rfc3339_at(now),
                 event: SandboxEventKind::ServiceAccessGranted { grant },
             })
             .await
@@ -91,17 +89,23 @@ async fn native_scope_grants_resume_exact_old_identity_with_new_scope_after_each
         );
         fixture.backend.lose_resume.store(true, Ordering::SeqCst);
         fixture
+            .harness
             .store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
                 granted.id.clone(),
                 granted.owner.clone(),
-                layer2_core::now_rfc3339(),
+                rfc3339_at(now),
                 SandboxReviveCause::ExplicitRequest,
             ))
             .await
             .unwrap();
         active = fixture
-            .drive(&granted.id, SandboxStatus::Active, CHANGED_DEFAULT_IMAGE)
+            .drive(
+                &granted.id,
+                &mut now,
+                SandboxStatus::Active,
+                "cma-runtime:changed-default",
+            )
             .await;
         let old = previous.runtime.as_ref().unwrap();
         let new = active.runtime.as_ref().unwrap();
@@ -126,7 +130,13 @@ async fn native_scope_grants_resume_exact_old_identity_with_new_scope_after_each
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let restored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+        let restored = fixture
+            .harness
+            .store
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(restored.status, AgentStatus::Ready);
         assert_eq!(
             restored.conversation.conversation_id,
@@ -147,11 +157,14 @@ async fn native_scope_grants_resume_exact_old_identity_with_new_scope_after_each
         2
     );
     assert!(!calls.iter().any(|call| call == "delete-retained"));
-    fixture.finish().await;
 }
 
-async fn revise_hot(fixture: &ScopeFixture, active: &Sandbox, names: &[&str]) -> Sandbox {
-    let at = layer2_core::now_rfc3339();
+async fn revise_hot(
+    fixture: &Fixture,
+    active: &Sandbox,
+    names: &[&str],
+    now: &mut SystemTime,
+) -> Sandbox {
     let mut changed = active.clone();
     let scope = changed
         .revise_live_service_access(
@@ -160,31 +173,28 @@ async fn revise_hot(fixture: &ScopeFixture, active: &Sandbox, names: &[&str]) ->
                 .iter()
                 .map(|name| ServiceId::new(*name))
                 .collect::<Vec<_>>(),
-            at.clone(),
+            rfc3339_at(*now),
         )
         .unwrap();
     let floor = scope.credential_generation_floor;
     fixture
+        .harness
         .store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
             released_runtime: None,
             expected_revision: active.revision,
             sandbox: Box::new(changed),
-            event_at: at,
+            event_at: rfc3339_at(*now),
             event: SandboxEventKind::ServiceAccessRevised {
                 scope: Box::new(scope),
             },
         })
         .await
         .unwrap();
-    let worker = fixture.worker_for_active(active, SCOPE_IMAGE).await;
-    for _ in 0..40 {
-        worker
-            .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
-            .await
-            .unwrap();
-        let next = fixture.stored(&active.id).await;
+    for _ in 0..10 {
+        fixture.step(&active.id, *now, &runtime_image()).await;
+        let next = fixture.harness.stored(&active.id).await;
         assert_eq!(next.runtime, active.runtime);
         assert_eq!(next.lifecycle, active.lifecycle);
         assert!(next.failure.is_none(), "{:?}", next.failure);
@@ -194,28 +204,29 @@ async fn revise_hot(fixture: &ScopeFixture, active: &Sandbox, names: &[&str]) ->
         {
             return next;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        *now += Duration::from_secs(1);
     }
-    let next = fixture.stored(&active.id).await;
-    panic!(
-        "hot scope did not settle: status={:?}, floor={floor}, credential={:?}",
-        next.status, next.credential
-    );
+    panic!("hot scope did not settle");
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn hot_scope_keeps_original_native_request_until_explicit_resume_then_pins_new_request() {
-    let fixture = ScopeFixture::new().await;
-    let created = fixture.create().await;
+    let fixture = Fixture::new().await;
+    let created = fixture.harness.create().await;
+    let mut now = start_time(&created);
     let original = fixture
-        .drive(&created.id, SandboxStatus::Active, SCOPE_IMAGE)
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
         .await;
     let startup_request = fixture.backend.request().await;
-    let first = revise_hot(&fixture, &original, &["baseline", "api-github"]).await;
-    let second = revise_hot(&fixture, &first, &["baseline", "calendar"]).await;
+    let first = revise_hot(&fixture, &original, &["baseline", "api-github"], &mut now).await;
+    let second = revise_hot(&fixture, &first, &["baseline", "calendar"], &mut now).await;
     assert_eq!(fixture.backend.request().await, startup_request);
-    let paused = fixture.pause(&second).await;
+    let paused = fixture.pause(&second, &mut now).await;
     let retained = crate::sandbox::runtime_attachment::retained_runtime_request(
         &paused,
         paused.lifecycle.suspended_runtime.as_deref().unwrap(),
@@ -227,17 +238,23 @@ async fn hot_scope_keeps_original_native_request_until_explicit_resume_then_pins
         startup_request.env["CHRONO_SANDBOX_REACHES"]
     );
     fixture
+        .harness
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
             paused.id.clone(),
             paused.owner.clone(),
-            layer2_core::now_rfc3339(),
+            rfc3339_at(now),
             SandboxReviveCause::ExplicitRequest,
         ))
         .await
         .unwrap();
     let resumed = fixture
-        .drive(&created.id, SandboxStatus::Active, SCOPE_IMAGE)
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
         .await;
     assert_eq!(
         resumed.runtime.as_ref().unwrap().runtime_id,
@@ -253,7 +270,7 @@ async fn hot_scope_keeps_original_native_request_until_explicit_resume_then_pins
         resumed_request.env["CHRONO_SANDBOX_REACHES"],
         "baseline,calendar"
     );
-    let third = revise_hot(&fixture, &resumed, &["baseline"]).await;
+    let third = revise_hot(&fixture, &resumed, &["baseline"], &mut now).await;
     assert_eq!(fixture.backend.request().await, resumed_request);
     assert_eq!(
         third.credential.effective_reaches(),
@@ -268,5 +285,4 @@ async fn hot_scope_keeps_original_native_request_until_explicit_resume_then_pins
             .runtime_services,
         vec![ServiceId::new("baseline"), ServiceId::new("calendar")]
     );
-    fixture.finish().await;
 }

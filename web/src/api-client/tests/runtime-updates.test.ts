@@ -9,6 +9,7 @@ const update = {
   update_available: true,
   state: 'available',
   can_update: true,
+  schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
   preserves_home: true,
 };
 const detail = {
@@ -71,7 +72,10 @@ describe('Sandbox runtime updates', () => {
       { ...sandbox, runtime_update: { ...update, state: 'done' } },
       { ...sandbox, runtime_update: { ...update, can_update: 'yes' } },
       { ...sandbox, runtime_update: { ...update, current_version: undefined } },
-      { ...sandbox, runtime_update: { ...update, preserves_home: 'yes' } },
+      {
+        ...sandbox,
+        runtime_update: { ...update, schedule: { timezone: 'UTC', local_time: '02:00' } },
+      },
     ]) {
       test.answer(value, 202);
       await expect(

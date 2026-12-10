@@ -42,20 +42,11 @@ pub(crate) struct MongoSandboxColorStore {
 }
 
 impl MongoSandboxColorStore {
-    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        Self::prepare_schema(database).await?;
-        Ok(Self::handles(database))
-    }
-
-    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[COLLECTION]).await
-    }
-
-    pub(super) fn handles(database: &Database) -> Self {
-        Self {
+        schema::initialize_collections(database, &[COLLECTION]).await?;
+        Ok(Self {
             palettes: majority_collection(database, COLLECTION),
-        }
+        })
     }
 }
 

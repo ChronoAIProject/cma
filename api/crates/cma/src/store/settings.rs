@@ -119,35 +119,22 @@ impl MongoPlatformSettingsStore {
     }
 
     #[cfg(test)]
-    pub(crate) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
+    pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
         Self::open_with_defaults(client, database, Default::default()).await
     }
 
-    #[cfg(test)]
     pub(super) async fn open_with_defaults(
         client: &Client,
         database: &str,
         initial_settings: super::settings_defaults::InitialSettings,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        Self::prepare_schema(&database).await?;
-        schema::verify_existing_collections(&database, &[SETTINGS]).await?;
-        Ok(Self::handles(&database, initial_settings))
-    }
-
-    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[SETTINGS]).await
-    }
-
-    pub(super) fn handles(
-        database: &mongodb::Database,
-        initial_settings: super::settings_defaults::InitialSettings,
-    ) -> Self {
-        Self {
+        schema::initialize_collections(&database, &[SETTINGS]).await?;
+        Ok(Self {
             initial_settings,
-            client: database.client().clone(),
-            settings: majority_collection(database, SETTINGS),
-        }
+            client: client.clone(),
+            settings: majority_collection(&database, SETTINGS),
+        })
     }
 
     async fn current_revision(&self) -> Result<u64, StoreError> {

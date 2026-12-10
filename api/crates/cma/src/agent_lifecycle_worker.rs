@@ -1,7 +1,6 @@
 //! Periodic bounded discovery and cancellable, renewable worker claims.
 use super::*;
-use crate::store::{LifecycleRecord, LifecycleTakeover, DISCOVERY_BATCH, HEARTBEAT};
-use futures_util::{stream, StreamExt};
+use crate::store::HEARTBEAT;
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
 
@@ -10,56 +9,11 @@ pub(super) const PREPARATION_FAILED: &str = "Agent runtime preparation failed";
 // Warm creation should observe committed readiness promptly. Bound the faster
 // polling window; sequential reads and the worker-slot limit cap its load.
 pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
-    match started.elapsed().as_secs() {
-        0..=2 => Duration::from_millis(25),
-        3..=9 => Duration::from_millis(100),
-        _ => Duration::from_millis(500),
+    if started.elapsed() < Duration::from_secs(10) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(500)
     }
-}
-
-#[cfg(test)]
-pub(crate) async fn settle_connected_fixture(
-    operations: &MongoAgentLifecycleStore,
-    database: &mongodb::Database,
-    id: &str,
-) {
-    use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite};
-    use mongodb::bson::{doc, DateTime, Document};
-
-    assert!(operations.claim(id).await.unwrap().is_none());
-    let owner = SubjectId::new("owner");
-    let services = [layer2_core::ServiceId::new("fixture-service")];
-    assert!(FixedSandboxCredentialPrerequisite::SetupRequired
-        .check_services(&owner, &services)
-        .await
-        .is_err());
-    let rows = database.collection::<Document>("agent_lifecycle_operations");
-    assert_eq!(
-        rows.update_one(
-            doc! { "_id": id, "status": "waiting_for_connection" },
-            doc! { "$set": { "retry_at": DateTime::from_millis(0) } },
-        )
-        .await
-        .unwrap()
-        .matched_count,
-        1
-    );
-    let claimed = operations.claim_connection_wait(id).await.unwrap().unwrap();
-    assert_eq!(claimed.sandbox_id.as_deref(), Some("sbx_replay_fixture"));
-    assert!(claimed.connection.is_none());
-    assert!(operations
-        .claim_connection_wait(id)
-        .await
-        .unwrap()
-        .is_none());
-    FixedSandboxCredentialPrerequisite::Ready
-        .check_services(&owner, &services)
-        .await
-        .unwrap();
-    operations
-        .succeed(&claimed.lease().unwrap(), "fixture-agent")
-        .await
-        .unwrap();
 }
 
 impl InlineAgentLifecycle {
@@ -86,7 +40,7 @@ impl InlineAgentLifecycle {
         // A created association is already authoritative. A failure after
         // allocation must update the operation without rewriting that proof.
         self.operations
-            .fail_with_metadata(lease, message, failure, code)
+            .fail_with_metadata(lease, message, failure)
             .await
     }
 
@@ -96,81 +50,27 @@ impl InlineAgentLifecycle {
 
     pub(crate) fn resume_pending(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        let wake = Arc::clone(&self.creation_wake);
-        let takeover_wake = Arc::clone(&self.takeover_wake);
         if !self.tasks.spawn(async move {
-            let (send, receive) = tokio::sync::mpsc::channel(DISCOVERY_BATCH);
-            let recover = stream::unfold(receive, |mut queue| async move {
-                queue.recv().await.map(|claim| (claim, queue))
-            })
-            .for_each_concurrent(DISCOVERY_BATCH, |claim: LifecycleTakeover| {
-                let weak = weak.clone();
-                async move {
-                    let Some(this) = weak.upgrade() else { return };
-                    // These workers wait in semaphore order. A full local queue
-                    // cannot discard proof of a terminated holder.
-                    let Ok(_slot) = this.worker_slots.clone().acquire_owned().await else {
-                        return;
-                    };
-                    this.report_worker(&claim.id, false, Some(&claim)).await;
-                }
-            });
-            let discover = Self::discover_pending(weak.clone(), wake, takeover_wake, send);
-            tokio::join!(recover, discover);
-        }) {
-            tracing::debug!("lifecycle discovery admission closed or locally full");
-        }
-    }
-
-    async fn discover_pending(
-        weak: Weak<Self>,
-        wake: Arc<tokio::sync::Notify>,
-        takeover_wake: Arc<tokio::sync::Notify>,
-        send: tokio::sync::mpsc::Sender<LifecycleTakeover>,
-    ) {
-        let mut tick = tokio::time::interval(Duration::from_secs(3));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            let owner_change = tokio::select! {
-                _ = takeover_wake.notified() => true,
-                _ = tick.tick() => false,
-                _ = wake.notified() => false,
-            };
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if owner_change {
-                match this.lost_lifecycle_claims().await {
-                    Ok(claims) => {
-                        for claim in claims {
-                            if send.send(claim).await.is_err() {
-                                return;
-                            }
+            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                match this.operations.pending().await {
+                    Ok(ids) => {
+                        for id in ids {
+                            this.spawn_worker(id);
                         }
                     }
                     Err(error) => {
-                        tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates")
+                        tracing::error!(error = %error, "cannot discover Agent lifecycle operations")
                     }
                 }
             }
-            match this.operations.pending().await {
-                Ok(ids) => {
-                    for id in ids {
-                        this.spawn_worker(id);
-                    }
-                }
-                Err(error) => {
-                    tracing::error!(error = %error, "cannot discover Agent lifecycle operations")
-                }
-            }
-            match this.operations.pending_connection_waits().await {
-                Ok(ids) => {
-                    for id in ids {
-                        this.spawn_claimed_worker(id, true);
-                    }
-                }
-                Err(error) => tracing::error!(%error, "cannot discover connection waits"),
-            }
+        }) {
+            tracing::debug!("lifecycle discovery admission closed or locally full");
         }
     }
 
@@ -203,10 +103,6 @@ impl InlineAgentLifecycle {
     }
 
     pub(super) fn spawn_worker(&self, operation_id: String) {
-        self.spawn_claimed_worker(operation_id, false);
-    }
-
-    fn spawn_claimed_worker(&self, operation_id: String, connection_wait: bool) {
         let Some(this) = self.self_ref.get().and_then(Weak::upgrade) else {
             return;
         };
@@ -215,69 +111,21 @@ impl InlineAgentLifecycle {
         };
         if !self.tasks.spawn(async move {
             let _slot = slot;
-            this.report_worker(&operation_id, connection_wait, None)
-                .await;
+            if let Err(error) = this.run_worker(&operation_id).await {
+                tracing::error!(operation = %operation_id, error = %error, "Agent lifecycle worker lost storage or claim; discovery will retry");
+            }
         }) {
             tracing::debug!("lifecycle worker deferred; durable operation remains discoverable");
         }
     }
 
-    async fn report_worker(
-        &self,
-        operation_id: &str,
-        connection_wait: bool,
-        takeover: Option<&LifecycleTakeover>,
-    ) {
-        if let Err(error) = self
-            .run_claimed(operation_id, connection_wait, takeover)
-            .await
-        {
-            tracing::error!(operation = %operation_id, error = %error,
-                "Agent lifecycle worker lost storage or claim; discovery will retry");
-        }
-    }
-
-    #[cfg(test)]
     pub(super) async fn run_worker(
         &self,
         operation_id: &str,
     ) -> Result<(), layer2_core::StoreError> {
-        self.run_claimed(operation_id, false, None).await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn recheck_connection(
-        &self,
-        operation_id: &str,
-    ) -> Result<(), layer2_core::StoreError> {
-        // The worker rechecks repository and Sandbox connection authority
-        // through the normal preparation path before allocating anything.
-        self.run_claimed(operation_id, true, None).await
-    }
-
-    async fn run_claimed(
-        &self,
-        operation_id: &str,
-        connection_wait: bool,
-        takeover: Option<&LifecycleTakeover>,
-    ) -> Result<(), layer2_core::StoreError> {
-        let record = if let Some(previous) = takeover {
-            self.take_over_lifecycle(previous).await?
-        } else {
-            self.operations
-                .claim_for_member(operation_id, self.lifecycle_member()?, connection_wait)
-                .await?
+        let Some(record) = self.operations.claim(operation_id).await? else {
+            return Ok(());
         };
-        match record {
-            Some(record) => self.run_owned_lifecycle(record).await,
-            None => Ok(()),
-        }
-    }
-
-    async fn run_owned_lifecycle(
-        &self,
-        record: LifecycleRecord,
-    ) -> Result<(), layer2_core::StoreError> {
         let lease = record.lease()?;
         let creation_fence = record.creation_fence.clone().map(|mut fence| {
             fence.lifecycle_lease = Some((lease.id.clone(), lease.token.clone()));
@@ -358,32 +206,21 @@ impl InlineAgentLifecycle {
             .await?;
             self.provision(&caller, input).await
         };
-        // Confirm the returned claim before the worker begins. Once it is
-        // running, renewal and provisioning must both make progress while a
-        // child transaction holds the outer claim row.
-        let renew = || async {
-            tokio::time::timeout(Duration::from_secs(2), self.operations.renew(&lease))
-                .await
-                .map_err(|_| {
-                    layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into())
-                })?
-        };
-        renew().await?;
-        let renewal = async {
-            let start = tokio::time::Instant::now() + HEARTBEAT;
-            let mut heartbeat = tokio::time::interval_at(start, HEARTBEAT);
-            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                heartbeat.tick().await;
-                if let Err(error) = renew().await {
-                    return error;
-                }
+        tokio::pin!(work);
+        // Claim delivery can itself be delayed. Reconfirm the captured token
+        // before polling provider work, then bound every renewal wait.
+        let mut heartbeat = tokio::time::interval(HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                _ = heartbeat.tick() => {
+                    tokio::time::timeout(Duration::from_secs(5), self.operations.renew(&lease))
+                        .await
+                        .map_err(|_| layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into()))??;
+                },
+                result = &mut work => break result,
             }
-        };
-        let outcome = tokio::select! {
-            biased;
-            error = renewal => return Err(error),
-            result = work => result,
         };
         match outcome {
             Ok(agent_id) => self.operations.succeed(&lease, &agent_id).await,
@@ -465,34 +302,6 @@ impl InlineAgentLifecycle {
                 )
                 .await
             }
-        }
-    }
-}
-
-#[cfg(test)]
-impl InlineAgentLifecycle {
-    pub(super) async fn resume_fixture_worker(
-        &self,
-        owner: &SubjectId,
-        pending_id: &str,
-    ) -> crate::store::LifecycleRecord {
-        let progress = async {
-            loop {
-                let row = self
-                    .operations
-                    .read_for_owner(owner, pending_id)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                if row.agent_id.is_some() {
-                    break row;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        };
-        tokio::select! {
-            result = self.recheck_connection(pending_id) => panic!("worker exited before binding its Agent: {result:?}"),
-            row = tokio::time::timeout(Duration::from_secs(10), progress) => row.unwrap(),
         }
     }
 }

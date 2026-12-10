@@ -250,10 +250,7 @@ async fn reconciliation_owner_page_rechecks_expiry_and_local_slots() {
     let mut owners = coordinator
         .observe_foreign_reconciliation_owners([&first, &handoff, &expiring])
         .await;
-    let first_deadline = coordinator
-        .foreign_reconciliation_defer_until(&mut owners, &first)
-        .expect("live foreign lease returns its wake deadline");
-    assert!(first_deadline > tokio::time::Instant::now());
+    assert!(coordinator.defer_reconciliation_for_foreign_owner(&mut owners, &first));
     assert!(!coordinator.defer_reconciliation_for_foreign_owner(&mut owners, &first));
 
     foreign.begin_drain().await;

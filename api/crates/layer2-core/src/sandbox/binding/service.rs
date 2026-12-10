@@ -349,12 +349,8 @@ impl BindingService {
             } else {
                 conversation_id
             };
-            match binding.state {
-                BindingState::Ready => {}
-                BindingState::Provisioning => return Err(BindingError::Conflict),
-                BindingState::Retired | BindingState::Failed { .. } => {
-                    return Err(BindingError::ResourcesUnavailable);
-                }
+            if binding.state != BindingState::Ready {
+                return Err(BindingError::Conflict);
             }
             let resets = self.store.conversation_reset_state(id).await?;
             let head = resets.head(binding.generation, conversation_id);
@@ -369,11 +365,7 @@ impl BindingService {
                     value.state,
                     BindingConversationState::Retiring | BindingConversationState::Retired
                 ) {
-                    return Err(if binding.existing_agent.is_some() {
-                        BindingError::ResourcesUnavailable
-                    } else {
-                        BindingError::Conflict
-                    });
+                    return Err(BindingError::Conflict);
                 }
                 return Ok((value, false));
             }

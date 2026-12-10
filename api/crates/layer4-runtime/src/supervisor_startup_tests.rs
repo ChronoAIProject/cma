@@ -235,34 +235,6 @@ async fn early_desktop_child_exit_fails_fast_without_waiting_for_startup_budget(
     assert_desktop_failed(&supervisor);
 }
 
-async fn serve(
-    supervisor: &Arc<Supervisor>,
-) -> (
-    std::net::SocketAddr,
-    tokio::task::JoinHandle<()>,
-    reqwest::Client,
-) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let app = crate::link::router(Arc::clone(supervisor));
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    (address, server, client)
-}
-
-async fn readiness(client: &reqwest::Client, address: std::net::SocketAddr) -> serde_json::Value {
-    client
-        .get(format!("http://{address}/readyz"))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
     let (_root, supervisor) = startup(true, false);
@@ -274,10 +246,25 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
     .await
     .unwrap();
 
-    let (address, server, client) = serve(&supervisor).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // Control plane is immediately serving while desktop is still starting.
-    let readyz = readiness(&client, address).await;
+    let readyz: serde_json::Value = client
+        .get(format!("http://{address}/readyz"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(readyz["status"], "ready");
     assert_eq!(readyz["desktop"], "starting");
 
@@ -350,7 +337,16 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
             .await
             .unwrap()
     );
-    let readyz = readiness(&client, address).await;
+    let readyz: serde_json::Value = client
+        .get(format!("http://{address}/readyz"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(readyz["desktop"], "ready");
     let generation = supervisor
         .desktop_generation()
@@ -388,9 +384,24 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
             .unwrap()
     );
 
-    let (address, server, client) = serve(&supervisor).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-    let readyz = readiness(&client, address).await;
+    let readyz: serde_json::Value = client
+        .get(format!("http://{address}/readyz"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(readyz["desktop"], "failed");
 
     let status_frame = RequestFrame::RuntimeStatus(RuntimeStatusRequest {
@@ -471,7 +482,13 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
 #[tokio::test]
 async fn non_machine_runtime_refuses_desktop_challenge_with_not_found() {
     let (_root, supervisor) = startup(false, false);
-    let (address, server, client) = serve(&supervisor).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let challenge = DesktopChallengeRequest {
         sandbox_id: supervisor.config.sandbox_id.clone(),
         runtime_id: "startup-fixture".into(),

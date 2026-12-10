@@ -1,6 +1,5 @@
 use super::freeze::{Manifest, MeasuredPublication};
 use super::*;
-use layer2_core::operation_keys::DeterministicKeyTree;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -155,16 +154,14 @@ impl CaptureStore {
             .map_err(|_| corrupt())?,
         );
         let bytes = serde_json::to_vec(&manifest).map_err(|_| corrupt())?;
-        let identity =
-            DeterministicKeyTree::new(&stream.id, request.key(&stream.namespace)?, head.revision);
         Ok(MeasuredPublication {
             manifest,
             digest: hash(&bytes),
             bytes,
             result_digest: Some(result_digest),
             fact_id: head.fact_id,
-            event_id: super::super::payload::billing_id(&identity, "repair-event", ""),
-            opening_id: super::super::payload::billing_id(&identity, "repair-opening", ""),
+            event_id: uuid::Uuid::new_v4().to_string(),
+            opening_id: uuid::Uuid::new_v4().to_string(),
         })
     }
 }

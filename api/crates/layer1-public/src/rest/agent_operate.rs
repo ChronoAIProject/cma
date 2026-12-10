@@ -5,13 +5,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
-    Extension, Json, Router,
+    Json, Router,
 };
-use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::{AgentMessageOutcome, AgentStopReason};
 use layer2_core::AgentId;
-
-use super::agent_command_admission::AdmissionCaller;
 
 use super::agent_openapi_shapes::{
     AgentTextRequest, ApprovalDecisionRequest, InputAcceptedView, StopAgentRequest,
@@ -48,7 +45,6 @@ pub(crate) async fn input(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
-    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
     body: Result<RequestBody<AgentTextRequest>, BodyProblem>,
@@ -56,10 +52,7 @@ pub(crate) async fn input(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            AdmissionCaller {
-                resource,
-                opening: opening.as_ref().map(|Extension(proof)| proof),
-            },
+            resource,
             key,
             format!("agent:input:{id}"),
             AgentId(id),
@@ -105,7 +98,6 @@ pub(crate) async fn steer(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
-    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
     body: Result<RequestBody<AgentTextRequest>, BodyProblem>,
@@ -113,10 +105,7 @@ pub(crate) async fn steer(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            AdmissionCaller {
-                resource,
-                opening: opening.as_ref().map(|Extension(proof)| proof),
-            },
+            resource,
             key,
             format!("agent:steer:{id}"),
             AgentId(id),
@@ -157,17 +146,13 @@ pub(crate) async fn interrupt(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
-    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
     key: IdempotencyKey,
 ) -> Response {
     if state.commands.is_some() {
         return super::agent_command_admission::without_body(
             &state,
-            AdmissionCaller {
-                resource,
-                opening: opening.as_ref().map(|Extension(proof)| proof),
-            },
+            resource,
             key,
             format!("agent:interrupt:{id}"),
             AgentId(id),
@@ -209,7 +194,6 @@ pub(crate) async fn approval(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
-    opening: Option<Extension<OpeningAccountStanding>>,
     Path((id, request_id)): Path<(String, String)>,
     key: IdempotencyKey,
     body: Result<RequestBody<ApprovalDecisionRequest>, BodyProblem>,
@@ -217,10 +201,7 @@ pub(crate) async fn approval(
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,
-            AdmissionCaller {
-                resource,
-                opening: opening.as_ref().map(|Extension(proof)| proof),
-            },
+            resource,
             key,
             operation_scope("agent:approval", &[&id, &request_id]),
             AgentId(id),

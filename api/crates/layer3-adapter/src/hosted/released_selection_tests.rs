@@ -1,13 +1,16 @@
 //! Native pool selection labels the image of the release new work was admitted against.
 use std::sync::{Arc, Mutex};
 
-use super::{HostedBackend, HostedDeployment, HostedMutation, HostedMutationReceipt};
+use tokio::sync::mpsc;
+
+use super::{HostedBackend, HostedDeployment};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{RequestFrame, ResponseFrame};
+use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
 use crate::{
-    HomeVolumePolicy, HomeVolumeRequest, ReleasedRuntime, Result, RuntimeHandle, RuntimeImage,
-    RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
+    AgentLaunch, ConversationChannel, ConversationUpdate, HomeVolumePolicy, HomeVolumeRequest,
+    ReleasedRuntime, Result, RuntimeHandle, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter,
+    SandboxSpec,
 };
 
 #[derive(Default)]
@@ -39,11 +42,14 @@ impl HostedBackend for RecordingBackend {
     ) -> Result<ResponseFrame> {
         unimplemented!("selection only")
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _handle: &RuntimeHandle,
-        _request: &HostedMutation,
-    ) -> Result<HostedMutationReceipt> {
+        _launch: FencedRequest<AgentLaunch>,
+        _resume_conversation: Option<String>,
+        _settings: super::HostedAgentOpenSettings,
+        _updates: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         unimplemented!("selection only")
     }
     async fn teardown(&self, _handle: &RuntimeHandle) -> Result<()> {

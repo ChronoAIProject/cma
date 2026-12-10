@@ -115,17 +115,15 @@ async fn websocket(
         Err(error) => return websocket_problem(error, &headers),
     };
     let permit = crate::request_custody::retain();
-    let drain = crate::request_custody::drain();
     // Axum calls exactly one callback. Either path owns the connection until
     // its renewal task and close have settled.
-    let pending = Arc::new(Mutex::new(Some((connection, permit, drain))));
+    let pending = Arc::new(Mutex::new(Some((connection, permit))));
     let failed_connection = pending.clone();
     let cleanup_service = state.service.clone();
     ws.max_message_size(8 * 1024 * 1024)
         .max_frame_size(8 * 1024 * 1024)
         .on_failed_upgrade(move |_| {
-            let (mut connection, permit, _drain) =
-                failed_connection.lock().unwrap().take().unwrap();
+            let (mut connection, permit) = failed_connection.lock().unwrap().take().unwrap();
             tokio::spawn(async move {
                 let _permit = permit;
                 cleanup_service.close_connection(&mut connection).await;
@@ -133,9 +131,9 @@ async fn websocket(
             });
         })
         .on_upgrade(move |socket| async move {
-            let (connection, permit, drain) = pending.lock().unwrap().take().unwrap();
+            let (connection, permit) = pending.lock().unwrap().take().unwrap();
             let _permit = permit;
-            relay(state.service, caller, id, socket, connection, drain).await;
+            relay(state.service, caller, id, socket, connection).await;
         })
         .into_response()
 }
@@ -146,11 +144,10 @@ async fn relay(
     id: AgentId,
     socket: WebSocket,
     mut connection: DesktopConnection,
-    drain: Option<tokio::sync::watch::Receiver<bool>>,
 ) {
     let (mut sink, mut source) = socket.split();
     let mut observation = RelayObservation::start();
-    let reason = relay_frames_with_drain(
+    let reason = relay_frames(
         &mut sink,
         &mut source,
         &mut DesktopRelay {
@@ -160,7 +157,6 @@ async fn relay(
             connection: &mut connection,
         },
         &mut observation,
-        drain,
     )
     .await;
     observation.finish(reason);
@@ -214,7 +210,6 @@ impl RelayRuntime for DesktopRelay<'_> {
     }
 }
 
-#[cfg(test)]
 async fn relay_frames<S, R, E>(
     sink: &mut S,
     source: &mut R,
@@ -226,37 +221,11 @@ where
     S::Error: Send,
     R: Stream<Item = Result<Message, E>> + Unpin,
 {
-    relay_frames_with_drain(sink, source, runtime, observation, None).await
-}
-
-async fn wait_drain(drain: Option<&mut tokio::sync::watch::Receiver<bool>>) {
-    match drain {
-        Some(rx) => {
-            let _ = rx.wait_for(|draining| *draining).await;
-        }
-        None => std::future::pending::<()>().await,
-    }
-}
-
-async fn relay_frames_with_drain<S, R, E>(
-    sink: &mut S,
-    source: &mut R,
-    runtime: &mut impl RelayRuntime,
-    observation: &mut RelayObservation<'_>,
-    mut drain: Option<tokio::sync::watch::Receiver<bool>>,
-) -> CloseReason
-where
-    S: Sink<Message> + Unpin + Send,
-    S::Error: Send,
-    R: Stream<Item = Result<Message, E>> + Unpin,
-{
     let mut authorization = tokio::time::interval(Duration::from_secs(30));
     let lifetime = tokio::time::sleep(Duration::from_secs(30 * 60));
     tokio::pin!(lifetime);
     loop {
         tokio::select! {
-            biased;
-            _ = wait_drain(drain.as_mut()) => return CloseReason::RuntimeClosed,
             _ = &mut lifetime => return CloseReason::Lifetime,
             _ = authorization.tick() => {
                 if !observation.check_authorization(runtime.still_authorized()).await {

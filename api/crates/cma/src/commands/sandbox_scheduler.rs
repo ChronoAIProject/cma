@@ -62,7 +62,7 @@ impl SandboxControlScheduler {
             worker,
             interval: Duration::from_secs(1),
             concurrency: 8,
-            drain_timeout: Duration::from_secs(3),
+            drain_timeout: Duration::from_secs(25),
         }
     }
 

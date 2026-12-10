@@ -58,16 +58,12 @@ impl TeardownTiming {
 
 pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
     match error {
-        AdapterError::StaleFence { .. } => "stale_fence",
-        AdapterError::InitializeWorkspaceDiscarded(_) => "workspace_initialize_discarded",
         AdapterError::AccessRevoked => "access_revoked",
         AdapterError::Unavailable(_) | AdapterError::RuntimeStartupHold(_) => "unavailable",
         AdapterError::NativeClaimNotReady(_) => "claim_pending",
         AdapterError::NativePoolDefinitionAbsent { .. } => "pool_definition_absent",
         AdapterError::RuntimeLedgerHold(_) => "ledger_hold",
-        AdapterError::RuntimeCapacity(_)
-        | AdapterError::AtCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted => "capacity",
+        AdapterError::RuntimeCapacity(_) | AdapterError::AtCapacity(_) => "capacity",
         AdapterError::InputAuthorityUnavailable(_) | AdapterError::PromptNotWritten(_) => {
             "authority_unavailable"
         }
@@ -85,7 +81,6 @@ pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
         | AdapterError::OperationIdentityConflict(_)
         | AdapterError::Unsupported(_) => "rejected",
         AdapterError::RuntimeContractMismatch(_) => "contract_mismatch",
-        AdapterError::RuntimeTargetStartupExited(_) => "target_startup_exited",
     }
 }
 

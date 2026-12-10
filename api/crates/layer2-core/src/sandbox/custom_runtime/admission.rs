@@ -1,10 +1,7 @@
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
-use crate::sandbox::lifecycle::{
-    admit, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
-};
 use crate::sandbox::{
     Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxStatus,
+    SandboxStatus, SandboxWorkStep,
 };
 use crate::seconds_from_rfc3339;
 
@@ -38,27 +35,20 @@ impl Sandbox {
                 if update.failure.is_none() {
                     return Ok(false);
                 }
-                if !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-                    || self.work.lease.is_some()
-                    || update.target_version != request.target_image
-                    || self.operation_lease().is_none_or(|lease| {
-                        lease.op_kind != MajorOpKind::UpdateSandboxImage
-                            || lease.phase != OpExecPhase::FencingRollback
-                    })
+                if self.work.lease.is_some()
+                    || self.admitted_runtime_update_target() != Some(request.target_image.as_str())
                 {
                     return Err(invalid());
                 }
                 let mut next = self.clone();
-                let update = next
-                    .lifecycle
+                next.lifecycle
                     .runtime_update
                     .as_mut()
                     .and_then(|state| state.request.as_mut())
-                    .ok_or_else(invalid)?;
-                update.started_at = None;
-                update.failed_at = None;
-                update.failure = None;
-                next.lifecycle.settled_rollback_update = false;
+                    .ok_or_else(invalid)?
+                    .failure = None;
+                next.work
+                    .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
                 next.touch_custom_runtime(at)?;
                 *self = next;
                 return Ok(true);
@@ -67,35 +57,31 @@ impl Sandbox {
                 return Err(invalid());
             }
         }
-        let in_flight_update_target = self
-            .open_runtime_update_request()
-            .map(|update| update.target_version.as_str());
-        let decision = admit(
-            AdmissionState {
-                sandbox: self.status,
-                in_flight_update_target,
-                has_working_agent: false,
-            },
-            AdmissionRequest::Update {
-                target_image: &request.target_image,
-            },
-        );
         if self.revision != request.expected_revision
             || self.effective_custom_runtime_image() != Some(request.expected_image.as_str())
-            || decision != AdmissionDecision::Admit
-            || self.in_flight_operation().is_some()
+            || !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+            || self.lifecycle.operation.is_some()
             || self.lifecycle.checkpoint_capture.is_some()
             || self.lifecycle.runtime_provision.is_some()
             || self.lifecycle.unpublished_recovery.is_some()
             || self.work.lease.is_some()
-            || self.credential.pending.is_some()
-            || in_flight_update_target.is_some()
+            || !matches!(
+                self.work.step,
+                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
+            )
+            || self
+                .runtime_update_request()
+                .is_some_and(|update| update.completed_at.is_none())
         {
             return Err(invalid());
         }
         let home = self.lifecycle.home.as_ref().ok_or_else(invalid)?;
         let binding = self.retained_runtime_binding().ok_or_else(invalid)?;
-        if home.retained_native_claim().is_none()
+        if home.released
+            || home
+                .native_pool
+                .as_ref()
+                .is_none_or(|native| native.cleaned || native.cleanup.is_some())
             || binding.runtime_version != request.expected_image
         {
             return Err(invalid());
@@ -108,7 +94,6 @@ impl Sandbox {
             .filter(|generation| *generation > 0)
             .ok_or_else(invalid)?;
         let mut next = self.clone();
-        next.lifecycle.settled_rollback_update = false;
         next.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
             checked_at: at.clone(),
             observed_version: request.target_image.clone(),
@@ -118,7 +103,6 @@ impl Sandbox {
                 automatic: false,
                 started_at: None,
                 completed_at: None,
-                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

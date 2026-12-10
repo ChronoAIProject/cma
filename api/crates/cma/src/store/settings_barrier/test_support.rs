@@ -110,9 +110,7 @@ impl Pause {
                                 && command.contains_key("autocommit")
                         }
                         Some(Point::Fence) => {
-                            (command.get_str("update").ok() == Some("platform_settings")
-                                || command.get_str("findAndModify").ok()
-                                    == Some("platform_settings"))
+                            command.get_str("update").ok() == Some("platform_settings")
                                 && command.contains_key("autocommit")
                         }
                         Some(Point::CommitAck) => event.command_name == "commitTransaction",

@@ -134,7 +134,6 @@ async fn unanswered_checks_are_single_flight_bounded_cancelled_and_recover() {
 #[tokio::test(start_paused = true)]
 async fn stale_success_fails_closed_even_if_the_monitor_stops() {
     let (_sender, state) = watch::channel(Some(CompletedCheck {
-        started: Instant::now(),
         completed: Instant::now(),
         checked_at: "2026-11-05T00:00:00Z".into(),
         duration_ms: 5,
@@ -149,22 +148,17 @@ async fn stale_success_fails_closed_even_if_the_monitor_stops() {
             diagnostics: None,
             backend_free: true,
             runtime_release: None,
-            startup_check: None,
         }),
     ];
     for app in &apps {
-        for path in ["/ready", "/readyz"] {
-            assert_eq!(response(app, path).await.0, StatusCode::OK);
-        }
+        assert_eq!(response(app, "/ready").await.0, StatusCode::OK);
     }
     tick(MAX_CHECK_AGE).await;
     for app in &apps {
-        for path in ["/ready", "/readyz"] {
-            let (status, body) = response(app, path).await;
-            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-            assert_eq!(body["dependency"]["reason"], "stale");
-            assert_eq!(body["dependency"]["age_ms"], 5000);
-        }
+        let (status, body) = response(app, "/ready").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["dependency"]["reason"], "stale");
+        assert_eq!(body["dependency"]["age_ms"], 5000);
         assert_eq!(response(app, "/livez").await.0, StatusCode::OK);
     }
 }
@@ -198,7 +192,7 @@ async fn dropping_the_router_cancels_the_inflight_check_and_stops_retries() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn execution_capability_is_separate_from_store_and_optional_workers() {
+async fn execution_capability_is_separate_from_store_and_optional_warm_capacity() {
     let probe = Arc::new(Probe::default());
     let workers = crate::worker_supervision::Workers::new();
     let app = router_with_workers(probe.clone(), workers.clone(), None);
@@ -221,7 +215,10 @@ async fn execution_capability_is_separate_from_store_and_optional_workers() {
         activity.waiting(Duration::from_secs(1), "execution_slots");
     }
     assert_eq!(response(&app, "/ready").await.0, StatusCode::OK);
-    assert_eq!(workers.get("outbox").snapshot().state, "starting");
+    assert_eq!(
+        workers.get("native_warm_pools").snapshot().state,
+        "starting"
+    );
     let calls = probe.calls.load(Ordering::SeqCst);
     for _ in 0..50 {
         assert_eq!(response(&app, "/ready").await.0, StatusCode::OK);

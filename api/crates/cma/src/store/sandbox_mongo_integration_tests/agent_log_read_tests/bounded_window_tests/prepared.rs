@@ -12,7 +12,7 @@ impl Fixture {
         let count = agent.conversation.last_seq;
         assert!(count >= 6);
         agent.status = AgentStatus::Ready;
-        agent.work = AgentWorkState::settled(NOW.into());
+        agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
         agent.conversation.conversation_id = Some("cnv_window".into());
         agent.conversation.runtime_generation = Some(1);
         agent.revision += 1;
@@ -323,7 +323,9 @@ impl LogReadIntegrity for AppendAfterProof {
             .append_agent_log(
                 id,
                 NOW.into(),
-                AgentLogKind::AvailableCommandsSet { commands: vec![] },
+                AgentLogKind::WorkStepCompleted {
+                    step: AgentWorkStep::None,
+                },
             )
             .await?;
         Ok(head)

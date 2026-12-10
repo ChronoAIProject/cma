@@ -7,15 +7,16 @@ pub(super) enum Phase {
     Inventory,
     Authority,
     Bindings,
-    OrphanInventory,
-    OrphanAuthority,
     Runtimes,
+    ClaimInventory,
+    Claims,
     HomeInventory,
+    Homes,
     PlatformSpend,
     Policy,
     Candidates,
     Profiles,
-    ManualUpdate,
+    RuntimeUpdates,
     IdlePause,
     Complete,
 }
@@ -26,25 +27,19 @@ impl Phase {
             Self::Inventory => "runtime_inventory",
             Self::Authority => "authority",
             Self::Bindings => "bindings",
-            Self::OrphanInventory => "orphan_inventory",
-            Self::OrphanAuthority => "orphan_authority",
             Self::Runtimes => "runtime_cleanup",
+            Self::ClaimInventory => "claim_inventory",
+            Self::Claims => "claim_cleanup",
             Self::HomeInventory => "home_inventory",
+            Self::Homes => "home_cleanup",
             Self::PlatformSpend => "platform_spend",
             Self::Policy => "policy",
             Self::Candidates => "maintenance_candidates",
             Self::Profiles => "profiles",
-            Self::ManualUpdate => "manual_update",
+            Self::RuntimeUpdates => "runtime_updates",
             Self::IdlePause => "idle_pause",
             Self::Complete => "complete",
         }
-    }
-
-    pub(super) fn is_orphan_scan(self) -> bool {
-        matches!(
-            self,
-            Self::OrphanInventory | Self::OrphanAuthority | Self::Runtimes | Self::HomeInventory
-        )
     }
 }
 
@@ -74,9 +69,6 @@ impl Default for Telemetry {
 impl Telemetry {
     pub(super) fn attempt(&mut self) -> Attempt<'_> {
         self.attempts += 1;
-        if self.attempts == 1 {
-            tracing::info!(parent: None, "sandbox maintenance sweep started");
-        }
         Attempt {
             sweep: self,
             started: Instant::now(),
@@ -123,48 +115,19 @@ impl Drop for Attempt<'_> {
         // Also observe time spent in a cancelled/failed operation, without
         // claiming its uncertain effects as processed items.
         self.record(0);
-        for (scope, phases) in [
-            ("shard", &[Phase::Authority, Phase::Candidates][..]),
-            (
-                "global",
-                &[
-                    Phase::OrphanInventory,
-                    Phase::OrphanAuthority,
-                    Phase::Runtimes,
-                    Phase::HomeInventory,
-                ][..],
-            ),
-        ] {
-            let rows = phases
-                .iter()
-                .map(|phase| self.samples[*phase as usize].items)
-                .sum::<u64>();
-            let elapsed: Duration = phases
-                .iter()
-                .map(|phase| self.samples[*phase as usize].elapsed)
-                .sum();
-            if phases
-                .iter()
-                .any(|phase| self.samples[*phase as usize].operations > 0)
-            {
-                metrics::counter!("cma_reconciliation_sweeps_total", "scope" => scope, "outcome" => self.reason).increment(1);
-                metrics::counter!("cma_reconciliation_rows_total", "scope" => scope)
-                    .increment(rows);
-                metrics::histogram!("cma_reconciliation_sweep_seconds", "scope" => scope, "outcome" => self.reason).record(elapsed.as_secs_f64());
-            }
-        }
         for phase in [
             Phase::Inventory,
             Phase::Authority,
             Phase::Bindings,
-            Phase::OrphanInventory,
-            Phase::OrphanAuthority,
             Phase::Runtimes,
+            Phase::ClaimInventory,
+            Phase::Claims,
             Phase::HomeInventory,
+            Phase::Homes,
             Phase::Policy,
             Phase::Candidates,
             Phase::Profiles,
-            Phase::ManualUpdate,
+            Phase::RuntimeUpdates,
             Phase::IdlePause,
         ] {
             let sample = self.samples[phase as usize];

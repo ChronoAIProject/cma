@@ -36,36 +36,35 @@ async fn verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_
         .retire_suspended(&handle, &request, &home)
         .await
         .is_err());
+    let pod = "/api/v1/namespaces/cma-test/pods/retiring-original";
     {
-        let state = fixture.state.lock().unwrap();
+        let mut state = fixture.state.lock().unwrap();
         assert!(!state
             .calls
             .iter()
             .any(|(call, _)| call.starts_with("DELETE ")));
+        state.rows.insert(
+            pod.into(),
+            json!({
+                "apiVersion":"v1", "kind":"Pod", "metadata":{
+                    "name":"retiring-original", "namespace":"cma-test", "uid":"original-pod",
+                    "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                        "name":"warm-member","uid":"member-uid","controller":true}]
+                },
+                "status":{"phase":"Running"}
+            }),
+        );
     }
     client.suspend(&handle, &request).await.unwrap();
-    let pod = "/api/v1/namespaces/cma-test/pods/warm-member";
-    fixture.state.lock().unwrap().rows.insert(
-        pod.into(),
-        json!({
-            "apiVersion":"v1", "kind":"Pod", "metadata":{
-                "name":"warm-member", "namespace":"cma-test", "uid":"original-pod",
-                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-                    "name":"warm-member","uid":"member-uid","controller":true}]
-            },
-            "status":{"phase":"Running"}
-        }),
-    );
-    assert!(tokio::time::timeout(
-        Duration::from_millis(100),
-        client.verify_retirement_suspension(&handle, &request)
-    )
-    .await
-    .is_err());
-    assert!(matches!(
+    for outcome in [
+        client.verify_retirement_suspension(&handle, &request).await,
         client.retire_suspended(&handle, &request, &home).await,
-        Err(AdapterError::Unavailable(reason)) if reason == "native member Pods remain present"
-    ));
+    ] {
+        assert!(matches!(
+            outcome,
+            Err(AdapterError::Unavailable(reason)) if reason == "native member Pods remain present"
+        ));
+    }
     {
         let mut state = fixture.state.lock().unwrap();
         assert!(!state
@@ -219,7 +218,7 @@ async fn fresh_finality_waits_for_owned_pods_regardless_of_tracking_label() {
         .retire_verified(&handle, &request, &home, None)
         .await
         .unwrap();
-    let path = "/api/v1/namespaces/cma-test/pods/warm-member";
+    let path = "/api/v1/namespaces/cma-test/pods/retiring-original";
     let tracking = super::super::super::pods::TRACKING_LABEL;
     for labels in [
         json!({}),
@@ -228,7 +227,7 @@ async fn fresh_finality_waits_for_owned_pods_regardless_of_tracking_label() {
     ] {
         fixture.state.lock().unwrap().rows.insert(path.into(), json!({
             "apiVersion":"v1", "kind":"Pod", "metadata":{
-                "name":"warm-member", "namespace":"cma-test", "uid":"original-pod",
+                "name":"retiring-original", "namespace":"cma-test", "uid":"original-pod",
                 "deletionTimestamp":"2026-01-01T00:00:00Z",
                 "labels":labels,
                 "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]
@@ -242,10 +241,7 @@ async fn fresh_finality_waits_for_owned_pods_regardless_of_tracking_label() {
         .await
         .is_err());
         let state = fixture.state.lock().unwrap();
-        assert!(state
-            .calls
-            .iter()
-            .any(|(call, _)| call.ends_with("/pods/warm-member")));
+        assert!(state.calls.iter().any(|(call, _)| call.ends_with("/pods")));
         assert!(state.calls.iter().all(|(call, _)| call.starts_with("GET ")));
     }
     fixture.state.lock().unwrap().rows.remove(path);
@@ -257,15 +253,15 @@ async fn fresh_finality_waits_for_owned_pods_regardless_of_tracking_label() {
 async fn restarted_verifier_waits_for_original_pod_after_acknowledged_delete() {
     let (fixture, home, request, handle) = bound(true).await;
     const PODS: &str = "/api/v1/namespaces/cma-test/pods";
-    let pod_path = format!("{PODS}/warm-member");
+    let pod_path = format!("{PODS}/retiring-original");
     let original = fixture.state.lock().unwrap().rows[MEMBER].clone();
     fixture.state.lock().unwrap().rows.insert(pod_path.clone(), json!({
         "apiVersion":"v1", "kind":"Pod", "metadata":{
-            "name":"warm-member", "namespace":"cma-test", "uid":"original-pod",
+            "name":"retiring-original", "namespace":"cma-test", "uid":"original-pod",
             "deletionTimestamp":"2026-01-01T00:00:00Z",
             "labels":{super::super::super::pods::TRACKING_LABEL:super::super::super::pods::name_hash("warm-member")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]}}));
-    let pod_read = format!("GET {pod_path}");
+    let pod_read = format!("GET {PODS}");
     let acknowledged = fixture.gate(pod_read.clone(), Some(format!("DELETE {MEMBER}")));
     let deadline = Duration::from_secs(5);
     {
@@ -364,17 +360,25 @@ async fn finality_rejects_replacements_and_incomplete_observations() {
                     state.rows.get_mut(VOLUME).unwrap()["metadata"]["uid"] = json!("replacement");
                 }
                 "pod_page" | "runtime_page" => {
-                    let failed = json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-                        "reason":"InternalError","code":500,"message":"synthetic read failure"});
+                    let complete = json!({"apiVersion":"v1","kind":"List","metadata":{"resourceVersion":"20"},"items":[]});
+                    let mut incomplete = complete.clone();
+                    incomplete["metadata"]["continue"] = json!("more");
+                    if change == "pod_page" {
+                        state.read_replies.push_back((
+                            "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes".into(),
+                            200,
+                            complete,
+                        ));
+                    }
                     state.read_replies.push_back((
                         if change == "pod_page" {
-                            "/api/v1/namespaces/cma-test/pods/warm-member"
+                            "/api/v1/namespaces/cma-test/pods"
                         } else {
-                            MEMBER
+                            "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes"
                         }
                         .into(),
-                        500,
-                        failed,
+                        200,
+                        incomplete,
                     ));
                 }
                 _ => unreachable!(),
@@ -399,7 +403,7 @@ async fn finality_rejects_replacements_and_incomplete_observations() {
 }
 
 #[tokio::test]
-async fn finality_checks_owned_pod_by_direct_get() {
+async fn finality_checks_owned_pods_on_later_pages() {
     let (fixture, home, request, handle) = bound(true).await;
     let runtime = client(&fixture, false);
     runtime
@@ -407,37 +411,48 @@ async fn finality_checks_owned_pod_by_direct_get() {
         .await
         .unwrap();
 
-    let pod_path = "/api/v1/namespaces/cma-test/pods/warm-member";
+    let pods = "/api/v1/namespaces/cma-test/pods";
     let pod = json!({
         "apiVersion":"v1", "kind":"Pod", "metadata":{
-            "name":"warm-member", "namespace":"cma-test", "uid":"survivor-uid",
+            "name":"survivor", "namespace":"cma-test", "uid":"survivor-uid",
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
                 "name":"warm-member","uid":"member-uid","controller":true}]
         }
     });
+    let page = json!({
+        "apiVersion":"v1", "kind":"PodList",
+        "metadata":{"resourceVersion":"100"}, "items":[]
+    });
+    let mut first = page.clone();
+    first["metadata"]["continue"] = json!("next");
+    let mut second = page;
+    second["items"] = json!([pod.clone()]);
     {
         let mut state = fixture.state.lock().unwrap();
         state.calls.clear();
         state.rows.remove(VOLUME).unwrap();
-        state.rows.insert(pod_path.into(), pod);
+        state.rows.insert(format!("{pods}/survivor"), pod);
+        state
+            .read_replies
+            .extend([(pods.into(), 200, first), (pods.into(), 200, second)]);
     }
 
-    let first_get = fixture.gate(format!("GET {pod_path}"), None);
+    let second_page = fixture.gate(format!("GET {pods}"), None);
     let probe = runtime.verify_retired(&handle, &home);
     tokio::pin!(probe);
     tokio::select! {
-        result = &mut probe => panic!("finality resolved before the Pod check: {result:?}"),
-        result = tokio::time::timeout(Duration::from_secs(5), first_get.entered.notified()) => result.unwrap(),
+        result = &mut probe => panic!("finality resolved before the Pod inventory: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), second_page.entered.notified()) => result.unwrap(),
     }
-    first_get.release.notify_one();
+    second_page.release.notify_one();
     assert!(tokio::time::timeout(Duration::from_millis(200), &mut probe)
         .await
         .is_err());
     {
         let mut state = fixture.state.lock().unwrap();
+        assert!(state.read_replies.is_empty());
         assert!(state.calls.iter().all(|(call, _)| call.starts_with("GET ")));
-        assert!(!state.calls.iter().any(|(call, _)| call.ends_with("/pods")));
-        state.rows.remove(pod_path);
+        state.rows.remove(&format!("{pods}/survivor"));
     }
     tokio::time::timeout(Duration::from_secs(5), probe)
         .await
@@ -446,20 +461,21 @@ async fn finality_checks_owned_pod_by_direct_get() {
 }
 
 #[tokio::test]
-async fn finality_reads_home_pvc_by_direct_get_and_refuses_label_less_owned_survivor() {
+async fn finality_reads_every_pvc_page_and_refuses_a_label_less_owned_survivor() {
     let (fixture, home, request, handle) = bound(true).await;
     let runtime = client(&fixture, false);
     runtime
         .retire_verified(&handle, &request, &home, None)
         .await
         .unwrap();
+    const PVCS: &str = "/api/v1/namespaces/cma-test/persistentvolumeclaims";
     let pvc = json!({
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
         "metadata": {
-            "name": "home-warm-member",
+            "name": "extra-volume",
             "namespace": "cma-test",
-            "uid": "pvc-uid",
+            "uid": "extra-volume-uid",
             "deletionTimestamp": "2026-01-01T00:00:00Z",
             "ownerReferences": [{
                 "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
@@ -467,34 +483,75 @@ async fn finality_reads_home_pvc_by_direct_get_and_refuses_label_less_owned_surv
             }]
         }
     });
+    let mut unrelated = pvc.clone();
+    unrelated["metadata"]["name"] = json!("sibling-volume");
+    unrelated["metadata"]["uid"] = json!("sibling-volume-uid");
+    unrelated["metadata"]["ownerReferences"][0]["uid"] = json!("sibling-member-uid");
+    let last = json!({
+        "apiVersion": "v1", "kind": "PersistentVolumeClaimList",
+        "metadata": {"resourceVersion": "100"}, "items": []
+    });
+    let mut first = last.clone();
+    first["metadata"]["continue"] = json!("next");
+    first["items"] = json!([unrelated]);
     {
         let mut state = fixture.state.lock().unwrap();
-        state.rows.insert(VOLUME.into(), pvc);
+        state.rows.remove(VOLUME).unwrap();
         state.calls.clear();
         state.list_queries.clear();
     }
-    assert!(matches!(
-        runtime.verify_retired(&handle, &home).await,
-        Err(AdapterError::Unavailable(reason)) if reason == "native retirement PVCs remain present"
-    ));
-    fixture.state.lock().unwrap().rows.remove(VOLUME).unwrap();
-    fixture.state.lock().unwrap().read_replies.push_back((
-        VOLUME.into(),
-        500,
-        json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-            "reason":"InternalError","code":500,"message":"synthetic pvc read failure"}),
-    ));
-    assert!(matches!(
-        runtime.verify_retired(&handle, &home).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-    runtime.verify_retired(&handle, &home).await.unwrap();
+    for (resource_version, items, expected_refusal) in [
+        (
+            "100",
+            json!([pvc]),
+            Some("native retirement PVCs remain present"),
+        ),
+        (
+            "101",
+            json!([]),
+            Some("native cleanup inventory changed between pages"),
+        ),
+        ("100", json!([]), None),
+    ] {
+        let mut second = last.clone();
+        second["metadata"]["resourceVersion"] = json!(resource_version);
+        second["items"] = items;
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .list_replies
+            .extend([(200, first.clone()), (200, second)]);
+        let result = runtime.verify_retired(&handle, &home).await;
+        match expected_refusal {
+            Some(expected) => assert!(matches!(
+                result,
+                Err(AdapterError::Unavailable(reason)) if reason == expected
+            )),
+            None => result.unwrap(),
+        }
+    }
     let state = fixture.state.lock().unwrap();
-    assert!(state.list_queries.is_empty());
+    assert!(state.list_replies.is_empty());
+    assert_eq!(state.list_queries.len(), 6);
+    assert_eq!(
+        state
+            .calls
+            .iter()
+            .filter(|(call, _)| call.strip_prefix("GET ") == Some(PVCS))
+            .count(),
+        6
+    );
     assert!(state
-        .calls
+        .list_queries
         .iter()
-        .any(|(call, _)| call == &format!("GET {VOLUME}")));
+        .all(|query| !query.contains("labelSelector")));
+    assert!(state
+        .list_queries
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .all(|query| query.contains("continue=next")));
     assert!(state.calls.iter().all(|(call, _)| call.starts_with("GET ")));
 }
 
@@ -507,7 +564,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
     let runtime = client(&fixture, true);
     let transport = ProviderHostedControlTransport::for_agent_sandbox(runtime.clone()).unwrap();
     let pods_path = "/api/v1/namespaces/cma-test/pods";
-    let pod_path = format!("{pods_path}/warm-member");
+    let pod_path = format!("{pods_path}/retiring-original");
     let owner = TransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
         agent_id: "fixture-agent".into(),
@@ -530,7 +587,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
             state.rows.insert(pod_path.clone(), json!({
                 "apiVersion":"v1","kind":"Pod",
                 "metadata":{
-                    "name":"warm-member","namespace":"cma-test","uid":"original-pod",
+                    "name":"retiring-original","namespace":"cma-test","uid":"original-pod",
                     "labels":{
                         OWNER_LABEL:"cma-test",
                         super::super::super::pods::TRACKING_LABEL:super::super::super::pods::name_hash("warm-member")
@@ -557,7 +614,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
             state
                 .calls
                 .iter()
-                .filter(|(call, _)| call == &format!("GET {pod_path}"))
+                .filter(|(call, _)| call == &format!("GET {pods_path}"))
                 .count(),
             6
         );
@@ -569,12 +626,13 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
     let original = fixture.state.lock().unwrap().rows[&pod_path].clone();
     let mut replacement = original.clone();
     replacement["metadata"]["uid"] = json!("replacement");
+    let list = |pod| json!({"apiVersion":"v1","kind":"PodList","metadata":{},"items":[pod]});
     {
         let mut state = fixture.state.lock().unwrap();
         state.read_replies.extend([
-            (pod_path.clone(), 200, original.clone()),
-            (pod_path.clone(), 200, original),
-            (pod_path.clone(), 200, replacement.clone()),
+            (pods_path.into(), 200, list(original.clone())),
+            (pods_path.into(), 200, list(original)),
+            (pods_path.into(), 200, list(replacement.clone())),
         ]);
     }
     assert!(transport
@@ -619,7 +677,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
         panic!("expected an unreachable retirement receiver");
     };
     assert!(runtime.validate_request(&handle, &request).await.is_err());
-    let deleted = fixture.gate(format!("GET {pod_path}"), Some(format!("DELETE {MEMBER}")));
+    let deleted = fixture.gate(format!("GET {pods_path}"), Some(format!("DELETE {MEMBER}")));
     let retirement = runtime.retire_verified(&handle, &request, &home, Some(&proved));
     tokio::pin!(retirement);
     let deadline = Duration::from_secs(5);

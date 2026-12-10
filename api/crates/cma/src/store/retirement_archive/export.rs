@@ -1,7 +1,7 @@
 //! A consistent snapshot of the complete declared service namespace closure.
 //! No projections discard record fields. Unknown external storage fails closed.
 use super::*;
-use crate::retirement_archive::{DatabaseRecord, ExternalRecord, Manifest};
+use crate::retirement_archive::{DatabaseRecord, ExternalRecord};
 use layer2_core::document_artifacts::{DocumentBlobStore, StoredDocument};
 use layer3_adapter::permanent_custody::PermanentCustody;
 use sha2::{Digest, Sha256};
@@ -10,125 +10,12 @@ const MAX_DOCUMENTS: u64 = 2_000_000;
 const MAX_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const CHUNK: usize = 4 * 1024 * 1024;
 
-/// Read the Mongo census against the retained receipt without creating new custody.
-pub(crate) async fn read_census(
-    store: &ArchiveStore,
-    request: &Request,
-    bytes: &[u8],
-    custody: &dyn PermanentCustody,
-    blobs: Option<&dyn DocumentBlobStore>,
-    historical: &Manifest,
-) -> Result<(Vec<DatabaseRecord>, Vec<ExternalRecord>)> {
-    if historical.operation_id != request.operation_id
-        || historical.request_sha256 != digest(bytes)
-        || historical.original_source.sha256 != request.source_sha256
-    {
-        return Err(REFUSED);
-    }
-    super::schema::validate_manifest_census(historical)?;
-    enumerate(
-        store,
-        request,
-        bytes,
-        custody,
-        blobs,
-        Receipts::Historical(historical),
-    )
-    .await
-}
-
-#[cfg(test)]
 pub(crate) async fn capture(
     store: &ArchiveStore,
     request: &Request,
     bytes: &[u8],
     custody: &dyn PermanentCustody,
     blobs: Option<&dyn DocumentBlobStore>,
-) -> Result<(Vec<DatabaseRecord>, Vec<ExternalRecord>)> {
-    enumerate(store, request, bytes, custody, blobs, Receipts::Fixture).await
-}
-
-#[derive(Clone, Copy)]
-enum Receipts<'a> {
-    Historical(&'a Manifest),
-    #[cfg(test)]
-    Fixture,
-}
-
-impl Receipts<'_> {
-    async fn chunk(
-        self,
-        custody: &dyn PermanentCustody,
-        _operation_id: &str,
-        record: &DatabaseRecord,
-        data: Vec<u8>,
-    ) -> Result<Option<ObjectReceipt>> {
-        match self {
-            Self::Historical(manifest) => {
-                let Some(old) = manifest
-                    .database
-                    .iter()
-                    .find(|row| row.collection == record.collection)
-                else {
-                    // The content digest identifies nonempty post-archive namespaces.
-                    return Ok(None);
-                };
-                let receipt = old.objects.get(record.objects.len()).ok_or(REFUSED)?;
-                check_object(custody, receipt, &data).await?;
-                Ok(Some(receipt.clone()))
-            }
-            #[cfg(test)]
-            Self::Fixture => custody.retain(_operation_id, data).await.map(Some),
-        }
-    }
-
-    async fn external(
-        self,
-        custody: &dyn PermanentCustody,
-        _operation_id: &str,
-        key: &str,
-        data: Vec<u8>,
-    ) -> Result<ObjectReceipt> {
-        match self {
-            Self::Historical(manifest) => {
-                let previous = manifest
-                    .external
-                    .iter()
-                    .find(|record| record.key == key)
-                    .ok_or(REFUSED)?;
-                if previous.sha256 != digest(&data) {
-                    return Err(REFUSED);
-                }
-                check_object(custody, &previous.object, &data).await?;
-                Ok(previous.object.clone())
-            }
-            #[cfg(test)]
-            Self::Fixture => custody.retain(_operation_id, data).await,
-        }
-    }
-}
-
-async fn check_object(
-    custody: &dyn PermanentCustody,
-    receipt: &ObjectReceipt,
-    source: &[u8],
-) -> Result<()> {
-    if receipt.bytes != source.len() as u64
-        || digest(source) != receipt.sha256
-        || custody.read(receipt).await? != source
-    {
-        return Err(REFUSED);
-    }
-    Ok(())
-}
-
-async fn enumerate(
-    store: &ArchiveStore,
-    request: &Request,
-    bytes: &[u8],
-    custody: &dyn PermanentCustody,
-    blobs: Option<&dyn DocumentBlobStore>,
-    receipts: Receipts<'_>,
 ) -> Result<(Vec<DatabaseRecord>, Vec<ExternalRecord>)> {
     let original = store.original(request, bytes).await?;
     let original: Document =
@@ -158,8 +45,6 @@ async fn enumerate(
     {
         return Err(REFUSED);
     }
-    super::census_catalog::require_settled_debt(&store.database, &request.sandbox_id, &mut session)
-        .await?;
     let closure =
         super::census::identities(&store.database, &request.sandbox_id, &mut session).await?;
     super::census::validate_catalog()?;
@@ -220,8 +105,7 @@ async fn enumerate(
             let raw = cursor.deserialize_current().map_err(|_| REFUSED)?;
             let document = Document::try_from(&raw).map_err(|_| REFUSED)?;
             if name == crate::document_artifacts::COLLECTION {
-                external
-                    .extend(document_objects(&document, custody, blobs, request, receipts).await?);
+                external.extend(document_objects(&document, custody, blobs, request).await?);
             }
             let data = if name == "sandboxes" {
                 mongodb::bson::serialize_to_vec(&original).map_err(|_| REFUSED)?
@@ -238,27 +122,18 @@ async fn enumerate(
             hasher.update(&data);
             // Whole BSON documents retain their native length framing and bytes.
             if chunk.len() + data.len() > CHUNK && !chunk.is_empty() {
-                if let Some(receipt) = receipts
-                    .chunk(
-                        custody,
-                        &request.operation_id,
-                        &record,
-                        std::mem::take(&mut chunk),
-                    )
-                    .await?
-                {
-                    record.objects.push(receipt);
-                }
+                record.objects.push(
+                    custody
+                        .retain(&request.operation_id, std::mem::take(&mut chunk))
+                        .await?,
+                );
             }
             chunk.extend(data);
         }
         if !chunk.is_empty() {
-            if let Some(receipt) = receipts
-                .chunk(custody, &request.operation_id, &record, chunk)
-                .await?
-            {
-                record.objects.push(receipt);
-            }
+            record
+                .objects
+                .push(custody.retain(&request.operation_id, chunk).await?);
         }
         record.sha256 = format!("{:x}", hasher.finalize());
         records.push(record);
@@ -272,7 +147,6 @@ async fn document_objects(
     custody: &dyn PermanentCustody,
     blobs: Option<&dyn DocumentBlobStore>,
     request: &Request,
-    receipts: Receipts<'_>,
 ) -> Result<Vec<ExternalRecord>> {
     // A deleted Document retains immutable revision metadata, but its source
     // bytes have no archive publication right. They may already be reclaimed.
@@ -299,11 +173,9 @@ async fn document_objects(
             return Err(REFUSED);
         }
         result.push(ExternalRecord {
-            object: receipts
-                .external(custody, &request.operation_id, &revision.object_key, data)
-                .await?,
             key: revision.object_key,
             sha256: revision.metadata.sha256,
+            object: custody.retain(&request.operation_id, data).await?,
         });
     }
     Ok(result)

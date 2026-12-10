@@ -5,8 +5,8 @@ use super::definition::{
 };
 pub(crate) use super::inspection::inspect;
 pub use super::inspection::{load, load_by_record};
+pub(crate) use super::lifecycle::retire_unready;
 pub use super::lifecycle::{delete, delete_legacy, rekey};
-pub(crate) use super::lifecycle::{inspect_live, retire_unready};
 pub use super::state::{
     CreatedChannel, LoadedChannel, ManagementError, ManagementState, RecordedChannel,
 };

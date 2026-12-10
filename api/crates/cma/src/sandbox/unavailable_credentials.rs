@@ -1,6 +1,5 @@
 //! Fail-closed Sandbox credential authority for trusted local authentication.
 
-#[cfg(test)]
 use std::time::SystemTime;
 
 use layer2_core::sandbox::Sandbox;
@@ -13,12 +12,10 @@ pub(crate) struct UnavailableSandboxCredentials;
 
 #[async_trait::async_trait]
 impl SandboxCredentialController for UnavailableSandboxCredentials {
-    #[cfg(test)]
     async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Err(unavailable())
     }
 
-    #[cfg(test)]
     async fn issue(
         &self,
         _sandbox: &Sandbox,
@@ -36,7 +33,6 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         Ok(None)
     }
 
-    #[cfg(test)]
     async fn custodied(
         &self,
         _sandbox_id: &SandboxId,
@@ -44,7 +40,6 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         Ok(Vec::new())
     }
 
-    #[cfg(test)]
     async fn forget(
         &self,
         _sandbox_id: &SandboxId,

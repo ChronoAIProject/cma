@@ -1,7 +1,4 @@
-use layer3_adapter::{
-    CheckpointReceipt, ConversationSnapshot, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-    WriterState,
-};
+use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use sha2::{Digest, Sha256};
 
 use crate::ids::{
@@ -32,7 +29,7 @@ pub(super) fn sandbox() -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                service_scopes: vec![],
+                nyxid_services: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 4,
@@ -70,7 +67,7 @@ pub(super) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::settled(NOW.into()),
+        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -123,7 +120,7 @@ pub(super) fn agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::settled(IDLE_AT.into()),
+        work: AgentWorkState::new(AgentWorkStep::None, IDLE_AT.into()),
         failure: None,
         title: Some("Private title".into()),
         created_at: "2026-09-05T00:00:00Z".into(),
@@ -173,28 +170,4 @@ pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
         sealed_at,
     )
     .unwrap()
-}
-
-pub(super) fn retained_launch_home(id: &SandboxId) -> SandboxHome {
-    let mut home = SandboxHome::reserve(
-        id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 8,
-            template_name: "fixture-template".into(),
-            template_generation: "fixture-seed".into(),
-        },
-    )
-    .unwrap();
-    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "fixture-home-generation".into(),
-    })
-    .unwrap();
-    home
 }

@@ -1,4 +1,7 @@
-use super::AgentEffect;
+#[path = "agent_initial_open_close.rs"]
+mod initial_open_close;
+
+use super::AgentWorkStep;
 
 #[path = "owner_agent_stop.rs"]
 mod owner_agent_stop;
@@ -43,8 +46,7 @@ pub struct ConversationState {
 }
 
 impl ConversationState {
-    /// Settle the current turn and return the event for the caller's guarded publication.
-    pub fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
+    pub(super) fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
         let turn_sequence = self.active_turn.take()?;
         let terminal = super::AgentLogKind::TurnInterrupted { turn_sequence };
         if let Some(task) = self.observations.task_acceptance.as_mut() {
@@ -138,31 +140,11 @@ pub struct Agent {
 }
 
 impl Agent {
-    pub fn operation_lease(&self) -> Option<&super::lifecycle::ActiveOpLease> {
-        self.work.op_lease.as_ref()
-    }
-
-    /// The last allocated lifecycle fence, including after the operation settles.
-    pub fn operation_fence(&self) -> u64 {
-        self.work.operation_fence
-    }
-
-    /// Attach the operation custody read with this Agent by the store.
-    pub fn hydrate_operation_lease(&mut self, lease: Option<super::lifecycle::ActiveOpLease>) {
-        if let Some(lease) = &lease {
-            self.hydrate_operation_fence(lease.op_fence);
-        }
-        self.work.op_lease = lease;
-    }
-
-    /// Load the guarded fence even when the stored operation is settled.
-    pub fn hydrate_operation_fence(&mut self, fence: u64) {
-        self.work.operation_fence = self.work.operation_fence.max(fence);
-    }
-
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
-        if worktree.base_commit.is_empty() && !self.has_no_runtime_effects() {
+        if self.work.step == AgentWorkStep::WaitForWorkspace
+            && (!self.has_no_runtime_effects() || !worktree.base_commit.is_empty())
+        {
             return Err(SandboxModelError::invalid_value("agent.bootstrap"));
         }
         if worktree.status != WorktreeStatus::Creating
@@ -350,17 +332,11 @@ impl Agent {
                 "agent.requested_stop_reason",
             ));
         }
-        self.transition(AgentStatus::Stopping, at, None)?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
         self.requested_stop_reason = Some(reason);
-        self.fail_pending_skill_for_stop();
-        Ok(())
-    }
-
-    /// A stopping Agent can no longer confirm its unconfirmed live skill.
-    pub fn fail_pending_skill_for_stop(&mut self) {
-        if self.status != AgentStatus::Stopping {
-            return;
-        }
         if let Some(skill) = self
             .work
             .live_skills
@@ -370,11 +346,58 @@ impl Agent {
             skill.status = super::AgentSkillInstallStatus::Failed;
             skill.error = Some("agent_stopped_before_skill_confirmation".into());
         }
+        self.updated_at = at.clone();
+        // A published process can be stopped through the runtime's serialized,
+        // durable CloseAgent fence. A stale connection/publication lease is not
+        // an outstanding filesystem writer and must not delay shutdown.
+        let process_is_published = self.conversation.conversation_id.is_some()
+            && self.conversation.runtime_generation.is_some()
+            && self.work.cleanup_debt.is_empty()
+            && self
+                .work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            && matches!(
+                self.work.step,
+                AgentWorkStep::PublishReady
+                    | AgentWorkStep::PublishConnection
+                    | AgentWorkStep::DispatchFirstMessage
+                    | AgentWorkStep::None
+            );
+        // Workspace readiness only observes the parents before a fenced
+        // publication. Stop can supersede that claim without a runtime wait.
+        let readiness_only =
+            self.work.step == AgentWorkStep::WaitForWorkspace && self.has_no_runtime_effects();
+        let cleanup_not_before = self
+            .work
+            .lease
+            .as_ref()
+            .filter(|lease| !process_is_published && !readiness_only && lease.expires_at > at)
+            .map(|lease| lease.expires_at.clone());
+        self.work
+            .schedule(super::AgentWorkStep::FenceInteraction, at);
+        self.work.cleanup_not_before = cleanup_not_before;
+        self.revision = revision;
+        Ok(())
     }
 
     /// Schedule terminal cleanup without publishing `Deleted`.
     pub fn request_delete(&mut self, at: String) -> Result<(), SandboxModelError> {
-        self.transition(AgentStatus::Deleting, at, None)
+        if !matches!(self.status, AgentStatus::Stopped | AgentStatus::Failed)
+            || self.requested_stop_reason.is_some()
+        {
+            return Err(SandboxModelError::invalid_value("agent.delete_status"));
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        self.updated_at = at.clone();
+        self.work
+            .schedule(super::AgentWorkStep::EnsureProcessClosed, at);
+        self.revision = revision;
+        Ok(())
     }
 
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
@@ -415,13 +438,13 @@ impl Agent {
             .work
             .receipts
             .iter()
-            .filter(|receipt| receipt.effect == AgentEffect::OpenConversation)
+            .filter(|receipt| receipt.step == AgentWorkStep::OpenConversation)
             .map(|receipt| receipt.operation_id.as_str())
             .chain(
                 self.work
                     .cleanup_debt
                     .iter()
-                    .filter(|debt| debt.is_open())
+                    .filter(|debt| debt.step == AgentWorkStep::OpenConversation)
                     .map(|debt| debt.operation_id.as_str()),
             );
         let invalid = || SandboxModelError::invalid_value("agent.work.open_process");
@@ -435,6 +458,10 @@ impl Agent {
             .incarnation(self.id.as_str(), operation)
             .map(Some)
             .ok_or_else(invalid)
+    }
+
+    pub fn operation_id(&self, step: super::AgentWorkStep) -> String {
+        format!("agent:{}:{}:v1", self.id, step.operation_name())
     }
 
     fn validate_lineage(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {

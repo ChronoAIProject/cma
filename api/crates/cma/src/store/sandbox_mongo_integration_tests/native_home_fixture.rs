@@ -25,11 +25,10 @@ pub(in crate::store) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome 
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),

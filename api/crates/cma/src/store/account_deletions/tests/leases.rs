@@ -45,7 +45,7 @@ async fn commit_with_stale_revision_conflicts() {
     let token = claimed.work.lease.as_ref().unwrap().token.clone();
     assert_eq!(
         store
-            .commit(claimed, vec![], original.revision, Some(&token), None)
+            .commit(claimed, vec![], original.revision, Some(&token))
             .await,
         Err(AccountDeletionError::Conflict)
     );
@@ -84,43 +84,37 @@ async fn events_are_append_only_and_sequenced() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn renew_and_defer_commit_without_audit_sequence_gaps() {
     let (_, db, store) = fixture().await;
-    // Leased writes need live authority at the store's clock.
-    let at = |seconds: u64| {
-        layer2_core::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(seconds))
-    };
-    let started = at(0);
     let original = store
-        .request(&SubjectId::new("owner"), "original", &started)
+        .request(&SubjectId::new("owner"), "original", NOW)
         .await
         .unwrap();
     let mut record = store
-        .claim_due("worker", &started, Duration::from_secs(90))
+        .claim_due("worker", NOW, Duration::from_secs(90))
         .await
         .unwrap()
         .unwrap();
     let lease = record.work.lease.clone().unwrap();
     let revision = record.revision;
     record
-        .renew(lease.fence, &at(1), Duration::from_secs(90))
+        .renew(lease.fence, "2026-11-14T00:01:00Z", Duration::from_secs(90))
         .unwrap();
     store
-        .commit(record.clone(), vec![], revision, Some(&lease.token), None)
+        .commit(record.clone(), vec![], revision, Some(&lease.token))
         .await
         .unwrap();
     let revision = record.revision;
-    let ready = at(180);
-    record.defer(lease.fence, &at(1), &ready).unwrap();
+    record.defer(lease.fence, "2026-11-14T00:03:00Z").unwrap();
     store
-        .commit(record, vec![], revision, Some(&lease.token), None)
+        .commit(record, vec![], revision, Some(&lease.token))
         .await
         .unwrap();
     assert!(store
-        .claim_due("other", &at(120), Duration::from_secs(90))
+        .claim_due("other", LATER, Duration::from_secs(90))
         .await
         .unwrap()
         .is_none());
     let claimed = store
-        .claim_due("other", &ready, Duration::from_secs(90))
+        .claim_due("other", "2026-11-14T00:03:00Z", Duration::from_secs(90))
         .await
         .unwrap()
         .unwrap();
@@ -158,7 +152,7 @@ async fn commit_compares_the_callers_lease_token_with_persisted_authority() {
         .unwrap();
     assert_eq!(
         store
-            .commit(record.clone(), vec![], revision, Some("wrong-token"), None)
+            .commit(record.clone(), vec![], revision, Some("wrong-token"))
             .await,
         Err(AccountDeletionError::StaleFence)
     );
@@ -171,7 +165,7 @@ async fn commit_compares_the_callers_lease_token_with_persisted_authority() {
         .unwrap();
     assert_eq!(
         store
-            .commit(record, vec![], revision, Some(&lease.token), None)
+            .commit(record, vec![], revision, Some(&lease.token))
             .await,
         Err(AccountDeletionError::StaleFence)
     );

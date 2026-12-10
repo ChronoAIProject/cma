@@ -1,16 +1,9 @@
 use super::*;
-use crate::operation_keys::DeterministicKeyTree;
-use crate::sandbox::lifecycle::{
-    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
-    OpExecPhase,
-};
 use crate::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
-    AgentDeleteRequest, AgentStopRequest, AgentWorkMutation,
+    AgentDeleteRequest, AgentStopRequest,
 };
-use crate::sandbox::{AgentStatus, AgentStopReason, SandboxStatus, WorkspaceStatus};
-use layer3_adapter::wire::v4::{PurgeAgentSlotResponse, StopAgentResponse};
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::sandbox::{AgentStatus, AgentWorkStep};
 
 #[async_trait]
 impl AgentControlStore for InMemorySandboxStore {
@@ -29,316 +22,116 @@ impl AgentControlStore for InMemorySandboxStore {
         &self,
         request: AgentStopRequest,
     ) -> Result<AgentControlResult, AgentControlStoreError> {
-        stage_agent_stop(&mut self.lock(), request, false)
+        let mut state = self.lock();
+        let current = control_agent(&state, &request.target)?.clone();
+
+        if !current.status.is_live() {
+            require_exact_target(&current, &request.target)?;
+            return Err(AgentControlStoreError::StatusConflict {
+                status: current.status,
+            });
+        }
+        if current.stop_reason.is_some()
+            || current.stopped_at.is_some()
+            || current.deleted_at.is_some()
+        {
+            return Err(AgentControlStoreError::Corrupt(
+                "live agent contains terminal stop data".into(),
+            ));
+        }
+        if let Some(existing) = current.requested_stop_reason.as_ref() {
+            if existing != &request.reason {
+                return if state
+                    .sandboxes
+                    .get(&current.sandbox_id)
+                    .is_some_and(|sandbox| request.replays_retirement_stop(&current, sandbox))
+                {
+                    Ok(AgentControlResult::Existing(current))
+                } else {
+                    Err(AgentControlStoreError::StopReasonConflict)
+                };
+            }
+            if is_stop_work(current.work.step) {
+                return Ok(AgentControlResult::Existing(current));
+            }
+            return Err(AgentControlStoreError::WorkConflict {
+                step: current.work.step,
+            });
+        }
+        require_exact_target(&current, &request.target)?;
+        if !can_supersede_with_stop(current.work.step) {
+            return Err(AgentControlStoreError::WorkConflict {
+                step: current.work.step,
+            });
+        }
+
+        if state
+            .sandboxes
+            .get(&current.sandbox_id)
+            .is_some_and(|sandbox| sandbox.status == crate::sandbox::SandboxStatus::Rotating)
+        {
+            return Err(AgentControlStoreError::Conflict);
+        }
+        let mut next = current;
+        next.request_stop(request.reason, request.requested_at)
+            .map_err(|_| AgentControlStoreError::Conflict)?;
+        state.agents.insert(next.id.clone(), next.clone());
+        Ok(AgentControlResult::Scheduled(next))
     }
 
     async fn schedule_agent_delete(
         &self,
         request: AgentDeleteRequest,
     ) -> Result<AgentControlResult, AgentControlStoreError> {
-        stage_workspace_removal_delete(&mut self.lock(), request)
-    }
-}
+        let mut state = self.lock();
+        let current = control_agent(&state, &request.target)?.clone();
 
-pub(super) fn stage_workspace_removal_stop(
-    state: &mut State,
-    request: AgentStopRequest,
-) -> Result<AgentControlResult, AgentControlStoreError> {
-    stage_agent_stop(state, request, true)
-}
-
-fn stage_agent_stop(
-    state: &mut State,
-    request: AgentStopRequest,
-    workspace_removal: bool,
-) -> Result<AgentControlResult, AgentControlStoreError> {
-    let current = control_agent(state, &request.target)?.clone();
-
-    let parent = &state.sandboxes[&current.sandbox_id];
-    if current.status == AgentStatus::Stopping {
-        if !has_executing_control(&current, MajorOpKind::StopAgent) {
-            return Err(AgentControlStoreError::Corrupt(
-                "stopping Agent lacks its admitted Stop operation".into(),
-            ));
-        }
-        if current.requested_stop_reason.as_ref() == Some(&request.reason)
-            || request.replays_retirement_stop(&current, parent)
-        {
-            return Ok(AgentControlResult::Existing(current));
-        }
-        return Err(AgentControlStoreError::StopReasonConflict);
-    }
-
-    require_exact_target(&current, &request.target)?;
-    match admit(
-        AdmissionState::new(parent.status),
-        AdmissionRequest::StopAgent(current.status),
-    ) {
-        AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
-        AdmissionDecision::Idempotent if current.status == AgentStatus::Stopped => {
-            return if current.stop_reason.as_ref() == Some(&request.reason) {
+        if current.status == AgentStatus::Deleted {
+            return if current.work.step == AgentWorkStep::None || is_delete_work(current.work.step)
+            {
                 Ok(AgentControlResult::Existing(current))
             } else {
-                Err(AgentControlStoreError::StopReasonConflict)
+                Err(AgentControlStoreError::WorkConflict {
+                    step: current.work.step,
+                })
             };
         }
-        _ if workspace_removal
-            && workspace_removal_allows_paused_stop(state, &current, &request) => {}
-        _ => return Err(status_conflict(&current)),
-    }
-    if current.stop_reason.is_some()
-        || current.stopped_at.is_some()
-        || current.deleted_at.is_some()
-        || current.requested_stop_reason.is_some()
-    {
-        return Err(AgentControlStoreError::Corrupt(
-            "live Agent contains inconsistent Stop data".into(),
-        ));
-    }
-    let route = format!("agent-stop-{}", request.reason.as_str());
-    let lease = control_lease(state, &current, &route, MajorOpKind::StopAgent)?;
-    let mut next = current;
-    next.request_stop(request.reason, request.requested_at)
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    next.hydrate_operation_lease(Some(lease));
-    super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
-        .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
-    Ok(AgentControlResult::Scheduled(next))
-}
-
-/// A Workspace removal has already captured the exact children under the
-/// store lock. A Paused child may enter Stop only under that live cascade.
-fn workspace_removal_allows_paused_stop(
-    state: &State,
-    agent: &Agent,
-    request: &AgentStopRequest,
-) -> bool {
-    if agent.status != AgentStatus::Paused
-        || request.reason != AgentStopReason::Owner
-        || state.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
-        || state.sandboxes[&agent.sandbox_id]
-            .lifecycle
-            .checkpoint_capture
-            .is_some()
-    {
-        return false;
-    }
-    let workspace = &state.workspaces[&agent.workspace_id];
-    if workspace.status != WorkspaceStatus::Removing {
-        return false;
-    }
-    let Some(now_ms) = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
-    else {
-        return false;
-    };
-    state
-        .workspace_effects
-        .get(&workspace.id)
-        .is_some_and(|effect| {
-            let lease = &effect.lease;
-            lease.op_kind == MajorOpKind::RemoveWorkspace
-                && lease.phase == OpExecPhase::Executing
-                && lease.op_fence > 0
-                && lease.lease_until_ms > now_ms
-                && lease.deadline_at_ms > now_ms
-                && effect.agents.contains(&agent.id)
-                && effect.worktrees.contains(&agent.worktree_id)
-                && workspace.work.lease.as_ref().is_some_and(|claim| {
-                    claim.holder == lease.owner_member
-                        && crate::seconds_from_rfc3339(&claim.expires_at)
-                            .and_then(|seconds| i64::try_from(seconds).ok())
-                            .and_then(|seconds| seconds.checked_mul(1_000))
-                            .is_some_and(|expires_at| expires_at > now_ms)
-                })
-        })
-}
-
-pub(super) fn stage_workspace_removal_delete(
-    state: &mut State,
-    request: AgentDeleteRequest,
-) -> Result<AgentControlResult, AgentControlStoreError> {
-    let current = control_agent(state, &request.target)?.clone();
-    let parent = &state.sandboxes[&current.sandbox_id];
-
-    if current.status == AgentStatus::Deleted {
-        return if current.operation_lease().is_none() {
-            Ok(AgentControlResult::Existing(current))
-        } else {
-            Err(AgentControlStoreError::Corrupt(
-                "deleted Agent still has active operation custody".into(),
-            ))
-        };
-    }
-    if current.status == AgentStatus::Deleting {
-        return if has_executing_control(&current, MajorOpKind::DeleteAgent) {
-            Ok(AgentControlResult::Existing(current))
-        } else {
-            Err(AgentControlStoreError::Corrupt(
-                "deleting Agent lacks its admitted Delete operation".into(),
-            ))
-        };
-    }
-    require_exact_target(&current, &request.target)?;
-    match admit(
-        AdmissionState::new(parent.status),
-        AdmissionRequest::DeleteAgent(current.status),
-    ) {
-        AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
-        AdmissionDecision::Idempotent if parent.status == SandboxStatus::Retiring => {
+        if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed)
+            && current.requested_stop_reason.is_some()
+        {
+            return Err(AgentControlStoreError::Corrupt(
+                "terminal agent still contains a requested stop reason".into(),
+            ));
+        }
+        if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed)
+            && is_delete_work(current.work.step)
+        {
             return Ok(AgentControlResult::Existing(current));
         }
-        _ => return Err(status_conflict(&current)),
-    }
-    if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed) {
-        if let Some(lease) = current.operation_lease() {
-            return Err(AgentControlStoreError::WorkConflict {
-                op_kind: lease.op_kind,
+        require_exact_target(&current, &request.target)?;
+        if !matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed) {
+            return Err(AgentControlStoreError::StatusConflict {
+                status: current.status,
             });
         }
-    }
-    let lease = control_lease(state, &current, "agent-delete", MajorOpKind::DeleteAgent)?;
-    let mut next = current;
-    next.request_delete(request.requested_at)
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    next.requested_stop_reason = None;
-    next.hydrate_operation_lease(Some(lease));
-    super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
-        .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
-    Ok(AgentControlResult::Scheduled(next))
-}
-
-impl InMemorySandboxStore {
-    /// Commit the projection of an authenticated Stop receipt under the same state lock.
-    pub fn commit_agent_stop(
-        &self,
-        mutation: AgentWorkMutation,
-        receipt: &StopAgentResponse,
-    ) -> Result<(), SandboxStoreError> {
-        self.commit_agent_control(mutation, |mutation, agent, tree, tail| {
-            mutation.validate_stopped(agent, tree, tail.map_or(0, |entry| entry.seq), receipt)
-        })
-    }
-
-    /// Commit the projection of an authenticated Purge receipt under the same state lock.
-    pub fn commit_agent_delete(
-        &self,
-        mutation: AgentWorkMutation,
-        receipt: &PurgeAgentSlotResponse,
-    ) -> Result<(), SandboxStoreError> {
-        self.commit_agent_control(mutation, |mutation, agent, tree, tail| {
-            mutation.validate_deleted(agent, tree, tail.map_or(0, |entry| entry.seq), receipt)
-        })
-    }
-
-    /// Apply retry timing only when the retained operation and the observed log tail still match.
-    pub fn commit_agent_scoped_retry(
-        &self,
-        mutation: AgentWorkMutation,
-        lease: &ActiveOpLease,
-        observed_tail: Option<&AgentLogEntry>,
-    ) -> Result<(), SandboxStoreError> {
-        self.commit_agent_control(mutation, |mutation, current, _, persisted_tail| {
-            let expected = AgentWorkMutation::plan_scoped_retry(
-                current,
-                lease,
-                observed_tail,
-                persisted_tail,
-                &mutation.appended_at,
-                &mutation.agent.work.ready_at,
-            )?;
-            if mutation.expected_agent_revision != expected.expected_agent_revision
-                || mutation.holder != expected.holder
-                || mutation.fence != expected.fence
-                || mutation.agent != expected.agent
-                || mutation.worktree.is_some()
-                || mutation.sandbox_event.is_some()
-                || !mutation.agent_logs.is_empty()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            Ok(())
-        })
-    }
-
-    fn commit_agent_control(
-        &self,
-        mutation: AgentWorkMutation,
-        validate: impl FnOnce(
-            &AgentWorkMutation,
-            &Agent,
-            &Worktree,
-            Option<&AgentLogEntry>,
-        ) -> Result<(), SandboxStoreError>,
-    ) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        let id = mutation.agent.id.clone();
-        let current = state.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
-        validate_stored_lineage(&state, current)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let sandbox_id = current.sandbox_id.clone();
-        let tree = state
-            .worktrees
-            .get(&current.worktree_id)
-            .ok_or(SandboxStoreError::NotFound)?;
-        let tail = state.agent_logs.get(&id).and_then(|log| log.last());
-        validate(&mutation, current, tree, tail)?;
-        let last_seq = tail.map_or(0, |entry| entry.seq);
-        let checkpoint = state
-            .agent_message_checkpoints
-            .get(&id)
-            .and_then(|previous| previous.advance(current, &mutation.agent));
-        let mut next = state.clone();
-        if let Some(checkpoint) = checkpoint {
-            next.agent_message_checkpoints
-                .insert(id.clone(), checkpoint);
+        if current.work.step != AgentWorkStep::None {
+            return Err(AgentControlStoreError::WorkConflict {
+                step: current.work.step,
+            });
         }
-        if let Some(change) = mutation.worktree {
-            save_record!(
-                next,
-                worktrees,
-                change.worktree.id.clone(),
-                change.expected_revision,
-                change.worktree
-            )?;
-        }
-        if let Some(event) = mutation.sandbox_event {
-            append_sandbox_event(&mut next, &sandbox_id, mutation.appended_at.clone(), event)?;
-        }
-        next.agent_logs.entry(id.clone()).or_default().extend(
-            (last_seq + 1..)
-                .zip(mutation.agent_logs)
-                .map(|(seq, kind)| AgentLogEntry {
-                    agent_id: id.clone(),
-                    seq,
-                    appended_at: mutation.appended_at.clone(),
-                    kind,
-                }),
-        );
-        if current.status == AgentStatus::Deleting && mutation.agent.status == AgentStatus::Deleted
+
+        if state
+            .sandboxes
+            .get(&current.sandbox_id)
+            .is_some_and(|sandbox| sandbox.status == crate::sandbox::SandboxStatus::Rotating)
         {
-            let lease = current
-                .operation_lease()
-                .ok_or(SandboxStoreError::Conflict)?;
-            super::workspace_lifecycle::record_agent_delete_witness(
-                &mut next,
-                lease,
-                &mutation.agent,
-            )?;
+            return Err(AgentControlStoreError::Conflict);
         }
-        save_record!(
-            next,
-            agents,
-            id,
-            mutation.expected_agent_revision,
-            mutation.agent
-        )?;
-        *state = next;
-        Ok(())
+        let mut next = current;
+        next.request_delete(request.requested_at)
+            .map_err(|_| AgentControlStoreError::Conflict)?;
+        state.agents.insert(next.id.clone(), next.clone());
+        Ok(AgentControlResult::Scheduled(next))
     }
 }
 
@@ -358,9 +151,9 @@ fn control_agent<'a>(
     if agent.owner != target.owner {
         return Err(AgentControlStoreError::NotFound);
     }
-    if agent.revision == 0 {
+    if agent.revision == 0 || agent.work.next_fence == 0 {
         return Err(AgentControlStoreError::Corrupt(
-            "Agent revision is invalid".into(),
+            "agent revision or work fence is invalid".into(),
         ));
     }
     validate_stored_lineage(state, agent)?;
@@ -414,56 +207,36 @@ fn validate_stored_lineage(state: &State, agent: &Agent) -> Result<(), AgentCont
     Ok(())
 }
 
-fn status_conflict(agent: &Agent) -> AgentControlStoreError {
-    AgentControlStoreError::StatusConflict {
-        status: agent.status,
-    }
-}
-
-fn has_executing_control(agent: &Agent, kind: MajorOpKind) -> bool {
-    agent.operation_lease().is_some_and(|lease| {
-        lease.op_kind == kind && lease.phase == OpExecPhase::Executing && lease.op_fence > 0
-    })
-}
-
-fn control_lease(
-    state: &State,
-    agent: &Agent,
-    route: &str,
-    kind: MajorOpKind,
-) -> Result<ActiveOpLease, AgentControlStoreError> {
-    let identity = DeterministicKeyTree::ingress_scope_key(
-        agent.owner.as_str(),
-        route,
-        &format!("{}:{}", agent.id, agent.revision),
-    );
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|time| i64::try_from(time.as_millis()).ok())
-        .ok_or(AgentControlStoreError::Conflict)?;
-    let startup = state
-        .agent_startup
-        .get(&agent.id)
-        .and_then(|startup| startup.lease.as_ref());
-    let previous = agent
-        .operation_lease()
-        .into_iter()
-        .chain(startup)
-        .max_by_key(|lease| lease.op_fence);
-    let mut lease = ActiveOpLease::successor(
-        previous,
-        format!("ctl_{identity}"),
-        kind,
-        "unclaimed".into(),
-        now_ms,
+fn can_supersede_with_stop(step: AgentWorkStep) -> bool {
+    matches!(
+        step,
+        AgentWorkStep::InstallSkill
+            | AgentWorkStep::WaitForWorkspace
+            | AgentWorkStep::AddWorktree
+            | AgentWorkStep::MaterializeHome
+            | AgentWorkStep::OpenConversation
+            | AgentWorkStep::PublishReady
+            | AgentWorkStep::PublishConnection
+            | AgentWorkStep::DispatchFirstMessage
+            | AgentWorkStep::None
     )
-    .ok_or(AgentControlStoreError::Conflict)?;
-    let fence = i64::try_from(agent.operation_fence())
-        .ok()
-        .and_then(|fence| fence.checked_add(1))
-        .ok_or(AgentControlStoreError::Conflict)? as u64;
-    lease.op_fence = lease.op_fence.max(fence);
-    lease.lease_until_ms = now_ms;
-    Ok(lease)
+}
+
+fn is_stop_work(step: AgentWorkStep) -> bool {
+    matches!(
+        step,
+        AgentWorkStep::FenceInteraction
+            | AgentWorkStep::CloseProcess
+            | AgentWorkStep::PublishStopped
+    )
+}
+
+fn is_delete_work(step: AgentWorkStep) -> bool {
+    matches!(
+        step,
+        AgentWorkStep::EnsureProcessClosed
+            | AgentWorkStep::RemoveHome
+            | AgentWorkStep::RemoveWorktree
+            | AgentWorkStep::PublishDeleted
+    )
 }

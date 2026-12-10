@@ -1,17 +1,15 @@
 use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, OnceLock,
+    Arc,
 };
 
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
-use super::{Bridge, BUFFER_BYTES};
-use crate::manager_ownership::OwnerSession;
-use layer3_adapter::agent_capacity_recovery::{CapacityRecoveryError, RetainedOutputBoundary};
-use layer3_adapter::{AgentSlot, ConversationId};
+use super::BUFFER_BYTES;
+use layer3_adapter::agent_capacity_recovery::RetainedOutputBoundary;
 
 const MAX_RETAINED_FRAMES: usize = 16_384;
 
@@ -19,7 +17,6 @@ const MAX_RETAINED_FRAMES: usize = 16_384;
 pub(crate) struct RetainedFrame {
     pub cursor: u64,
     pub bytes: Arc<[u8]>,
-    payload_sha256: [u8; 32],
 }
 
 impl RetainedFrame {
@@ -45,7 +42,7 @@ impl Journal {
 }
 
 /// Evidence from the recorder ACK, kept together with the stream identity and cursor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RetainedOutputEvidence {
     pub boundary: RetainedOutputBoundary,
     pub acknowledged_payload_sha256: Option<[u8; 32]>,
@@ -62,7 +59,6 @@ pub(crate) struct OutputSnapshot {
 pub(crate) struct OutputRetention {
     legacy: AtomicBool,
     stream_id: Uuid,
-    conversation: OnceLock<ConversationId>,
     journal: Mutex<Journal>,
     changed: watch::Sender<()>,
 }
@@ -72,7 +68,6 @@ impl Default for OutputRetention {
         Self {
             legacy: AtomicBool::new(false),
             stream_id: Uuid::new_v4(),
-            conversation: OnceLock::new(),
             journal: Mutex::new(Journal::default()),
             changed: watch::channel(()).0,
         }
@@ -80,12 +75,6 @@ impl Default for OutputRetention {
 }
 
 impl OutputRetention {
-    pub(crate) fn bind_conversation(&self, conversation: ConversationId) {
-        self.conversation
-            .set(conversation)
-            .expect("a bridge verifies native startup once");
-    }
-
     pub(crate) fn stream_id(&self) -> Uuid {
         self.stream_id
     }
@@ -136,7 +125,6 @@ impl OutputRetention {
             let retained = RetainedFrame {
                 cursor,
                 bytes: Arc::from(bytes),
-                payload_sha256: Sha256::digest(bytes).into(),
             };
             journal.bytes += retained.retained_bytes();
             journal.held.push_back(retained);
@@ -200,7 +188,7 @@ impl OutputRetention {
             return false;
         }
         let mut journal = self.journal.lock().await;
-        if self.legacy.load(Ordering::SeqCst) || journal.lost != 0 {
+        if self.legacy.load(Ordering::SeqCst) {
             return false;
         }
         let acknowledged = journal.acknowledged_through();
@@ -217,7 +205,9 @@ impl OutputRetention {
         else {
             return false;
         };
-        let digest = frame.payload_sha256;
+        // The wire prefix carries stream and cursor separately. Hash the same raw
+        // ACP payload that the recorder associates with that position.
+        let digest = Sha256::digest(&frame.bytes).into();
         while journal
             .held
             .front()
@@ -229,44 +219,6 @@ impl OutputRetention {
         journal.acknowledged = Some((cursor, digest));
         self.changed.send_replace(());
         true
-    }
-}
-
-impl Bridge {
-    /// Check a retained Open, Restart or batch reopen receipt against this
-    /// process after ingress verifies the runtime boot and selects the slot.
-    /// The first attachment pins the returned stream ID for later handoffs.
-    pub(crate) async fn reattach_output(
-        &self,
-        operation_id: &str,
-        slot: &AgentSlot,
-        conversation: &ConversationId,
-        stream_id: Option<Uuid>,
-        authority: &OwnerSession,
-    ) -> Result<RetainedOutputEvidence, CapacityRecoveryError> {
-        let _permit = authority
-            .permit()
-            .await
-            .map_err(|_| CapacityRecoveryError::IdentityConflict)?;
-        if authority
-            .owner()
-            .as_ref()
-            .map(|owner| owner.agent_id.as_str())
-            != Some(slot.as_str())
-            || &self.slot != slot
-            || self.launch_operation_id != operation_id
-            || self.retained_output.conversation.get() != Some(conversation)
-            || stream_id.is_some_and(|id| id != self.retained_output.stream_id())
-        {
-            return Err(CapacityRecoveryError::IdentityConflict);
-        }
-        if self.select_output_acknowledgement(true) != Ok(true) {
-            return Err(CapacityRecoveryError::OutputUnconfirmed);
-        }
-        self.retained_output
-            .recovery_evidence()
-            .await
-            .ok_or(CapacityRecoveryError::OutputUnconfirmed)
     }
 }
 

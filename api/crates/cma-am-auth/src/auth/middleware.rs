@@ -19,8 +19,6 @@ use layer2_core::dependency_diagnostics::{
 mod ambient_routes;
 mod create_refusal;
 mod failure_diagnostics;
-mod post_auth;
-
 use ambient_routes::bypasses_ambient_auth;
 
 pub async fn attach_subject(
@@ -120,25 +118,25 @@ async fn attach_subject_inner(
             .extensions()
             .get::<axum::extract::MatchedPath>()
             .is_some_and(|path| path.as_str() == "/api/v1/agents/{id}/files/content");
-    let need_profile = request.uri().path() == "/auth/session";
     // Keep the resolver's state out of each diagnostic scope's future.
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
         (capture_file_preview || lookup).then_some(&mut browser_proof),
         lookup,
-        need_profile,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
             .with_phase("identity")
-            .scope(diagnostics::capture(
-                super::identity_lifetime::scope_with_receipts(&auth, resolution, || {
+            .scope(diagnostics::capture(super::identity_lifetime::scope(
+                &auth,
+                resolution,
+                || {
                     layer2_core::StoreError::Unavailable(
                         "authentication evidence expired or changed".into(),
                     )
-                }),
-            )),
+                },
+            ))),
     )
     .await;
     let outcome = match &resolved {
@@ -152,7 +150,7 @@ async fn attach_subject_inner(
         auth.identity_proxy.is_some() && request.headers().contains_key(super::nyxid_proxy::HEADER);
     let consumer = resolved.as_ref().ok().and_then(Option::as_ref).map_or(
         crate::request_observation::Consumer::Unknown,
-        |(request, _)| match request.credential_source {
+        |request| match request.credential_source {
             _ if verified_proxy => crate::request_observation::Consumer::Nyxid,
             layer2_core::resource_access::CredentialSource::IdentityProxy { .. } => {
                 crate::request_observation::Consumer::Nyxid
@@ -198,30 +196,58 @@ async fn attach_subject_inner(
             return response;
         }
     };
-    let mut request_evidence = None;
-    if let Some((resolved, receipts)) = resolved {
+    if let Some(resolved) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
-        let post_auth_input = post_auth::PostAuthInput::from_request(
-            &auth,
-            &request,
-            &resolved,
-            owner_session.is_some(),
-            verified_proxy,
-        );
-        let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
-            Ok(evidence) => evidence,
-            Err(response) => return response,
-        };
-        if let Some(opening) = &post_auth.opening_standing {
-            request.extensions_mut().insert(opening.clone());
+        if let Some(response) = auth
+            .account_gate(
+                request.method().as_str(),
+                request.uri().path(),
+                &resolved.subject,
+                owner_session.is_some(),
+            )
+            .await
+        {
+            return response;
         }
-        request_evidence = super::identity_lifetime::RequestEvidence::capture(
-            &auth,
-            &resolved,
-            &receipts,
-            post_auth.opening_standing,
-            post_auth.api_bearer_custody,
-        );
+        if crate::request_audit::active() {
+            use crate::request_audit::{self, Credential, VerifiedActor};
+            use layer2_core::resource_access::CredentialSource;
+            use layer2_core::ActivityChannel;
+
+            let (channel, credential, scope) = match resolved.credential_source {
+                _ if verified_proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
+                CredentialSource::Retained
+                    if matches!(auth.mode, super::AuthMode::Provider { .. }) =>
+                {
+                    (ActivityChannel::Web, Credential::WebSession, "personal")
+                }
+                CredentialSource::Binding => {
+                    (ActivityChannel::Service, Credential::BindingKey, "binding")
+                }
+                CredentialSource::Independent { .. } => {
+                    let credential = if super::bearer::bearer_token(request.headers())
+                        .is_some_and(|token| super::agent_keys::is_agent_key(&token))
+                    {
+                        Credential::AgentKey
+                    } else {
+                        Credential::DirectBearer
+                    };
+                    (ActivityChannel::Api, credential, "personal")
+                }
+                _ => (ActivityChannel::Unknown, Credential::Other, "unspecified"),
+            };
+            if request_audit::bind(VerifiedActor {
+                subject: resolved.subject.clone(),
+                channel,
+                credential,
+                scope,
+            })
+            .await
+            .is_err()
+            {
+                return store_failure();
+            }
+        }
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {
@@ -302,11 +328,7 @@ async fn attach_subject_inner(
             .extensions()
             .get::<layer2_core::resource_access::CallerContext>()
             .cloned();
-        let response = super::identity_lifetime::run_with_request_evidence(
-            request_evidence,
-            next.run(request),
-        )
-        .await;
+        let response = next.run(request).await;
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
@@ -318,7 +340,7 @@ async fn attach_subject_inner(
             Err(_) => layer1_public::responses::v2::authentication_required(),
         };
     }
-    super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request)).await
+    next.run(request).await
 }
 
 async fn attach_file_preview_peer(

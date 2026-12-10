@@ -1,14 +1,27 @@
-import type {
-  AgentStatus,
-  SandboxLifecycle as WireSandboxLifecycle,
-  SandboxLifecycleEligibility,
-  SandboxStatus,
-  WorkspaceStatus,
-} from '@cma/client';
+export type SandboxStatus =
+  | 'provisioning'
+  | 'installing'
+  | 'active'
+  | 'pausing'
+  | 'paused'
+  | 'reviving'
+  | 'credential_rotating'
+  | 'rotating'
+  | 'failed'
+  | 'retiring'
+  | 'retired';
 
-export type { AgentStatus, SandboxLifecycleEligibility, SandboxStatus, WorkspaceStatus };
+export type WorkspaceStatus = 'preparing' | 'ready' | 'failed' | 'removing' | 'removed';
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
-type SandboxOperation = Extract<NonNullable<WireSandboxLifecycle['operation']>, { op_id: unknown }>;
+export type AgentStatus =
+  | 'starting'
+  | 'ready'
+  | 'working'
+  | 'waiting_approval'
+  | 'paused'
+  | 'stopped'
+  | 'deleted'
+  | 'failed';
 
 export interface ProfileReference {
   readonly id: string;
@@ -38,6 +51,11 @@ export interface ResourcePage<T, Cursor = string> {
   readonly next?: Cursor;
 }
 
+export interface SandboxLifecycleEligibility {
+  readonly allowed: boolean;
+  readonly reason?: 'not_active' | 'not_paused' | 'checkpoint_in_progress' | 'work_in_progress';
+}
+
 export interface SandboxLifecycle {
   readonly result?: {
     readonly state: 'in_progress' | 'recoverable_pending' | 'failed';
@@ -49,6 +67,7 @@ export interface SandboxLifecycle {
     readonly actions: readonly ('observe' | 'retire')[];
     readonly retryAfterSeconds?: number;
     readonly ownerSlotReleased?: boolean;
+    readonly blockedRetirementStep?: string;
   };
   readonly pause: SandboxLifecycleEligibility;
   readonly revive: SandboxLifecycleEligibility;
@@ -57,10 +76,28 @@ export interface SandboxLifecycle {
     readonly detectedAt: string;
     readonly memoryLimitMib: number;
   };
+  readonly checkpoint?: {
+    readonly phase: 'capture' | 'resume_writers';
+    readonly startedAt: string;
+    readonly epoch: number;
+  };
+  readonly backgroundSave?: {
+    readonly phase:
+      | 'capturing'
+      | 'preparing_export'
+      | 'exporting'
+      | 'uploading'
+      | 'finishing'
+      | 'saved'
+      | 'cancelled';
+    readonly startedAt: string;
+    readonly capturedAt?: string;
+    readonly epoch: number;
+  };
   readonly operation?: {
-    readonly opId: SandboxOperation['op_id'];
-    readonly opKind: SandboxOperation['op_kind'];
-    readonly phase: SandboxOperation['phase'];
+    readonly purpose: 'pause' | 'revive' | 'image_rotation';
+    readonly phase: string;
+    readonly startedAt: string;
   };
 }
 
@@ -100,7 +137,10 @@ export interface SandboxRuntimeUpdate {
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly failure?: { readonly code: string; readonly message: string };
+  readonly schedule: { readonly timezone: 'Asia/Singapore'; readonly localTime: '02:00' };
   readonly preservesHome: boolean;
+  readonly automaticUpdateEligible?: boolean;
+  readonly automaticUpdateBlockedReason?: string;
 }
 
 export interface WorkspaceSummary {

@@ -5,10 +5,12 @@ import { sandboxVisual } from './sandboxVisual';
 
 const cases = [
   ['provisioning', 'preparing'],
+  ['installing', 'preparing'],
   ['active', 'ready'],
   ['pausing', 'preparing'],
   ['paused', 'rest'],
   ['reviving', 'preparing'],
+  ['credential_rotating', 'preparing'],
   ['rotating', 'preparing'],
   ['failed', 'failed'],
   ['retiring', 'rest'],
@@ -21,35 +23,31 @@ it.each(cases)('presents a fresh %s environment as %s', (status, action) => {
 
 it('follows the current lifecycle operation before the stored status changes', () => {
   expect(
-    sandboxVisual(
-      { status: 'active', lifecycle: { operation: { opId: 'pause', opKind: 'pause_sandbox' } } },
-      false,
-    ),
+    sandboxVisual({ status: 'active', lifecycle: { operation: { purpose: 'pause' } } }, false),
   ).toMatchObject({ action: 'preparing', label: 'Pausing' });
 });
 
-it.each(['active', 'paused'] as const)(
-  'shows a parked runtime failure on a settled %s Sandbox',
-  (status) => {
-    expect(
-      sandboxVisual(
-        {
-          status,
-          lifecycle: {
-            result: {
-              state: 'failed',
-              code: 'runtime_update_parked',
-              continuing: false,
-              actions: [],
-              operationId: 'update',
-            },
+it('shows a parked runtime failure instead of ongoing preparation', () => {
+  const startedAt = '2026-01-01T00:00:00Z';
+  expect(
+    sandboxVisual(
+      {
+        status: 'rotating',
+        lifecycle: {
+          operation: { purpose: 'image_rotation', startedAt },
+          result: {
+            state: 'failed',
+            code: 'runtime_update_parked',
+            continuing: false,
+            actions: [],
+            startedAt,
           },
         },
-        false,
-      ),
-    ).toEqual({ action: 'failed', label: 'Runtime update needs attention' });
-  },
-);
+      },
+      false,
+    ),
+  ).toEqual({ action: 'failed', label: 'Runtime update needs attention' });
+});
 
 it.each(['active', 'reviving', 'failed'] as const)('treats stale %s as unknown', (status) => {
   expect(sandboxVisual({ status }, true)).toEqual(sandboxVisual(undefined, false));

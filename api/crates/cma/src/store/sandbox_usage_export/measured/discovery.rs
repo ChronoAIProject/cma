@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::operation_keys::DeterministicKeyTree;
 
 impl CaptureStore {
     pub(crate) async fn discover_measured(&self) -> Result<(), SandboxStoreError> {
@@ -71,14 +70,8 @@ impl CaptureStore {
                                 / 60
                                 * 60,
                         );
-                        let identity =
-                            DeterministicKeyTree::new(&source.id, &source.source_epoch, 0);
                         let stream = MeasuredStream {
-                            id: super::super::payload::billing_id(
-                                &identity,
-                                "measured-stream",
-                                &source.namespace,
-                            ),
+                            id: uuid::Uuid::new_v4().to_string(),
                             source_stream: source.id.clone(),
                             source_epoch: source.source_epoch,
                             namespace: source.namespace,

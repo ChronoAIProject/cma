@@ -48,7 +48,7 @@ it.each([
             ...sandbox,
             lifecycle: {
               ...sandbox.lifecycle!,
-              pause: { allowed: false, reason: 'checkpoint_in_progress' },
+              checkpoint: { phase: 'capture', epoch: 1, startedAt: sandbox.createdAt },
             },
           }
         : sandbox,
@@ -59,7 +59,7 @@ it.each([
   expect(resume?.reason).toBeUndefined();
 });
 
-it.each([
+it.each<{ name: string; context: AgentActionContext; reason: string }>([
   { name: 'stale', context: { sandbox, stale: true }, reason: 'Sandbox status is unavailable.' },
   {
     name: 'busy',
@@ -79,24 +79,21 @@ it.each([
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { opId: 'revive-operation', opKind: 'revive_sandbox', phase: 'executing' },
+          operation: { purpose: 'revive', phase: 'home_restore', startedAt: sandbox.createdAt },
         },
       },
     },
     reason: 'finish resuming',
   },
   { name: 'retiring', context: { sandbox: sandboxFixture('retiring') }, reason: 'being deleted' },
-] satisfies { name: string; context: AgentActionContext; reason: string }[])(
-  'keeps the deletion reason for a $name Sandbox',
-  ({ context, reason }) => {
-    const actions = agentActions('paused', permissions, { viewerId: owner, ...context });
-    expect(actions.find(({ id }) => id === 'open_sandbox_to_resume')).toBeUndefined();
-    expect(actions.find(({ id }) => id === 'delete_agent')).toMatchObject({
-      disabled: true,
-      reason: expect.stringContaining(reason),
-    });
-  },
-);
+])('keeps the deletion reason for a $name Sandbox', ({ context, reason }) => {
+  const actions = agentActions('paused', permissions, { viewerId: owner, ...context });
+  expect(actions.find(({ id }) => id === 'open_sandbox_to_resume')).toBeUndefined();
+  expect(actions.find(({ id }) => id === 'delete_agent')).toMatchObject({
+    disabled: true,
+    reason: expect.stringContaining(reason),
+  });
+});
 
 it('withholds the owner guidance without task deletion permission or parent ownership', () => {
   const contexts = [

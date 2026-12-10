@@ -96,15 +96,6 @@ impl AgentProfileStore for MongoProfileStore {
         if profile.draft_version != 1 || profile.forked_from.is_some() {
             return Err(ProfileStoreError::Conflict);
         }
-        if self.lifecycle_claim.is_some() {
-            return super::profile_draft_admission::create(
-                self,
-                &self.agent_profiles,
-                document(&profile)?,
-                super::profile_draft_admission::Pins::default(),
-            )
-            .await;
-        }
         self.agent_profiles
             .insert_one(document(&profile)?)
             .await
@@ -234,7 +225,6 @@ impl MongoProfileStore {
         published_at: String,
         initial: Option<&AgentProfile>,
     ) -> Result<AgentProfileRevision, ProfileStoreError> {
-        let _writer = self.serialize_lifecycle_profile_write().await;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             super::profiles::retry_pause(attempt, initial.is_some()).await;
@@ -253,24 +243,16 @@ impl MongoProfileStore {
                 }
                 return Err(ProfileStoreError::Unavailable(error.to_string()));
             }
-            let publication = async {
-                self.seal_profile_lifecycle(
-                    initial.map(|profile| profile.owner.as_str()),
-                    &mut session,
-                )
-                .await?;
-                advance_publication(
-                    &self.agent_profiles,
-                    &mut session,
-                    id.as_str(),
-                    expected,
-                    &published_at,
-                    initial.is_some(),
-                )
-                .await
-            }
-            .await;
-            let (profile, number) = match publication {
+            let (profile, number) = match advance_publication(
+                &self.agent_profiles,
+                &mut session,
+                id.as_str(),
+                expected,
+                &published_at,
+                initial.is_some(),
+            )
+            .await
+            {
                 Ok(value) => value,
                 Err(PublishError::Domain(error)) => {
                     let _ = session.abort_guarded().await;

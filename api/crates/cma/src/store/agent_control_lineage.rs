@@ -1,195 +1,19 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
-use layer2_core::sandbox::store::{
-    AgentControlStoreError, AgentControlTarget, AgentRuntimeLineage, SandboxStoreError,
-};
-use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent, Sandbox, Workspace, Worktree};
-use mongodb::bson::{doc, Document};
+use layer2_core::sandbox::store::{AgentControlStoreError, AgentControlTarget, SandboxStoreError};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace, Worktree};
+use mongodb::bson::doc;
 use mongodb::options::ReadConcern;
 
 use super::agent_control_receipt::{read_control_receipts, StoredControlReceipts};
-use super::agent_control_transaction::undispatched::workspace_permits_stop;
 use super::agents::read_agent;
-use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::work_claim_authority::without_ledger_maintenance;
 use super::workspaces::read_workspace;
 use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
-
-pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
-    retained.sandbox_id == sandbox.id
-        && retained.generation > 0
-        && !retained.boot_id.is_empty()
-        && sandbox.runtime.as_ref().is_some_and(|binding| {
-            binding.boot_id.as_deref() == Some(retained.boot_id.as_str())
-                && binding.provision_generation == Some(retained.generation)
-        })
-        && sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .is_some_and(|identity| identity == retained.home_identity)
-}
-
-/// Confirm an ambiguous terminal commit using the exact lease and successor row.
-pub(super) async fn read_settled_agent_delete(
-    store: &MongoSandboxStore,
-    previous: &Agent,
-    lease: &ActiveOpLease,
-    finality: Document,
-    operation_time: mongodb::bson::Timestamp,
-    history: &super::agent_control_transaction::restart_publication::RecordedRestart,
-) -> Result<bool, SandboxStoreError> {
-    let revision = previous
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let filter = doc! {"$and": [doc! {
-        "_id": previous.id.as_str(),
-        "owner": previous.owner.as_str(),
-        "sandbox_id": previous.sandbox_id.as_str(),
-        "workspace_id": previous.workspace_id.as_str(),
-        "worktree_id": previous.worktree_id.as_str(),
-        "status": "deleted",
-        "revision": signed(revision, "Agent Delete revision").map_err(SandboxStoreError::Corrupt)?,
-        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-    }, finality]};
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(operation_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let row = store
-        .agents
-        .find_one(filter)
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(row) = row else {
-        return Ok(false);
-    };
-    if !has_settled_agent_delete(&row, &read_agent(&row)?) {
-        return Ok(false);
-    }
-    history
-        .verify(store, &mut session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(true)
-}
-
-/// Validate standalone Delete finality from the same snapshot as the Agent.
-pub(in crate::store) fn has_settled_agent_delete(
-    row: &mongodb::bson::Document,
-    agent: &Agent,
-) -> bool {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::AgentStatus;
-    use layer3_adapter::wire::v4::PurgeAgentSlotResponse;
-
-    if agent.status != AgentStatus::Deleted
-        || agent
-            .deleted_at
-            .as_deref()
-            .and_then(layer2_core::seconds_from_rfc3339)
-            .is_none()
-        || row.get_str("_id").ok() != Some(agent.id.as_str())
-        || row.get_str("owner").ok() != Some(agent.owner.as_str())
-        || row.get_str("sandbox_id").ok() != Some(agent.sandbox_id.as_str())
-        || row.get_str("workspace_id").ok() != Some(agent.workspace_id.as_str())
-        || row.get_str("worktree_id").ok() != Some(agent.worktree_id.as_str())
-    {
-        return false;
-    }
-    let Some(lease) = row.get_document("op_lease").ok().and_then(|lease| {
-        mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).ok()
-    }) else {
-        return false;
-    };
-    let (Ok(settled), Ok(proof)) = (
-        row.get_document("agent_settled_operation"),
-        row.get_document("agent_delete_finality"),
-    ) else {
-        return false;
-    };
-    let (Ok(fence), Ok(revision)) = (i64::try_from(lease.op_fence), i64::try_from(agent.revision))
-    else {
-        return false;
-    };
-    if lease.op_kind != MajorOpKind::DeleteAgent
-        || lease.phase != OpExecPhase::Executing
-        || lease.op_id.is_empty()
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || row.get_i64("revision").ok() != Some(revision)
-        || settled.get_str("operation_id").ok() != Some(lease.op_id.as_str())
-        || settled.get_i64("op_fence").ok() != Some(fence)
-        || settled.get_i64("observation_generation").ok() != Some(revision)
-    {
-        return false;
-    }
-    if proof.get_str("kind").ok() == Some("undispatched") {
-        return proof.len() == 1
-            && super::agent_control_transaction::undispatched::no_open_record(row, agent);
-    }
-    if proof.get_str("kind").ok() == Some("offline") {
-        return proof.len() == 2 && proof.get_i64("sandbox_fence").is_ok_and(|fence| fence > 0);
-    }
-    mongodb::bson::deserialize_from_document::<PurgeAgentSlotResponse>(proof.clone()).is_ok_and(
-        |reply| {
-            reply.authority_fence == lease.op_fence
-                && reply.receipt.slot.as_str() == agent.id.as_str()
-                && reply.receipt.rt_op_id
-                    == lease
-                        .effect_keys(agent.id.as_str())
-                        .supervisor_operation_key("purge_agent_slot")
-                        .as_str()
-        },
-    )
-}
-
-/// Recover the receiver's higher fence after C3 has cleared the startup lease.
-pub(super) fn settled_startup_authority(
-    row: &mongodb::bson::Document,
-    previous_fence: u64,
-) -> Result<Option<u64>, AgentControlStoreError> {
-    let Some(reservation) = row
-        .get_document("startup_failure_receipt")
-        .ok()
-        .and_then(|witness| witness.get_document("reservation").ok())
-    else {
-        return Ok(None);
-    };
-    let write_fence =
-        signed(previous_fence, "settled startup fence").map_err(AgentControlStoreError::Corrupt)?;
-    if reservation.get_i64("write_fence").ok() != Some(write_fence) {
-        return Ok(None);
-    }
-    let settled = row
-        .get_document("agent_settled_operation")
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    let operation = reservation
-        .get_str("operation_id")
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    if settled.get_str("operation_id").ok() != Some(operation)
-        || settled.get_i64("op_fence").ok() != Some(write_fence)
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let authority = reservation
-        .get_i64("authority_fence")
-        .ok()
-        .and_then(|value| u64::try_from(value).ok())
-        .ok_or(AgentControlStoreError::Conflict)?;
-    Ok(Some(authority))
-}
 
 #[derive(Debug)]
 pub(super) enum LineageError {
@@ -350,16 +174,7 @@ pub(super) async fn fence_control_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, false, false).await
-}
-
-pub(super) async fn fence_control_claim_lineage(
-    store: &MongoSandboxStore,
-    snapshot: &ControlSnapshot,
-    operation_id: &str,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, false, true).await
+    fence_lineage(store, snapshot, operation_id, session, false).await
 }
 
 pub(super) async fn fence_restart_lineage(
@@ -368,7 +183,7 @@ pub(super) async fn fence_restart_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, true, false).await
+    fence_lineage(store, snapshot, operation_id, session, true).await
 }
 
 async fn fence_lineage(
@@ -377,16 +192,7 @@ async fn fence_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
     requires_active_parent: bool,
-    local_claim: bool,
 ) -> Result<(), LineageError> {
-    let stopping = snapshot.agent.operation_lease().is_some_and(|lease| {
-        lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-            && lease.op_id == operation_id
-    });
-    if stopping && !workspace_permits_stop(snapshot, local_claim) {
-        return Err(LineageError::Domain(AgentControlStoreError::Conflict));
-    }
-    let mutation = lineage_write(operation_id);
     let worktree_revision = signed(snapshot.worktree.revision, "worktree revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
     let result = store
@@ -401,7 +207,7 @@ async fn fence_lineage(
                 "owner": snapshot.agent.owner.as_str(),
                 "record.agent_id": snapshot.agent.id.as_str(),
             },
-            mutation.clone(),
+            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
         )
         .session(&mut *session)
         .await
@@ -410,20 +216,22 @@ async fn fence_lineage(
 
     let workspace_revision = signed(snapshot.workspace.revision, "workspace revision")
         .map_err(|_| LineageError::Domain(AgentControlStoreError::Conflict))?;
-    let mut workspace_filter = doc! {
-        "_id": snapshot.workspace.id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "revision": workspace_revision,
-        "sandbox_id": snapshot.agent.sandbox_id.as_str(),
-        "owner": snapshot.agent.owner.as_str(),
-    };
-    if stopping {
-        workspace_filter.insert("status", snapshot.workspace.status.as_str());
-    }
-    let workspace_filter = active_parent_filter(workspace_filter, requires_active_parent);
+    let workspace_filter = active_parent_filter(
+        doc! {
+            "_id": snapshot.workspace.id.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "revision": workspace_revision,
+            "sandbox_id": snapshot.agent.sandbox_id.as_str(),
+            "owner": snapshot.agent.owner.as_str(),
+        },
+        requires_active_parent,
+    );
     let result = store
         .workspaces
-        .update_one(workspace_filter, mutation.clone())
+        .update_one(
+            workspace_filter,
+            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
+        )
         .session(&mut *session)
         .await
         .map_err(LineageError::Driver)?;
@@ -448,20 +256,14 @@ async fn fence_lineage(
     }
     let result = store
         .sandboxes
-        .update_one(without_ledger_maintenance(sandbox_filter), mutation)
+        .update_one(
+            without_ledger_maintenance(sandbox_filter),
+            doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
+        )
         .session(session)
         .await
         .map_err(LineageError::Driver)?;
     require_match(result.matched_count)
-}
-
-fn lineage_write(operation_id: &str) -> mongodb::bson::Document {
-    // Replaying the same marker must still take a write conflict with a parent
-    // transition that changes the snapshot's revision or lineage.
-    doc! {
-        "$set": { CONTROL_MARKER_FIELD: operation_id },
-        "$inc": { "agent_control_write_sequence": 1i64 },
-    }
 }
 
 fn active_parent_filter(

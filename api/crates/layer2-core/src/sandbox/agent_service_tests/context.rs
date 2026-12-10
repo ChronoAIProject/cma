@@ -330,8 +330,8 @@ async fn first_input_durably_requests_revive_and_obeys_the_admission_bound() {
         .unwrap();
     assert_eq!(sandbox.status, SandboxStatus::Reviving);
     assert!(matches!(
-        sandbox.operation_lease().map(|lease| lease.op_kind),
-        Some(crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
+        sandbox.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Revive { .. })
     ));
     assert!(harness
         .store
@@ -354,11 +354,10 @@ async fn paused_input_automatically_revives_and_returns_the_same_ready_context()
         let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
         assert_eq!(parent.status, SandboxStatus::Reviving);
         let revision = parent.revision;
-        parent.lifecycle.cancel_operation();
-        parent
-            .transition(SandboxStatus::Active, NOW.into(), None)
-            .unwrap();
-        parent.hydrate_operation_lease(None);
+        parent.status = SandboxStatus::Active;
+        parent.lifecycle.operation = None;
+        parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+        parent.revision += 1;
         store.save_sandbox(revision, parent).await.unwrap();
         let mut ready = agent;
         let revision = ready.revision;
@@ -400,19 +399,7 @@ async fn paused_context() -> (ContextHarness, Agent) {
         .unwrap()
         .unwrap();
     let revision = sandbox.revision;
-    let mut suspended = crate::sandbox::lifecycle_test_support::sandbox()
-        .runtime
-        .unwrap();
-    suspended.provision_generation = Some(1);
-    suspended.boot_id = Some("a".repeat(32));
     sandbox.status = SandboxStatus::Paused;
-    sandbox.runtime = None;
-    sandbox.lifecycle.home = Some(Box::new(
-        crate::sandbox::lifecycle_test_support::retained_launch_home(&sandbox.id),
-    ));
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.lifecycle.suspended_runtime = Some(Box::new(suspended));
-    sandbox.lifecycle.home_recovery = sandbox.lifecycle.select_home_recovery().unwrap();
     sandbox.lifecycle.checkpoints.latest =
         Some(crate::sandbox::lifecycle_test_support::checkpoint(1, NOW));
     sandbox.revision += 1;

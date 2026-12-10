@@ -394,13 +394,15 @@ fn usage_metric_row_lifecycle_schema_and_wire_contract_match() {
         row["properties"]["status"]["enum"],
         serde_json::json!([
             "provisioning",
+            "installing",
             "active",
             "pausing",
             "paused",
             "reviving",
+            "credential_rotating",
             "rotating",
-            "retiring",
             "failed",
+            "retiring",
             "retired"
         ])
     );

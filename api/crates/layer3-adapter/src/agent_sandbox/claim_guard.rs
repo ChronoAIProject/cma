@@ -1,8 +1,8 @@
 //! Bounded create readiness observations never grant replacement authority.
-use super::{model, AgentSandboxClient, PodBinding};
+use super::{model, pods, AgentSandboxClient, PodBinding};
 use crate::{AdapterError, Result, RuntimeHandle};
 use k8s_openapi::api::core::v1::{Pod, PodCondition};
-use kube::{api::DynamicObject, ResourceExt};
+use kube::{api::DynamicObject, api::ListParams, ResourceExt};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
@@ -43,7 +43,7 @@ pub enum NativeClaimGuardReason {
 }
 
 pub(super) struct Sample {
-    binding: Option<(DynamicObject, Pod, PodBinding)>,
+    binding: Option<PodBinding>,
     pod_uid: String,
     restart_count: Option<i32>,
     waiting_failure: Option<NativeClaimGuardReason>,
@@ -125,7 +125,7 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         });
     let binding = if ready {
         match model::pod_binding(member, pod) {
-            Ok(binding) => Some((member.clone(), pod.clone(), binding)),
+            Ok(binding) => Some(binding),
             Err(AdapterError::Unavailable(_)) => None,
             Err(error) => return Err(error),
         }
@@ -173,16 +173,22 @@ where
         .try_with(|deadline| *deadline)
         .ok()
         .flatten();
-    wait_with_recheck("home", deadline, observe)
-        .await
-        .map(|(_, _, binding)| binding)
+    wait_with_recheck("home", deadline, observe).await
+}
+
+async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<PodBinding>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Sample>>,
+{
+    wait_with_recheck(stage, None, observe).await
 }
 
 async fn wait_with_recheck<F, Fut>(
     stage: &'static str,
     recheck_authority_deadline: Option<Instant>,
     mut observe: F,
-) -> Result<(DynamicObject, Pod, PodBinding)>
+) -> Result<PodBinding>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Sample>>,
@@ -248,10 +254,10 @@ where
     binding
 }
 
-pub(super) fn validated_binding(
+fn validated_binding(
     observed: Sample,
     previous: &mut Option<(String, i32)>,
-) -> Result<Option<(DynamicObject, Pod, PodBinding)>> {
+) -> Result<Option<PodBinding>> {
     if let Some(reason) = observed.waiting_failure {
         return Err(AdapterError::NativeClaimNotReady(reason));
     }
@@ -331,23 +337,19 @@ impl AgentSandboxClient {
     pub(crate) async fn wait_ready_for_create(
         &self,
         runtime: &RuntimeHandle,
-    ) -> Result<(DynamicObject, Pod, PodBinding)> {
+    ) -> Result<PodBinding> {
         if !self.config.native_claim_guard_enabled {
-            return self
-                .wait_ready_objects(runtime, Duration::from_secs(180))
-                .await;
+            return self.wait_ready(runtime, Duration::from_secs(180)).await;
         }
-        if self.has_reflector() {
-            return self.watch_ready_for_create(runtime).await;
-        }
-        wait_with_recheck("bind", None, || async {
+        wait("bind", || async {
             let (name, _) = model::parse_handle(runtime)?;
-            let (member, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
+            let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
+            let (member, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
             let member = member?.ok_or_else(|| super::unavailable("Sandbox no longer exists"))?;
             if member.name_any() != name {
                 return Err(super::rejected("guarded Sandbox name changed"));
             }
-            let pod = self.owned_pod_from_opt(&member, pod.map_err(super::api_error)?)?;
+            let pod = self.owned_pod_from_page(&member, page.map_err(super::api_error)?)?;
             sample(&member, &pod)
         })
         .await

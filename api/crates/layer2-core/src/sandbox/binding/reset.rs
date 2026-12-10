@@ -4,7 +4,10 @@ use super::{
 };
 use crate::{
     resource_access::ResourceOwner,
-    sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceStatus},
+    sandbox::{
+        Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep, Workspace,
+        WorkspaceStatus, WorkspaceWorkStep,
+    },
     AgentId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
@@ -276,7 +279,11 @@ pub fn reset_eligibility(
     if agent.status != AgentStatus::Deleted {
         return Err(refuse("partition_reset_agent_not_deleted"));
     }
-    if !agent.work.is_settled() || agent.requested_stop_reason.is_some() {
+    if agent.work.step != AgentWorkStep::None
+        || agent.work.lease.is_some()
+        || !agent.work.cleanup_debt.is_empty()
+        || agent.requested_stop_reason.is_some()
+    {
         return Err(refuse("partition_reset_cleanup_pending"));
     }
     let (Some(sandbox), Some(workspace)) = (sandbox, workspace) else {
@@ -291,9 +298,11 @@ pub fn reset_eligibility(
             sandbox.status,
             SandboxStatus::Active | SandboxStatus::Paused
         )
-        || sandbox.credential.pending.is_some()
-        || !sandbox.credential.revoke_debt.is_empty()
+        || sandbox.work.step != SandboxWorkStep::None
+        || sandbox.work.lease.is_some()
         || workspace.status != WorkspaceStatus::Ready
+        || workspace.work.step != WorkspaceWorkStep::None
+        || workspace.work.lease.is_some()
     {
         return Err(refuse("partition_reset_parents_unavailable"));
     }

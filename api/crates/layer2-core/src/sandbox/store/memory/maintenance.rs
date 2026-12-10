@@ -1,8 +1,6 @@
-use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
 
 use crate::now_rfc3339;
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     apply_image_rotation, apply_proved_inactivity_pause, validate_image_rotation_request,
     validate_inactivity_pause_request, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
@@ -64,7 +62,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         if !request.cause.honours_keep_alive() {
             return persist_application(
                 &mut state,
-                plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
                 request.requested_at,
             );
         }
@@ -75,7 +73,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         if request.auto_pause_enabled {
             return persist_application(
                 &mut state,
-                plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
                 request.requested_at,
             );
         }
@@ -106,7 +104,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
                 }
                 persist_application(
                     &mut state,
-                    plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                    apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
                     request.requested_at,
                 )
             })
@@ -210,18 +208,15 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
             .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
         let agents = sandbox_agents(&state, &current.id)?;
-        if state
-            .workspaces
-            .values()
-            .any(|workspace| workspace.sandbox_id == current.id && !workspace.work_is_settled())
-        {
+        if state.workspaces.values().any(|workspace| {
+            workspace.sandbox_id == current.id
+                && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
+        }) {
             return Ok(SandboxMaintenanceOutcome::NotEligible);
         }
         persist_application(
             &mut state,
-            apply_image_rotation(&current, &agents, &request, |kind| {
-                memory_lifecycle_lease(&current, kind, &request.requested_at)
-            })?,
+            apply_image_rotation(&current, &agents, &request)?,
             request.requested_at,
         )
     }
@@ -243,10 +238,10 @@ fn inactivity_work_busy(
     {
         return Ok(true);
     }
-    let workspace_busy = state
-        .workspaces
-        .values()
-        .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
+    let workspace_busy = state.workspaces.values().any(|workspace| {
+        workspace.sandbox_id == sandbox.id
+            && (workspace.work.step.is_pending() || workspace.work.lease.is_some())
+    });
     if workspace_busy || !activities.is_empty() {
         return Ok(workspace_busy);
     }
@@ -365,24 +360,13 @@ pub(super) fn persist_application(
     Ok(SandboxMaintenanceOutcome::Scheduled)
 }
 
-fn plan_inactivity_pause(
-    current: &Sandbox,
-    activities: &[SandboxAgentActivity],
-    request: &SandboxInactivityPauseRequest,
-    proved_empty: bool,
-) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
-    apply_proved_inactivity_pause(current, activities, request, proved_empty, || {
-        memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &request.requested_at)
-    })
-}
-
 fn preview_application(
     current: &Sandbox,
     activities: &[SandboxAgentActivity],
     request: &SandboxInactivityPauseRequest,
     proved_empty: bool,
 ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
-    match plan_inactivity_pause(current, activities, request, proved_empty)? {
+    match apply_proved_inactivity_pause(current, activities, request, proved_empty)? {
         SandboxMaintenanceApplication::Complete(outcome) => Ok(outcome),
         SandboxMaintenanceApplication::Persist { .. } => Ok(SandboxMaintenanceOutcome::Scheduled),
     }

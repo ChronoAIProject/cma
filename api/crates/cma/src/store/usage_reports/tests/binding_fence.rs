@@ -71,8 +71,7 @@ async fn binding_transaction_fences_expired_observer_and_preserves_mapping_revis
         .unwrap();
     assert_eq!(counter(&first).await, 3);
     second.release("observer", "successor").await.unwrap();
-    ReportingStore::prepare_schema(&first.db).await.unwrap();
-    ReportingStore::seed_controls(&first.db).await.unwrap();
+    first.initialize().await.unwrap();
     assert_eq!(
         counter(&first).await,
         3,

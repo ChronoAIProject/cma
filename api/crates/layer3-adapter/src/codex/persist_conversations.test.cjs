@@ -11,13 +11,29 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
 const { test } = require("node:test");
-const { bridgeCommand } = require("./native_tools_fixture.cjs");
+const {
+  bridgePath,
+  persistConversations,
+} = require("./persist_conversations.cjs");
+
+test("persistence patch refuses unexpected or already patched bridge bytes", () => {
+  assert.throws(
+    () => persistConversations("unreviewed bridge"),
+    /Unexpected Codex ACP source/,
+  );
+  assert.throws(
+    () =>
+      persistConversations(
+        readFileSync(process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath, "utf8"),
+      ),
+    /Unexpected Codex ACP source/,
+  );
+});
 
 function startBridge(directory) {
-  const [exec, args] = bridgeCommand();
   const child = spawn(
-    exec,
-    args,
+    process.env.CMA_ACP_TEST_BRIDGE ? process.execPath : "codex-acp",
+    process.env.CMA_ACP_TEST_BRIDGE ? [process.env.CMA_ACP_TEST_BRIDGE] : [],
     {
       cwd: directory,
       env: {

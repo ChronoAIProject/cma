@@ -1,5 +1,4 @@
 use super::*;
-use layer3_adapter::hosted::HostedMutation;
 
 #[derive(Default)]
 pub(in super::super) struct RetirementProbePause {
@@ -8,28 +7,40 @@ pub(in super::super) struct RetirementProbePause {
 }
 
 impl NativeBackend {
-    pub(super) fn record_agent_receiver_mutation(&self, request: &HostedMutation) {
-        let operation = match request {
-            HostedMutation::OpenComplete(_) => "agent-receiver:open",
-            HostedMutation::RestoreAndReopen(_) => "agent-receiver:batch-reopen",
-            HostedMutation::Restart(_) => "agent-receiver:restart",
-            HostedMutation::Stop(_) => "agent-receiver:stop",
-            HostedMutation::PurgeSlot(_) => "agent-receiver:purge",
-            _ => return,
-        };
-        self.calls.push(operation);
-    }
-
-    pub(super) fn record_agent_receiver_attachment(&self) {
-        self.calls.push("agent-receiver:attach");
-    }
-
-    pub(in super::super) fn agent_receiver_calls(&self) -> Vec<String> {
-        self.calls
-            .snapshot()
-            .into_iter()
-            .filter(|call| call.starts_with("agent-receiver:"))
-            .collect()
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn observe_terminating(
+        &self,
+        sandbox: &Sandbox,
+    ) {
+        let binding = sandbox.runtime.as_ref().unwrap();
+        let mut row = self.row.lock().await;
+        assert!(row.is_none());
+        *row = Some(Row {
+            request: ProviderSandboxRequest {
+                image: layer3_adapter::provider::ProviderImage {
+                    uri: binding.runtime_version.clone(),
+                },
+                entrypoint: Vec::new(),
+                env: Default::default(),
+                resource_limits: Default::default(),
+                timeout: None,
+                metadata: Default::default(),
+                volumes: Vec::new(),
+                funded_until: None,
+            },
+            pod: None,
+            observation: RuntimeObservation {
+                sandbox_id: sandbox.id.to_string(),
+                generation: binding.provision_generation.unwrap(),
+                handle: RuntimeHandle::new(&binding.runtime_id),
+                image_sha256: "a".repeat(43),
+                spec_fingerprint: "b".repeat(43),
+                runtime_contract: "fixture".into(),
+                lifecycle: layer3_adapter::RuntimeLifecycle {
+                    state: "terminating".into(),
+                    reason: None,
+                },
+            },
+        });
     }
 
     pub(super) fn retirement_preflight(
@@ -54,26 +65,18 @@ impl NativeBackend {
         Arc<layer3_adapter::hosted::ProviderHostedControlTransport>,
         RuntimeHandle,
     )> {
-        if !matches!(request, RequestFrame::RuntimeStatus(_)) {
-            return None;
+        match request {
+            RequestFrame::RuntimeStatus(_) => {
+                let transport = self.inspection_transport.lock().unwrap().clone()?;
+                Some((transport, handle.clone()))
+            }
+            RequestFrame::CloseAgent(_) => {
+                let transport = self.close_transport.lock().unwrap().clone()?;
+                self.calls.push("receiver-close-attempt");
+                Some((transport, RuntimeHandle::new("local-runtime")))
+            }
+            _ => None,
         }
-        let transport = self.inspection_transport.lock().unwrap().clone()?;
-        Some((transport, handle.clone()))
-    }
-
-    pub(super) fn retirement_mutation(
-        &self,
-        request: &HostedMutation,
-    ) -> Option<(
-        Arc<layer3_adapter::hosted::ProviderHostedControlTransport>,
-        RuntimeHandle,
-    )> {
-        if !matches!(request, HostedMutation::Stop(_)) {
-            return None;
-        }
-        let transport = self.close_transport.lock().unwrap().clone()?;
-        self.calls.push("receiver-close-attempt");
-        Some((transport, RuntimeHandle::new("local-runtime")))
     }
 
     pub(super) async fn probe_retirement_fixture(

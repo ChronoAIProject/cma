@@ -142,14 +142,11 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>) {
                     "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"}},
                 "status":{"conditions":[{"type":"Ready", "status":"True", "observedGeneration":1}]}})
         } else {
-            let line = header.lines().next().unwrap();
-            let is_pod_get = line.contains("/pods/claimed-pod ") || line.contains("/pods/claimed-pod?");
-            assert!(is_pod_get || line.contains("/pods?"));
+            assert!(header.lines().next().unwrap().contains("/pods?"));
             let hash = "claimed".bytes().fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
             let restarted = counts.restarted.load(Ordering::SeqCst);
             let image = "sha256:runtime";
-            let pod = json!({
-                "apiVersion":"v1", "kind":"Pod",
+            json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[{
                 "metadata":{"name":"claimed-pod", "namespace":"fixture", "uid":"original-pod",
                     "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":format!("{hash:08x}")},
                     "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
@@ -159,12 +156,7 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>) {
                     "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":image,
                         "ready":true, "restartCount":usize::from(restarted),
                         "containerID":if restarted {"containerd://replacement"} else {"containerd://original"},
-                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}});
-            if is_pod_get {
-                pod
-            } else {
-                json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[pod]})
-            }
+                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}}]})
         }.to_string();
         socket
             .write_all(response(200, &body).as_bytes())

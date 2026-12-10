@@ -2,12 +2,11 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
-    Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
-    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, MEMBER_LEASE_MS, PROTOCOL_VERSION,
+    Member, Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore,
+    OwnershipToken, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
+use layer2_core::AgentId;
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
@@ -16,14 +15,10 @@ use super::sandbox_mongo::{
 };
 
 mod acquisition;
-pub(crate) mod admission;
+pub(super) mod admission;
 mod binding_diagnostics;
 mod effects;
-pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
 mod failure;
-mod incarnation;
-pub(super) use incarnation::terminated_incarnation_filter;
-mod lifecycle_renewal;
 mod membership;
 mod records;
 mod renewal_batch;
@@ -32,9 +27,8 @@ mod startup;
 mod work_discovery;
 pub(super) use records::member_from;
 use records::{owner_from, token_filter};
-pub(crate) use startup::active_member;
 
-pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
+pub(super) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";
 
 #[derive(Clone)]
@@ -49,7 +43,7 @@ pub(crate) struct MongoAgentOwnership {
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
-pub(crate) enum FenceError {
+pub(in crate::store) enum FenceError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -111,8 +105,7 @@ impl MongoAgentOwnership {
             .map_err(FenceError::into_store)
     }
 
-    /// Fence the exact owner in the caller's effect transaction so takeover conflicts with publication.
-    pub(crate) async fn fence_transaction_typed(
+    pub(in crate::store) async fn fence_transaction_typed(
         &self,
         token: &OwnershipToken,
         session: &mut ClientSession,
@@ -151,17 +144,14 @@ impl MongoAgentOwnership {
             }
             FenceError::Driver(error)
         };
-        let operation = admission::PUBLISH_CONNECTION_DEADLINE
-            .try_with(|_| "publish_connection")
-            .unwrap_or("agent_effect");
-        let target = token.instance_id.as_str();
-        if self.uses_member_admission(target)
-            && !super::transaction_terminal::session_is_admitted_for(session.id(), target)
+        let operation = if admission::PUBLISH_CONNECTION_DEADLINE
+            .try_with(|_| ())
+            .is_ok()
         {
-            tracing::error!(target: "cma_member_write", agent_id = %token.agent_id,
-                target_member = %target, owner_epoch = token.epoch, operation,
-                "Unadmitted manager member fence write");
-        }
+            "publish_connection"
+        } else {
+            "agent_effect"
+        };
         let trace = super::member_write_diagnostics::MemberWrite::start(
             operation,
             &token.instance_id,
@@ -205,16 +195,6 @@ impl MongoAgentOwnership {
     }
 }
 
-impl ParentPlacement for MongoAgentOwnership {
-    fn preferred_member<'a>(
-        &self,
-        parent: &SandboxId,
-        membership: &'a Membership,
-    ) -> Result<Option<&'a Member>, OwnershipError> {
-        crate::agent_manager::shard_router::preferred_member(parent, membership)
-    }
-}
-
 #[async_trait::async_trait]
 impl OwnershipStore for MongoAgentOwnership {
     fn receiver_diagnostics_enabled(&self) -> bool {
@@ -230,7 +210,7 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError> {
-        if !draining {
+        if !draining && self.uses_member_admission(instance_id) {
             return self
                 .heartbeat_until(
                     instance_id,
@@ -239,26 +219,24 @@ impl OwnershipStore for MongoAgentOwnership {
                             layer2_core::agent_ownership::STORE_DEADLINE_MS,
                         ),
                 )
-                .await
-                .map_err(HeartbeatError::into_ownership_error);
+                .await;
         }
-        self.drain_member(instance_id).await
+        self.heartbeat_member(instance_id, draining).await
     }
 
     async fn heartbeat_until(
         &self,
         instance_id: &str,
         until: tokio::time::Instant,
-    ) -> Result<Membership, HeartbeatError> {
-        self.bounded_heartbeat(instance_id, until).await
+    ) -> Result<Membership, OwnershipError> {
+        if self.uses_member_admission(instance_id) {
+            return self.admitted_heartbeat(instance_id, until).await;
+        }
+        self.heartbeat_member(instance_id, false).await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.current_membership().await
-    }
-
-    async fn member_expiry_confirmed(&self, instance_id: &str) -> Result<bool, OwnershipError> {
-        self.inspect_member_expiry(instance_id).await
     }
 
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
@@ -327,53 +305,7 @@ impl OwnershipStore for MongoAgentOwnership {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        let target = self
-            .placement_target(agent_id)
-            .await?
-            .ok_or(OwnershipError::Stale)?;
-        self.acquire_target(&target, instance_id).await
-    }
-
-    async fn placement_target(
-        &self,
-        agent_id: &AgentId,
-    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
-        let row = self
-            .database
-            .collection::<Document>(super::sandbox_mongo::AGENTS)
-            .find_one(doc! {"_id": agent_id.as_str()})
-            .projection(doc! {"sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1})
-            .await
-            .map_err(unavailable)?
-            .ok_or(OwnershipError::Stale)?;
-        let parent = row.get_str("sandbox_id").map_err(invalid)?;
-        let record = row.get_document("record").map_err(invalid)?;
-        let shard = row
-            .get_i64("shard_id")
-            .or_else(|_| row.get_i32("shard_id").map(i64::from))
-            .map_err(invalid)?;
-        if parent.is_empty()
-            || record.get_str("sandbox_id").map_err(invalid)? != parent
-            || i64::from(sandbox_shard_id(parent)) != shard
-        {
-            return Err(OwnershipError::Stale);
-        }
-        Ok(Some(AgentPlacementTarget {
-            agent_id: agent_id.clone(),
-            sandbox_id: SandboxId(parent.into()),
-        }))
-    }
-
-    async fn acquire_target(
-        &self,
-        target: &AgentPlacementTarget,
-        instance_id: &str,
-    ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.acquire_owner(target, instance_id, self).await
-    }
-
-    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
-        Some(self)
+        self.acquire_owner(agent_id, instance_id).await
     }
 
     async fn reconcile_acquisition(
@@ -400,43 +332,30 @@ impl OwnershipStore for MongoAgentOwnership {
         self.renew_owner_batch(tokens).await
     }
 
-    async fn observe_renewal_batch(
-        &self,
-        tokens: &[OwnershipToken],
-    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
-        self.observe_batch(tokens).await
-    }
-
-    async fn renew_lifecycle_leases(
-        &self,
-        member: &str,
-        claims: &[LifecycleLeaseClaim],
-    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
-        self.renew_observed_lifecycle_leases(member, claims).await
-    }
-
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.release_owner(token).await
     }
 
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        let owner_filter = token_filter(token)?;
-        let member_filter = doc! {
-            "_id": &token.instance_id, "draining": false,
-            "protocol": i64::from(PROTOCOL_VERSION),
-            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-        };
-        let (member, owner) = tokio::try_join!(
-            async { self.members.find_one(member_filter).await },
-            async { self.owners.find_one(owner_filter).await },
-        )
-        .map_err(unavailable)?;
-        member.and(owner).ok_or(OwnershipError::Stale)?;
+        self.members
+            .find_one(doc! {
+                "_id": &token.instance_id, "draining": false,
+                "protocol": i64::from(PROTOCOL_VERSION),
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            })
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)?;
+        self.owners
+            .find_one(token_filter(token)?)
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)?;
         Ok(())
     }
 
     async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
-        let member = membership::live_remaining_ms(
+        let member = live_remaining_ms(
             &self.members,
             doc! {
                 "_id": &token.instance_id, "draining": false,
@@ -445,7 +364,7 @@ impl OwnershipStore for MongoAgentOwnership {
             },
         )
         .await?;
-        let owner = membership::live_remaining_ms(&self.owners, token_filter(token)?).await?;
+        let owner = live_remaining_ms(&self.owners, token_filter(token)?).await?;
         Ok(member.min(owner))
     }
 
@@ -456,6 +375,24 @@ impl OwnershipStore for MongoAgentOwnership {
     ) -> Result<(), OwnershipError> {
         self.record_failure(token, failure).await
     }
+}
+
+async fn live_remaining_ms(
+    collection: &Collection<Document>,
+    filter: Document,
+) -> Result<u64, OwnershipError> {
+    let row = collection
+        .find_one(filter)
+        .projection(doc! {
+            "_id": 0, "remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]},
+        })
+        .await
+        .map_err(unavailable)?
+        .ok_or(OwnershipError::Stale)?;
+    u64::try_from(row.get_i64("remaining_ms").map_err(invalid)?)
+        .ok()
+        .filter(|remaining| *remaining > 0)
+        .ok_or(OwnershipError::Stale)
 }
 
 fn unavailable(error: impl std::fmt::Display) -> OwnershipError {

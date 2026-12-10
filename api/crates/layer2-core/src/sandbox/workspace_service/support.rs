@@ -66,7 +66,7 @@ pub(super) fn workspace(
         source,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(now.clone()),
+        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, now.clone()),
         next_worktree_number: 1,
         created_at: now,
         ready_at: None,
@@ -148,18 +148,9 @@ impl WorkspaceService {
         if !caller.authorization.allows(Capability::ControlAnySandbox) {
             require(caller)?;
         }
-        let workspace = self
-            .store
+        self.store
             .begin_workspace_prepare_recovery(id, caller, operation_id, now_rfc3339())
             .await
-            .map_err(store_error)?;
-        if let Some(wake) = self
-            .prepare_recovery_wake
-            .get()
-            .filter(|_| workspace.status == WorkspaceStatus::Preparing)
-        {
-            wake.notify_one();
-        }
-        Ok(workspace)
+            .map_err(store_error)
     }
 }

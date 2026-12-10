@@ -1,6 +1,5 @@
 use super::*;
-use crate::install::InstallIntent;
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential, ToolProxyRequest};
+use layer3_adapter::{CredentialFrame, InstallRequest, RuntimeCredential, ToolProxyRequest};
 
 #[tokio::test]
 async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generation() {
@@ -24,22 +23,27 @@ async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generat
         supervisor.dispatch(observe(request.clone())).await,
         ResponseFrame::Failure(_)
     ));
-    supervisor
-        .prepare_installation_for_test(&InstallIntent::new("tool-proof-install", Vec::new()))
-        .await
-        .unwrap();
-    for generation in [1, 2] {
+    assert!(matches!(
         supervisor
-            .install_credential(
-                &format!("tool-proof-credential-{generation}"),
-                &CredentialPlan {
+            .dispatch(RequestFrame::Install(InstallRequest::new(
+                "tool-proof-install",
+                Vec::new(),
+            )))
+            .await,
+        ResponseFrame::Install(_)
+    ));
+    for generation in [1, 2] {
+        assert!(matches!(
+            supervisor
+                .dispatch(RequestFrame::Credential(CredentialFrame {
+                    operation_id: format!("tool-proof-credential-{generation}"),
                     value: RuntimeCredential::new(format!("fixture-credential-{generation}")),
                     custody_generation: Some(generation),
                     github_route: None,
-                },
-            )
-            .await
-            .unwrap();
+                }))
+                .await,
+            ResponseFrame::Credential(_)
+        ));
         if generation == 2 {
             assert!(matches!(
                 supervisor.dispatch(observe(request.clone())).await,

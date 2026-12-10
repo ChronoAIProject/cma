@@ -27,7 +27,7 @@ class ReleaseImageTests(unittest.TestCase):
         labels = {'org.opencontainers.image.source': SOURCE,
                   'org.opencontainers.image.revision': revision}
         if component.startswith('runtime'):
-            labels['dev.chrono.cma.runtime-contract'] = '4'
+            labels['dev.chrono.cma.runtime-contract'] = '3'
         config = json.dumps({'os': 'linux', 'architecture': 'amd64', 'config': {'Labels': labels}}).encode()
         config_hash = 'sha256:' + hashlib.sha256(config).hexdigest()
         layer = b'fixture-layer'

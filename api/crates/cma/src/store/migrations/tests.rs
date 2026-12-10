@@ -6,7 +6,6 @@ mod activity_page;
 mod collection;
 mod failpoints;
 mod key_order;
-mod ledger_history;
 mod measured;
 mod opening;
 mod release_identity;
@@ -299,59 +298,4 @@ async fn checksum_unknown_history_and_missing_completion_receipt_fail_closed() {
         "completion receipt missing"
     );
     database.drop().await.unwrap();
-}
-
-#[test]
-fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
-    use LifecycleCommand::*;
-
-    let parse = |arguments: &[&str]| {
-        let arguments = arguments
-            .iter()
-            .map(|arg| (*arg).into())
-            .collect::<Vec<_>>();
-        assert!(is_command(&arguments));
-        LifecycleCommand::parse(&arguments).map(|command| format!("{command:?}"))
-    };
-    let id = atomic_lifecycle::MIGRATION_ID;
-    for (arguments, expected) in [
-        (vec!["--migration-plan", id], Plan),
-        (vec!["--migration-status", id], Status(id)),
-        (
-            vec![
-                "--migration-status",
-                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
-            ],
-            Status(atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID),
-        ),
-        (
-            vec![
-                "--migration-reconcile",
-                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
-                "attempt",
-                "7",
-                "effect",
-                "receipt",
-            ],
-            Reconcile(
-                atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID,
-                "attempt",
-                7,
-                "effect",
-                "receipt",
-            ),
-        ),
-        (
-            vec!["--migration-apply", id, "checksum", "image"],
-            Apply("checksum", "image"),
-        ),
-        (
-            vec!["--migration-activate", id, "drain receipt"],
-            Activate("drain receipt"),
-        ),
-    ] {
-        assert_eq!(parse(&arguments).unwrap(), format!("{expected:?}"));
-    }
-    assert!(parse(&["--migration-apply", id, "checksum"]).is_err());
-    assert!(parse(&["--migration-plan", "other"]).is_err());
 }

@@ -4,7 +4,6 @@ import { Button } from '../ui/Button';
 import { codexProviderName } from '../profiles/modelProvider';
 import { Resources } from '../agent/Resources';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
-import { sandboxCheckpointCaptureHeld } from './lifecycle';
 
 /**
  * The Overview tab: the runtime, live machine resources and the facts of the
@@ -93,8 +92,8 @@ export function SandboxOverview({
               !busy &&
               !stale &&
               sandbox.lifecycle !== undefined &&
-              !sandboxCheckpointCaptureHeld(sandbox) &&
-              !sandbox.lifecycle.operation
+              !sandbox.lifecycle.checkpoint &&
+              !sandbox.lifecycle?.operation
                 ? { state: 'live', runtimeVersion: sandbox.runtimeVersion }
                 : sandbox.status === 'paused'
                   ? {

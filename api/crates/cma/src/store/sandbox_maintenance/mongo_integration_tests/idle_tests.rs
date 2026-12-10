@@ -1,4 +1,4 @@
-use super::platform_stop_integration_tests::{preparing_workspace, workspace};
+use super::platform_stop_integration_tests::workspace;
 use super::*;
 use layer2_core::sandbox::{store::SandboxSessionStore, InactivityPauseRefusal as Refusal};
 
@@ -9,7 +9,7 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
         let (client, name, store) = database().await;
         let (sandbox, ready) = fixture(&store, "sbx_workspace_race").await;
         let replica = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let idle = workspace(&sandbox);
+        let idle = workspace(&sandbox, WorkspaceWorkStep::None);
         store.create_workspace(idle.clone()).await.unwrap();
         let mut session = client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
@@ -17,11 +17,13 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
             .await
             .unwrap();
         let mut working = idle.clone();
-        working.status = WorkspaceStatus::Removing;
-        working.work = WorkspaceWorkState::new(LATER.into());
+        working
+            .work
+            .schedule(WorkspaceWorkStep::Prepare, LATER.into());
         if leased {
             working
-                .claim_work(
+                .work
+                .claim(
                     "workspace-worker".into(),
                     LATER,
                     "2026-09-05T01:00:00Z".into(),
@@ -82,7 +84,7 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
         }
         store.create_sandbox(sandbox.clone()).await.unwrap();
         if case.contains("workspace") || case == "unknown_ready" {
-            let mut child = workspace(&sandbox);
+            let mut child = workspace(&sandbox, WorkspaceWorkStep::None);
             if case == "recent_workspace" {
                 child.ready_at = Some(LATER.into());
             }
@@ -90,7 +92,9 @@ async fn agentless_inactivity_requires_complete_old_child_and_session_evidence()
                 child.ready_at = None;
             }
             if case == "workspace_work" {
-                child = preparing_workspace(&sandbox);
+                child
+                    .work
+                    .schedule(WorkspaceWorkStep::Prepare, IDLE_AT.into());
             }
             store.create_workspace(child).await.unwrap();
         }
@@ -190,7 +194,10 @@ async fn agentless_pause_conflicts_with_new_workspace_or_owner_session() {
             .unwrap()
             .is_empty());
         if new_work {
-            let child = preparing_workspace(&sandbox);
+            let mut child = workspace(&sandbox, WorkspaceWorkStep::Prepare);
+            child.status = WorkspaceStatus::Preparing;
+            child.ready_at = None;
+            child.resolved_commit = None;
             replica
                 .admit_workspace(WorkspaceAdmission {
                     binding: None,
@@ -348,7 +355,7 @@ async fn live_agent_inactivity_waits_a_full_interval_after_recent_sandbox_activi
             agent.conversation.active_turn = Some(1);
         }
         insert_agent(&store, &agent, IDLE_AT).await;
-        let mut added = workspace(&sandbox);
+        let mut added = workspace(&sandbox, WorkspaceWorkStep::None);
         added.id = WorkspaceId("wks_added_by_owner".into());
         added.name = "added".into();
         added.path = "/home/cma/added".into();

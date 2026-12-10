@@ -479,7 +479,7 @@ async fn exhausted_claim_window_aborts_before_starting_execution() {
         fence: 1,
     };
     assert_eq!(
-        worker.drive(&command, &claim, claim_started_at, None).await,
+        worker.drive(&command, &claim, claim_started_at).await,
         CommandAttempt::Retry
     );
     let s = h.state.lock().unwrap();

@@ -44,8 +44,6 @@ async fn every_fixed_caller_counts_success_failure_and_cancellation() {
 
 #[test]
 fn caller_and_step_inventory_is_closed_unique_and_exhaustive() {
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-
     let names: std::collections::HashSet<_> = CALLERS.iter().map(|c| c.name()).collect();
     assert_eq!(
         names,
@@ -70,16 +68,8 @@ fn caller_and_step_inventory_is_closed_unique_and_exhaustive() {
         assert_eq!(caller.index(), index);
         assert!(pairs.insert((caller.name(), caller.worker_step())));
         match caller {
-            ScanCaller::WorkerPublication(kind) | ScanCaller::CapacitySettlement(kind) => {
-                let expected = match kind {
-                    MajorOpKind::StartAgent => "start_agent",
-                    MajorOpKind::Turn => "turn",
-                    MajorOpKind::StopAgent => "stop_agent",
-                    MajorOpKind::RestartAgent => "restart_agent",
-                    MajorOpKind::DeleteAgent => "delete_agent",
-                    _ => panic!("unexpected operation kind in Agent scan inventory: {kind:?}"),
-                };
-                assert_eq!(caller.worker_step(), expected);
+            ScanCaller::WorkerPublication(step) | ScanCaller::CapacitySettlement(step) => {
+                assert_eq!(caller.worker_step(), step.operation_name());
             }
             _ => assert_eq!(caller.worker_step(), "not_applicable"),
         }

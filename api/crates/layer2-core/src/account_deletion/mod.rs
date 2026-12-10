@@ -4,13 +4,11 @@ mod model;
 mod service;
 mod standing;
 mod types;
-mod worker;
 pub use memory::MemoryAccountDeletionStore;
 pub use model::AccountDeletion;
 pub use service::{AccountDeletionService, AccountDeletionStore, AccountErasureEffects};
-pub use standing::{AccountStanding, AvailableAccounts, OpeningAccountStanding};
+pub use standing::{AccountStanding, AvailableAccounts};
 pub use types::*;
-pub use worker::{AccountErasureWorker, ErasureTick};
 #[cfg(test)]
 mod lease_tests;
 #[cfg(test)]

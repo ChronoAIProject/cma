@@ -4,23 +4,8 @@ const { createInterface } = require("node:readline");
 const { createServer } = require("node:http");
 
 const names = ["readEventContext", "replyToEvent", "sendTyping", "updateMessage"];
-const bridgePath = "/usr/local/bin/codex-acp";
-
-function bridgeCommand(program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath) {
-  return /\.[cm]?js$/.test(program) ? [process.execPath, [program]] : [program, []];
-}
 
 function processRpc(program, args, options, observe = () => {}, timeoutMs = 30000) {
-  if (
-    program === process.execPath &&
-    Array.isArray(args) &&
-    args.length === 1 &&
-    typeof args[0] === "string" &&
-    !/\.[cm]?js$/.test(args[0])
-  ) {
-    program = args[0];
-    args = [];
-  }
   const child = spawn(program, args, { ...options, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   child.stderr.resume();
   const pending = new Map();
@@ -140,4 +125,4 @@ async function fixture() {
     async close() { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); } };
 }
 
-module.exports = { names, bridgePath, bridgeCommand, processRpc, stop, fixture };
+module.exports = { names, processRpc, stop, fixture };

@@ -17,8 +17,6 @@ async fn eligibility_contract(reuse: bool) {
     let name = format!("cma_recovery_eligibility_{}", uuid::Uuid::new_v4().simple());
     let reads = Arc::new(AtomicU64::new(0));
     let captured = reads.clone();
-    let closed_reads = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
-    let captured_ids = closed_reads.clone();
     let observed = name.clone();
     let mut options = ClientOptions::parse(uri).await.unwrap();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -31,12 +29,6 @@ async fn eligibility_contract(reuse: bool) {
                     .ok()
                     .is_some_and(|f| f.get_str("_id").is_ok())
             {
-                let filter = event.command.get_document("filter").unwrap();
-                *captured_ids
-                    .lock()
-                    .unwrap()
-                    .entry(filter.get_str("_id").unwrap().into())
-                    .or_default() += 1;
                 captured.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -48,51 +40,47 @@ async fn eligibility_contract(reuse: bool) {
             .unwrap()
             .with_agent_connection_observations(reuse),
     );
-    let mut paused = retained_connection_agent(&store, "paused", AgentStatus::Paused).await;
-    let mut closing = retained_connection_agent(&store, "closing", AgentStatus::Ready).await;
+    let mut paused = idle_connection_fixture(&store, "paused", AgentStatus::Paused).await;
+    let mut closing = idle_connection_fixture(&store, "closing", AgentStatus::Ready).await;
     closing
-        .request_stop(AgentStopReason::Owner, NOW.into())
-        .unwrap();
+        .work
+        .schedule(AgentWorkStep::CloseProcess, NOW.into());
+    closing.revision += 1;
     replace_agent_fixture(&store, &closing).await;
-    let scheduled = retained_connection_agent(&store, "scheduled", AgentStatus::Working).await;
-    hold_retained_connection(&store, &scheduled).await;
-    let (store, owner) = manager(&store, "eligibility").await;
+    let mut scheduled = idle_connection_fixture(&store, "scheduled", AgentStatus::Working).await;
+    scheduled
+        .work
+        .schedule(AgentWorkStep::PublishConnection, NOW.into());
+    scheduled.revision += 1;
+    replace_agent_fixture(&store, &scheduled).await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: Arc::new(ReconnectAdapter::default()),
+            adapter: Arc::new(CodexAdapter::with_backend(
+                InMemoryHostedBackend::default(),
+                CodexSandboxSpec::default(),
+            )),
             skills: Arc::new(EmptyAgentSkillResolver),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            operations: AgentOperationService::new(store.clone(), registry),
         },
-        AgentWorkerConfig::new("eligibility", "eligibility")
-            .with_ownership(Some(owner))
-            .with_skip_ineligible_reconciliation(true),
+        AgentWorkerConfig::new("eligibility", "eligibility"),
     );
 
-    let connections = worker.scoped_connections(store.clone());
-    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
-    let scope = WorkScope {
-        member_instance_id: "eligibility",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
+        worker
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         0
     );
-    assert_eq!(closed_reads.lock().unwrap().get(paused.id.as_str()), None);
-    assert_eq!(closed_reads.lock().unwrap().get(closing.id.as_str()), None);
-    assert!(
-        reads.load(Ordering::SeqCst) > 0,
-        "durable retry hold is checked"
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "discovery already proves each no-op"
     );
     for original in [&paused, &closing, &scheduled] {
         assert_eq!(
@@ -105,41 +93,36 @@ async fn eligibility_contract(reuse: bool) {
     paused.status = AgentStatus::Ready;
     paused.revision += 1;
     replace_agent_fixture(&store, &paused).await;
-    closing.status = AgentStatus::Ready;
-    closing.requested_stop_reason = None;
+    closing.work.schedule(AgentWorkStep::None, NOW.into());
     closing.revision += 1;
     replace_agent_fixture(&store, &closing).await;
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
+        worker
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         2
     );
-    for original in [&paused, &closing] {
-        assert!(closed_reads
-            .lock()
-            .unwrap()
-            .get(original.id.as_str())
-            .is_some());
-    }
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        4,
+        "each recovered Agent reads its authority and carries matching integrity metadata"
+    );
     for original in [&paused, &closing] {
         let current = store.get_agent(&original.id).await.unwrap().unwrap();
-        assert_eq!(&current, original);
-        assert_recording(&registry, &current);
+        assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
         assert_eq!(current.conversation, original.conversation);
     }
     reads.store(0, Ordering::SeqCst);
     assert_eq!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
+        worker
+            .reconcile_connections(SystemTime::now())
             .await
             .unwrap(),
         0
     );
-    assert_recording(&registry, &paused);
-    assert_recording(&registry, &closing);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert_eq!(
         store.get_agent(&scheduled.id).await.unwrap(),
         Some(scheduled)

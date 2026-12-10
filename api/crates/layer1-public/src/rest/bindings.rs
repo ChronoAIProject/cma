@@ -9,7 +9,7 @@ use axum::{
 };
 use layer2_core::sandbox::binding::{
     BindingConversation, BindingConversationState, BindingError, BindingService, BindingState,
-    ProvidedCredential, ProviderBinding, SessionAffinity,
+    ProvidedCredential, ProviderBinding,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -316,14 +316,13 @@ async fn put_conversation(
     match state.service.read(&caller, &id).await {
         Ok(binding)
             if binding.existing_agent.is_none()
-                && binding.profile.session_affinity == SessionAffinity::SourceUser =>
+                && binding.profile.session_affinity
+                    == layer2_core::sandbox::binding::SessionAffinity::SourceUser =>
         {
-            match (&binding.state, binding.require_generation(generation)) {
-                (BindingState::Ready, Ok(())) => {}
-                (BindingState::Provisioning, _) | (_, Err(_)) => {
-                    return error(BindingError::Conflict)
-                }
-                _ => return error(BindingError::ResourcesUnavailable),
+            if binding.state != BindingState::Ready
+                || binding.require_generation(generation).is_err()
+            {
+                return error(BindingError::Conflict);
             }
             if !valid_conversation(&conversation) {
                 return error(BindingError::InvalidRequest(

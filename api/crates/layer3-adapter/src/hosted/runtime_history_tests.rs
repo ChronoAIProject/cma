@@ -2,7 +2,7 @@
 use super::*;
 use crate::agent_sandbox::AgentSandboxConfig;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::{HostedMutation, HostedMutationReceipt, ProviderHostedBackend};
+use crate::hosted::ProviderHostedBackend;
 use crate::provider::SandboxClient;
 use std::sync::Mutex;
 
@@ -23,12 +23,15 @@ impl HostedControlTransport for HistoryTransport {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("history must not issue a control operation");
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> Result<HostedMutationReceipt> {
-        panic!("history must not issue a runtime mutation");
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("history must not open an Agent");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("history must not retire a runtime");

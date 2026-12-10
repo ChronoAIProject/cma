@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use super::lifecycle::MajorOpKind;
 use super::lifecycle_test_support::{checkpoint, sandbox, NOW};
-use super::lifecycle_tests::lease;
 use super::store::SandboxStore;
 use super::*;
 use crate::profiles::store::InMemoryProfileStore;
@@ -38,23 +36,28 @@ fn claim_capture(value: &mut Sandbox, at: &str) -> u64 {
 fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() {
     for status in [
         SandboxStatus::Provisioning,
+        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
+        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retired,
     ] {
-        for claimed in [false, true] {
-            for pending_credential in [false, true] {
-                let mut value = super::runtime_update_test_support::native();
+        for step in [
+            SandboxWorkStep::None,
+            SandboxWorkStep::WaitForCredentialRotation,
+            SandboxWorkStep::Activate,
+            SandboxWorkStep::RunLifecycleOperation,
+        ] {
+            for claimed in [false, true] {
+                let mut value = active();
                 value.status = status;
-                if status == SandboxStatus::Paused {
-                    value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
-                }
                 value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+                value.work.step = step;
                 if claimed {
                     value.work.lease = Some(SandboxWorkLease {
                         holder: "lifecycle-eligibility-worker".into(),
@@ -63,46 +66,33 @@ fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() 
                     });
                     value.work.next_fence = 2;
                 }
-                if pending_credential {
-                    let mut pending = value.credential.current.clone().unwrap();
-                    pending.generation += 1;
-                    value.credential.pending = Some(pending);
-                }
-                let expected_pause =
-                    status == SandboxStatus::Active && !claimed && !pending_credential;
+                let expected_pause = status == SandboxStatus::Active
+                    && !claimed
+                    && matches!(
+                        step,
+                        SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
+                    );
                 let expected_revive =
-                    status == SandboxStatus::Paused && !claimed && !pending_credential;
+                    status == SandboxStatus::Paused && !claimed && step == SandboxWorkStep::None;
                 assert_eq!(value.pause_eligibility().is_ok(), expected_pause);
                 assert_eq!(value.revive_eligibility().is_ok(), expected_revive);
-
-                let mut pausing = value.clone();
-                let pause = lease(
-                    value.operation_lease(),
-                    "pause-sandbox",
-                    MajorOpKind::PauseSandbox,
-                    LATER,
-                );
+                let mut paused = value.clone();
                 assert_eq!(
-                    pausing.begin_pause(LATER.into(), None, pause).is_ok(),
+                    paused.begin_pause(LATER.into(), None).is_ok(),
                     expected_pause
                 );
                 if !expected_pause {
-                    assert_eq!(pausing, value);
+                    assert_eq!(paused, value);
                 }
-
-                let mut reviving = value.clone();
-                let revive = lease(
-                    value.operation_lease(),
-                    "revive-sandbox",
-                    MajorOpKind::ReviveSandbox,
-                    LATER,
-                );
+                let mut revived = value.clone();
                 assert_eq!(
-                    reviving.begin_revive(LATER.into(), revive).is_ok(),
+                    revived
+                        .begin_revive(SandboxReviveCause::ExplicitRequest, LATER.into())
+                        .is_ok(),
                     expected_revive
                 );
                 if !expected_revive {
-                    assert_eq!(reviving, value);
+                    assert_eq!(revived, value);
                 }
             }
         }
@@ -111,10 +101,9 @@ fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() 
 
 #[test]
 fn pause_remains_ineligible_until_checkpoint_writer_release_is_recorded() {
-    let mut value = super::runtime_update_test_support::native();
+    let mut value = active();
     value.begin_checkpoint_capture(NOW.into()).unwrap();
     let fence = claim_capture(&mut value, NOW);
-    let pause = lease(None, "pause-sandbox", MajorOpKind::PauseSandbox, LATER);
     for published in [false, true] {
         if published {
             value
@@ -131,9 +120,7 @@ fn pause_remains_ineligible_until_checkpoint_writer_release_is_recorded() {
             Err(SandboxLifecycleBlocker::CheckpointInProgress)
         );
         let before = value.clone();
-        assert!(value
-            .begin_pause(LATER.into(), None, pause.clone())
-            .is_err());
+        assert!(value.begin_pause(LATER.into(), None).is_err());
         assert_eq!(value, before);
     }
     let fence = claim_capture(&mut value, LATER);
@@ -141,7 +128,7 @@ fn pause_remains_ineligible_until_checkpoint_writer_release_is_recorded() {
         .complete_checkpoint_writer_resume("capture-worker", fence, LATER.into())
         .unwrap();
     assert_eq!(value.pause_eligibility(), Ok(()));
-    value.begin_pause(LATER.into(), None, pause).unwrap();
+    value.begin_pause(LATER.into(), None).unwrap();
 }
 
 #[tokio::test]
@@ -154,31 +141,22 @@ async fn busy_lifecycle_refusal_is_typed_preserves_state_and_conceals_foreign_id
                 (false, SandboxLifecycleBlocker::CheckpointInProgress)
             }
             1 => {
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: "credential-worker".into(),
-                    fence: 1,
-                    expires_at: EXPIRES.into(),
-                });
-                value.work.next_fence = 2;
+                value.work.step = SandboxWorkStep::WaitForCredentialRotation;
+                value
+                    .work
+                    .claim("credential-worker".into(), NOW, EXPIRES.into())
+                    .unwrap();
                 (false, SandboxLifecycleBlocker::WorkInProgress)
             }
             2 => {
-                let mut pending = value.credential.current.clone().unwrap();
-                pending.generation += 1;
-                value.credential.key_generation = pending.generation;
-                value.credential.pending = Some(pending);
+                value.work.step = SandboxWorkStep::Activate;
                 (false, SandboxLifecycleBlocker::WorkInProgress)
             }
             _ => {
                 value.status = SandboxStatus::Paused;
                 value.runtime = None;
                 value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: "revive-worker".into(),
-                    fence: 1,
-                    expires_at: EXPIRES.into(),
-                });
-                value.work.next_fence = 2;
+                value.work.step = SandboxWorkStep::RunLifecycleOperation;
                 (true, SandboxLifecycleBlocker::WorkInProgress)
             }
         };

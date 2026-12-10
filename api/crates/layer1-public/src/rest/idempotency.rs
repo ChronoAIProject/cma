@@ -221,7 +221,6 @@ pub(super) enum Idempotency {
     Acquired {
         store: Arc<dyn OperationStore>,
         claim: OperationClaim,
-        replaced_expired: bool,
     },
     Replay(Response),
     /// A newer domain ledger may prove acceptance without repeating execution.
@@ -265,16 +264,12 @@ impl Idempotency {
             now + EXECUTION_LEASE,
             RETENTION,
         );
-        let (reservation, replaced_expired) = store
-            .reserve_detailed(&claim)
+        let reservation = store
+            .reserve(&claim)
             .await
             .map_err(|error| RequestFailure::from(error).into_response())?;
         Ok(match reservation {
-            OperationReservation::Acquired => Self::Acquired {
-                store,
-                claim,
-                replaced_expired,
-            },
+            OperationReservation::Acquired => Self::Acquired { store, claim },
             OperationReservation::Pending => Self::Fenced(IdempotencyProblem::Pending),
             OperationReservation::RecoveryRequired => {
                 Self::Fenced(IdempotencyProblem::RecoveryRequired)
@@ -289,45 +284,23 @@ impl Idempotency {
         })
     }
 
-    pub(super) fn claim(&self) -> Option<&OperationClaim> {
-        match self {
-            Self::Acquired { claim, .. } => Some(claim),
-            _ => None,
-        }
-    }
-
-    /// Consume an acquired guard whose durable completion was already sealed
-    /// atomically inside the domain command reservation transaction.
-    pub(super) fn mark_completed(self) {
-        let _ = self;
-    }
-
-    /// Record a pre-encoded outcome for an acquired operation and return the
-    /// matching response to the caller.
-    pub(super) async fn finish_encoded(self, response: Response, outcome: Vec<u8>) -> Response {
-        let Self::Acquired { store, claim, .. } = self else {
-            return response;
-        };
-        if let Err(error) = store.complete(&claim, outcome).await {
-            return RequestFailure::from(error).into_response();
-        }
-        response
-    }
-
     /// Record the result of an acquired operation and return it to the caller.
     pub(super) async fn finish<E>(self, result: Result<Response, E>) -> Response
     where
         E: IntoResponse,
     {
         let response = result.unwrap_or_else(IntoResponse::into_response);
-        if !matches!(self, Self::Acquired { .. }) {
+        let Self::Acquired { store, claim } = self else {
             return response;
-        }
+        };
         let (response, outcome) = match encode_response(response).await {
             Ok(recorded) => recorded,
             Err(error) => return RequestFailure::from(error).into_response(),
         };
-        self.finish_encoded(response, outcome).await
+        if let Err(error) = store.complete(&claim, outcome).await {
+            return RequestFailure::from(error).into_response();
+        }
+        response
     }
 }
 
@@ -379,7 +352,7 @@ struct RecordedResponse {
     body: Vec<u8>,
 }
 
-pub(super) async fn encode_response(response: Response) -> Result<(Response, Vec<u8>), StoreError> {
+async fn encode_response(response: Response) -> Result<(Response, Vec<u8>), StoreError> {
     let (parts, body) = response.into_parts();
     let body = to_bytes(body, usize::MAX)
         .await

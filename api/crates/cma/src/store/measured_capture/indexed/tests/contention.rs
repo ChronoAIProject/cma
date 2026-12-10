@@ -104,7 +104,7 @@ async fn concurrent_indexed_captures_converge_under_generation_root_contention()
         let mut binding = fixture_binding(&format!("owner-{worker}"));
         binding.id = format!("binding-{worker}");
         binding.sandbox_id = format!("sbx_fixture_{worker}");
-        binding.volume_uid = format!("pvc-{worker}");
+        binding.pvc_uid = format!("pvc-{worker}");
         binding.valid_from = 3500;
         binding.observed_at = 3800;
         let barrier = barrier.clone();

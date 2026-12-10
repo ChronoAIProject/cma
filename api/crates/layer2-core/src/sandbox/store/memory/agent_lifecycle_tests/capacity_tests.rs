@@ -7,7 +7,7 @@ use crate::sandbox::AgentStopReason;
 
 #[tokio::test]
 async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() {
-    let store = lifecycle_store(1).await;
+    let store = ready_store(1).await;
     let creation = created(
         store
             .admit_agent(admission("capacity-retry"))
@@ -27,27 +27,15 @@ async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() 
         .await
         .unwrap()
         .unwrap();
-    let fence = current.operation_lease().unwrap().op_fence;
-    let original = store.agent_log(&current.id, 0, 200).await.unwrap();
-    let tail = original.last().cloned().unwrap();
-    assert_eq!(
-        plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, NOW, MINUTE)
-            .unwrap_err(),
-        SandboxStoreError::SequenceConflict
-    );
+    let fence = current.work.lease.as_ref().unwrap().fence;
     let first =
-        plan_agent_cleanup_capacity_retry(&current, Some(&tail), "worker", fence, NOW, MINUTE)
-            .unwrap();
-    assert!(first.agent_logs.is_empty());
+        plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, NOW, MINUTE).unwrap();
+    let original = store.agent_log(&current.id, 0, 200).await.unwrap();
+    let mut unproved = first.clone();
+    unproved.agent_logs.clear();
+    unproved.agent.conversation.last_seq -= 1;
     assert_eq!(
-        first.agent.conversation.last_seq,
-        current.conversation.last_seq
-    );
-    assert_eq!(first.agent.work.attempts, current.work.attempts + 1);
-    let mut wrong_fence = first.clone();
-    wrong_fence.fence += 1;
-    assert_eq!(
-        store.commit_agent_work(wrong_fence).await,
+        store.commit_agent_work(unproved).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
@@ -60,18 +48,19 @@ async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() 
         .await
         .unwrap()
         .unwrap();
-    let fence = current.operation_lease().unwrap().op_fence;
-    assert!(fence > 1);
     let last = store
-        .agent_log_entry(&current.id, current.conversation.last_seq)
+        .agent_log(&current.id, current.conversation.last_seq - 1, 1)
         .await
         .unwrap()
+        .pop()
         .unwrap();
-    assert_eq!(last, tail);
-    assert_eq!(
+    let fence = current.work.lease.as_ref().unwrap().fence;
+    let duplicate =
         plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, MINUTE, TWO_MINUTES)
-            .unwrap_err(),
-        SandboxStoreError::SequenceConflict
+            .unwrap();
+    assert_eq!(
+        store.commit_agent_work(duplicate).await,
+        Err(SandboxStoreError::Conflict)
     );
     let retry = plan_agent_cleanup_capacity_retry(
         &current,
@@ -101,5 +90,7 @@ async fn cleanup_capacity_retry_requires_retained_evidence_in_memory_snapshot() 
         Some(retry.agent)
     );
     let retained = store.agent_log(&current.id, 0, 200).await.unwrap();
-    assert_eq!(retained, original);
+    assert_eq!(retained.len(), original.len() + 1);
+    assert_eq!(&retained[..original.len()], original.as_slice());
+    assert_eq!(retained.last(), Some(&last));
 }

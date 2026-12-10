@@ -47,7 +47,7 @@ def checked_metadata(directory, component, revision, run_id, attempt, *, source_
     with archive.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != data.get('archiveSha256'):
             raise ValueError('image_export_archive_hash')
-    if component.startswith('runtime') and data.get('runtimeContract') != '4':
+    if component.startswith('runtime') and data.get('runtimeContract') != '3':
         raise ValueError('image_export_runtime_contract')
     return data, archive
 
@@ -64,7 +64,7 @@ def load_image(command, node, cluster, directory, component, revision, run_id, a
             or image.get('Os') != 'linux' or labels.get('org.opencontainers.image.revision') != revision
             or labels.get('org.opencontainers.image.source') != SOURCE
             or labels.get('org.opencontainers.image.version') != data['versionLabel']
-            or (component.startswith('runtime') and labels.get('dev.chrono.cma.runtime-contract') != '4')):
+            or (component.startswith('runtime') and labels.get('dev.chrono.cma.runtime-contract') != '3')):
         raise ValueError('loaded_image_identity_mismatch')
     tag = f'localhost/multi-am-{component}:{revision}'
     command(['docker', 'image', 'tag', data['imageId'], tag])

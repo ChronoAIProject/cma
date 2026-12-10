@@ -6,8 +6,6 @@ use kube::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::create_rollback::ClaimRollbackGuard;
-
 use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
@@ -20,16 +18,6 @@ pub struct NativePoolMember {
     pub pvc_uid: Option<String>,
     pub name: String,
     pub uid: String,
-}
-
-impl NativePoolMember {
-    pub fn new(name: String, identity: String, storage_identity: Option<String>) -> Self {
-        Self {
-            pvc_uid: storage_identity,
-            name,
-            uid: identity,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,28 +56,11 @@ impl NativePoolCleanup {
     }
 }
 
-pub(super) enum CleanupObservation {
-    Pending(&'static str),
-    Absent { pod_list_version: String },
-}
-
-impl CleanupObservation {
-    pub(super) fn require_absence(self) -> Result<()> {
-        match self {
-            Self::Pending(reason) => Err(unavailable(reason)),
-            Self::Absent { .. } => Ok(()),
-        }
-    }
-}
-
 impl AgentSandboxPools {
     /// Read-only recovery. Never recreate a claim to discover what to retire.
     pub async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup> {
         original.validate()?;
-        let desired = match &original.claim {
-            Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
-            None => model::claim(&self.config, &original.request)?,
-        };
+        let desired = model::claim(&self.config, &original.request)?;
         let mut next = original.clone();
         if let Some(recorded) = &original.claim {
             if recorded.name != desired.name_any() || !super::super::model::dns_label(&recorded.uid)
@@ -181,24 +152,13 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_compute(original, None)
-            .await?
-            .require_absence()?;
-        self.cleanup_owned_volumes(original).await
-    }
-
-    pub(super) async fn cleanup_compute(
-        &self,
-        original: &NativePoolCleanup,
-        guard: Option<&ClaimRollbackGuard<'_>>,
-    ) -> Result<CleanupObservation> {
         if self.plan_cleanup(original).await? != *original {
-            return Ok(CleanupObservation::Pending(
+            return Err(unavailable(
                 "native cleanup identities must be persisted first",
             ));
         }
         if let Some(claim) = &original.claim {
-            self.delete_claim_after_confirmation(claim, guard).await?;
+            self.delete_claim(claim).await?;
             for member in &original.members {
                 let Some(actual) = self
                     .members
@@ -223,9 +183,6 @@ impl AgentSandboxPools {
                     }),
                     ..Default::default()
                 };
-                if let Some(guard) = guard {
-                    guard.confirm().await?;
-                }
                 match self.members.delete(&member.name, &params).await {
                     Ok(_) => (),
                     Err(kube::Error::Api(error)) if error.code == 404 => (),
@@ -236,14 +193,9 @@ impl AgentSandboxPools {
         // Read again after mutations; a controller racing the initial snapshot
         // cannot be omitted from the next durable plan.
         if self.plan_cleanup(original).await? != *original {
-            return Ok(CleanupObservation::Pending(
-                "native cleanup discovered another member",
-            ));
+            return Err(unavailable("native cleanup discovered another member"));
         }
-        let desired = match &original.claim {
-            Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
-            None => model::claim(&self.config, &original.request)?,
-        };
+        let desired = model::claim(&self.config, &original.request)?;
         if self
             .claims
             .get_opt(&desired.name_any())
@@ -251,18 +203,15 @@ impl AgentSandboxPools {
             .map_err(api_error)?
             .is_some()
         {
-            return Ok(CleanupObservation::Pending(
-                "native claim deletion remains pending",
-            ));
+            return Err(unavailable("native claim deletion remains pending"));
         }
         if let Some(claim) = &original.claim {
             if !self.cleanup_members(claim).await?.is_empty() {
-                return Ok(CleanupObservation::Pending(
-                    "native member deletion remains pending",
-                ));
+                return Err(unavailable("native member deletion remains pending"));
             }
         }
-        self.observe_cleanup_pods(original).await
+        self.cleanup_pods_absent(original).await?;
+        self.cleanup_owned_volumes(original).await
     }
 
     async fn cleanup_owned_volumes(&self, original: &NativePoolCleanup) -> Result<()> {

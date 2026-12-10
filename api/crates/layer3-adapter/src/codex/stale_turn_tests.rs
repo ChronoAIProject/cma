@@ -2,10 +2,7 @@ use super::*;
 use crate::{
     provider::ProviderSandboxRequest,
     stale_turn::{StaleTurnEvidence, StaleTurnHold, StaleTurnProducer, StaleTurnTarget},
-    wire::{
-        v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},
-        RequestFrame, ResponseFrame,
-    },
+    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
     Result,
 };
 
@@ -38,12 +35,15 @@ impl HostedBackend for QualifiedBackend {
         panic!("capability selection must not exchange control frames")
     }
 
-    async fn open_agent_complete(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &OpenAgentCompleteRequest,
-    ) -> Result<OpenAgentCompleteResponse> {
-        panic!("capability selection must not open an agent")
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("capability selection must not open an Agent")
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {

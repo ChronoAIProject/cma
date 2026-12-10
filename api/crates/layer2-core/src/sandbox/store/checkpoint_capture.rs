@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::sandbox::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxAgentActivity, SandboxCheckpointCapturePhase,
-    SandboxStatus, Workspace, WorkspaceStatus,
+    SandboxEventKind, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -48,14 +48,17 @@ pub fn validate_checkpoint_capture_work(
     workspaces: &[Workspace],
 ) -> Result<(), SandboxStoreError> {
     if sandbox.status != SandboxStatus::Active
+        || sandbox.lifecycle.operation.is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
         || sandbox.work.lease.is_some()
-        || sandbox.in_flight_operation().is_some()
-        || sandbox.credential.pending.is_some()
+        || !matches!(
+            sandbox.work.step,
+            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
+        )
         || agents.iter().any(|agent| {
             agent.sandbox_id != sandbox.id
                 || agent.owner != sandbox.owner
-                || !agent.work.is_settled()
+                || agent.work.step.is_pending()
                 || agent.work.lease.is_some()
                 || (agent.status.is_live()
                     && (!matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
@@ -70,11 +73,8 @@ pub fn validate_checkpoint_capture_work(
         || workspaces.iter().any(|workspace| {
             workspace.sandbox_id != sandbox.id
                 || workspace.owner != sandbox.owner
-                || matches!(
-                    workspace.status,
-                    WorkspaceStatus::Preparing | WorkspaceStatus::Removing
-                )
-                || !workspace.work_is_settled()
+                || workspace.work.step.is_pending()
+                || workspace.work.lease.is_some()
                 || profile_agents_pending(workspace, agents)
         })
     {
@@ -83,7 +83,7 @@ pub fn validate_checkpoint_capture_work(
     Ok(())
 }
 
-pub fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
+fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
     if workspace.status != WorkspaceStatus::Ready {
         return false;
     }
@@ -131,7 +131,10 @@ pub(super) fn validate_capture_mutation(
 ) -> Result<(), SandboxStoreError> {
     if mutation.agent_scope != SandboxLifecycleAgentScope::Touched
         || !mutation.agents.is_empty()
-        || !mutation.events.is_empty()
+        || mutation.events
+            != [SandboxEventKind::WorkStepCompleted {
+                step: SandboxWorkStep::RunLifecycleOperation,
+            }]
     {
         return Err(invalid());
     }

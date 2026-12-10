@@ -9,8 +9,8 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
-    AgentService, AgentStatus, AgentStopReason, SandboxPolicy, SandboxService, TypedFailure,
-    WorkspaceService, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, SandboxEventKind, SandboxPolicy, SandboxService,
+    SandboxWorkStep, TypedFailure, WorkspaceService, WorktreeStatus,
 };
 use layer2_core::{
     Authorization, Capability, PlatformDefaults, RuntimeCapabilities, RuntimeCapability,
@@ -293,8 +293,9 @@ pub(super) async fn begin_checkpoint(store: &InMemorySandboxStore, id: &layer2_c
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: CAPTURE_AT.into(),
-            // Capture custody transitions have no public lifecycle event.
-            events: vec![],
+            events: vec![SandboxEventKind::WorkStepCompleted {
+                step: SandboxWorkStep::RunLifecycleOperation,
+            }],
         })
         .await
         .unwrap();

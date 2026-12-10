@@ -322,10 +322,7 @@ impl BindingService {
             Err(error) => return Err(unavailable(error)),
         };
         let state = match agent.status {
-            AgentStatus::Starting
-            | AgentStatus::Stopping
-            | AgentStatus::Restarting
-            | AgentStatus::Deleting => return Ok(()),
+            AgentStatus::Starting => return Ok(()),
             AgentStatus::Ready
             | AgentStatus::Working
             | AgentStatus::WaitingApproval

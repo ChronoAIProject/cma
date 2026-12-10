@@ -1,7 +1,9 @@
 use super::*;
 use layer2_core::ids::*;
 use layer2_core::profiles::*;
-use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
+use layer2_core::sandbox::{
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
+};
 
 pub(in crate::store) async fn database(prefix: &str) -> (Client, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
@@ -55,7 +57,7 @@ pub(in crate::store) fn agent() -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

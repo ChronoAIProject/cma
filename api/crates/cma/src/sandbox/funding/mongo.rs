@@ -93,16 +93,18 @@ impl FundingControl for RuntimeControl {
         let sandbox = runtime.sandbox();
         let result = self
             .store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause_for_prepaid_funding(
-                sandbox.id.clone(),
-                sandbox.owner.clone(),
-                rfc3339_at(now),
-                Some(format!(
-                    "Prepaid funding unavailable: {}",
-                    detail.chars().take(180).collect::<String>()
-                )),
-                sandbox.revision,
-            ))
+            .schedule_sandbox_lifecycle(
+                SandboxLifecycleCommand::pause(
+                    sandbox.id.clone(),
+                    sandbox.owner.clone(),
+                    rfc3339_at(now),
+                    Some(format!(
+                        "Prepaid funding unavailable: {}",
+                        detail.chars().take(180).collect::<String>()
+                    )),
+                )
+                .at_revision(sandbox.revision),
+            )
             .await
             .map_err(error)?;
         if let SandboxLifecycleCommandResult::NotEligible(current) = result {

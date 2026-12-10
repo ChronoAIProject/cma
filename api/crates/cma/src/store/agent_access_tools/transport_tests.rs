@@ -1,12 +1,12 @@
 use super::*;
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentOperationIntent, AgentOperationRecord};
-use tests::{key, persisted, publish, request, take_over_startup, write_open_fence};
+use tests::{key, persisted, publish, request};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_retained_transport_uses_completed_connection_lease() {
-    use layer2_core::sandbox::AgentStatus;
+    use layer2_core::sandbox::AgentWorkStep;
     let (client, database, store, state) = persisted().await;
     let old_origin = "https://old.example.test";
     let target = "https://new.example.test";
@@ -31,23 +31,20 @@ async fn mongo_retained_transport_uses_completed_connection_lease() {
         .unwrap()
         .unwrap();
     let now = layer2_core::now_rfc3339();
-    let original = state
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .unwrap()
-        .operation_lease()
+    let later =
+        layer2_core::rfc3339_at(std::time::SystemTime::now() + std::time::Duration::from_secs(300));
+    agent
+        .work
+        .schedule(AgentWorkStep::PublishConnection, now.clone());
+    let fence = agent
+        .work
+        .claim("retained-worker".into(), &now, later)
         .unwrap();
-    agent.status = AgentStatus::Starting;
-    take_over_startup(&mut agent, original);
-    let fence = agent.operation_fence();
     agent.revision += 1;
     store
         .save_agent(agent.revision - 1, agent.clone())
         .await
         .unwrap();
-    write_open_fence(&store, &agent).await;
     let retained = source
         .resolve(&runtime, &open, fence)
         .await
@@ -57,13 +54,14 @@ async fn mongo_retained_transport_uses_completed_connection_lease() {
         .confirm_open(&retained, "original-native")
         .await
         .unwrap();
-    // Publication keeps the allocated fence for maintenance of the settled attachment.
-    let claimed = agent.operation_lease().unwrap().clone();
-    agent.status = AgentStatus::Ready;
-    agent.hydrate_operation_lease(None);
-    assert_eq!(agent.operation_fence(), fence);
-    assert!(agent.operation_lease().is_none());
-    write_open_fence(&store, &agent).await;
+    // Publishing the attachment releases its lease while next_fence has already
+    // advanced. Maintenance must use its own durable operation authority.
+    agent
+        .work
+        .advance("retained-worker", fence, AgentWorkStep::None, now.clone())
+        .unwrap();
+    assert_eq!(agent.work.next_fence, fence + 1);
+    assert!(agent.work.lease.is_none());
     let mut settings = agent.settings();
     settings.model = "model-a".into();
     agent.conversation.settings = Some(settings.clone());
@@ -111,23 +109,21 @@ async fn mongo_retained_transport_uses_completed_connection_lease() {
         .prepare_transport(&retained, target, "original-native", 1)
         .await
         .unwrap();
-    let settled = agent.clone();
+    let original_work = agent.work.clone();
     for newer in [false, true] {
-        let revision = agent.revision;
-        agent = settled.clone();
-        agent.revision = revision;
+        agent.work = original_work.clone();
         if newer {
-            agent.hydrate_operation_fence(fence + 1);
+            agent.work.next_fence += 1;
         } else {
-            agent.status = AgentStatus::Starting;
-            agent.hydrate_operation_lease(Some(claimed.clone()));
+            agent
+                .work
+                .schedule(AgentWorkStep::PublishConnection, now.clone());
         }
         agent.revision += 1;
         store
             .save_agent(agent.revision - 1, agent.clone())
             .await
             .unwrap();
-        write_open_fence(&store, &agent).await;
         assert!(source
             .prepare_transport(&retained, target, "original-native", 1)
             .await
@@ -137,14 +133,12 @@ async fn mongo_retained_transport_uses_completed_connection_lease() {
             .await
             .is_err());
     }
-    let revision = agent.revision;
-    agent = settled;
-    agent.revision = revision + 1;
+    agent.work = original_work;
+    agent.revision += 1;
     store
         .save_agent(agent.revision - 1, agent.clone())
         .await
         .unwrap();
-    write_open_fence(&store, &agent).await;
     // The native reload can race a lineage writer. Confirmation must wait for
     // the bounded conflict to settle without claiming installation beforehand.
     let mut competing = store.client.start_session().await.unwrap();
@@ -224,15 +218,13 @@ async fn mongo_retained_transport_requires_durable_idle_intent_and_keeps_origina
         .await
         .unwrap()
         .unwrap();
-    let retained = HostedAccessToolBinding::new(
-        old_origin,
-        bearer.clone().into(),
-        runtime.clone(),
-        &open,
-        1,
-        Some("original-native".into()),
-    )
-    .unwrap();
+    agent.work.next_fence = 2;
+    agent.revision += 1;
+    store
+        .save_agent(agent.revision - 1, agent.clone())
+        .await
+        .unwrap();
+    let retained = source.resolve(&runtime, &open, 2).await.unwrap().unwrap();
     assert!(source
         .prepare_transport(&retained, new_origin, "original-native", 1)
         .await
@@ -297,16 +289,15 @@ async fn mongo_retained_transport_requires_durable_idle_intent_and_keeps_origina
             bearer.clone().into(),
             runtime.clone(),
             &open,
-            1,
+            2,
             Some("original-native".into())
         )
         .unwrap()
     );
     // Preparation cannot claim installation. A new reader still gets the old URL.
-    assert!(source.resolve(&runtime, &open, 1).await.is_err());
     assert_eq!(
-        source.authenticate(&bearer).await.unwrap().creation,
-        scope.creation
+        source.resolve(&runtime, &open, 2).await.unwrap().unwrap(),
+        retained
     );
     assert!(source
         .confirm_transport(&retained, "original-native", 1)
@@ -327,16 +318,13 @@ async fn mongo_retained_transport_requires_durable_idle_intent_and_keeps_origina
         .unwrap();
     assert_eq!(source.authenticate(&bearer).await.unwrap(), identity);
     assert_eq!(
-        source
-            .prepare_transport(&migrated, new_origin, "original-native", 1)
-            .await
-            .unwrap(),
+        source.resolve(&runtime, &open, 2).await.unwrap().unwrap(),
         migrated
     );
-    assert!(source
+    source
         .confirm_open(&migrated, "original-native")
         .await
-        .is_err());
+        .unwrap();
     // Compatibility rollback changes public advertisement, not installed transport.
     let rollback = MongoAgentAccessToolSource::with_retained_origins(
         store.clone(),
@@ -346,10 +334,7 @@ async fn mongo_retained_transport_requires_durable_idle_intent_and_keeps_origina
     )
     .unwrap();
     assert_eq!(
-        rollback
-            .prepare_transport(&migrated, new_origin, "original-native", 1)
-            .await
-            .unwrap(),
+        rollback.resolve(&runtime, &open, 2).await.unwrap().unwrap(),
         migrated
     );
     assert_eq!(rollback.authenticate(&bearer).await.unwrap(), identity);

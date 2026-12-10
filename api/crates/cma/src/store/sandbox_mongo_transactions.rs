@@ -56,23 +56,6 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
         .map_err(|failure| failure.error)
 }
 
-/// Start a snapshot transaction whose very first command is read-only.
-/// Skips the extra `aggregate: 1` barrier RTT when no scoped work-publication
-/// write precedes caller reads. Callers must arm `KillOnDrop` across the first
-/// command until the transaction aborts or commits.
-pub(in crate::store) async fn start_read_first_transaction(
-    session: &mut ClientSession,
-) -> Result<(), Error> {
-    if crate::store::work_publication::is_scoped() {
-        return start_transaction(session).await;
-    }
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
-        .write_concern(WriteConcern::majority())
-        .await
-}
-
 pub(in crate::store) struct TransactionStartError {
     pub(in crate::store) phase: &'static str,
     pub(in crate::store) error: Error,

@@ -9,12 +9,12 @@ import { sandboxFixture } from '../test/hierarchy';
 
 const STATUSES = [
   'provisioning',
-
+  'installing',
   'active',
   'pausing',
   'paused',
   'reviving',
-
+  'credential_rotating',
   'rotating',
   'failed',
   'retiring',
@@ -27,10 +27,7 @@ const STATUSES = [
   'starting',
   'working',
   'waiting_approval',
-  'stopping',
   'stopped',
-  'restarting',
-  'deleting',
   'deleted',
 ] as const;
 
@@ -41,7 +38,7 @@ describe('statusTone', () => {
     ['pausing', 'active'],
     ['reviving', 'active'],
     ['rotating', 'active'],
-
+    ['credential_rotating', 'active'],
     ['active', 'neutral'],
     ['ready', 'neutral'],
     ['waiting_approval', 'warning'],
@@ -73,8 +70,8 @@ describe('sandboxTone', () => {
         ...sandbox,
         lifecycle: {
           ...sandbox.lifecycle!,
-          operation: { opId: 'op', opKind: 'pause_sandbox', phase: 'executing' },
-        },
+          operation: { id: 'op', purpose: 'pause', startedAt: '2026-10-21T00:00:00Z' },
+        } as never,
       }),
     ).toBe('active');
     expect(sandboxTone(sandboxFixture('paused'))).toBe('muted');

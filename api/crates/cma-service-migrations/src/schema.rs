@@ -27,7 +27,7 @@ pub async fn describe(future: impl std::future::Future<Output = Result<()>>) -> 
 pub fn describing() -> bool {
     DEFINITION.try_with(|_| ()).is_ok()
 }
-pub(super) fn record(descriptor: Document) -> mongodb::error::Result<()> {
+fn record(descriptor: Document) -> mongodb::error::Result<()> {
     let bytes =
         mongodb::bson::serialize_to_vec(&descriptor).map_err(mongodb::error::Error::custom)?;
     DEFINITION.with(|digest| {
@@ -41,7 +41,7 @@ pub(super) fn record(descriptor: Document) -> mongodb::error::Result<()> {
 pub fn inspecting() -> bool {
     describing() || INSPECTION.try_with(|_| ()).is_ok()
 }
-pub(super) fn missing() {
+fn missing() {
     INSPECTION.with(|ready| ready.set(false));
 }
 pub async fn inspect(future: impl std::future::Future<Output = Result<()>>) -> Result<bool> {
@@ -59,12 +59,7 @@ fn invalid(message: &'static str) -> mongodb::error::Error {
 fn matches(expected: &IndexModel, present: &IndexModel) -> bool {
     let expected_options = expected.options.clone().unwrap_or_default();
     let options = present.options.clone().unwrap_or_default();
-    let keys_match = if expected.keys.values().any(is_text_key) {
-        matches_text_index(&expected.keys, &present.keys, &expected_options, &options)
-    } else {
-        expected.keys.iter().eq(present.keys.iter())
-    };
-    keys_match
+    expected.keys.iter().eq(present.keys.iter())
         && expected_options
             .name
             .as_ref()
@@ -76,62 +71,6 @@ fn matches(expected: &IndexModel, present: &IndexModel) -> bool {
         && expected_options.partial_filter_expression == options.partial_filter_expression
         && expected_options.collation.is_none()
         && options.collation.is_none()
-}
-
-fn is_text_key(value: &Bson) -> bool {
-    value.as_str() == Some("text")
-}
-
-fn matches_text_index(
-    expected: &Document,
-    present: &Document,
-    expected_options: &IndexOptions,
-    options: &IndexOptions,
-) -> bool {
-    // MongoDB reports the physical text key in listIndexes. The logical
-    // field names and their effective weights are in the weights document.
-    let mut keys = Document::new();
-    let mut weights = expected_options.weights.clone().unwrap_or_default();
-    for (field, kind) in expected {
-        if is_text_key(kind) {
-            if !keys.contains_key("_fts") {
-                keys.extend(doc! {"_fts":"text", "_ftsx":1});
-            }
-            if !weights.contains_key(field) {
-                weights.insert(field, 1);
-            }
-        } else {
-            keys.insert(field, kind.clone());
-        }
-    }
-    let text_version = |options: &IndexOptions| {
-        options
-            .text_index_version
-            .as_ref()
-            .and_then(|version| mongodb::bson::serialize_to_bson(version).ok())
-    };
-    keys.iter().eq(present.iter())
-        && options.weights.as_ref().is_some_and(|actual| {
-            actual.len() == weights.len()
-                && weights
-                    .iter()
-                    .all(|(field, weight)| actual.get(field) == Some(weight))
-        })
-        && options.default_language.as_deref()
-            == Some(
-                expected_options
-                    .default_language
-                    .as_deref()
-                    .unwrap_or("english"),
-            )
-        && options.language_override.as_deref()
-            == Some(
-                expected_options
-                    .language_override
-                    .as_deref()
-                    .unwrap_or("language"),
-            )
-        && text_version(options) == Some(text_version(expected_options).unwrap_or(Bson::Int32(3)))
 }
 fn normalize_names(models: &mut [IndexModel]) {
     for index in models {
@@ -434,52 +373,4 @@ pub async fn marker_history(
         return Err(invalid("unsupported legacy migration history"));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn matches_mongodb_text_index_inventory_and_rejects_drift() {
-        let expected = IndexModel::builder()
-            .keys(doc! {"visibility": 1, "name": "text", "description": "text", "updated_at": -1})
-            .options(
-                IndexOptions::builder()
-                    .name("marketplace_text".to_owned())
-                    .build(),
-            )
-            .build();
-        let metadata = doc! {
-            "key": {"visibility": 1, "_fts": "text", "_ftsx": 1, "updated_at": -1},
-            "name": "marketplace_text", "v": 2,
-            "weights": {"description": 1, "name": 1},
-            "default_language": "english", "language_override": "language", "textIndexVersion": 3,
-        };
-        let check = |metadata| {
-            let present = mongodb::bson::deserialize_from_document(metadata).unwrap();
-            matches(&expected, &present)
-        };
-        assert!(check(metadata.clone()));
-        for (field, value) in [
-            (
-                "weights",
-                Bson::Document(doc! {"description": 1, "name": 5}),
-            ),
-            ("weights", Bson::Document(doc! {"title": 1, "name": 1})),
-            ("default_language", Bson::String("french".into())),
-            ("language_override", Bson::String("locale".into())),
-            ("textIndexVersion", Bson::Int32(2)),
-        ] {
-            let mut drifted = metadata.clone();
-            drifted.insert(field, value);
-            assert!(!check(drifted), "{field}");
-        }
-        let mut drifted = metadata;
-        drifted
-            .get_document_mut("key")
-            .unwrap()
-            .insert("updated_at", 1);
-        assert!(!check(drifted));
-    }
 }

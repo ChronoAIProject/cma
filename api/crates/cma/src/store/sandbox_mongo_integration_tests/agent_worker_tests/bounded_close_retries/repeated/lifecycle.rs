@@ -6,10 +6,7 @@ use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn repeated_failure_mixed_writers_commit_one_exact_publication() {
     let f = seeded().await;
-    let peer = MongoSandboxStore::open(&f.client, &f.name)
-        .await
-        .unwrap()
-        .with_bounded_close_retries(false);
+    let peer = MongoSandboxStore::open(&f.client, &f.name).await.unwrap();
     let marker = f
         .store
         .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
@@ -17,11 +14,14 @@ async fn repeated_failure_mixed_writers_commit_one_exact_publication() {
         .unwrap()
         .unwrap();
     let repeated = proposal(&f.agent, &marker, TWO_MINUTES, "2026-09-05T00:03:00Z");
-    let full_audit = proposal(&f.agent, &marker, TWO_MINUTES, "2026-09-05T00:04:00Z");
+    let mut old = retry(&f.agent);
+    old.appended_at = TWO_MINUTES.into();
+    old.agent.updated_at = TWO_MINUTES.into();
+    old.agent.work.ready_at = "2026-09-05T00:03:00Z".into();
     let (new_result, old_result) = tokio::join!(
         f.store
             .commit_agent_work_repeated_failure(repeated.clone(), None),
-        peer.commit_agent_work_repeated_failure(full_audit.clone(), None),
+        peer.commit_agent_work(old.clone()),
     );
     assert_ne!(new_result.is_ok(), old_result.is_ok());
     let expected = if new_result.is_ok() {
@@ -29,7 +29,7 @@ async fn repeated_failure_mixed_writers_commit_one_exact_publication() {
         repeated.mutation.agent
     } else {
         assert_eq!(new_result, Err(SandboxStoreError::Conflict));
-        full_audit.mutation.agent
+        old.agent
     };
     assert_eq!(
         f.store.get_agent(&f.agent.id).await.unwrap(),
@@ -58,32 +58,15 @@ async fn repeated_failure_policy_keeps_first_and_changed_class_full_audits() {
         if at != MINUTE {
             f.agent = claim(&f.store, &f.agent.id, at).await;
         }
-        let marker = f
-            .store
-            .append_agent_log(
-                &f.agent.id,
-                at.into(),
-                fixture::retained_failure("close_process", class),
-            )
-            .await
-            .unwrap();
-        f.agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
-        let publication = layer2_core::sandbox::store::plan_agent_repeated_failure(
-            &f.agent,
-            Some(&marker),
-            class,
-            "worker",
-            f.agent.operation_lease().unwrap().op_fence,
-            at,
-            due,
-        )
-        .unwrap()
-        .unwrap();
+        let mut mutation = retry(&f.agent);
+        mutation.appended_at = at.into();
+        mutation.agent.updated_at = at.into();
+        mutation.agent.work.ready_at = due.into();
+        if let AgentLogKind::WorkStepFailed { failure, .. } = &mut mutation.agent_logs[0] {
+            failure.class = class.into();
+        }
         scans::isolated_test(async {
-            f.store
-                .commit_agent_work_repeated_failure(publication, None)
-                .await
-                .unwrap();
+            f.store.commit_agent_work(mutation).await.unwrap();
             assert_eq!(scans::snapshot(CALLER, true)[0], 1);
         })
         .await;
@@ -121,7 +104,7 @@ async fn repeated_failure_at_capacity_audits_once_and_preserves_reserve() {
             &current,
             marker.as_ref(),
             "worker",
-            current.operation_lease().unwrap().op_fence,
+            current.work.lease.as_ref().unwrap().fence,
             &at,
             &due,
         )
@@ -130,7 +113,10 @@ async fn repeated_failure_at_capacity_audits_once_and_preserves_reserve() {
         scans::isolated_test(async {
             f.store.commit_agent_work(retry.clone()).await.unwrap();
             assert_eq!(
-                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
+                scans::snapshot(
+                    ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
+                    true
+                )[0],
                 u64::from(attempt < 2)
             );
         })
@@ -159,16 +145,34 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
         .await
         .unwrap();
     f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
-    let at = "2026-09-05T00:03:00Z";
-    let mut done = fixture::stop_publication(&f.agent, at);
+    let mut done = retry(&f.agent);
+    done.agent = f.agent.clone();
+    done.appended_at = "2026-09-05T00:03:00Z".into();
+    done.agent
+        .work
+        .advance(
+            "worker",
+            done.fence,
+            AgentWorkStep::PublishStopped,
+            done.appended_at.clone(),
+        )
+        .unwrap();
+    done.agent.revision += 1;
+    done.agent.updated_at = done.appended_at.clone();
+    done.agent.conversation.last_seq += 1;
+    done.agent_logs = vec![AgentLogKind::WorkStepCompleted {
+        step: AgentWorkStep::CloseProcess,
+    }];
     assert_eq!(
         f.store.commit_agent_work(done.clone()).await,
         Err(SandboxStoreError::Conflict)
     );
-    done.agent
-        .work
-        .receipts
-        .push(fixture::close_receipt(&f.agent, at));
+    done.agent.work.receipts.push(AgentWorkReceipt {
+        step: AgentWorkStep::CloseProcess,
+        operation_id: format!("agent:{}:close:v1", f.agent.id),
+        request_sha256: "b".repeat(64),
+        completed_at: done.appended_at.clone(),
+    });
     scans::isolated_test(async {
         f.store.commit_agent_work(done.clone()).await.unwrap();
         assert_eq!(scans::snapshot(CALLER, true)[0], 1);
@@ -176,7 +180,7 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
     .await;
     assert_eq!(
         f.store.get_agent(&f.agent.id).await.unwrap(),
-        Some(done.agent.clone())
+        Some(done.agent)
     );
     assert_eq!(
         f.store

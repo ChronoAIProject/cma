@@ -1,15 +1,5 @@
 use super::*;
-use crate::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner,
-};
-use crate::{
-    desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
-    RuntimeTransitionAction, RuntimeTransitionPermit,
-};
-
-mod prepared_adoption;
-use prepared_adoption::checked_prepared_adoption;
+use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -18,33 +8,6 @@ impl SandboxAdapter for CodexAdapter {
     }
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
-    }
-    async fn read_sandbox_owner_watermark(
-        &self,
-        handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
-        self.hosted
-            .read_sandbox_owner_watermark(handle, receiver)
-            .await
-    }
-
-    async fn challenge_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        owner: &SandboxTransportOwner,
-    ) -> Result<SandboxOwnerChallenge> {
-        self.hosted.challenge_sandbox_owner(handle, owner).await
-    }
-
-    async fn confirm_sandbox_owner(
-        &self,
-        handle: &RuntimeHandle,
-        confirmation: &SandboxOwnerConfirmation,
-    ) -> Result<SandboxOwnerAcknowledgement> {
-        self.hosted
-            .confirm_sandbox_owner(handle, confirmation)
-            .await
     }
 
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
@@ -165,42 +128,6 @@ impl SandboxAdapter for CodexAdapter {
     async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
         self.hosted.verify_suspended_runtime(request).await
     }
-    async fn prepare_runtime_transition(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        operation_id: &str,
-        action: RuntimeTransitionAction,
-    ) -> Result<RuntimeTransitionPermit> {
-        self.hosted
-            .prepare_runtime_transition(request, operation_id, action)
-            .await
-    }
-    async fn suspend_runtime_with_permit(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        permit: &RuntimeTransitionPermit,
-    ) -> Result<()> {
-        self.hosted
-            .suspend_runtime_with_permit(request, permit)
-            .await
-    }
-    async fn resume_runtime_with_permit(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        next: &RuntimeProvisionRequest,
-        permit: &RuntimeTransitionPermit,
-    ) -> Result<RuntimeHandle> {
-        self.hosted
-            .resume_runtime_with_permit(request, next, permit)
-            .await
-    }
-    async fn fence_runtime_transition(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        permit: &RuntimeTransitionPermit,
-    ) -> Result<()> {
-        self.hosted.fence_runtime_transition(request, permit).await
-    }
     async fn resume_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -218,13 +145,6 @@ impl SandboxAdapter for CodexAdapter {
     async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
         self.hosted.runtime_status(handle).await
     }
-    async fn prepared_agent_status(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::PreparedAgentStatusRequest,
-    ) -> Result<crate::PreparedAgentStatus> {
-        self.hosted.prepared_agent_status(handle, request).await
-    }
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
         self.hosted.provision_runtime(request).await
     }
@@ -235,21 +155,6 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<crate::RuntimeProvisionReceipt> {
         self.hosted
             .provision_runtime_receipted(request, operation_id)
-            .await
-    }
-    async fn supports_journaled_create(
-        &self,
-        request: &crate::RuntimeProvisionRequest,
-    ) -> Result<bool> {
-        self.hosted.supports_journaled_create(request).await
-    }
-    async fn finalize_create_allocation(
-        &self,
-        rollback: &crate::create_allocation::CreateAllocationRollback,
-        journal: &dyn crate::create_allocation::AllocationRollbackJournal,
-    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
-        self.hosted
-            .finalize_create_allocation(rollback, journal)
             .await
     }
     async fn finalize_runtime(
@@ -268,20 +173,6 @@ impl SandboxAdapter for CodexAdapter {
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.hosted.runtime_inventory().await
     }
-    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
-        self.hosted.runtime_exists_for_sandbox(sandbox_id).await
-    }
-    async fn hydrate_retained_runtime(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        boot_id: Option<&str>,
-        authority: &dyn crate::RetainedRuntimeAuthority,
-    ) -> Result<()> {
-        self.hosted
-            .hydrate_retained_runtime(request, boot_id, authority)
-            .await
-    }
-
     async fn inspect_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -304,119 +195,122 @@ impl SandboxAdapter for CodexAdapter {
     async fn reclaim_runtime(&self, observation: &RuntimeObservation) -> Result<()> {
         self.hosted.reclaim_runtime(observation).await
     }
-    async fn bootstrap_runtime(
+    async fn run_install(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::BootstrapRuntimeRequest,
-    ) -> Result<v4::BootstrapRuntimeResponse> {
-        SandboxAdapter::bootstrap_runtime(&self.hosted, handle, request).await
+        request: &InstallRequest,
+    ) -> Result<InstallReceipt> {
+        self.hosted.run_install(handle, request).await
     }
-    async fn bootstrap_prepared_runtime(
+    async fn bootstrap_restore(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::BootstrapPreparedRuntimeRequest,
-    ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
-        self.hosted
-            .bootstrap_prepared_runtime(handle, request)
-            .await
+        request: &RestoreBootstrapRequest,
+    ) -> Result<RestoreBootstrapReceipt> {
+        self.hosted.bootstrap_restore(handle, request).await
     }
-    async fn initialize_workspace(
+
+    async fn deliver_credential(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::InitializeWorkspaceRequest,
-    ) -> Result<v4::InitializeWorkspaceResponse> {
-        SandboxAdapter::initialize_workspace(&self.hosted, handle, request).await
+        frame: CredentialFrame,
+    ) -> Result<()> {
+        self.hosted.deliver_credential(handle, frame).await
     }
+
+    async fn prepare_workspace(
+        &self,
+        handle: &RuntimeHandle,
+        request: &WorkspaceRequest,
+    ) -> Result<WorkspaceReceipt> {
+        self.hosted.prepare_workspace(handle, request).await
+    }
+
+    async fn recover_workspace_prepare(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::WorkspacePrepareRecoveryRequest,
+    ) -> Result<crate::WorkspacePrepareRecoveryReceipt> {
+        self.hosted.recover_workspace_prepare(handle, request).await
+    }
+
+    async fn run_workspace_setup(
+        &self,
+        handle: &RuntimeHandle,
+        request: &WorkspaceSetupRequest,
+    ) -> Result<SetupReceipt> {
+        self.hosted.run_workspace_setup(handle, request).await
+    }
+
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::RemoveWorkspaceRequest,
-    ) -> Result<v4::RemoveWorkspaceResponse> {
-        SandboxAdapter::remove_workspace(&self.hosted, handle, request).await
-    }
-    async fn read_open_agent_notice(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
-    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
-        self.hosted.read_open_agent_notice(handle, request).await
+        request: &WorkspaceRemoveRequest,
+    ) -> Result<()> {
+        self.hosted.remove_workspace(handle, request).await
     }
 
-    async fn open_agent_complete(
+    async fn workspace_removal_support(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::OpenAgentCompleteRequest,
-    ) -> Result<v4::OpenAgentCompleteResponse> {
-        SandboxAdapter::open_agent_complete(&self.hosted, handle, request).await
+    ) -> Result<crate::WorkspaceRemovalSupport> {
+        self.hosted.workspace_removal_support(handle).await
     }
-    async fn purge_agent_slot(
+
+    async fn reconcile_workspace_removal(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::PurgeAgentSlotRequest,
-    ) -> Result<v4::PurgeAgentSlotResponse> {
-        SandboxAdapter::purge_agent_slot(&self.hosted, handle, request).await
+        expected_runtime: &crate::RuntimeStatus,
+        request: &WorkspaceRemoveRequest,
+    ) -> Result<crate::WorkspaceRemovalObservation> {
+        self.hosted
+            .reconcile_workspace_removal(handle, expected_runtime, request)
+            .await
     }
-    async fn restore_and_reopen_batch(
+
+    async fn add_worktree(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::RestoreAndReopenBatchRequest,
-    ) -> Result<v4::RestoreAndReopenBatchResponse> {
-        SandboxAdapter::restore_and_reopen_batch(&self.hosted, handle, request).await
+        authority_fence: u64,
+        request: &WorktreeRequest,
+    ) -> Result<WorktreeReceipt> {
+        self.hosted
+            .add_worktree(handle, authority_fence, request)
+            .await
     }
+
+    async fn remove_worktree(
+        &self,
+        handle: &RuntimeHandle,
+        authority_fence: u64,
+        request: &WorktreeRef,
+    ) -> Result<()> {
+        self.hosted
+            .remove_worktree(handle, authority_fence, request)
+            .await
+    }
+
     async fn prepare_agent_resources(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::PrepareAgentResourcesRequest,
-    ) -> Result<v4::PrepareAgentResourcesResponse> {
-        checked_prepared_adoption(
-            request,
-            SandboxAdapter::prepare_agent_resources(&self.hosted, handle, request),
-        )
-        .await
+        authority_fence: u64,
+        worktree: &WorktreeRequest,
+        home: &AgentHomeRequest,
+    ) -> Result<WorktreeReceipt> {
+        self.hosted
+            .prepare_agent_resources(handle, authority_fence, worktree, home)
+            .await
     }
 
-    async fn restart_agent(
+    async fn materialize_agent_home(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::RestartAgentRequest,
-    ) -> Result<v4::RestartAgentResponse> {
-        let response = SandboxAdapter::restart_agent(&self.hosted, handle, request).await?;
-        let original = &request.request.agent;
-        if response.authority_fence != request.authority_fence
-            || response.receipt.rt_op_id != request.request.rt_op_id
-            || response.receipt.reopened.agent_id != original.agent_id
-            || response.receipt.reopened.conversation_id != original.conversation_id
-        {
-            return Err(crate::AdapterError::Rejected(
-                "runtime returned mismatched Agent restart evidence".into(),
-            ));
-        }
-        Ok(response)
-    }
-
-    async fn stop_agent(
-        &self,
-        handle: &RuntimeHandle,
-        request: &v4::StopAgentRequest,
-    ) -> Result<v4::StopAgentResponse> {
-        let response = SandboxAdapter::stop_agent(&self.hosted, handle, request).await?;
-        if response.authority_fence != request.authority_fence
-            || response.receipt.rt_op_id != request.request.rt_op_id
-            || response.receipt.slot != request.request.slot
-            || response.receipt.live_processes != 0
-        {
-            return Err(crate::AdapterError::Rejected(
-                "runtime did not prove process-zero for the requested Agent".into(),
-            ));
-        }
-        Ok(response)
-    }
-    async fn rotate_credential(
-        &self,
-        handle: &RuntimeHandle,
-        request: &v4::RotateCredentialRequest,
-    ) -> Result<v4::RotateCredentialResponse> {
-        SandboxAdapter::rotate_credential(&self.hosted, handle, request).await
+        authority_fence: u64,
+        request: &AgentHomeRequest,
+    ) -> Result<()> {
+        self.hosted
+            .materialize_agent_home(handle, authority_fence, request)
+            .await
     }
 
     async fn cache_skill_archive(
@@ -427,12 +321,38 @@ impl SandboxAdapter for CodexAdapter {
         self.hosted.cache_skill_archive(handle, archive).await
     }
 
-    async fn install_skill(
+    async fn install_agent_skill(
         &self,
         handle: &RuntimeHandle,
-        request: &v4::InstallSkillRequest,
-    ) -> Result<v4::InstallSkillResponse> {
-        SandboxAdapter::install_skill(&self.hosted, handle, request).await
+        authority_fence: u64,
+        request: &crate::AgentSkillInstallRequest,
+    ) -> Result<()> {
+        self.hosted
+            .install_agent_skill(handle, authority_fence, request)
+            .await
+    }
+
+    async fn remove_agent_home(
+        &self,
+        handle: &RuntimeHandle,
+        authority_fence: u64,
+        request: &AgentHomeRemoveRequest,
+    ) -> Result<()> {
+        self.hosted
+            .remove_agent_home(handle, authority_fence, request)
+            .await
+    }
+
+    async fn open_agent(
+        &self,
+        handle: &RuntimeHandle,
+        authority_fence: u64,
+        request: &AgentOpenRequest,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<ConversationChannel> {
+        self.hosted
+            .open_agent(handle, authority_fence, request, updates)
+            .await
     }
 
     async fn reconnect_agent(
@@ -502,6 +422,25 @@ impl SandboxAdapter for CodexAdapter {
             .await
     }
 
+    async fn close_agent(
+        &self,
+        handle: &RuntimeHandle,
+        authority_fence: u64,
+        request: &AgentCloseRequest,
+    ) -> Result<()> {
+        self.hosted
+            .close_agent(handle, authority_fence, request)
+            .await
+    }
+
+    async fn capture_agent(
+        &self,
+        handle: &RuntimeHandle,
+        agent: &AgentSlot,
+    ) -> Result<ConversationSnapshot> {
+        self.hosted.capture_agent(handle, agent).await
+    }
+
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
@@ -509,12 +448,51 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<Vec<u8>> {
         self.hosted.export_agent_history(handle, agent).await
     }
+
     fn checkpoint_exclusions(&self, agents: &[AgentSlot]) -> Result<Vec<String>> {
         home::checkpoint_exclusions(agents)
     }
+
+    async fn checkpoint(
+        &self,
+        handle: &RuntimeHandle,
+        request: &CheckpointRequest,
+    ) -> Result<CheckpointReceipt> {
+        self.hosted.checkpoint(handle, request).await
+    }
+
+    async fn checkpoint_for_teardown(
+        &self,
+        handle: &RuntimeHandle,
+        request: &CheckpointHoldRequest,
+    ) -> Result<CheckpointHoldReceipt> {
+        self.hosted.checkpoint_for_teardown(handle, request).await
+    }
+
+    async fn verify_checkpoint_hold(
+        &self,
+        handle: &RuntimeHandle,
+        request: &CheckpointHoldRequest,
+    ) -> Result<CheckpointHoldReceipt> {
+        self.hosted.verify_checkpoint_hold(handle, request).await
+    }
+
+    async fn resume_checkpoint_writers(
+        &self,
+        handle: &RuntimeHandle,
+        request: &CheckpointWriterResumeRequest,
+    ) -> Result<CheckpointWriterResumeReceipt> {
+        self.hosted.resume_checkpoint_writers(handle, request).await
+    }
+
+    async fn restore(&self, handle: &RuntimeHandle, request: &RestoreRequest) -> Result<()> {
+        self.hosted.restore(handle, request).await
+    }
+
     async fn resources(&self, handle: &RuntimeHandle) -> Result<ResourceReading> {
         self.hosted.resources(handle).await
     }
+
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {
         self.hosted.teardown(handle).await
     }

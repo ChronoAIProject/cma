@@ -38,8 +38,6 @@ struct AccessState {
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: String,
     computer_recovery: Option<ComputerRecoveryTools>,
-    initialize_result: Value,
-    tools_list: Value,
     concurrency: tokio::sync::Semaphore,
     rate: limits::RateLimit,
 }
@@ -89,12 +87,6 @@ pub fn agent_platform_tools_router(
     public_origin: &str,
     computer_recovery: Option<ComputerRecoveryTools>,
 ) -> Router {
-    let initialize_result = dispatch::initialize_result(documents.is_some());
-    let tools_list = dispatch::tools_list(
-        documents.is_some(),
-        deliverables.is_some(),
-        computer_recovery.is_some(),
-    );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
         .layer(axum::middleware::from_fn(headers))
@@ -105,8 +97,6 @@ pub fn agent_platform_tools_router(
             deliverables,
             computer_recovery,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
-            initialize_result,
-            tools_list,
             concurrency: tokio::sync::Semaphore::new(32),
             rate: limits::RateLimit::default(),
         }))

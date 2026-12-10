@@ -137,51 +137,6 @@ where
     Ok(response)
 }
 
-pub(super) async fn response_for_path(
-    peer_response: reqwest::Response,
-    path: &str,
-) -> Result<Response, ()> {
-    response(peer_response)
-        .await
-        .map(|decoded| attach_contract(decoded, path))
-}
-
-fn attach_contract(mut response: Response, path: &str) -> Response {
-    use layer1_public::stream_telemetry::{Contract, ContractKind};
-    let is_sse = response.status().is_success()
-        && response
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .is_some_and(|kind| kind.trim() == "text/event-stream")
-            });
-    if !is_sse {
-        return response;
-    }
-    let kind = if matches!(path, "/api/v1/agui/events" | "/api/v1/agui/run") {
-        Some(ContractKind::Agui)
-    } else if path == "/api/v2/responses"
-        || path
-            .strip_prefix("/api/v2/responses/")
-            .is_some_and(|tail| tail.ends_with("/events") && tail.split('/').count() == 2)
-        || path
-            .strip_prefix("/api/v2/agents/")
-            .is_some_and(|tail| tail.ends_with("/responses") && tail.split('/').count() == 2)
-    {
-        Some(ContractKind::ResponsesV2)
-    } else {
-        None
-    };
-    if let Some(kind) = kind {
-        response.extensions_mut().insert(Contract::new(kind));
-    }
-    response
-}
-
 pub(super) async fn response(response: reqwest::Response) -> Result<Response, ()> {
     if response.headers().contains_key(HEADER) {
         if response.status() != StatusCode::OK || !requested(response.headers()) {

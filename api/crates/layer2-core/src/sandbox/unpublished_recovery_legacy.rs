@@ -2,7 +2,7 @@
 //! The ceiling bounds a separately proved allocation; it never recreates an operation.
 use super::{
     Sandbox, SandboxModelError, SandboxStatus, SandboxStoreError, SandboxUnpublishedRecoveryProof,
-    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryState,
+    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryState, SandboxWorkStep,
 };
 
 impl Sandbox {
@@ -11,18 +11,20 @@ impl Sandbox {
     pub fn legacy_unpublished_allocation(&self) -> bool {
         self.status == SandboxStatus::Failed
             && self.runtime.is_none()
-            && self.in_flight_operation().is_none()
+            && self.work.step == SandboxWorkStep::None
             && self.work.lease.is_none()
             && self
                 .failure
                 .as_ref()
                 .is_some_and(|f| f.class == "provisioning_failed")
             && self.lifecycle.failed_provision.is_none()
+            && self.lifecycle.operation.is_none()
             && self.lifecycle.runtime_provision.is_none()
             && self.lifecycle.home_recovery.is_none()
             && self.lifecycle.checkpoint_capture.is_none()
             && self.lifecycle.unpublished_recovery.is_none()
             && !self.lifecycle.unpublished_recovery_attempted
+            && self.lifecycle.next_authority > 1
             && self
                 .lifecycle
                 .suspended_runtime

@@ -2,10 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    AgentStatus,
-};
+use layer2_core::sandbox::{AgentStatus, AgentWorkStep};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::{ClientOptions, Hint, ServerAddress};
@@ -331,27 +328,16 @@ async fn unscoped_pipeline_entrypoints_retain_full_backward_compatible_shape() {
 async fn scoped_single_arm_pipelines_preserve_filters_and_pagination_cursor() {
     let store = test_store(false, false);
     let holds = BTreeSet::from([AgentId("agt_held".into())]);
-    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-    let parent = active_sandbox("sbx_probe");
-    let mut cooling = ready_agent(&parent, "agt_cool");
-    cooling.status = AgentStatus::Starting;
-    cooling.ready_at = None;
-    cooling.work.ready_at = NOW.into();
-    cooling.work.attempts = 2;
-    cooling.work.next_fence = 5;
-    cooling.revision = 9;
-    let admitted_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-    cooling.hydrate_operation_lease(ActiveOpLease::successor(
-        None,
-        "startup-cooldown".into(),
-        MajorOpKind::StartAgent,
-        "manager".into(),
-        admitted_ms,
-    ));
     let cooldowns = BTreeMap::from([(
-        cooling.id.clone(),
-        PendingAgentWork::from_agent(&cooling).expect("numbered startup has pending work"),
+        AgentId("agt_cool".into()),
+        PendingAgentWork {
+            status: AgentStatus::Ready,
+            step: AgentWorkStep::PublishConnection,
+            ready_at: NOW.into(),
+            attempts: 2,
+            next_fence: 5,
+            control_revision: Some(9),
+        },
     )]);
     let probe_sandbox = SandboxId("sbx_probe".into());
     let filter = AgentWorkDiscovery {
@@ -397,7 +383,6 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
             "$or": [
                 {"work_lease_expires_at": Bson::Null},
                 {"work_lease_expires_at": {"$lte": NOW}},
@@ -413,7 +398,6 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
             "work_ready_at": {"$lte": NOW},
         }
     );
@@ -424,7 +408,6 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
             "$or": [
                 {"work_lease_expires_at": Bson::Null},
                 {"work_lease_expires_at": {"$lte": NOW}},
@@ -440,26 +423,17 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
             format!("{PACING_FIELD}.until"): {"$exists": true, "$gt": NOW, "$lte": &latest},
         }
     );
 
     assert_eq!(
         marker_probe_filter(PARK_FIELD),
-        doc! {
-            "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
-            PARK_FIELD: {"$exists": true},
-        }
+        doc! {"work_pending": true, PARK_FIELD: {"$exists": true}}
     );
     assert_eq!(
         marker_probe_filter(ownership::FIELD),
-        doc! {
-            "work_pending": true,
-            "op_lease.op_kind": {"$ne": "start_agent"},
-            ownership::FIELD: {"$exists": true},
-        }
+        doc! {"work_pending": true, ownership::FIELD: {"$exists": true}}
     );
 }
 
@@ -468,7 +442,7 @@ async fn pipeline_hints_and_owned_candidate_projection_match_active_arms() {
     let store = test_store(false, false);
     let holds = BTreeSet::new();
     let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
-    let projection = doc! {"_id": 1, "work_lease_expires_at": 1, "op_lease": 1};
+    let projection = doc! {"_id": 1, "work_lease_expires_at": 1, "record.work.step": 1};
     let scope = |ordinary, paced| DiscoveryScope {
         ordinary,
         paced,

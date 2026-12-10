@@ -65,7 +65,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
             legacy.push(agent);
         }
     }
-    let mut mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
+    let mutation = match apply_sandbox_runtime_loss(&current, &evidence, request)
         .map_err(ApplyError::Domain)?
     {
         SandboxRuntimeLossApplication::Complete(outcome) => {
@@ -75,8 +75,8 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         }
         SandboxRuntimeLossApplication::Persist(mutation) => mutation,
     };
-    prepare_revive_children(&mut mutation, &evidence, request)?;
-    let mut published = AgentPublications::default();
+    let mut published = Vec::new();
+    let mut logs = Vec::new();
     let mut receipts = Vec::new();
     for (agent, source) in segmented {
         let change = mutation
@@ -87,33 +87,25 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
             store, &current, &agent, &source, change, request, &mut scope,
         )
         .await?;
-        if let Some(stop) = result.retired_stop {
-            published.retired_stops.insert(agent.id.clone(), stop);
-        }
-        published.agents.push(result.agent);
-        published.logs.extend(result.logs);
+        published.push(result.agent);
+        logs.extend(result.logs);
         receipts.extend(result.recorded);
     }
     let session = scope.release();
     // Legacy rows never receive adoption permission from the presence of a v2
     // sibling. Their original validator and append capacity rules still apply.
     let legacy = validate_agents(store, legacy, session).await?;
-    let legacy = measure(
+    let (legacy, legacy_logs) = measure(
         "agent_writes",
         publish_agents(store, &current, legacy, &mutation.agents, request, session),
     )
     .await?;
-    published.agents.extend(legacy.agents);
-    published.logs.extend(legacy.logs);
-    published.retired_stops.extend(legacy.retired_stops);
-    published
-        .agents
-        .sort_by(|left, right| left.id.cmp(&right.id));
-    published
-        .logs
-        .sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
+    published.extend(legacy);
+    logs.extend(legacy_logs);
+    published.sort_by(|left, right| left.id.cmp(&right.id));
+    logs.sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
     let mut result = persist_sandbox(
-        store, request, retirement, &current, &row, last_seq, *mutation, published, session,
+        store, request, retirement, &current, last_seq, *mutation, published, logs, session,
     )
     .await?;
     if let RecoveryApplication::Persist(receipt) = &mut result {

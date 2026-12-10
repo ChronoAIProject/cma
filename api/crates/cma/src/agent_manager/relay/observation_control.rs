@@ -14,20 +14,6 @@ pub(super) fn approval_reply(request: &Request, body: &[u8]) -> bool {
             .is_some_and(|resume| !resume.is_empty())
 }
 
-pub(super) fn finite_agui_replay(request: &Request) -> bool {
-    if request.method() != Method::GET || request.uri().path() != "/api/v1/agui/events" {
-        return false;
-    }
-    let Ok(url) = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri())) else {
-        return false;
-    };
-    let mut follows = url
-        .query_pairs()
-        .filter(|(key, _)| key == "follow")
-        .map(|(_, value)| value);
-    follows.next().as_deref() == Some("false") && follows.next().is_none()
-}
-
 pub(super) async fn durable(next: Next, request: Request) -> Response {
     layer2_core::sandbox::agent_observation::durable_read_scope(next.run(request)).await
 }
@@ -102,55 +88,6 @@ mod tests {
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(body["code"], code);
             }
-        }
-    }
-
-    #[test]
-    fn finite_agui_replay_matches_only_single_explicit_false_follow() {
-        for (method, uri, expected) in [
-            (
-                Method::GET,
-                "/api/v1/agui/events?thread_id=agt_one&follow=false",
-                true,
-            ),
-            (
-                Method::GET,
-                "/api/v1/agui/events?thread_id=agt_one&starting_after=60&follow=false",
-                true,
-            ),
-            (Method::GET, "/api/v1/agui/events?thread_id=agt_one", false),
-            (
-                Method::GET,
-                "/api/v1/agui/events?thread_id=agt_one&follow=true",
-                false,
-            ),
-            (
-                Method::GET,
-                "/api/v1/agui/events?thread_id=agt_one&follow=false&follow=true",
-                false,
-            ),
-            (
-                Method::GET,
-                "/api/v1/agui/events?thread_id=agt_one&follow=false&follow=false",
-                false,
-            ),
-            (
-                Method::GET,
-                "/api/v2/agents/agt_one/events?follow=false",
-                false,
-            ),
-            (
-                Method::POST,
-                "/api/v1/agui/events?thread_id=agt_one&follow=false",
-                false,
-            ),
-        ] {
-            let request = Request::builder()
-                .method(method)
-                .uri(uri)
-                .body(Body::empty())
-                .unwrap();
-            assert_eq!(finite_agui_replay(&request), expected, "{uri}");
         }
     }
 }

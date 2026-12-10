@@ -1,5 +1,5 @@
 //! Owner-selected files uploaded into the Agent's retained environment.
-use super::{AgentStatus, Sandbox, WorkspaceStatus, WorktreeStatus};
+use super::{AgentStatus, Sandbox, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use crate::{
     resource_access::{
         AuthorizedResource, CallerContext, ResourceAccessError, ResourceAccessService,
@@ -102,31 +102,14 @@ pub trait AttachmentWriter: Send + Sync {
         content: Vec<u8>,
     ) -> Result<AgentAttachment, AttachmentError>;
 }
-struct RuntimeAttachmentWriter {
-    adapter: Arc<dyn SandboxAdapter>,
-    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
-}
+struct RuntimeAttachmentWriter(Arc<dyn SandboxAdapter>);
 pub struct AgentAttachmentService {
     access: Arc<ResourceAccessService>,
     writer: Arc<dyn AttachmentWriter>,
 }
 impl AgentAttachmentService {
     pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
-        Self::with_runtime_hydrator(access, adapter, None)
-    }
-
-    pub fn with_runtime_hydrator(
-        access: Arc<ResourceAccessService>,
-        adapter: Arc<dyn SandboxAdapter>,
-        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
-    ) -> Arc<Self> {
-        Self::with_writer(
-            access,
-            Arc::new(RuntimeAttachmentWriter {
-                adapter,
-                runtime_hydrator,
-            }),
-        )
+        Self::with_writer(access, Arc::new(RuntimeAttachmentWriter(adapter)))
     }
     pub fn with_writer(
         access: Arc<ResourceAccessService>,
@@ -330,10 +313,7 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
                 .ok_or(AttachmentError::Unsupported)?
                 .identity()?,
         };
-        if let Some(hydrator) = &self.runtime_hydrator {
-            hydrator.hydrate(sandbox, runtime).await?;
-        }
-        let status = self.adapter.runtime_status(&handle).await?;
+        let status = self.0.runtime_status(&handle).await?;
         status.validate_for(&status_request)?;
         if !status.agent_attachment_upload {
             return Err(AttachmentError::Unsupported);
@@ -358,7 +338,7 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
         };
         request.validate_content(&content)?;
         let receipt = self
-            .adapter
+            .0
             .upload_agent_attachment(&handle, &request, content)
             .await?;
         receipt.validate_for(&request)?;
@@ -371,7 +351,8 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
 
 fn available(snapshot: &ResourceAccessSnapshot) -> Result<(), AttachmentError> {
     let lineage = &snapshot.lineage;
-    if !lineage.sandbox.status.accepts_work()
+    if lineage.sandbox.status != SandboxStatus::Active
+        || lineage.sandbox.lifecycle.operation.is_some()
         || !lineage.agent.as_ref().is_some_and(|a| {
             matches!(
                 a.status,

@@ -93,8 +93,7 @@ pub use destinations::{
     validate_routed_delivery, validate_routed_delivery_with_sync, DefaultDestination,
 };
 pub use dispatcher::{
-    Authority, ContinuationPreparation, DispatchOutcome, Dispatcher, ExecutionPort, PrepareOutcome,
-    StartResult,
+    Authority, ContinuationPreparation, DispatchOutcome, Dispatcher, ExecutionPort, StartResult,
 };
 pub use event_attestation::{EventAttestationRequest, EventAttestationResponse};
 pub use executor::RoutedTargetExecutor;

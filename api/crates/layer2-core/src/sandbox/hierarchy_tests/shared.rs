@@ -7,8 +7,6 @@ use buffered::BufferedStore;
 mod inventory;
 #[path = "shared_inventory.rs"]
 mod shared_inventory;
-#[path = "shared_standing.rs"]
-mod standing;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 

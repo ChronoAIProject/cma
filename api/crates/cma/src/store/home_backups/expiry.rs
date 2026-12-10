@@ -57,12 +57,7 @@ fn claim_next(
         now,
         HomeBackupLease {
             holder: holder.into(),
-            token: super::capture::lease_token(
-                &previous.id,
-                holder,
-                previous.next_fence,
-                "claim-backup-expiry",
-            ),
+            token: uuid::Uuid::new_v4().to_string(),
             fence: previous.next_fence,
             expires_at: until.into(),
         },
@@ -271,11 +266,8 @@ impl HomeBackupDeletionStore for MongoHomeBackupStore {
         let next = claimed.complete_deletion(observation, now)?;
         let lease = claimed.lease.as_ref().ok_or(HomeBackupError::Conflict)?;
         let mut filter = doc! {
-            "state": "expiring",
-            "restore_pins": 0,
-            "lease.holder": &lease.holder,
-            "lease.token": &lease.token,
-            "lease.fence": codec::signed(lease.fence).map_err(malformed)?,
+            "state":"expiring","restore_pins":0,
+            "lease.token":&lease.token,"lease.fence":codec::signed(lease.fence).map_err(malformed)?,
             "$expr":{"$and":[
                 {"$gt":[date("$lease.expires_at"),"$$NOW"]},
                 {"$gt":[date("$lease.expires_at"),date(now)]},

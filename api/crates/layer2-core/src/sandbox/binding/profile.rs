@@ -106,7 +106,7 @@ pub struct BindingEnvironmentPlan {
 impl BindingEnvironmentPlan {
     pub(super) fn include_baseline_services(&mut self, baseline: Vec<ServiceId>) {
         let routes = self.sandbox.agent_provider.connection_services();
-        let services = &mut self.sandbox.service_scopes;
+        let services = &mut self.sandbox.nyxid_services;
         // The profile's selected model route takes precedence over platform defaults.
         services.extend(
             baseline
@@ -395,7 +395,7 @@ fn map_environment(
         runtime_image: None,
         cpu_millis,
         memory_mib,
-        service_scopes: services.into_iter().collect(),
+        nyxid_services: services.into_iter().collect(),
         agent_provider: provider,
         model_access,
         max_workspaces: 1,

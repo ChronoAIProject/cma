@@ -47,11 +47,6 @@ impl Cursor {
 #[async_trait::async_trait]
 impl InventoryCursor<HomeVolumeAttachment> for Cursor {
     async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
-        if self.store.pools.zero_list_enabled() {
-            return Err(super::unavailable(
-                "native Home inventory LIST is disabled under Warm Pool v2 zero-LIST mode",
-            ));
-        }
         if let Some(legacy) = &mut self.legacy {
             if let Some(items) = legacy.advance().await? {
                 self.items = items;

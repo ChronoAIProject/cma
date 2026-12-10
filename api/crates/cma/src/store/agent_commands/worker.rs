@@ -1,5 +1,4 @@
-use crate::store::agent_ownership::admission::store_deadline;
-use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
     CommandFailureCode, CommandLedgerError,
@@ -69,9 +68,9 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         layer2_core::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
         let mut filter = doc! {
-            "status": super::records::work_scan_status_filter(),
+            "status": { "$in": ["queued", "in_progress", "waiting_action"] },
             "_id": { "$type": "string" },
-            "$expr": { "$not": [super::reconcile_park::blocks_discovery()] },
+            "$expr": { "$not": [super::reconcile_park::active()] },
         };
         if self
             .empty_discovery
@@ -120,16 +119,8 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
                 .map_err(|_| CommandLedgerError::Corrupt)?;
             last = Some(id.to_owned());
             match super::records::read(&document) {
-                Ok(command)
-                    if super::reconcile_park::stop_response_recheck(&document).is_none()
-                        || super::targeted_control::validate_retained_cancel(
-                            &document, &command,
-                        )
-                        .is_ok() =>
-                {
-                    items.push(command)
-                }
-                Ok(_) | Err(CommandLedgerError::Corrupt) => {
+                Ok(command) => items.push(command),
+                Err(CommandLedgerError::Corrupt) => {
                     super::reconcile_park::malformed(self, &document).await?
                 }
                 Err(error) => return Err(error),
@@ -276,76 +267,51 @@ async fn transaction_observed(
     store: &MongoSandboxStore,
     change: Change,
 ) -> Result<(TransactionResult, usize), CommandLedgerError> {
-    enum Step {
-        Committed(TransactionResult),
-        Retry {
-            yield_now: bool,
-        },
-        Unknown(
-            TransactionResult,
-            Option<terminal::Receipt>,
-            Option<mongodb::bson::Timestamp>,
-        ),
-    }
-
     let reconciling = matches!(&change, Change::Reconcile(_));
-    let member = store.admitted_current_owner_member();
     for attempt in 1..=TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = store
-            .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
+        let mut session = store
+            .client
+            .start_session()
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        let step = run_admitted(admission, || async {
-            let mut scope = TransactionScope::start(&mut session)
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?;
-            if reconciling {
-                command_reconcile::transaction_started(attempt);
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        if reconciling {
+            command_reconcile::transaction_started(attempt);
+        }
+        let applied = Box::pin(command_worker::worker(store, &change, &mut scope)).await;
+        let session = scope.release();
+        let (result, receipt) = match applied {
+            Ok(result) => result,
+            Err(ApplyError::Domain(CommandLedgerError::Conflict)) if reconciling => {
+                let _ = session.abort_guarded().await;
+                tokio::task::yield_now().await;
+                continue;
             }
-            let applied = Box::pin(command_worker::worker(store, &change, &mut scope)).await;
-            let session = scope.release();
-            let (result, receipt) = match applied {
-                Ok(result) => result,
-                Err(ApplyError::Domain(CommandLedgerError::Conflict)) if reconciling => {
-                    let _ = session.abort_guarded().await;
-                    return Ok(Step::Retry { yield_now: true });
-                }
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    if is_transient(&error) {
-                        return Ok(Step::Retry { yield_now: true });
-                    }
-                    return Err(CommandLedgerError::Unavailable);
-                }
-            };
-            match commit_transaction(session).await {
-                CommitOutcome::Committed => Ok(Step::Committed(result)),
-                CommitOutcome::Retry(_) => Ok(Step::Retry { yield_now: false }),
-                CommitOutcome::Unknown(_) => {
-                    Ok(Step::Unknown(result, receipt, session.operation_time()))
-                }
-                CommitOutcome::Failed(_) => Err(CommandLedgerError::Unavailable),
+            Err(ApplyError::Domain(error)) => {
+                let _ = session.abort_guarded().await;
+                return Err(error);
             }
-        })
-        .await?;
-        match step {
-            Step::Committed(result) => return Ok((result, attempt)),
-            Step::Retry { yield_now } => {
-                if yield_now {
+            Err(ApplyError::Driver(error)) => {
+                let _ = session.abort_guarded().await;
+                if is_transient(&error) {
                     tokio::task::yield_now().await;
+                    continue;
                 }
+                return Err(CommandLedgerError::Unavailable);
             }
-            Step::Unknown(result, receipt, op_time) => {
+        };
+        match commit_transaction(session).await {
+            CommitOutcome::Committed => return Ok((result, attempt)),
+            CommitOutcome::Retry(_) => continue,
+            CommitOutcome::Unknown(_) => {
                 if let (Some(command), Some(Outcome::Blocked(block))) = &result {
                     if super::reconcile_park::confirmed(
                         store,
                         command.receipt.envelope.command_id.as_str(),
                         *block,
-                        op_time,
+                        session.operation_time(),
                     )
                     .await?
                     {
@@ -353,17 +319,21 @@ async fn transaction_observed(
                     }
                     return Err(CommandLedgerError::Unavailable);
                 }
-                if terminal::reconcile(store, receipt.as_ref(), op_time).await? {
+                if terminal::reconcile(store, receipt.as_ref(), session.operation_time()).await? {
                     return Ok((result, attempt));
                 }
                 if let (Some(command), Some(Outcome::Settled)) = &result {
                     Box::pin(super::reconcile_readback::observe(
-                        store, command, attempt, op_time,
+                        store,
+                        command,
+                        attempt,
+                        session.operation_time(),
                     ))
                     .await;
                 }
                 return Err(CommandLedgerError::Unavailable);
             }
+            CommitOutcome::Failed(_) => return Err(CommandLedgerError::Unavailable),
         }
     }
     Err(CommandLedgerError::Conflict)

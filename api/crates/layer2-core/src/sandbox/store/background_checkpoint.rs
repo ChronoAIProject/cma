@@ -1,4 +1,4 @@
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Sandbox, SandboxEventKind, SandboxWorkStep};
 
 use super::{SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxStoreError};
 
@@ -9,7 +9,10 @@ pub(super) fn validate_background_mutation(
 ) -> Result<(), SandboxStoreError> {
     if !mutation.agents.is_empty()
         || mutation.agent_scope != SandboxLifecycleAgentScope::Touched
-        || !mutation.events.is_empty()
+        || mutation.events
+            != [SandboxEventKind::WorkStepCompleted {
+                step: SandboxWorkStep::RunLifecycleOperation,
+            }]
     {
         return Err(SandboxStoreError::Conflict);
     }

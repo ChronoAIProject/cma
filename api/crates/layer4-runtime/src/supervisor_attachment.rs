@@ -24,20 +24,12 @@ impl Supervisor {
             return Err(refused("attachments require the complete persistent home"));
         }
         self.require_credentialed().await?;
-        let live = self
+        if self
             .agents
             .read()
             .await
             .get(&request.agent_id)
-            .is_some_and(|agent| {
-                !agent.bridge.is_ended() && agent.slot.as_ref().is_none_or(|slot| !slot.is_sealed())
-            });
-        if !live
-            && !self
-                .dormant_slots
-                .read()
-                .await
-                .contains_key(&request.agent_id)
+            .is_none_or(|agent| agent.bridge.is_ended())
         {
             return Err(refused("attachment agent is not running in this runtime"));
         }

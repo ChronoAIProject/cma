@@ -17,30 +17,20 @@ async fn skipped_evidence_preserves_count(change: &str) {
     adopt(&bound).await.unwrap().unwrap(); // One counted failure.
     restart(&bound, 2, 0, 2, "Error");
     if change == "error" {
-        // First GET serves ordinary adoption proof; second GET is the optional
-        // breaker evidence read where the non-retryable HTTP refusal lands.
-        let pod = bound.fixture.state.lock().unwrap().rows[POD].clone();
-        bound
-            .fixture
-            .state
-            .lock()
-            .unwrap()
-            .read_replies
-            .push_back((POD.into(), 200, pod));
+        // A non-retryable HTTP refusal reaches the optional-read boundary;
+        // kube-rs transparently retries a one-shot 503 before returning.
         failed_read(&bound, POD, 403);
     } else {
         let mut state = bound.fixture.state.lock().unwrap();
-        let current = state.rows[POD].clone();
-        let mut evidence = current.clone();
+        let mut evidence = state.rows[POD].clone();
         match change {
             "uid" => evidence["metadata"]["uid"] = json!("replacement-pod"),
             "name" => evidence["metadata"]["name"] = json!("replacement-name"),
             "owner" => evidence["metadata"]["ownerReferences"][0]["uid"] = json!("foreign-owner"),
             _ => unreachable!(),
         }
-        // First GET serves ordinary adoption proof; only the optional evidence
-        // GET sees this conflicting snapshot.
-        state.read_replies.push_back((POD.into(), 200, current));
+        // Only the optional GET sees this conflicting snapshot. Subsequent
+        // ordinary assignment proofs retain their independent authority checks.
         state.read_replies.push_back((POD.into(), 200, evidence));
     }
     adopt(&bound).await.unwrap().unwrap();
@@ -75,24 +65,17 @@ async fn startup_breaker_open_inventory_errors_fall_through_to_ordinary_readines
         let bound = fixture(true).await;
         open(&bound).await;
         bound.fixture.state.lock().unwrap().calls.clear();
-        failed_read(&bound, POD, status);
+        failed_read(&bound, PODS, status);
         assert_eq!(hold(adopt(&bound).await).consecutive, 3);
         let state = bound.fixture.state.lock().unwrap();
         assert!(state.read_replies.is_empty());
-        assert!(
-            !state
-                .calls
-                .iter()
-                .any(|(call, _)| call == &format!("GET {PODS}")),
-            "must never LIST pods"
-        );
-        assert!(
+        assert_eq!(
             state
                 .calls
                 .iter()
-                .filter(|(call, _)| call == &format!("GET {POD}"))
-                .count()
-                >= 2,
+                .filter(|(call, _)| call == &format!("GET {PODS}"))
+                .count(),
+            2,
             "failed open pre-check must fall through to wait_ready"
         );
         assert_eq!(state.assignments.len(), 3);
@@ -107,35 +90,19 @@ async fn startup_breaker_open_evidence_errors_fall_through_without_resetting_hol
     tokio::time::advance(Duration::from_secs(15 * 60)).await;
     io(adopt(&bound)).await.unwrap().unwrap();
     restart(&bound, 4, 0, 2, "Error");
-    let pod = bound.fixture.state.lock().unwrap().rows[POD].clone();
-    {
-        let mut state = bound.fixture.state.lock().unwrap();
-        state.calls.clear();
-        state.read_replies.push_back((POD.into(), 200, pod.clone()));
-    }
-    failed_read(&bound, POD, 403); // Open pre-check evidence read.
-    bound
-        .fixture
-        .state
-        .lock()
-        .unwrap()
-        .read_replies
-        .push_back((POD.into(), 200, pod));
-    failed_read(&bound, POD, 403); // Ordinary assign_and_bind evidence read.
+    bound.fixture.state.lock().unwrap().calls.clear();
+    failed_read(&bound, POD, 403); // Open pre-check.
+    failed_read(&bound, POD, 403); // Ordinary assign_and_bind.
     assert_eq!(hold(io(adopt(&bound)).await).consecutive, 3);
     let state = bound.fixture.state.lock().unwrap();
     assert!(state.read_replies.is_empty());
-    assert!(!state
-        .calls
-        .iter()
-        .any(|(call, _)| call == &format!("GET {PODS}")));
-    assert!(
+    assert_eq!(
         state
             .calls
             .iter()
-            .filter(|(call, _)| call == &format!("GET {POD}"))
-            .count()
-            >= 4
+            .filter(|(call, _)| call == &format!("GET {PODS}"))
+            .count(),
+        2
     );
     assert_eq!(state.assignments.len(), 4);
 }

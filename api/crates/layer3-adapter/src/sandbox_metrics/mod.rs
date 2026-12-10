@@ -6,58 +6,41 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use transport::{MetricsClient, MetricsTransport};
 
-pub const REPORT_SOURCE: &str = "victoriametrics:kubelet-resource-and-volume:v1";
-pub const VOLUME_IDENTITY_KIND: &str = "pvc";
-pub const VOLUME_UID_LABEL: &str = "pvc_uid";
-pub const SOURCE_JOB: &str = "kubelet";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceMetric {
     CpuCounter,
     WorkingSet,
-    #[serde(rename = "pvc_used")]
-    VolumeUsed,
-    #[serde(rename = "pvc_capacity")]
-    VolumeCapacity,
+    PvcUsed,
+    PvcCapacity,
 }
 impl SourceMetric {
     pub const ALL: [Self; 4] = [
         Self::CpuCounter,
         Self::WorkingSet,
-        Self::VolumeUsed,
-        Self::VolumeCapacity,
+        Self::PvcUsed,
+        Self::PvcCapacity,
     ];
     pub fn name(self) -> &'static str {
         match self {
             Self::CpuCounter => "container_cpu_usage_seconds_total",
             Self::WorkingSet => "container_memory_working_set_bytes",
-            Self::VolumeUsed => "kubelet_volume_stats_used_bytes",
-            Self::VolumeCapacity => "kubelet_volume_stats_capacity_bytes",
+            Self::PvcUsed => "kubelet_volume_stats_used_bytes",
+            Self::PvcCapacity => "kubelet_volume_stats_capacity_bytes",
         }
     }
-    pub fn is_volume(self) -> bool {
-        matches!(self, Self::VolumeUsed | Self::VolumeCapacity)
-    }
-
-    /// Stable usage stream codes retained by measured evidence and export.
-    pub fn usage_stream_code(self) -> &'static str {
-        match self {
-            Self::CpuCounter => "cma.sandbox.cpu.runtime_core_seconds",
-            Self::WorkingSet => "cma.sandbox.ram.working_set_gib_seconds",
-            Self::VolumeUsed => "cma.sandbox.disk.pvc_used_gib_seconds",
-            Self::VolumeCapacity => "cma.sandbox.disk.pvc_capacity_gib_seconds",
-        }
+    pub fn is_pvc(self) -> bool {
+        matches!(self, Self::PvcUsed | Self::PvcCapacity)
     }
     pub fn identity_label(self) -> &'static str {
-        if self.is_volume() {
+        if self.is_pvc() {
             "persistentvolumeclaim"
         } else {
             "pod"
         }
     }
     pub fn metrics_path(self) -> &'static str {
-        if self.is_volume() {
+        if self.is_pvc() {
             "/metrics"
         } else {
             "/metrics/resource"

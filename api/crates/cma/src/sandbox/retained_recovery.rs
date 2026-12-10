@@ -148,7 +148,6 @@ impl RetainedRuntimeInspector {
             AdapterError::RuntimeStartupHold(_)
             | AdapterError::Unavailable(_)
             | AdapterError::RuntimeCapacity(_)
-            | AdapterError::TransactionCleanupCapacityExhausted
             | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
             _ => D::ProviderEvidenceRefused,
         })?;
@@ -303,7 +302,6 @@ fn classify(error: AdapterError) -> D {
         AdapterError::RuntimeStartupHold(_)
         | AdapterError::Unavailable(_)
         | AdapterError::RuntimeCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted
         | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
         _ => D::AuthorityChanged,
     }

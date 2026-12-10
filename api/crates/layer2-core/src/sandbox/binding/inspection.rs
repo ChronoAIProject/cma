@@ -366,7 +366,7 @@ impl BindingService {
             skills: drift.skills,
             model: drift.model,
             service_scope: sandbox.credential.effective_reaches()
-                != environment.sandbox.service_scopes,
+                != environment.sandbox.nyxid_services,
         }))
     }
 }

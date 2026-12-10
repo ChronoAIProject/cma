@@ -30,7 +30,6 @@ pub(super) async fn serve_relay(
     use crate::wire::{RequestFrame, ResponseFrame};
     use serde_json::json;
 
-    let mut is_python_fallback = false;
     #[allow(clippy::result_large_err)]
     let mut ws = accept_hdr_async(socket, |request: &Request, mut response: Response| {
         let url = reqwest::Url::parse(&format!("http://fixture{}", request.uri())).unwrap();
@@ -39,10 +38,15 @@ pub(super) async fn serve_relay(
             .filter(|(k, _)| k == "command")
             .map(|(_, v)| v.into_owned())
             .collect();
-        is_python_fallback = command == crate::runtime_control_relay::command();
-        assert!(
-            command == crate::runtime_control_relay::native_command() || is_python_fallback,
-            "unexpected relay exec command: {command:?}"
+        assert_eq!(
+            command,
+            [
+                "/usr/bin/python3",
+                "-I",
+                "-u",
+                "-c",
+                crate::runtime_control_relay::SCRIPT
+            ]
         );
         response.headers_mut().insert(
             "sec-websocket-protocol",
@@ -52,18 +56,6 @@ pub(super) async fn serve_relay(
     })
     .await
     .unwrap();
-    if is_python_fallback {
-        ws.send(Message::Binary(b"\x03{\"status\":\"Failure\"}".to_vec()))
-            .await
-            .unwrap();
-        while let Some(Ok(Message::Binary(bytes))) = ws.next().await {
-            assert!(
-                !bytes.starts_with(&[0]),
-                "failed fallback relay received runtime bytes"
-            );
-        }
-        return;
-    }
     let outcome = {
         let mut state = state.lock().unwrap();
         state.relay_opens += 1;

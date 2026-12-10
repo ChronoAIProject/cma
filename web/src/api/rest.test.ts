@@ -46,6 +46,7 @@ describe('public REST web binding', () => {
       can_update: false,
       target_version: 'registry.example/runtime@sha256:new',
       requested_at: NOW,
+      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
       preserves_home: true,
     };
     test.reply({ ...WIRE_SANDBOX_DETAIL, runtime_update: runtime });
@@ -54,9 +55,8 @@ describe('public REST web binding', () => {
       currentVersion: runtime.current_version,
       latestVersion: runtime.latest_version,
       state: 'queued',
-      canUpdate: false,
-      targetVersion: runtime.target_version,
       requestedAt: NOW,
+      schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
       preservesHome: true,
     });
     test.reply({ ...WIRE_SANDBOX, runtime_update: runtime }, 202);
@@ -169,21 +169,23 @@ describe('public REST web binding', () => {
       });
     },
   );
-  it.each(['executing', 'fencing_rollback'] as const)(
-    'preserves public lifecycle eligibility and the numbered %s operation in lists and details',
+  it.each(['capture', 'resume_writers'] as const)(
+    'preserves public lifecycle eligibility and actual %s metadata in lists and details',
     async (phase) => {
       const test = restTransport();
       const client = createRestWebClient(test.sdk);
       const lifecycle = {
         pause: { allowed: false, reason: 'checkpoint_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
-        operation: { op_id: 'pause-operation', op_kind: 'pause_sandbox', phase },
+        checkpoint: { phase, started_at: NOW, epoch: 7 },
+        operation: { purpose: 'pause', phase: 'capture_and_publish_checkpoint', started_at: NOW },
         interruption: { cause: 'out_of_memory', detected_at: NOW, memory_limit_mib: 8192 },
       };
       const expected = {
         pause: lifecycle.pause,
         revive: lifecycle.revive,
-        operation: { opId: 'pause-operation', opKind: 'pause_sandbox', phase },
+        checkpoint: { phase, startedAt: NOW, epoch: 7 },
+        operation: { purpose: 'pause', phase: 'capture_and_publish_checkpoint', startedAt: NOW },
         interruption: { cause: 'out_of_memory', detectedAt: NOW, memoryLimitMib: 8192 },
       };
       test.reply({ items: [{ ...WIRE_SANDBOX_DETAIL, lifecycle }] });

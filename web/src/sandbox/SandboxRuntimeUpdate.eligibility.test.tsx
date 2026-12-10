@@ -13,13 +13,16 @@ const update: Update = {
   updateAvailable: false,
   canUpdate: false,
   preservesHome: false,
-  blockedReason: 'Managed runtime updates require a managed Sandbox image.',
+  automaticUpdateEligible: false,
+  blockedReason:
+    'This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.',
+  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
 };
 
 function view(runtimeUpdate: Update, status: SandboxDetail['status'] = 'active', stale = false) {
   return render(
     <SandboxRuntimeUpdate
-      client={agentClient({ updateSandboxRuntime: vi.fn() })}
+      client={agentClient()}
       sandboxId="sbx_1"
       ownerId="owner"
       observation={{ revision: 1, observedAt: '2026-09-05T00:00:00Z' }}
@@ -39,13 +42,13 @@ it.each([update.currentVersion, latestVersion, null])(
     expect(screen.getByText('Managed runtime updates unavailable')).toBeVisible();
     expect(screen.getByText(update.blockedReason!)).toBeVisible();
     expect(screen.getByText('Latest managed runtime')).toBeVisible();
-    expect(screen.getByText('Current runtime').nextElementSibling).toHaveTextContent(
-      currentVersion ?? 'Not reported',
+    expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+      'Not available for this Sandbox',
     );
     expect(screen.queryByText('Runtime updated')).not.toBeInTheDocument();
     expect(screen.queryByText('Runtime up to date')).not.toBeInTheDocument();
     expect(screen.queryByText('This Sandbox uses the latest runtime.')).not.toBeInTheDocument();
-    expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: 'Runtime' }).querySelector('.statedot'),
@@ -63,18 +66,19 @@ it('does not invent a custom image when the retained managed home is unavailable
   expect(screen.getByRole('region', { name: 'Runtime' })).not.toHaveTextContent('custom image');
 });
 
-it('shows current managed runtimes as up to date with their recorded image', () => {
+it('keeps current managed runtimes eligible for their ordinary comparison and schedule', () => {
   view({
     ...update,
     currentVersion: latestVersion,
     preservesHome: true,
+    automaticUpdateEligible: true,
     blockedReason: undefined,
   });
   expect(screen.getByText('Runtime up to date')).toBeVisible();
   expect(screen.getByText('Latest runtime')).toBeVisible();
-  expect(screen.getByText('Current runtime').nextElementSibling).toHaveTextContent(latestVersion);
-  expect(screen.getByText('Latest runtime').nextElementSibling).toHaveTextContent(latestVersion);
-  expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Daily at 02:00 SGT',
+  );
 });
 
 it.each([
@@ -146,33 +150,29 @@ it.each([null, 'registry.example/runtime:last-seen'])(
   },
 );
 
-it.each(['Managed Machine runtime updates are disabled for this Sandbox.', undefined])(
-  'shows the Machine lane and preserves the current manual update decision (%s)',
-  (blockedReason) => {
+it.each([false, undefined])(
+  'shows the Machine lane without assuming a daily schedule (%s)',
+  (eligible) => {
     view({
       ...update,
       imageOrigin: 'managed_machine',
+      currentVersion: latestVersion,
       currentVersionConfirmed: true,
-      state: 'available',
-      updateAvailable: true,
       preservesHome: true,
-      canUpdate: blockedReason === undefined,
-      blockedReason,
+      automaticUpdateEligible: eligible,
+      automaticUpdateBlockedReason:
+        eligible === false ? 'Updates are outside this rollout.' : undefined,
+      blockedReason: undefined,
     });
     expect(screen.getByText('Managed Machine')).toBeVisible();
-    const action = screen.getByRole('button', { name: 'Update runtime' });
-    if (blockedReason) {
-      expect(action).toBeDisabled();
-      expect(action).toHaveAccessibleDescription(blockedReason);
-    } else {
-      expect(action).toBeEnabled();
-      expect(action).not.toHaveAccessibleDescription();
-    }
-    expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+      eligible === false ? 'Updates are outside this rollout.' : 'Eligibility not confirmed',
+    );
+    expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
   },
 );
 
-it('keeps a failed Sandbox from offering a manual runtime update', () => {
+it('keeps a failed Sandbox from showing a daily schedule from an older response', () => {
   const failure = 'Runtime updates are blocked by the Sandbox failure.';
   view(
     {
@@ -182,33 +182,33 @@ it('keeps a failed Sandbox from offering a manual runtime update', () => {
       updateAvailable: true,
       state: 'available',
       preservesHome: true,
+      automaticUpdateEligible: true,
       blockedReason: failure,
     },
     'failed',
   );
   expect(screen.getByRole('status')).toHaveTextContent('Runtime update unavailable');
   expect(screen.getByText(/Runtime updates are blocked by the Sandbox failure/)).toBeVisible();
-  const action = screen.getByRole('button', { name: 'Update runtime' });
-  expect(action).toBeDisabled();
-  expect(action).toHaveAccessibleDescription(
-    'Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.',
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable while the Sandbox needs attention',
   );
-  expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
 });
 
-it('withholds up-to-date status and update action until Desktop runtime confirmation', () => {
+it('waits for Desktop runtime confirmation before showing a schedule', () => {
   view({
     ...update,
     imageOrigin: 'managed_desktop',
     currentVersion: latestVersion,
     currentVersionConfirmed: false,
     preservesHome: true,
+    automaticUpdateEligible: true,
     blockedReason: undefined,
   });
   expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
-  expect(screen.getByText(unconfirmedWarning)).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
-  expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable until the runtime version is confirmed',
+  );
   expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
 });
 
@@ -223,6 +223,7 @@ it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for t
         currentVersionConfirmed: false,
         preservesHome: true,
         blockedReason,
+        automaticUpdateBlockedReason: unconfirmedWarning,
       },
       'reviving',
     );
@@ -237,17 +238,19 @@ it.each([unconfirmedWarning, 'Managed Machine runtime updates are disabled for t
   },
 );
 
-it('shows the queued update and keeps duplicate admission disabled', () => {
+it('shows the current queued update while the Sandbox retains daily eligibility', () => {
   view({
     ...update,
     imageOrigin: 'managed_agent',
     state: 'queued',
     updateAvailable: true,
     preservesHome: true,
+    automaticUpdateEligible: true,
     blockedReason: undefined,
   });
   expect(screen.getByRole('status')).toHaveTextContent('Runtime update queued');
-  expect(screen.getByText(/Waiting for current Agent turns, work and approvals/)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Update queued' })).toBeDisabled();
-  expect(screen.queryByText(/automatic updates/i)).not.toBeInTheDocument();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Waiting for the current runtime update',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
 });

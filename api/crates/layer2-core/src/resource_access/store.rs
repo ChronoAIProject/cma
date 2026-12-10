@@ -119,146 +119,62 @@ pub struct PersonalAgentOrphanFence {
     pub orphaned: Vec<crate::sandbox::Agent>,
 }
 
-/// Minimal authoritative Sandbox fields verified by a personal page release fence.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PersonalSandboxFenceRoot {
-    pub id: SandboxId,
-    pub owner: SubjectId,
-    pub created_at: String,
-    pub status: crate::sandbox::SandboxStatus,
-    pub revision: u64,
-}
-
-/// Fresh personal Sandbox authority captured in one snapshot session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonalSandboxFence {
-    pub sandbox: PersonalSandboxFenceRoot,
-    pub policy: Option<ResourcePolicyRecord>,
-    pub shares: Vec<ResourceShare>,
-}
-
-impl PersonalSandboxFence {
-    pub fn from_snapshot(
-        snapshot: ResourceAccessSnapshot,
-    ) -> Result<Self, ResourceAccessStoreError> {
-        if snapshot.lineage.workspace.is_some()
-            || snapshot.lineage.worktree.is_some()
-            || snapshot.lineage.agent.is_some()
-        {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        let sandbox = snapshot.lineage.sandbox;
-        Ok(Self {
-            sandbox: PersonalSandboxFenceRoot {
-                id: sandbox.id,
-                owner: sandbox.owner,
-                created_at: sandbox.created_at,
-                status: sandbox.status,
-                revision: sandbox.revision,
-            },
-            policy: snapshot.policy,
-            shares: snapshot.shares,
-        })
-    }
-
-    pub fn scope(
-        &self,
-        target: &ResourceTarget,
-    ) -> Result<ResourceScope, ResourceAccessStoreError> {
-        let ResourceTarget::Sandbox { sandbox_id } = target else {
-            return Err(ResourceAccessStoreError::Corrupt);
-        };
-        let root = &self.sandbox;
-        if root.id != *sandbox_id
-            || root.id.as_str().trim().is_empty()
-            || root.owner.as_str().trim().is_empty()
-            || root.revision == 0
-        {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        validate_scope(
-            &root.id,
-            &root.owner,
-            &root.created_at,
-            None,
-            self.policy.as_ref(),
-            &self.shares,
-        )
-    }
-}
-
-fn validate_scope(
-    sandbox_id: &SandboxId,
-    sandbox_owner: &SubjectId,
-    sandbox_created_at: &str,
-    agent_id: Option<AgentId>,
-    policy: Option<&ResourcePolicyRecord>,
-    shares: &[ResourceShare],
-) -> Result<ResourceScope, ResourceAccessStoreError> {
-    if shares.len() > super::MAX_ACTIVE_RESOURCE_SHARES {
-        return Err(ResourceAccessStoreError::Capacity);
-    }
-    if policy.is_none() && !shares.is_empty() {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
-    let mut share_ids = std::collections::BTreeSet::new();
-    if shares.iter().any(|share| {
-        !share_ids.insert(&share.id)
-            || policy.is_some_and(|policy| share.revision > policy.revision)
-    }) {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
-    let owner = match policy {
-        None => ResourceOwner::Person {
-            subject: sandbox_owner.clone(),
-        },
-        Some(policy) => {
-            policy.validate()?;
-            let subject = match &policy.owner {
-                ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => {
-                    subject
-                }
-            };
-            if &policy.sandbox_id != sandbox_id
-                || policy.sandbox_created_at != sandbox_created_at
-                || subject != sandbox_owner
-            {
-                return Err(ResourceAccessStoreError::Corrupt);
-            }
-            policy.owner.clone()
-        }
-    };
-    let scope = ResourceScope {
-        sandbox_id: sandbox_id.clone(),
-        agent_id,
-        owner,
-        // No isolation is inferred from a worktree, home or number of Agents.
-        sharing_isolation: super::SharingIsolation::Unproved,
-    };
-    if shares.iter().any(|share| {
-        !share.validate() || share.owner != scope.owner || !share.selector.covers(&scope)
-    }) {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
-    Ok(scope)
-}
-
 impl ResourceAccessSnapshot {
     pub fn scope(
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceScope, ResourceAccessStoreError> {
         self.lineage.validate(target)?;
+        if self.shares.len() > super::MAX_ACTIVE_RESOURCE_SHARES {
+            return Err(ResourceAccessStoreError::Capacity);
+        }
+        if self.policy.is_none() && !self.shares.is_empty() {
+            return Err(ResourceAccessStoreError::Corrupt);
+        }
+        let mut share_ids = std::collections::BTreeSet::new();
+        if self.shares.iter().any(|share| {
+            !share_ids.insert(&share.id)
+                || self
+                    .policy
+                    .as_ref()
+                    .is_some_and(|policy| share.revision > policy.revision)
+        }) {
+            return Err(ResourceAccessStoreError::Corrupt);
+        }
         let root = &self.lineage.sandbox;
-        validate_scope(
-            &root.id,
-            &root.owner,
-            &root.created_at,
-            self.lineage.agent.as_ref().map(|agent| agent.id.clone()),
-            self.policy.as_ref(),
-            &self.shares,
-        )
+        let owner = match &self.policy {
+            None => ResourceOwner::Person {
+                subject: root.owner.clone(),
+            },
+            Some(policy) => {
+                policy.validate()?;
+                let subject = match &policy.owner {
+                    ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => {
+                        subject
+                    }
+                };
+                if policy.sandbox_id != root.id
+                    || policy.sandbox_created_at != root.created_at
+                    || subject != &root.owner
+                {
+                    return Err(ResourceAccessStoreError::Corrupt);
+                }
+                policy.owner.clone()
+            }
+        };
+        let scope = ResourceScope {
+            sandbox_id: root.id.clone(),
+            agent_id: self.lineage.agent.as_ref().map(|agent| agent.id.clone()),
+            owner,
+            // No isolation is inferred from a worktree, home or number of Agents.
+            sharing_isolation: super::SharingIsolation::Unproved,
+        };
+        if self.shares.iter().any(|share| {
+            !share.validate() || share.owner != scope.owner || !share.selector.covers(&scope)
+        }) {
+            return Err(ResourceAccessStoreError::Corrupt);
+        }
+        Ok(scope)
     }
 
     pub fn fence(&self) -> ResourcePolicyFence {
@@ -296,25 +212,6 @@ pub enum ResourceAccessStoreError {
 
 #[async_trait::async_trait]
 pub trait ResourceAccessStore: Send + Sync {
-    /// Verify the durable Create and command release that authorize one startup input.
-    async fn manual_startup_command_is_current(
-        &self,
-        _envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
-    ) -> Result<bool, ResourceAccessStoreError> {
-        Ok(false)
-    }
-
-    /// Optional fresh authority for a previously selected personal Sandbox page.
-    /// Capture all selected Sandboxes, their resource policies, and active Sandbox
-    /// shares consistently in one snapshot session, preserving request order.
-    /// `None` retains `resource_access_snapshots`; errors never select fallback.
-    async fn personal_sandbox_page_fence(
-        &self,
-        _sandboxes: &[crate::sandbox::Sandbox],
-    ) -> Result<Option<Vec<PersonalSandboxFence>>, ResourceAccessStoreError> {
-        Ok(None)
-    }
-
     /// Optional fresh authority for a previously selected personal Agent page.
     /// Capture all selected resources consistently, preserve request order and
     /// refuse missing targets. None retains the established per-row path; errors
@@ -456,12 +353,5 @@ pub trait ResourceAccessStore: Send + Sync {
             snapshots.push(self.resource_access_snapshot(target).await?);
         }
         Ok(snapshots)
-    }
-
-    /// Whether this store shares durability with the command ledger and can
-    /// verify personal-owner lineage, policy, and standing inside a single
-    /// command reservation transaction.
-    fn supports_direct_personal_command_admission(&self) -> bool {
-        false
     }
 }

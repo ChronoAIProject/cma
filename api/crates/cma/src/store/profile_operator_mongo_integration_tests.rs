@@ -98,7 +98,7 @@ fn sandbox_profile(id: &str, owner: &str, visibility: ProfileVisibility) -> Sand
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            service_scopes: vec![],
+            nyxid_services: vec![],
             agent_provider: AgentProvider::Codex,
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,

@@ -15,9 +15,6 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
-  stopping: statusLabel('stopping'),
-  restarting: statusLabel('restarting'),
-  deleting: statusLabel('deleting'),
   pausing: statusLabel('pausing'),
   paused: statusLabel('paused'),
   interrupted: 'Response interrupted',
@@ -27,12 +24,6 @@ export const taskWords = {
 } as const;
 
 export type TaskStatus = keyof typeof taskWords;
-
-export function isLifecycleActionStatus(
-  status: string,
-): status is 'stopping' | 'restarting' | 'deleting' {
-  return status === 'stopping' || status === 'restarting' || status === 'deleting';
-}
 
 export interface CurrentTask {
   readonly agent: AgentDetail;
@@ -90,7 +81,6 @@ export function taskStatus(
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
-    isLifecycleActionStatus(status) ||
     status === 'pausing' ||
     status === 'paused' ||
     status === 'stopped' ||

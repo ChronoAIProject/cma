@@ -1,14 +1,19 @@
 //! Native extension resources; pool members carry no tenant configuration.
-mod association;
+mod admission;
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
 mod claims;
 mod cleanup;
-pub(super) mod cleanup_inventory;
+mod cleanup_inventory;
+mod cold_retirement;
 mod control;
-mod create_rollback;
 mod discovery;
+mod dispatch_audit;
+mod drain;
+mod drain_observation;
+#[cfg(test)]
+mod drain_observation_tests;
 mod home;
 mod home_origin;
 mod metric_controller;
@@ -17,8 +22,6 @@ mod native_home_recovery;
 mod native_home_snapshots;
 mod native_home_store;
 mod native_proof;
-#[cfg(feature = "test-support")]
-mod retained_runtime_fixture;
 pub use native_home_snapshots::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
@@ -27,27 +30,21 @@ pub(crate) use native_proof::NativeHomeRevision;
 mod binding_resources;
 mod management;
 mod model;
-mod model_verify;
 mod pod_policy;
-mod quantity;
-mod reflector_cache;
-mod reflector_watch;
-mod static_netpol;
+mod startup_observation;
 pub use pod_policy::NativeFsGroupChangePolicy;
 mod reconciliation;
 mod recovery;
+mod retirement;
+mod retirement_inventory;
 mod runtime;
-pub(super) use runtime::is_resumed_native_vct_generation;
+mod spare_inventory;
+mod target_fence;
+pub use target_fence::NativePoolTarget;
 pub(crate) mod runtime_upgrade;
-mod sandbox_census;
-mod v2_claim;
-mod v2_cleanup;
-mod v2_control;
-mod v2_mock;
-mod v2_trace;
 
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::DynamicObject,
     core::{ApiResource, GroupVersionKind},
     Api, Client, ResourceExt,
 };
@@ -55,31 +52,28 @@ use kube::{
 use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
+pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
-pub use control::NativePoolControl;
-pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
+mod cold_audit;
+mod cold_audit_inventory;
+mod cold_mutation;
+pub use cold_audit::{ColdPoolAuditEvidence, ColdPoolAuditProof};
+pub use cold_mutation::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
+pub use cold_retirement::ColdPoolHold;
+pub use control::{
+    ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
+    NativePoolRetirement,
+};
+pub use dispatch_audit::{
+    verify_native_pool_dispatch_result, NativePoolAuditMode, NativePoolAuditRequest,
+    NativePoolDispatchMarker, DISPATCH_MARKER_ANNOTATION,
+};
+pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
 pub use model::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,
     NativePoolSpec, NativePoolStatus,
 };
-pub use reflector_cache::{
-    CachedPoolView, CachedStaticNetPol, PoolProjection, PoolReflectorCache, PoolReflectorHandle,
-    ReflectorHealth,
-};
-pub use static_netpol::{
-    isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
-    StaticNetworkPolicyReceipt, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
-};
-pub use v2_claim::{
-    AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimFence,
-    V2ClaimRequest,
-};
-pub use v2_control::{
-    NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus,
-};
-pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
-pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
 pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
@@ -92,18 +86,9 @@ const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
-/// Register the pool reflector restart and legacy inventory series at zero.
-pub fn initialize_metrics() {
-    reflector_cache::initialize_restart_metrics();
-    management::initialize_inventory_metric();
-}
-
 #[derive(Clone)]
 pub struct AgentSandboxPools {
-    create_scope: Option<crate::HomeVolumeScope>,
-    reflector: Option<std::sync::Arc<PoolReflectorCache>>,
-    static_network_policy_mode: bool,
-    zero_list_mode: bool,
+    admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -113,7 +98,6 @@ pub struct AgentSandboxPools {
     members: Api<DynamicObject>,
     pods: Api<DynamicObject>,
     volumes: Api<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
-    network_policies: Api<k8s_openapi::api::networking::v1::NetworkPolicy>,
     config: AgentSandboxConfig,
 }
 
@@ -130,10 +114,7 @@ impl AgentSandboxPools {
             )
         };
         Self {
-            create_scope: None,
-            reflector: None,
-            static_network_policy_mode: false,
-            zero_list_mode: false,
+            admission: None,
             templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -170,57 +151,8 @@ impl AgentSandboxPools {
             ),
             pods: resource(client.clone(), &config.namespace, "", "v1", "Pod", "pods"),
             volumes: Api::namespaced(client.clone(), &config.namespace),
-            network_policies: Api::namespaced(client, &config.namespace),
             config,
         }
-    }
-
-    pub(super) fn with_create_scope(mut self, scope: crate::HomeVolumeScope) -> Self {
-        self.create_scope = Some(scope);
-        self
-    }
-
-    /// Attach a Watch-backed `PoolReflectorCache` and enable Warm Pool v2 static
-    /// `NetworkPolicy` verification (0-HTTP hot path, 0 `SandboxTemplate` reads on `Op 7 Revive`).
-    pub fn with_reflector_cache(mut self, reflector: std::sync::Arc<PoolReflectorCache>) -> Self {
-        self.reflector = Some(reflector);
-        self.static_network_policy_mode = true;
-        self.zero_list_mode = true;
-        self
-    }
-
-    pub(crate) fn set_reflector_cache(&mut self, reflector: std::sync::Arc<PoolReflectorCache>) {
-        self.reflector = Some(reflector);
-        self.static_network_policy_mode = true;
-        self.zero_list_mode = true;
-    }
-
-    /// Enable or disable Warm Pool v2 zero-LIST mode explicitly.
-    pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
-        self.zero_list_mode = enabled;
-        self
-    }
-
-    pub(crate) fn set_zero_list_mode(&mut self, enabled: bool) {
-        self.zero_list_mode = enabled;
-    }
-
-    pub fn zero_list_enabled(&self) -> bool {
-        self.zero_list_mode
-    }
-
-    /// Enable or disable Warm Pool v2 static `NetworkPolicy` mode explicitly.
-    pub fn with_static_network_policy_mode(mut self, enabled: bool) -> Self {
-        self.static_network_policy_mode = enabled;
-        self
-    }
-
-    pub fn reflector(&self) -> Option<&std::sync::Arc<PoolReflectorCache>> {
-        self.reflector.as_ref()
-    }
-
-    pub fn has_reflector(&self) -> bool {
-        self.reflector.is_some()
     }
 
     /// Reconcile one immutable pool's replica target. The caller records its target
@@ -240,8 +172,14 @@ impl AgentSandboxPools {
         if replicas != 0 {
             self.verify_seed(&spec.home).await?;
         }
-        self.configure_target(spec, replicas, &desired_template)
-            .await
+        let permit = self
+            .reserve_target(&model::digest(&self.config, spec)?)
+            .await?;
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
+        let result = self
+            .configure_target(spec, replicas, &desired_template, &mut outcome)
+            .await;
+        self.settle_target(permit, &outcome, result).await
     }
 
     async fn configure_target(
@@ -249,8 +187,9 @@ impl AgentSandboxPools {
         spec: &NativePoolSpec,
         replicas: u32,
         desired_template: &DynamicObject,
+        outcome: &mut admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        let template = ensure_observed(&self.templates, desired_template).await?;
+        let template = ensure_observed(&self.templates, desired_template, outcome).await?;
         let desired = model::pool(&self.config, spec, &template, replicas)?;
         let pool = match self
             .pools
@@ -258,8 +197,8 @@ impl AgentSandboxPools {
             .await
             .map_err(api_error)?
         {
-            None => create_observed(&self.pools, &desired).await?,
-            Some(actual) => self.apply_target(actual, &desired).await?,
+            None => create_observed(&self.pools, &desired, outcome).await?,
+            Some(actual) => self.apply_target(actual, &desired, outcome).await?,
         };
         model::verify(&pool, &desired)?;
         management::status(
@@ -298,9 +237,6 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
     ) -> Result<()> {
-        if self.static_network_policy_mode {
-            return self.verify_static_network_policy(&binding.pod_policy).await;
-        }
         if binding.pod_policy.template_network_policy.is_some()
             || binding.pod_policy.fs_group_change_policy.is_some()
         {
@@ -311,7 +247,7 @@ impl AgentSandboxPools {
 
     async fn verify_binding(&self, binding: &NativePoolBinding) -> Result<()> {
         let (_, pool) = self.bound_resources(binding).await?;
-        binding_resources::admitting(&pool)?;
+        retirement::admitting(&pool)?;
         self.verify_seed(&binding.spec.home).await
     }
 }
@@ -347,21 +283,24 @@ fn cluster_resource(
 async fn ensure_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
     match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
         Some(actual) => {
             model::verify(&actual, desired)?;
             Ok(actual)
         }
-        None => create_observed(api, desired).await,
+        None => create_observed(api, desired, outcome).await,
     }
 }
 
 async fn create_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
-    let actual = match api.create(&PostParams::default(), desired).await {
+    let response = outcome.create(api, desired).await?;
+    let actual = match response {
         Ok(actual) => actual,
         Err(error) => {
             // An exact readback reconciles the resource. A transport error can
@@ -384,24 +323,6 @@ mod fixture;
 
 #[cfg(test)]
 mod fixture_exec;
-
-#[cfg(test)]
-mod fixture_watch;
-
-#[cfg(test)]
-mod static_netpol_tests;
-
-#[cfg(test)]
-mod reflector_cache_tests;
-
-#[cfg(test)]
-mod retirement_witness_tests;
-
-#[cfg(test)]
-mod v2_claim_tests;
-
-#[cfg(test)]
-mod watch_read_tests;
 
 #[cfg(test)]
 mod home_tests;
@@ -441,6 +362,15 @@ mod read_fixture;
 mod selection_read_tests;
 
 #[cfg(test)]
+mod drain_tests;
+
+#[cfg(test)]
+mod drain_fenced_tests;
+
+#[cfg(test)]
+mod drain_stock_controller_tests;
+
+#[cfg(test)]
 mod inventory_resilience_tests;
 
 mod claim_inventory;
@@ -451,8 +381,3 @@ mod home_inventory_tests;
 
 #[cfg(test)]
 mod cleanup_inventory_tests;
-
-#[cfg(test)]
-pub(super) use model::claim as create_rollback_test_claim;
-#[cfg(test)]
-pub(super) use tests::spec as create_rollback_test_pool_spec;

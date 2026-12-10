@@ -81,10 +81,8 @@ async fn native_fallback_reuses_only_the_adjacent_home_proof() {
         (false, InspectionAdmission::owner_reopen(), true),
         (false, InspectionAdmission::publisher_reopen(), true),
         (false, InspectionAdmission::initial_install(), true),
-        (false, InspectionAdmission::claimed_agent_start(), true),
         (true, InspectionAdmission::owner_reopen(), true),
         (true, InspectionAdmission::publisher_reopen(), true),
-        (true, InspectionAdmission::claimed_agent_start(), true),
     ] {
         let fixture = inspection_fixture(true).await;
         let (adapter, homes) = owner_adapter(&fixture, warm);
@@ -98,38 +96,37 @@ async fn native_fallback_reuses_only_the_adjacent_home_proof() {
         assert!(inspected.status.unwrap().credential_ready);
         assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
         let expected = match (warm, consolidated) {
-            (true, _) => vec![],
-            (false, true) => vec![(before, 0), (before + 1, 0)],
-            (false, false) => vec![(before, 0), (before + 1, 0), (before + 1, 0)],
+            (true, _) => vec![(before, 1)],
+            (false, true) => vec![(before, 0), (before + 1, 0), (before + 1, 1)],
+            (false, false) => vec![
+                (before, 0),
+                (before + 1, 0),
+                (before + 1, 0),
+                (before + 1, 1),
+            ],
         };
         assert_eq!(*homes.checks.lock().unwrap(), expected);
     }
 }
 
 #[tokio::test]
-async fn native_fallback_refuses_a_replacement_before_status() {
+async fn native_fallback_refuses_a_replacement_after_status() {
     for admission in [
         InspectionAdmission::owner_reopen(),
         InspectionAdmission::publisher_reopen(),
         InspectionAdmission::initial_install(),
-        InspectionAdmission::claimed_agent_start(),
     ] {
         let fixture = inspection_fixture(true).await;
         let (adapter, _) = owner_adapter(&fixture, false);
         fixture
-            .bound
-            .fixture
-            .state
-            .lock()
-            .unwrap()
-            .rows
-            .get_mut(VOLUME)
-            .unwrap()["metadata"]["uid"] = json!("replaced-home");
+            .transport
+            .replace_volume
+            .store(true, Ordering::SeqCst);
         assert!(adapter
             .inspect_runtime_after(&fixture.adoption, &admission)
             .await
             .is_err());
-        assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -183,7 +180,7 @@ async fn publisher_fallback_rechecks_authority_and_assigns_again_after_lost_ack(
             drop(state);
             assert_eq!(
                 *homes.checks.lock().unwrap(),
-                [(before + 1, 0), (before + 2, 0)]
+                [(before + 1, 0), (before + 2, 0), (before + 2, 1)]
             );
         }
     }

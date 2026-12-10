@@ -94,17 +94,17 @@ pub(super) async fn current_transaction(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<bool, ContextError> {
-    Ok(current_lineage(store, work, session, snapshot)
+    Ok(current_parent(store, work, session, snapshot)
         .await?
         .is_some())
 }
 
-pub(super) async fn current_lineage(
+pub(super) async fn current_parent(
     store: &MongoSandboxStore,
     work: &SuggestionWork,
     session: &mut ClientSession,
     snapshot: bool,
-) -> Result<Option<(Agent, Sandbox)>, ContextError> {
+) -> Result<Option<Sandbox>, ContextError> {
     let Some(row) = store
         .agents
         .find_one(doc! {"_id":work.agent_id.as_str()})
@@ -127,18 +127,6 @@ pub(super) async fn current_lineage(
     };
     let sandbox: Sandbox = crate::store::work_schema::read(&row)
         .map_err(|error| ContextError::Domain(unavailable(error)))?;
-    if agent
-        .conversation
-        .runtime_generation
-        .is_none_or(|generation| generation == 0)
-        || sandbox
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .is_none_or(|generation| generation == 0)
-    {
-        return Ok(None);
-    }
     let newer = store
         .agent_commands
         .find_one(doc! {"agent_id":work.agent_id.as_str(),
@@ -158,18 +146,7 @@ pub(super) async fn current_lineage(
         snapshot,
     )
     .await?;
-    Ok(work_is_current(work, &agent, &sandbox, &tail, newer).then_some((agent, sandbox)))
-}
-
-pub(super) fn guard_error(
-    error: cma_am_mongo_primitives::guarded::GuardedWriteError,
-) -> ContextError {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
-
-    match error {
-        GuardedWriteError::Mongo(error) => ContextError::Driver(error),
-        GuardedWriteError::Invalid(error) => ContextError::Domain(unavailable(error)),
-    }
+    Ok(work_is_current(work, &agent, &sandbox, &tail, newer).then_some(sandbox))
 }
 
 pub(in crate::store) async fn enqueue(

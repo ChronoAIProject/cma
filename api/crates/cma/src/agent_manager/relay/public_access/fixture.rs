@@ -109,15 +109,6 @@ impl OwnershipStore for CountedStore {
         self.touched();
         self.inner.heartbeat(id, drain).await
     }
-    async fn heartbeat_until(
-        &self,
-        id: &str,
-        until: tokio::time::Instant,
-    ) -> Result<Membership, HeartbeatError> {
-        self.touched();
-        self.inner.heartbeat_until(id, until).await
-    }
-
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.touched();
         self.inner.membership().await

@@ -63,31 +63,6 @@ impl AgentProvenanceBackfillStore for MongoSandboxStore {
         Ok(Page { items: ids, next })
     }
 
-    async fn filter_missing_provenance(
-        &self,
-        ids: Vec<AgentId>,
-    ) -> Result<Vec<AgentId>, SandboxStoreError> {
-        if ids.is_empty() {
-            return Ok(ids);
-        }
-        let raw_ids: Vec<&str> = ids.iter().map(AgentId::as_str).collect();
-        let rows: Vec<_> = self
-            .agent_creation_provenance
-            .find(doc! { "_id": { "$in": raw_ids } })
-            .await
-            .map_err(|_| unavailable())?
-            .try_collect()
-            .await
-            .map_err(|_| unavailable())?;
-        let mut present = std::collections::HashSet::with_capacity(rows.len());
-        for row in &rows {
-            if let Ok(record) = super::agent_provenance::read(row) {
-                present.insert(record.agent_id);
-            }
-        }
-        Ok(ids.into_iter().filter(|id| !present.contains(id)).collect())
-    }
-
     async fn backfill_agent_provenance(
         &self,
         id: &AgentId,

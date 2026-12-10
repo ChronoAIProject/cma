@@ -1,17 +1,6 @@
 use super::*;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
-use crate::store::sandbox_transactions::{
-    atomic_update::ActiveImageUpdate, ApplyError as UpdateError,
-};
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentWorkerStore, WorkspaceWorkerStore};
-
-#[path = "runtime_update_receiver_epoch_tests.rs"]
-mod receiver_epoch;
-
-const UPDATE_IMAGE: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
     Workspace {
@@ -37,7 +26,7 @@ pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(IDLE_AT.into()),
+        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, IDLE_AT.into()),
         next_worktree_number: 2,
         created_at: IDLE_AT.into(),
         ready_at: Some(IDLE_AT.into()),
@@ -47,31 +36,12 @@ pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
     }
 }
 
-fn admit_deletion(agent: &mut Agent) {
-    let now = i64::try_from(layer2_core::seconds_from_rfc3339(IDLE_AT).unwrap()).unwrap() * 1_000;
-    agent.status = AgentStatus::Deleting;
-    agent.hydrate_operation_lease(ActiveOpLease::successor(
-        None,
-        "delete-fixture".into(),
-        MajorOpKind::DeleteAgent,
-        "fixture-worker".into(),
-        now,
-    ));
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
-    for scenario in [
-        "turn",
-        "cleanup",
-        "workspace",
-        "workspace_lease",
-        "unreadable_ceilings",
-        "idle",
-    ] {
-        let (client, name, store) = database().await;
-        let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let (client, name, store) = database().await;
+    for scenario in ["turn", "cleanup", "workspace", "workspace_lease", "idle"] {
+        let sandbox = active_sandbox(&format!("sbx_update_{scenario}"));
         store.create_sandbox(sandbox.clone()).await.unwrap();
         let mut agent = ready_agent(&sandbox, &format!("agt_{scenario}"));
         let mut workspace = workspace(&sandbox);
@@ -81,14 +51,19 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                 agent.conversation.active_turn = Some(2);
             }
             "cleanup" => {
-                admit_deletion(&mut agent);
+                agent.status = AgentStatus::Stopped;
+                agent
+                    .work
+                    .schedule(AgentWorkStep::RemoveHome, IDLE_AT.into());
             }
             "workspace" | "workspace_lease" => {
-                workspace.status = WorkspaceStatus::Removing;
-                workspace.work = WorkspaceWorkState::new(IDLE_AT.into());
+                workspace
+                    .work
+                    .schedule(WorkspaceWorkStep::Remove, IDLE_AT.into());
                 if scenario == "workspace_lease" {
                     workspace
-                        .claim_work("removing".into(), IDLE_AT, LATER.into())
+                        .work
+                        .claim("removing".into(), IDLE_AT, LATER.into())
                         .unwrap();
                 }
             }
@@ -98,61 +73,17 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
         }
         insert_agent(&store, &agent, IDLE_AT).await;
         store.create_workspace(workspace.clone()).await.unwrap();
-        if scenario == "unreadable_ceilings" {
-            store.budget_settings.insert_one(doc! {
-                "_id": "platform",
-                "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
-                "settings": mongodb::bson::serialize_to_bson(&store.initial_settings.platform()).unwrap(),
-                "admission_ceilings": "malformed ceilings",
-            }).await.unwrap();
-        }
-        let now_ms = store
-            .sandbox_phases("active")
-            .server_time_ms()
-            .await
-            .unwrap();
-        let at = rfc3339_at(
-            std::time::SystemTime::UNIX_EPOCH
-                + std::time::Duration::from_millis(now_ms.try_into().unwrap()),
-        );
-        let mut session = client.start_session().await.unwrap();
-        let scope = TransactionScope::start(&mut session).await.unwrap();
-        let result = store
-            .stage_active_image_update_with_agents(
-                scope,
-                &sandbox,
-                ActiveImageUpdate {
-                    request_id: scenario,
-                    operation_id: scenario,
-                    target_image: UPDATE_IMAGE,
-                    owner_member: "fixture-member",
-                    owner_epoch: 1,
-                    admitted_at_ms: now_ms,
-                    at: &at,
-                },
-            )
-            .await;
-        if scenario == "idle" {
-            let (session, rotating, lease, target) = result.unwrap();
-            session.commit_transaction().await.unwrap();
-            assert_eq!(rotating.status, SandboxStatus::Rotating);
-            assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
-            assert_eq!(rotating.in_flight_operation(), Some(&lease));
-            assert_eq!(target.target_image, UPDATE_IMAGE);
-            assert_eq!(Some(&target.original), sandbox.runtime.as_ref());
-            assert_eq!(
-                store.get_sandbox(&sandbox.id).await.unwrap(),
-                Some(rotating)
-            );
-        } else {
-            let expected = if scenario == "unreadable_ceilings" {
-                SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable)
+        assert_eq!(
+            store
+                .schedule_image_rotation(rotation(&sandbox.id))
+                .await
+                .unwrap(),
+            if scenario == "idle" {
+                SandboxMaintenanceOutcome::Scheduled
             } else {
-                SandboxStoreError::Conflict
-            };
-            assert!(matches!(result, Err(UpdateError::Domain(error)) if error == expected));
-            session.abort_transaction().await.unwrap();
-        }
+                SandboxMaintenanceOutcome::NotEligible
+            }
+        );
         assert_eq!(
             store.get_agent(&agent.id).await.unwrap(),
             Some(agent.clone())
@@ -175,7 +106,9 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
             }
             // A stale new writer cannot acquire runtime authority after admission.
             let mut pending = agent.clone();
-            admit_deletion(&mut pending);
+            pending
+                .work
+                .schedule(AgentWorkStep::RemoveHome, IDLE_AT.into());
             store
                 .agents
                 .replace_one(
@@ -195,8 +128,9 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                 .unwrap()
                 .is_none());
             let mut pending_workspace = workspace.clone();
-            pending_workspace.status = WorkspaceStatus::Removing;
-            pending_workspace.work = WorkspaceWorkState::new(IDLE_AT.into());
+            pending_workspace
+                .work
+                .schedule(WorkspaceWorkStep::Remove, IDLE_AT.into());
             store
                 .workspaces
                 .replace_one(
@@ -213,41 +147,25 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
         } else {
             assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
         }
-        client.database(&name).drop().await.unwrap();
     }
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_fence_conflicts_with_a_turn_after_idle_snapshot() {
     let (client, name, store) = database().await;
-    let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
-    store.create_sandbox(sandbox.clone()).await.unwrap();
-    let ready = ready_agent(&sandbox, "agt_update_turn_race");
-    insert_agent(&store, &ready, IDLE_AT).await;
-    let now_ms = store
-        .sandbox_phases("active")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let at = rfc3339_at(
-        std::time::SystemTime::UNIX_EPOCH
-            + std::time::Duration::from_millis(now_ms.try_into().unwrap()),
-    );
-    let request = || ActiveImageUpdate {
-        request_id: "update-race",
-        operation_id: "update-race-operation",
-        target_image: UPDATE_IMAGE,
-        owner_member: "fixture-member",
-        owner_epoch: 1,
-        admitted_at_ms: now_ms,
-        at: &at,
-    };
+    let (sandbox, ready) = fixture(&store, "sbx_update_turn_race").await;
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    evidence::live_activities(&store, std::slice::from_ref(&ready), &mut session, &at)
-        .await
-        .unwrap();
+    evidence::live_activities(
+        &store,
+        std::slice::from_ref(&ready),
+        &mut session,
+        "2026-09-05T00:30:00Z",
+    )
+    .await
+    .unwrap();
     let mut working = ready.clone();
     working
         .transition(AgentStatus::Working, LATER.into(), None)
@@ -281,21 +199,21 @@ async fn runtime_update_mongo_fence_conflicts_with_a_turn_after_idle_snapshot() 
         })
         .await
         .unwrap();
-    let result = store
-        .stage_active_image_update(&mut session, &sandbox, request(), None)
-        .await;
-    assert!(matches!(result, Err(UpdateError::Driver(error)) if is_transient(&error)));
+    let result = transaction::apply(
+        &store,
+        &MaintenanceRequest::Rotation(rotation(&sandbox.id)),
+        &mut session,
+    )
+    .await;
+    assert!(matches!(result, Err(ApplyError::Driver(error)) if is_transient(&error)));
     session.abort_transaction().await.unwrap();
-
-    let scope = TransactionScope::start(&mut session).await.unwrap();
-    let refused = store
-        .stage_active_image_update_with_agents(scope, &sandbox, request())
-        .await;
-    assert!(matches!(
-        refused,
-        Err(UpdateError::Domain(SandboxStoreError::Conflict))
-    ));
-    session.abort_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .schedule_image_rotation(rotation(&sandbox.id))
+            .await
+            .unwrap(),
+        SandboxMaintenanceOutcome::NotEligible
+    );
     assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
     assert_eq!(store.get_agent(&ready.id).await.unwrap(), Some(working));
     client.database(&name).drop().await.unwrap();
@@ -312,7 +230,7 @@ async fn runtime_update_mongo_preserves_deleted_turn_output_and_removed_worktree
     };
 
     let (client, name, store) = database().await;
-    let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let sandbox = active_sandbox("sbx_update_deleted_history");
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let mut deleted = ready_agent(&sandbox, "agt_deleted_history");
     deleted.conversation.active_turn = Some(98);
@@ -413,60 +331,21 @@ async fn runtime_update_mongo_preserves_deleted_turn_output_and_removed_worktree
         .unwrap()
         .unwrap();
     let history = store.agent_log(&deleted.id, 0, 200).await.unwrap();
-    let now_ms = store
-        .sandbox_phases("active")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let at = rfc3339_at(
-        std::time::SystemTime::UNIX_EPOCH
-            + std::time::Duration::from_millis(now_ms.try_into().unwrap()),
+    assert_eq!(
+        store
+            .schedule_image_rotation(rotation(&sandbox.id))
+            .await
+            .unwrap(),
+        SandboxMaintenanceOutcome::Scheduled
     );
-    let mut session = client.start_session().await.unwrap();
-    let scope = TransactionScope::start(&mut session).await.unwrap();
-    let (session, next, lease, target) = store
-        .stage_active_image_update_with_agents(
-            scope,
-            &sandbox,
-            ActiveImageUpdate {
-                request_id: "update-deleted-history",
-                operation_id: "update-deleted-history-operation",
-                target_image: UPDATE_IMAGE,
-                owner_member: "fixture-member",
-                owner_epoch: 1,
-                admitted_at_ms: now_ms,
-                at: &at,
-            },
-        )
-        .await
-        .unwrap_or_else(|error| match error {
-            UpdateError::Domain(error) => panic!("{error}"),
-            UpdateError::Driver(error) => panic!("{error}"),
-        });
-    assert!(matches!(
-        crate::store::sandbox_mongo::commit_transaction(session).await,
-        crate::store::sandbox_mongo::CommitOutcome::Committed
-    ));
-    assert_eq!(next.status, SandboxStatus::Rotating);
-    assert_eq!(next.in_flight_operation(), Some(&lease));
-    assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
-    assert_eq!(target.target_image, UPDATE_IMAGE);
-    assert_eq!(Some(&target.original), sandbox.runtime.as_ref());
-    let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
-    let operation = store
-        .read_admitted_sandbox_operation(&sandbox.id, shard)
-        .await
-        .unwrap()
-        .expect("the image update lease was committed");
-    assert_eq!(operation.lease, lease);
-    let participants = store
-        .read_image_update_participants(&operation)
-        .await
-        .unwrap()
-        .expect("the image update still owns its participant snapshot");
+    let next = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    let Some(SandboxLifecycleOperation::ImageRotation { identity, .. }) = next.lifecycle.operation
+    else {
+        panic!("rotation not admitted")
+    };
     assert!(
-        participants.slots.is_empty(),
-        "a Deleted Agent cannot be reopened"
+        identity.agents.is_empty(),
+        "Deleted Agent must never be reopened"
     );
     let mut after = store
         .agents

@@ -26,50 +26,28 @@ pub(super) struct PolicySnapshot {
     pub(super) ceilings: Result<AdmissionCeilings, ()>,
 }
 
-/// Liability-bearing or ceiling-bounded reservations fence the shared settings
-/// document inside the admitting transaction. When neither model budgets nor
-/// session ceilings are configured, a plain snapshot read avoids serializing
-/// unrelated owners on the singleton row.
+/// Liability-bearing reservations only: the foundation's fence write plus the
+/// settings read, inside the admitting transaction.
 pub(super) async fn fenced_snapshot(
     store: &MongoSandboxStore,
     owner: &SubjectId,
     session: &mut ClientSession,
 ) -> Result<PolicySnapshot, ApplyError> {
-    fenced_snapshot_with_document(store, owner, None, session).await
-}
-
-pub(super) async fn fenced_snapshot_with_document(
-    store: &MongoSandboxStore,
-    owner: &SubjectId,
-    prefetched: Option<Document>,
-    session: &mut ClientSession,
-) -> Result<PolicySnapshot, ApplyError> {
-    let document = match prefetched {
-        Some(document) => document,
-        None => store
-            .budget_settings
-            .find_one(doc! {"_id": "platform"})
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or_else(|| domain(BudgetError::Unavailable))?,
-    };
+    fence_settings(
+        &store.budget_settings,
+        "model_budget_admission_fence",
+        session,
+    )
+    .await?;
+    let document = store
+        .budget_settings
+        .find_one(doc! {"_id": "platform"})
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| domain(BudgetError::Unavailable))?;
     let snapshot = snapshot(&document, Some(owner)).map_err(domain)?;
     store.note_platform_enabled(snapshot.platform.is_some());
-    let has_session_ceiling = matches!(
-        &snapshot.ceilings,
-        Ok(ceilings)
-            if ceilings.active_sessions.is_some()
-                || ceilings.owner_active_sessions.is_some()
-    );
-    if snapshot.owner.is_some() || snapshot.platform.is_some() || has_session_ceiling {
-        fence_settings(
-            &store.budget_settings,
-            "model_budget_admission_fence",
-            session,
-        )
-        .await?;
-    }
     Ok(snapshot)
 }
 
@@ -276,7 +254,6 @@ pub(crate) async fn require_open_with(
     require_open_read(settings, rows, now, cause, false, session).await
 }
 
-#[cfg(test)]
 async fn require_open_read(
     settings: &Collection<Document>,
     rows: &Collection<Document>,
@@ -353,21 +330,15 @@ pub(in crate::store) async fn require_open(
     cause: AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let Some(snapshot) = read_snapshot(&store.budget_settings, None, session).await? else {
-        store.note_platform_enabled(false);
-        return Ok(());
-    };
-    store.note_platform_enabled(snapshot.platform.is_some());
-    require_snapshot_spend_open(
+    require_open_read(
         &store.budget_settings,
         &store.model_budget,
-        &snapshot,
         now,
+        cause,
         store.platform_counter_shards,
         session,
     )
-    .await?;
-    require_operator_open(&snapshot, cause)
+    .await
 }
 
 /// Count-bearing admissions use the same protected document for every cap.

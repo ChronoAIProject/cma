@@ -48,7 +48,7 @@ impl Reads {
         let observed = calls.clone();
         let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
             assert_eq!(request.method(), http::Method::GET);
-            let is_pods = request.uri().path().contains("/pods/");
+            let is_pods = request.uri().path().ends_with("/pods");
             assert!(is_pods || request.uri().path().contains("/sandboxes/"));
             observed.lock().unwrap().push(request.uri().clone());
             let (status, body) = if is_pods {
@@ -91,14 +91,15 @@ pub(super) fn ready() -> (RuntimeHandle, Value, Value) {
         json!([{"type":"Ready","status":"True","observedGeneration":1}]);
     let name = object["metadata"]["name"].as_str().unwrap();
     let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
-    let pod = json!({"apiVersion":"v1","kind":"Pod","metadata":{
-        "name":name,"namespace":"cma-test","uid":"pod-uid",
+    let mut candidates = list("PodList");
+    candidates["items"] = json!([{"apiVersion":"v1","kind":"Pod","metadata":{
+        "name":"runtime-pod","namespace":"cma-test","uid":"pod-uid",
         "labels":{OWNER_LABEL:"cma-test",pods::TRACKING_LABEL:pods::name_hash(name)},
         "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,"uid":"sandbox-uid","controller":true}]},
         "status":{"phase":"Running","podIP":"10.0.0.7","conditions":[{"type":"Ready","status":"True"}],
         "containerStatuses":[{"name":"runtime","image":"fixture","imageID":"fixture","containerID":"containerd://original",
-            "ready":true,"restartCount":2,"state":{"running":{}}}]}});
-    (handle, object, pod)
+            "ready":true,"restartCount":2,"state":{"running":{}}}]}}]);
+    (handle, object, candidates)
 }
 
 fn refusal(code: u16) -> (u16, Value) {
@@ -239,16 +240,21 @@ async fn pod_binding_retains_returned_name_discovery_for_a_misaddressed_response
     assert_eq!(binding.sandbox_name, name);
     let calls = reads.calls.lock().unwrap();
     assert_eq!(calls.len(), 3);
-    let pod_paths = calls
+    let selectors = calls
         .iter()
-        .filter(|uri| uri.path().contains("/pods/"))
-        .map(|uri| uri.path().to_owned())
+        .filter(|uri| uri.path().ends_with("/pods"))
+        .map(|uri| {
+            reqwest::Url::parse(&format!("http://fixture{uri}"))
+                .unwrap()
+                .query_pairs()
+                .find(|(key, _)| key == "labelSelector")
+                .unwrap()
+                .1
+                .into_owned()
+        })
         .collect::<Vec<_>>();
     assert_eq!(
-        pod_paths,
-        [
-            "/api/v1/namespaces/cma-test/pods/different-name".to_owned(),
-            format!("/api/v1/namespaces/cma-test/pods/{name}"),
-        ]
+        selectors,
+        [pods::selector("different-name"), pods::selector(&name)]
     );
 }

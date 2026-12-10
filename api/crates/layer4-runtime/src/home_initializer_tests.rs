@@ -289,36 +289,3 @@ fn full_home_rejects_layout_symlinks_and_preserves_retained_user_symlinks() {
     symlink(&f.seed, f.root.join("home/cma")).unwrap();
     assert!(initialize_home_tree(&f.root, &f.seed).is_err());
 }
-
-#[cfg(unix)]
-#[test]
-fn builtin_machine_id_initializer_creates_valid_readonly_id_and_refuses_invalid_state() {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-
-    let f = Fixture::new();
-    let state = f.root.join("machine-id-state");
-    initialize_machine_id_dir(&state).unwrap();
-    let target = state.join("machine-id");
-    let first = fs::read(&target).unwrap();
-    assert_eq!(first.len(), 33);
-    assert_eq!(first[32], b'\n');
-    assert_eq!(fs::symlink_metadata(&state).unwrap().mode() & 0o7777, 0o711);
-    assert_eq!(
-        fs::symlink_metadata(&target).unwrap().mode() & 0o7777,
-        0o444
-    );
-    // Re-running keeps the original winning inode.
-    initialize_machine_id_dir(&state).unwrap();
-    assert_eq!(fs::read(&target).unwrap(), first);
-
-    // Invalid existing content is refused without overwriting.
-    let bad = f.root.join("bad-state");
-    fs::create_dir(&bad).unwrap();
-    fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
-    let bad_target = bad.join("machine-id");
-    let zeros = format!("{}\n", "0".repeat(32));
-    fs::write(&bad_target, &zeros).unwrap();
-    fs::set_permissions(&bad_target, fs::Permissions::from_mode(0o444)).unwrap();
-    assert!(initialize_machine_id_dir(&bad).is_err());
-    assert_eq!(fs::read_to_string(&bad_target).unwrap(), zeros);
-}

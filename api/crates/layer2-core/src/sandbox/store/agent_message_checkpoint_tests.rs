@@ -16,7 +16,8 @@ use crate::{
             TurnTimeout, TurnTimeoutBinding, TurnTimeoutCause, TurnTimeoutError,
             TurnTimeoutSettlement,
         },
-        AgentOperationDelivery, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
+        AgentOperationDelivery, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep,
+        ConversationState,
     },
     RuntimeCapabilities, RuntimeCapability,
 };
@@ -66,7 +67,7 @@ fn agent(status: AgentStatus, active_turn: Option<u64>, generation: u64, last_se
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

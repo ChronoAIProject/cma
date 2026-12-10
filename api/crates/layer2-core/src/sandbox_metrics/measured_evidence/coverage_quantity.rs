@@ -58,7 +58,7 @@ pub(super) fn allocation_quantity(
             whole(u64::from(allocation.cpu_millis)) * whole(duration) / whole(1_000_000_u64)
         }
         SourceMetric::WorkingSet => whole(u64::from(allocation.memory_mib) << 20) * whole(duration),
-        SourceMetric::VolumeUsed | SourceMetric::VolumeCapacity => {
+        SourceMetric::PvcUsed | SourceMetric::PvcCapacity => {
             whole(u64::from(allocation.disk_gib) << 30) * whole(duration)
         }
     }

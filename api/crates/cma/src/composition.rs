@@ -1,6 +1,5 @@
 mod access;
 mod account_deletion;
-pub(crate) mod account_erasure;
 mod account_quota;
 pub(crate) mod activity;
 mod adapter;
@@ -15,13 +14,12 @@ mod capacity_recovery;
 mod control_plane;
 mod creation_outcomes;
 mod credentials;
-pub(crate) mod desktop;
+mod desktop;
 mod documents;
 pub(crate) mod event_routing;
 mod legal_consent;
 mod media;
 mod observation;
-mod outbox;
 mod profiles;
 mod routes;
 mod runtime;
@@ -32,7 +30,6 @@ mod state;
 mod stores;
 mod suggestion_control;
 mod usage;
-mod warm_pool_v2;
 use crate::{
     auth::AuthState,
     config::Config,
@@ -50,5 +47,7 @@ use layer2_core::{
     sandbox::{AgentContextService, HierarchyReadService, SandboxService, WorkspaceService},
     ActivityService, OperationStore, PlatformSettingsService, UserDirectory,
 };
+#[cfg(test)]
+pub(crate) use runtime::RuntimeServices;
 pub(crate) use state::{ControlPlaneComposition, StartupComposition};
 use std::sync::Arc;

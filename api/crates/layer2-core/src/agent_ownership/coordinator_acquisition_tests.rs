@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::{test_support::MemoryOwnershipStore, HeartbeatError, Member};
+use crate::agent_ownership::{test_support::MemoryOwnershipStore, Member};
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register_with_policy(
@@ -354,14 +354,6 @@ impl OwnershipStore for BlockingFirstAgentStore {
     ) -> Result<crate::agent_ownership::Membership, OwnershipError> {
         self.inner.heartbeat(id, draining).await
     }
-    async fn heartbeat_until(
-        &self,
-        id: &str,
-        until: tokio::time::Instant,
-    ) -> Result<crate::agent_ownership::Membership, HeartbeatError> {
-        self.inner.heartbeat_until(id, until).await
-    }
-
     async fn membership(&self) -> Result<crate::agent_ownership::Membership, OwnershipError> {
         self.inner.membership().await
     }

@@ -48,7 +48,7 @@ export function runtimeLifecycleNotice(
   if (update.state === 'up_to_date' && !update.preservesHome)
     return {
       title: 'Managed runtime updates unavailable',
-      detail: 'Managed runtime updates require a supported runtime and retained home.',
+      detail: 'This Sandbox is not eligible for automatic CMA runtime updates.',
       tone: 'neutral',
     };
   const runtimeObserved =
@@ -72,6 +72,7 @@ export function SandboxRuntimeFacts({
   target = update?.targetVersion,
   recoveryRequestId,
   copyable = false,
+  sandboxStatus,
 }: {
   readonly sandboxId?: string;
   readonly runtimeVersion?: string;
@@ -79,6 +80,7 @@ export function SandboxRuntimeFacts({
   readonly target?: string;
   readonly recoveryRequestId?: string;
   readonly copyable?: boolean;
+  readonly sandboxStatus?: SandboxDetail['status'];
 }) {
   const current = update === undefined ? runtimeVersion : update.currentVersion;
   const rows = [
@@ -96,6 +98,9 @@ export function SandboxRuntimeFacts({
         ]),
     ...(target && target !== update?.latestVersion ? [['Requested runtime', target]] : []),
     ...(recoveryRequestId ? [['Recovery request ID', recoveryRequestId]] : []),
+    ...(update === undefined
+      ? []
+      : [['Automatic updates', automaticUpdatesText(update, sandboxStatus)]]),
   ];
   const text = rows.map(([name, value]) => `${name}: ${value}`).join('\n');
   return (
@@ -105,7 +110,9 @@ export function SandboxRuntimeFacts({
           <div key={name}>
             <dt>{name}</dt>
             <dd>
-              {name === 'Runtime channel' || value === 'Not reported' ? (
+              {name === 'Automatic updates' ||
+              name === 'Runtime channel' ||
+              value === 'Not reported' ? (
                 value
               ) : (
                 <code>{value}</code>
@@ -117,6 +124,29 @@ export function SandboxRuntimeFacts({
       {copyable ? <CopyFacts key={text} text={text} rows={rows.length * 2} /> : null}
     </div>
   );
+}
+
+function automaticUpdatesText(
+  update: SandboxRuntimeUpdate,
+  status: SandboxDetail['status'] | undefined,
+): string {
+  if (status === 'failed') return 'Unavailable while the Sandbox needs attention';
+  if (update.currentVersionConfirmed === false) {
+    return 'Unavailable until the runtime version is confirmed';
+  }
+  if (update.automaticUpdateEligible !== true) {
+    return (
+      update.automaticUpdateBlockedReason ??
+      (update.automaticUpdateEligible === false
+        ? 'Not available for this Sandbox'
+        : 'Eligibility not confirmed')
+    );
+  }
+  if (update.state === 'queued' || update.state === 'updating') {
+    return 'Waiting for the current runtime update to finish';
+  }
+  if (update.state === 'failed') return 'Waiting for the previous runtime update to be retried';
+  return `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`;
 }
 
 function selectDetails(element: HTMLTextAreaElement | null) {

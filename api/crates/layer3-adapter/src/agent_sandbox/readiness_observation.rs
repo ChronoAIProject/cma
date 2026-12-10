@@ -31,8 +31,4 @@ impl NativeReadinessObservation {
             super::NativeClaimGuardReason::TimedOut
         })
     }
-
-    pub(super) fn set_pending(&self, pending: bool) {
-        self.pending.store(pending, Ordering::Relaxed);
-    }
 }

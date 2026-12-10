@@ -1,5 +1,4 @@
 import { ProtocolError } from '../errors.js';
-import { sandboxStatus } from '../instances/types.js';
 import {
   array,
   boolean,
@@ -41,17 +40,30 @@ export const integer = (value: unknown): UsageMetricQuantity => {
   return parsed;
 };
 export const range = object({ from: integer, to: integer });
+const status = enumeration(
+  'provisioning',
+  'installing',
+  'active',
+  'pausing',
+  'paused',
+  'reviving',
+  'credential_rotating',
+  'rotating',
+  'failed',
+  'retiring',
+  'retired',
+);
 const lifecycleAvailability = enumeration('authoritative', 'unavailable');
 const lifecycleOperationPurpose = enumeration('pause', 'revive', 'image_rotation');
 const rowLifecycle = object({
   availability: lifecycleAvailability,
-  status: optional(sandboxStatus),
+  status: optional(status),
   operation_purpose: optional(lifecycleOperationPurpose),
   parked_runtime_update: optional(boolean),
 });
 const filters = object({
   owner: nullable(text),
-  statuses: array(sandboxStatus),
+  statuses: array(status),
   runtime_version: nullable(text),
   sandbox_id: nullable(text),
   agent_id: nullable(text),
@@ -115,7 +127,7 @@ export const row = object({
   sandbox_id: text,
   name: text,
   owner: object({ subject: text, display_name: optional(text) }),
-  status: sandboxStatus,
+  status,
   lifecycle: optional(rowLifecycle),
   runtime_version: nullable(text),
   agent_count: integer,
@@ -196,7 +208,7 @@ export type UsageMetricReport = Output<typeof report>;
 export type UsageMetricRow = Output<typeof row>;
 export type UsageMetricPage = Output<typeof page>;
 export type UsageMetricSeries = Output<typeof series>;
-export type UsageMetricStatus = Output<typeof sandboxStatus>;
+export type UsageMetricStatus = Output<typeof status>;
 export type UsageMetricLifecycleAvailability = Output<typeof lifecycleAvailability>;
 export type UsageMetricLifecycleOperationPurpose = Output<typeof lifecycleOperationPurpose>;
 export type UsageMetricLifecycle = Output<typeof rowLifecycle>;

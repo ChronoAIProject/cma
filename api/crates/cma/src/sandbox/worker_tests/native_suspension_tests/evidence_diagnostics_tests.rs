@@ -2,7 +2,6 @@ use super::*;
 use layer2_core::sandbox::{
     SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier, TypedFailure,
 };
-use nonexecuting_recovery_tests::fenced_native::FencedNativeFixture;
 
 #[path = "evidence_refusal_cases.rs"]
 mod refusal_cases;
@@ -29,29 +28,39 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_proof() {
-    let fixture = FencedNativeFixture::new().await;
-    let created = fixture.create_with_empty_bootstrap_roster().await;
-    let now = start_time(&created);
+    let fixture = Fixture::native().await;
+    let created = fixture.harness.create().await;
+    let mut now = start_time(&created);
     let active = fixture
-        .drive(&created.id, SandboxStatus::Active, &runtime_image())
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
         .await;
-    let paused = fixture.pause(&active).await;
+    let paused = fixture.pause(&active, &mut now).await;
     fixture
+        .harness
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
             paused.id.clone(),
             paused.owner.clone(),
-            layer2_core::now_rfc3339(),
+            rfc3339_at(now),
             SandboxReviveCause::ExplicitRequest,
         ))
         .await
         .unwrap();
     let active = fixture
-        .drive(&paused.id, SandboxStatus::Active, &runtime_image())
+        .drive(
+            &paused.id,
+            &mut now,
+            SandboxStatus::Active,
+            &runtime_image(),
+        )
         .await;
-    let initial_calls = fixture.provider.backend.calls.snapshot();
+    let initial_calls = fixture.backend.calls.snapshot();
     let adapter = fixture.adapter(&runtime_image());
     crate::sandbox::runtime_attachment::adopt_bound_runtime(adapter.as_ref(), &active, "test")
         .await
@@ -67,7 +76,9 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    settle_fixture_sandbox_work(failed.updated_at.clone(), &mut failed);
+    failed
+        .work
+        .schedule(SandboxWorkStep::None, failed.updated_at.clone());
     let mut child = lifecycle_queue_tests::ready_agent(&active, now);
     child.status = AgentStatus::Paused;
     child.conversation.runtime_generation = Some(1);
@@ -78,7 +89,7 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
         workspaces: vec![],
     };
     snapshot.validate().unwrap();
-    *fixture.provider.backend.recovery_plan.lock().unwrap() = serde_json::json!({
+    *fixture.backend.recovery_plan.lock().unwrap() = serde_json::json!({
         "runtime": { "sandboxId": active.id.as_str(), "generation": binding.provision_generation.unwrap(), "homeIdentity": snapshot.home_identity().unwrap(), "bootId": binding.boot_id.clone().unwrap() },
         "agents": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap()}],
         "histories": [{"agentId": child.id.as_str(), "conversationId": child.conversation.conversation_id.clone().unwrap(), "historySha256": "b".repeat(64)}]
@@ -109,13 +120,12 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
     .chain([("replaced_after", "BootMismatch", None)])
     {
         let mut current = status.clone();
-        *fixture.provider.backend.recovery_code.lock().unwrap() = None;
-        *fixture.provider.backend.recovery_response.lock().unwrap() = provider_response
+        *fixture.backend.recovery_code.lock().unwrap() = None;
+        *fixture.backend.recovery_response.lock().unwrap() = provider_response
             .as_ref()
             .map(|response| serde_json::to_vec(response).unwrap());
         let history_calls = || {
             fixture
-                .provider
                 .backend
                 .calls
                 .snapshot()
@@ -144,15 +154,14 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
             "valid" => {}
             "replaced_after" => {
                 fixture
-                    .provider
                     .backend
                     .replace_after_history
                     .store(true, Ordering::SeqCst);
             }
             _ if provider_response.is_some() => {}
-            _ => *fixture.provider.backend.recovery_code.lock().unwrap() = Some(case),
+            _ => *fixture.backend.recovery_code.lock().unwrap() = Some(case),
         }
-        *fixture.provider.backend.status_override.lock().unwrap() =
+        *fixture.backend.status_override.lock().unwrap() =
             (case != "replaced_after").then_some(current);
         let output = Output::default();
         let subscriber = tracing_subscriber::fmt()
@@ -273,9 +282,8 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 assert!(!line.contains(code), "raw provider code leaked: {line}");
             }
         }
-        assert_eq!(fixture.stored(&active.id).await, active);
+        assert_eq!(fixture.harness.stored(&active.id).await, active);
         assert!(!fixture
-            .provider
             .backend
             .calls
             .snapshot()
@@ -283,5 +291,4 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
             .skip(initial_calls.len())
             .any(|call| call == "suspend" || call == "delete-retained"));
     }
-    fixture.finish().await;
 }

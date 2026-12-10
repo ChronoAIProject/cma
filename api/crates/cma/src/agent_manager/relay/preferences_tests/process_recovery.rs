@@ -75,11 +75,10 @@ async fn verify_recovery(
     let agent_id = AgentId(AGENT.into());
     let membership = ownership.membership().await.unwrap();
     assert_eq!(membership.members.len(), 2);
-    let preferred =
-        crate::agent_manager::relay::tests::preferred_member(ownership, &agent_id).await;
+    let preferred = candidates(&agent_id, &membership, None).unwrap();
     let owner = replicas
         .iter()
-        .position(|replica| replica.instance() == preferred)
+        .position(|replica| replica.instance() == preferred[0].instance_id)
         .unwrap();
     let peer = 1 - owner;
     let original = replicas[owner].acquire().await.unwrap();

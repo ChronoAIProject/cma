@@ -122,12 +122,16 @@ for (const width of [390, 1600]) {
         update_available: false,
         can_update: false,
         preserves_home: true,
+        automatic_update_eligible: true,
+        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
       } as const;
       const unknown = {
         ...confirmed,
         current_version: null,
         current_version_confirmed: false,
+        automatic_update_eligible: false,
         blocked_reason: `${warning}.`,
+        automatic_update_blocked_reason: `${warning}.`,
       };
       boundary.sandbox = { ...boundary.sandbox, status: 'reviving', runtime_update: unknown };
       await boundary.route(page, baseURL!);
@@ -169,10 +173,7 @@ for (const width of [390, 1600]) {
       await observe('active', true);
       await expect(runtime.getByRole('status')).toHaveText('Runtime up to date');
       await expect(notice).toHaveCount(0);
-      await expect(runtime.getByText('Current runtime').locator('..')).toContainText(
-        runtimeVersion,
-      );
-      await expect(runtime.getByText(/automatic updates/i)).toHaveCount(0);
+      await expect(runtime.getByText(/Daily at 02:00 SGT/)).toBeVisible();
       expect(await runtime.ariaSnapshot()).not.toContain(warning);
       await expect(preserved).toBeVisible();
       await expect(summary).toBeFocused();
@@ -227,6 +228,7 @@ for (const width of [1440, 390]) {
           update_available: state === 'unconfirmed',
           can_update: state === 'unconfirmed',
           preserves_home: true,
+          schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
         },
       };
       await boundary.route(page, baseURL!);
@@ -378,6 +380,7 @@ for (const viewport of [
       update_available: false,
       can_update: false,
       preserves_home: true,
+      schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
     };
     await boundary.route(page, baseURL!);
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);

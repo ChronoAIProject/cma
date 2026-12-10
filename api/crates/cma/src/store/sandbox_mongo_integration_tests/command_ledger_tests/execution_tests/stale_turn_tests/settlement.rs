@@ -469,7 +469,9 @@ pub(in crate::store) async fn adopt(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
-    let kind = AgentLogKind::AvailableCommandsSet { commands: vec![] };
+    let kind = AgentLogKind::WorkStepCompleted {
+        step: AgentWorkStep::None,
+    };
     store
         .append_agent_log_keyed(
             &agent.id,

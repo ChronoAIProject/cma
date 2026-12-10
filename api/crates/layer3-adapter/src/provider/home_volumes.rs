@@ -1,5 +1,5 @@
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
-use kube::api::{Api, DeleteParams, DynamicObject, PostParams, Preconditions};
+use kube::api::{Api, DeleteParams, DynamicObject, ListParams, PostParams, Preconditions};
 use kube::core::{ApiResource, GroupVersionKind};
 
 use crate::{
@@ -31,7 +31,6 @@ mod snapshot_jobs;
 /// Namespaced disk allocation and cleanup beneath recorded Sandbox home authority.
 #[derive(Clone)]
 pub struct PersistentHomeVolumes {
-    client: kube::Client,
     claims: Api<PersistentVolumeClaim>,
     templates: Api<DynamicObject>,
     export_pods: Api<Pod>,
@@ -84,7 +83,7 @@ impl PersistentHomeVolumes {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         let authority = config.cluster_url.to_string();
-        let client = crate::kube_requests::client(config).map_err(|_| {
+        let client = kube::Client::try_from(config).map_err(|_| {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         Self::namespaced(client, namespace, controller, &authority)
@@ -108,7 +107,6 @@ impl PersistentHomeVolumes {
             "volumesnapshots",
         );
         Ok(Self {
-            client: client.clone(),
             claims: Api::namespaced(client.clone(), &namespace),
             export_pods: Api::namespaced(client.clone(), &namespace),
             templates: Api::namespaced_with(client, &namespace, &resource),
@@ -120,8 +118,8 @@ impl PersistentHomeVolumes {
 
     pub async fn preflight(&self, policy: &HomeVolumePolicy) -> Result<()> {
         self.verify_template(policy).await?;
-        self.client
-            .apiserver_version()
+        self.claims
+            .list(&ListParams::default().limit(1))
             .await
             .map_err(|error| failure("read home volume authority", error))?;
         Ok(())

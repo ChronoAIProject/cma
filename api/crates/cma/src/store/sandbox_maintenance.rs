@@ -31,9 +31,9 @@ mod policy_fence;
 mod retained_availability;
 pub(crate) mod retained_transition;
 mod retry;
-pub(in crate::store) mod reviewed_retirement;
+mod reviewed_retirement;
 pub(super) mod runtime_activity;
-pub(in crate::store) mod transaction;
+mod transaction;
 
 #[async_trait::async_trait]
 impl SandboxMaintenanceStore for MongoSandboxStore {
@@ -101,7 +101,7 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         let result = if fast_ineligible::is_fast_ineligible(self, &request).await {
             Ok(SandboxMaintenanceOutcome::NotEligible)
         } else {
-            let receipt = schedule_inactivity_receipt(self, request).await;
+            let receipt = schedule_receipt(self, MaintenanceRequest::Inactivity(request)).await;
             if prepare {
                 if let Some(agent) = receipt
                     .as_ref()
@@ -180,41 +180,8 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         request: SandboxImageRotationRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
         validate_image_rotation_request(&request)?;
-        if let Some(outcome) = continue_followup(self, &request).await? {
-            return Ok(outcome);
-        }
         custom_runtime::schedule_rotation(self, request).await
     }
-}
-
-/// Op 7 admitted this exact target and kept it on the Active row. Continue it
-/// under that original request; a new admission would not match its intent.
-async fn continue_followup(
-    store: &MongoSandboxStore,
-    request: &SandboxImageRotationRequest,
-) -> Result<Option<SandboxMaintenanceOutcome>, SandboxStoreError> {
-    use super::sandbox_transactions::atomic_update::ImageUpdateFollowup;
-
-    let Some(current) = store.get_sandbox(&request.sandbox_id).await? else {
-        return Ok(None);
-    };
-    if current.status != SandboxStatus::Active
-        || current.pending_followup_update() != Some(request.expected_runtime_version.as_str())
-    {
-        return Ok(None);
-    }
-    let member = store.sandbox_admission_member(&current.id)?;
-    Ok(
-        match store
-            .continue_image_update_followup(&current.id, &member)
-            .await?
-        {
-            ImageUpdateFollowup::Staged => Some(SandboxMaintenanceOutcome::Scheduled),
-            ImageUpdateFollowup::Deferred => Some(SandboxMaintenanceOutcome::NotEligible),
-            // Another writer staged it first. Ordinary admission reports it.
-            ImageUpdateFollowup::NotPending => None,
-        },
-    )
 }
 
 async fn schedule(
@@ -222,55 +189,6 @@ async fn schedule(
     request: MaintenanceRequest,
 ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
     Ok(schedule_receipt(store, request).await?.outcome)
-}
-
-fn schedule_inactivity_receipt<'a>(
-    store: &'a MongoSandboxStore,
-    request: SandboxInactivityPauseRequest,
-) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, SandboxStoreError>>
-{
-    Box::pin(schedule_receipt(
-        store,
-        MaintenanceRequest::Inactivity(request),
-    ))
-}
-
-fn stage_retained_pause_boxed<'a, 'session: 'a>(
-    store: &'a MongoSandboxStore,
-    scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
-    expected: &'a Sandbox,
-    request: crate::store::sandbox_controls::atomic_pause_revive::RetainedPause<'a>,
-    admitted_at_ms: Option<i64>,
-) -> futures_util::future::BoxFuture<
-    'a,
-    Result<
-        (
-            &'session mut mongodb::ClientSession,
-            Sandbox,
-            layer2_core::sandbox::lifecycle::ActiveOpLease,
-        ),
-        crate::store::sandbox_transactions::ApplyError,
-    >,
-> {
-    Box::pin(store.stage_retained_pause_with_agents_at(scope, expected, request, admitted_at_ms))
-}
-
-fn schedule_owned_boxed<'a>(
-    store: &'a MongoSandboxStore,
-    request: MaintenanceRequest,
-    custody: Option<desktop_custody::Custody>,
-) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, SandboxStoreError>>
-{
-    Box::pin(schedule_owned(store, request, custody))
-}
-
-fn apply_attempt_boxed<'a>(
-    store: &'a MongoSandboxStore,
-    request: &'a MaintenanceRequest,
-    session: &'a mut mongodb::ClientSession,
-    policy: IntegrityFailurePolicy,
-) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, ApplyError>> {
-    Box::pin(apply_attempt(store, request, session, policy))
 }
 
 async fn schedule_receipt(
@@ -285,7 +203,7 @@ async fn schedule_receipt(
         })
         .await;
     }
-    schedule_owned_boxed(store, request, None).await
+    schedule_owned(store, request, None).await
 }
 
 async fn schedule_owned(
@@ -315,7 +233,7 @@ async fn schedule_owned(
                 });
             }
         }
-        let receipt = match apply_attempt_boxed(
+        let receipt = match apply_attempt(
             store,
             &request,
             &mut session,
@@ -358,9 +276,6 @@ async fn schedule_owned(
                 if let Some(custody) = &mut custody {
                     custody.confirmed();
                 }
-                if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
-                    store.notify_sandbox_admitted(&receipt.sandbox.id);
-                }
                 return Ok(receipt);
             }
             CommitOutcome::Retry(error) => {
@@ -379,9 +294,6 @@ async fn schedule_owned(
                             reconcile(store, &receipt, snapshot_time)
                         })
                         .await?;
-                    if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
-                        store.notify_sandbox_admitted(&receipt.sandbox.id);
-                    }
                     return Ok(receipt);
                 }
                 let snapshot_time = session.operation_time().ok_or_else(|| {
@@ -394,9 +306,6 @@ async fn schedule_owned(
                 let store = store.clone();
                 return wait_for_reconciliation("sandbox maintenance commit", async move {
                     if reconcile(&store, &receipt, snapshot_time).await? {
-                        if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
-                            store.notify_sandbox_admitted(&receipt.sandbox.id);
-                        }
                         Ok(receipt)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(

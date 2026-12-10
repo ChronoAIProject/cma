@@ -1,6 +1,5 @@
 use super::super::evidence_export::{self as export, Identity, Limits};
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[path = "evidence_export_failure_tests.rs"]
 mod failure_tests;
@@ -94,25 +93,13 @@ async fn catalog_export_pagination_keeps_one_cut_during_capture_replacement_and_
             &parents.find_one(doc! {"_id":"c"}).await.unwrap().unwrap(),
         )
         .unwrap();
-        let now = mongodb::bson::DateTime::now().timestamp_millis();
-        let lease = ActiveOpLease::successor(
-            c.operation_lease(),
-            "fixture-export-retire".into(),
-            MajorOpKind::RetireSandbox,
-            "fixture-export-member".into(),
-            now,
-        )
-        .unwrap();
-        c.begin_retirement(layer2_core::now_rfc3339(), lease.clone())
-            .unwrap();
+        c.begin_retirement(layer2_core::now_rfc3339()).unwrap();
         c.lifecycle.home.as_mut().unwrap().released = true;
-        let mut retired = crate::store::sandboxes::sandbox_document(&c, 0).unwrap();
-        retired.insert(
-            "op_lease",
-            mongodb::bson::serialize_to_bson(&lease).unwrap(),
-        );
         parents
-            .replace_one(doc! {"_id":"c"}, retired)
+            .replace_one(
+                doc! {"_id":"c"},
+                crate::store::sandboxes::sandbox_document(&c, 0).unwrap(),
+            )
             .await
             .unwrap();
         let mut captured = standalone_backup(HomeBackupState::Ready);

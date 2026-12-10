@@ -1,11 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { renderTree } from '../shell/Tree.test-support';
-import {
-  navigationFixture,
-  parkedRuntimeUpdateFixture,
-  updatingRuntimeFixture,
-} from '../test/hierarchy';
+import { navigationFixture, parkedRuntimeUpdateFixture } from '../test/hierarchy';
 import { TaskCrew } from './TaskCrew';
 
 it.each(['working', 'ready'] as const)('shows parent artwork for a %s Agent', (status) => {
@@ -22,12 +18,12 @@ it.each(['working', 'ready'] as const)('shows parent artwork for a %s Agent', (s
     },
   }));
   const parked = parkedRuntimeUpdateFixture();
-  const updating = updatingRuntimeFixture();
+  const updating = { ...parked, runtimeUpdate: undefined };
   for (const [sandbox, poster, label] of [
     [item!.sandbox, status === 'working' ? 'working' : 'love', ''],
     [updating, 'preparing', 'Updating runtime'],
     [{ ...updating, status: 'active' }, 'preparing', 'Updating runtime'],
-    [parked, 'question', 'Runtime update failed'],
+    [parked, 'failed', 'Runtime update failed'],
   ] as const) {
     const items = [{ sandbox, workspaces: [{ ...workspace!, agents }] }];
     const crew = render(<TaskCrew navigation={{ status: 'ready', items }} onNavigate={vi.fn()} />);

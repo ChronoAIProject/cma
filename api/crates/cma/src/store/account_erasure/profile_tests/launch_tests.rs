@@ -94,9 +94,6 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
             .await
             .unwrap(),
     );
-    resources
-        .install_sandbox_admission_routing_fixture()
-        .unwrap();
     let definitions = Arc::new(seed.store.clone());
     let service = LaunchService::new(
         definitions.clone(),
@@ -327,16 +324,13 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
                     );
                 sandbox.status = ready.status;
                 sandbox.runtime = ready.runtime;
-                let create_lease = sandbox.operation_lease().cloned();
                 sandbox.lifecycle = ready.lifecycle;
-                sandbox.hydrate_operation_lease(create_lease);
                 let mut credential = ready.credential;
                 credential.source = sandbox.credential.source.clone();
                 credential.reaches = sandbox.credential.reaches.clone();
                 credential.sign_in = sandbox.credential.sign_in;
                 sandbox.credential = credential;
                 sandbox.work = ready.work;
-                super::super::tests::retain_workspace_fixture_runtime(&mut sandbox);
                 sandbox.revision += 1;
                 sandbox.validate().unwrap();
                 resources
@@ -352,14 +346,24 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
         }
         if let Some(id) = continued.resolution.workspace.id() {
             use layer2_core::sandbox::store::WorkspaceStore;
-            let workspace = resources.get_workspace(id).await.unwrap().unwrap();
+            let mut workspace = resources.get_workspace(id).await.unwrap().unwrap();
             if workspace.status == layer2_core::sandbox::WorkspaceStatus::Preparing {
-                let parent = resources
-                    .get_sandbox(&workspace.sandbox_id)
+                workspace.status = layer2_core::sandbox::WorkspaceStatus::Ready;
+                workspace.ready_at = Some(layer2_core::now_rfc3339());
+                workspace.resolved_commit = Some("a".repeat(40));
+                workspace.work = layer2_core::sandbox::WorkspaceWorkState::new(
+                    layer2_core::sandbox::WorkspaceWorkStep::None,
+                    layer2_core::now_rfc3339(),
+                );
+                workspace.revision += 1;
+                resources
+                    .workspaces
+                    .replace_one(
+                        doc! {"_id":id.as_str()},
+                        crate::store::workspaces::workspace_document(&workspace).unwrap(),
+                    )
                     .await
-                    .unwrap()
                     .unwrap();
-                super::super::tests::publish_fixture_workspace_ready(&resources, &parent, id).await;
             }
         }
         if continued.resolution.agent.id().is_some() {

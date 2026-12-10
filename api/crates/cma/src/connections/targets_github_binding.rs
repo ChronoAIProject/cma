@@ -1,5 +1,7 @@
 use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHubBindingState};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
+use layer2_core::sandbox::{
+    Agent, Sandbox, SandboxCredentialState, SandboxStatus, SandboxWorkStep,
+};
 
 use crate::trigger::GITHUB_SERVICE;
 
@@ -13,14 +15,21 @@ pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
                 .as_ref()
                 .is_none_or(|scope| scope.runtime == *runtime)
     });
-    if !runtime_matches || sandbox.in_flight_operation().is_some() || sandbox.validate().is_err() {
+    let rotating = matches!(
+        sandbox.work.step,
+        SandboxWorkStep::WaitForCredentialRotation
+            | SandboxWorkStep::MintRotatedCredential
+            | SandboxWorkStep::DeliverRotatedCredential
+            | SandboxWorkStep::RevokeRotatedCredential
+            | SandboxWorkStep::FinishCredentialRotation
+    );
+    if !runtime_matches || sandbox.lifecycle.operation.is_some() || sandbox.validate().is_err() {
         return GitHubBindingFacts::default();
     }
     project_binding(
         credential,
         sandbox.status == SandboxStatus::Active,
-        sandbox.status == SandboxStatus::Active
-            && (sandbox.needs_service_access_credential() || credential.pending.is_some()),
+        rotating,
     )
 }
 

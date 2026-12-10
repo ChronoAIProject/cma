@@ -53,7 +53,7 @@ async fn settle(store: &InMemorySandboxStore, id: &AgentId, version: &str, fail:
                 skill_id: "research".into(),
                 status: item.status,
             });
-            next.work.settle(stamp.clone());
+            next.work.schedule(AgentWorkStep::None, stamp.clone());
         }
         next.revision += 1;
         next.updated_at = stamp.clone();

@@ -11,7 +11,7 @@ use tokio::net::UnixStream;
 pub(in crate::desktop_process) struct OwnedListener {
     path: PathBuf,
     leader: i32,
-    peer: (i32, u64),
+    peer: i32,
     // Pin the original socket inode even if the launcher unlinks the pathname.
     file: File,
 }
@@ -57,8 +57,7 @@ impl OwnedListener {
 
     pub(super) fn check_current(&self) -> io::Result<()> {
         self.check_path()?;
-        let (pid, ticks) = self.peer;
-        if super::super::guardian::peer_start_ticks(pid, self.leader) != Some(ticks) {
+        if unsafe { libc::getsid(self.peer) } != self.leader {
             return Err(unowned());
         }
         Ok(())
@@ -100,7 +99,7 @@ fn pin_socket(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn peer_in_session(stream: &UnixStream, leader: i32) -> io::Result<(i32, u64)> {
+fn peer_in_session(stream: &UnixStream, leader: i32) -> io::Result<i32> {
     let peer = stream
         .peer_cred()?
         .pid()
@@ -108,9 +107,11 @@ fn peer_in_session(stream: &UnixStream, leader: i32) -> io::Result<(i32, u64)> {
         .ok_or_else(unowned)?;
     // The guardian creates this session before launching any desktop process
     // and retains its managed PID until the generation has been invalidated.
-    super::super::guardian::peer_start_ticks(peer, leader)
-        .map(|ticks| (peer, ticks))
-        .ok_or_else(unowned)
+    if unsafe { libc::getsid(peer) } == leader {
+        Ok(peer)
+    } else {
+        Err(unowned())
+    }
 }
 
 fn unowned() -> io::Error {

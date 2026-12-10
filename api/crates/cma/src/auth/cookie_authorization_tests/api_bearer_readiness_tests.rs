@@ -135,27 +135,22 @@ async fn oauth_provider_refusal_and_incomplete_evidence_keep_distinct_http_error
     let (fixture, credential) = scoped_fixture("owner", Some(RESOURCE)).await;
     let original: Value =
         serde_json::from_str(&fixture.identity.control.introspection.read().await.body).unwrap();
-    for (claim, value, session_expected, command_expected, error_code) in [
+    for (claim, value, status, error_code) in [
         (
             "active",
             Some(json!(false)),
             StatusCode::UNAUTHORIZED,
-            StatusCode::UNAUTHORIZED,
             "authentication_required",
         ),
-        // /auth/session checks the profile against introspection. Command
-        // admission uses the introspected subject, which cannot see this Agent.
         (
             "sub",
             Some(json!("different-subject")),
             StatusCode::UNAUTHORIZED,
-            StatusCode::NOT_FOUND,
-            "response_not_found",
+            "authentication_required",
         ),
         (
             "permissions",
             None,
-            StatusCode::SERVICE_UNAVAILABLE,
             StatusCode::SERVICE_UNAVAILABLE,
             "store_failed",
         ),
@@ -169,11 +164,11 @@ async fn oauth_provider_refusal_and_incomplete_evidence_keep_distinct_http_error
         *fixture.identity.control.introspection.write().await = Reply::json(evidence);
 
         let (session_status, session) = bearer_session(&fixture, &credential).await;
-        assert_eq!(session_status, session_expected, "{claim}");
+        assert_eq!(session_status, status, "{claim}");
         assert!(session.get("api_commands").is_none(), "{claim}");
         let (command_status, command) = submit_refused_response(&fixture, &credential).await;
-        assert_eq!(command_status, command_expected, "{claim}");
-        if session_expected == StatusCode::UNAUTHORIZED {
+        assert_eq!(command_status, status, "{claim}");
+        if status == StatusCode::UNAUTHORIZED {
             assert_eq!(session["authenticated"], false);
             assert_eq!(command["error"]["code"], error_code);
         } else {

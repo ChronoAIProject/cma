@@ -1,11 +1,9 @@
 use super::*;
-use layer3_adapter::hosted::{
-    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
-};
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
 use layer3_adapter::{
-    ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
+    AgentLaunch, ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeStore, RuntimeObservation,
 };
 use tokio::sync::{mpsc, Semaphore};
@@ -152,34 +150,16 @@ impl HostedBackend for Backend {
     ) -> layer3_adapter::Result<ResponseFrame> {
         self.inner.exchange(handle, request).await
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        self.inner.exchange_mutation(handle, request).await
-    }
-
-    async fn attach_agent(
-        &self,
-        handle: &RuntimeHandle,
-        slot: &layer3_adapter::AgentSlot,
-        authority_fence: u64,
-        conversation: &str,
-        cwd: &str,
+        launch: FencedRequest<AgentLaunch>,
+        resume: Option<String>,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         self.inner
-            .attach_agent(
-                handle,
-                slot,
-                authority_fence,
-                conversation,
-                cwd,
-                settings,
-                updates,
-            )
+            .open_agent(handle, launch, resume, settings, updates)
             .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -216,4 +196,67 @@ pub(super) struct Fixture {
     pub authority: BTreeMap<SandboxId, Sandbox>,
     pub inventory: Vec<RuntimeObservation>,
     pub now: SystemTime,
+}
+
+pub(super) async fn fixture(
+    count: usize,
+    headroom: Option<usize>,
+    fail: Option<usize>,
+    delay: Duration,
+) -> Fixture {
+    fixture_with(count, headroom, fail, None, delay).await
+}
+
+pub(super) async fn fixture_with(
+    count: usize,
+    headroom: Option<usize>,
+    fail: Option<usize>,
+    transient: Option<&'static str>,
+    delay: Duration,
+) -> Fixture {
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let (base, now) = active_with_exact_image(&harness).await;
+    assert!(base.lifecycle.home.is_none());
+    let mut authority = BTreeMap::from([(base.id.clone(), base.clone())]);
+    for index in 1..count {
+        let mut sandbox = base.clone();
+        sandbox.id = SandboxId(format!("sbx_startup_{index:03}"));
+        sandbox.name = format!("startup-{index}");
+        sandbox.revision = 1;
+        let handle = harness
+            .adapter
+            .provision_runtime(&layer3_adapter::RuntimeProvisionRequest::new(
+                1,
+                sandbox_spec(&sandbox, "test").unwrap(),
+            ))
+            .await
+            .unwrap();
+        let binding = sandbox.runtime.as_mut().unwrap();
+        binding.runtime_id = handle.0;
+        binding.boot_id = None;
+        sandbox.validate().unwrap();
+        harness.store.create_sandbox(sandbox.clone()).await.unwrap();
+        authority.insert(sandbox.id.clone(), sandbox);
+    }
+    let mut orphan = sandbox_spec(&base, "test").unwrap();
+    orphan.sandbox_id = "sbx_startup_orphan".into();
+    harness.adapter.provision(&orphan).await.unwrap();
+    let inventory = harness.adapter.runtime_inventory().await.unwrap();
+    let control = Control::new(count, fail, transient, delay);
+    let adapter = CodexAdapter::with_backend(
+        Backend {
+            inner: harness.backend.clone(),
+            control: control.clone(),
+            headroom,
+        },
+        CodexSandboxSpec::default(),
+    )
+    .with_home_volumes(Arc::new(Homes(control.clone())));
+    Fixture {
+        reconciler: reconciler(&harness, Arc::new(adapter)),
+        control,
+        authority,
+        inventory,
+        now,
+    }
 }

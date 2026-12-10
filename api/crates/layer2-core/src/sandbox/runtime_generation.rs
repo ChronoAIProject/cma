@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{MajorOpKind, OpExecPhase};
-use super::{RuntimeBinding, Sandbox, SandboxModelError};
+use super::{
+    RuntimeBinding, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation,
+    SandboxModelError, SandboxRevivePhase,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,7 +15,7 @@ pub struct SandboxRuntimeProvisionReservation {
 }
 
 impl Sandbox {
-    /// Reserve the successor generation before provider I/O under the admitted Revive.
+    /// Reserve before provider I/O, then commit and reclaim this same phase.
     /// Repeated requests under the same operation reuse the durable reservation.
     pub fn reserve_lifecycle_runtime_generation(
         &mut self,
@@ -22,20 +24,9 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<u64, SandboxModelError> {
-        self.validate()?;
+        self.require_lifecycle_authority(holder, fence)?;
         self.require_unpublished_runtime_quiescence()?;
-        let lease = self
-            .in_flight_operation()
-            .filter(|lease| {
-                matches!(
-                    lease.op_kind,
-                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                ) && lease.phase == OpExecPhase::Executing
-                    && lease.owner_member == holder
-                    && lease.op_fence == fence
-            })
-            .ok_or_else(invalid_generation)?;
-        if self.runtime.is_some() {
+        if !runtime_provisioning(self) || self.runtime.is_some() {
             return Err(invalid_generation());
         }
         if let Some(reservation) = self.lifecycle.runtime_provision.as_ref() {
@@ -53,24 +44,22 @@ impl Sandbox {
                 .ok_or_else(invalid_generation)?
                 .max(minimum_generation)
         };
-        if crate::seconds_from_rfc3339(&at).is_none() {
-            return Err(invalid_generation());
-        }
-        let mut next = self.clone();
-        next.lifecycle.runtime_generation_high_water = generation;
-        next.lifecycle.runtime_provision = Some(SandboxRuntimeProvisionReservation {
-            operation_id: lease.op_id.clone(),
-            generation,
-        });
-        next.work.reset_schedule(at.clone());
-        next.updated_at = at;
-        next.revision = next
-            .revision
-            .checked_add(1)
-            .ok_or_else(invalid_generation)?;
-        next.validate()?;
-        *self = next;
-        Ok(generation)
+        let operation_id = self
+            .lifecycle
+            .operation
+            .as_ref()
+            .ok_or_else(invalid_generation)?
+            .authority()
+            .operation_id
+            .clone();
+        self.apply_claimed(holder, fence, at.clone(), at, |next| {
+            next.lifecycle.runtime_generation_high_water = generation;
+            next.lifecycle.runtime_provision = Some(SandboxRuntimeProvisionReservation {
+                operation_id,
+                generation,
+            });
+            Ok(generation)
+        })
     }
 
     /// Record a provider-observed generation only after exact binding adoption.
@@ -181,14 +170,12 @@ impl Sandbox {
             return Err(invalid_generation());
         }
         if let Some(reservation) = self.lifecycle.runtime_provision.as_ref() {
-            if self.runtime.is_some()
+            if !runtime_provisioning(self)
+                || self.runtime.is_some()
                 || reservation.generation == 0
                 || reservation.generation != high_water
-                || self.in_flight_operation().is_none_or(|lease| {
-                    !matches!(
-                        lease.op_kind,
-                        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                    ) || lease.op_id != reservation.operation_id
+                || self.lifecycle.operation.as_ref().is_none_or(|operation| {
+                    operation.authority().operation_id != reservation.operation_id
                 })
             {
                 return Err(invalid_generation());
@@ -196,6 +183,19 @@ impl Sandbox {
         }
         Ok(())
     }
+}
+
+fn runtime_provisioning(sandbox: &Sandbox) -> bool {
+    matches!(
+        sandbox.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Revive {
+            phase: SandboxRevivePhase::RuntimeProvisioning,
+            ..
+        }) | Some(SandboxLifecycleOperation::ImageRotation {
+            phase: SandboxImageRotationPhase::RuntimeProvisioning,
+            ..
+        })
+    )
 }
 
 const fn invalid_generation() -> SandboxModelError {

@@ -45,7 +45,7 @@ def export(component, revision, destination):
     require(isinstance(version, str) and version.strip(), "image version label required")
     runtime_contract = labels.get("dev.chrono.cma.runtime-contract")
     if component in ("runtime", "runtime-omarchy"):
-        require(runtime_contract == "4", "runtime contract differs")
+        require(runtime_contract == "3", "runtime contract differs")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")

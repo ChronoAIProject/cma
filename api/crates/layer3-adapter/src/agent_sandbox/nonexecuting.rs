@@ -2,10 +2,10 @@
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{ContainerStatus, Pod};
-use kube::ResourceExt;
+use kube::{api::ListParams, ResourceExt};
 use sha2::{Digest, Sha256};
 
-use super::{api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient};
+use super::{api_error, model, parse_handle, pods, rejected, unavailable, AgentSandboxClient};
 use crate::{
     hosted::NonexecutingRuntimeProof, provider::ProviderSandboxRequest, HomeVolumeAttachment,
     Result, RuntimeHandle,
@@ -59,9 +59,10 @@ impl AgentSandboxClient {
             .acquire_request(super::RuntimeWorkloadClass::Control)
             .await?;
         tokio::time::timeout(Duration::from_secs(30), async {
-            let (member, pod, policy) = tokio::join!(
+            let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
+            let (member, page, policy) = tokio::join!(
                 self.pools.prove_native_home(home),
-                self.pods.get_opt(name),
+                self.pods.list(&parameters),
                 self.verify_native_runtime_policy(runtime, home),
             );
             let member = member?;
@@ -79,16 +80,25 @@ impl AgentSandboxClient {
             {
                 return Ok(None);
             }
-            let Some(pod) = pod.map_err(api_error)? else {
-                return Ok(None);
-            };
+            let page = page.map_err(api_error)?;
+            if page.metadata.continue_.is_some_and(|v| !v.is_empty()) {
+                return Err(unavailable(
+                    "nonexecuting runtime Pod inventory is incomplete",
+                ));
+            }
             let uid = member
                 .uid()
                 .ok_or_else(|| rejected("nonexecuting Sandbox UID missing"))?;
-            if !model::owned_pod(&pod, &self.config, name, &uid) {
+            let mut owned = page
+                .items
+                .iter()
+                .filter(|pod| model::owned_pod(pod, &self.config, name, &uid));
+            let Some(pod) = owned.next() else {
                 return Ok(None);
+            };
+            if owned.next().is_some() {
+                return Err(unavailable("nonexecuting runtime has multiple owned Pods"));
             }
-            let pod = &pod;
             let stopped = if model::ready(&member) {
                 None
             } else {

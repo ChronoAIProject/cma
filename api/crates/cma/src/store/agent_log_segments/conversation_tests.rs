@@ -10,7 +10,7 @@ use layer2_core::{
     profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort},
     sandbox::{
         AgentLogKind, AgentMessageAssembly, AgentOrigin, AgentStatus, AgentUpdateOutcome,
-        AgentWorkState, ConversationState, TypedFailure,
+        AgentWorkState, AgentWorkStep, ConversationState, TypedFailure,
     },
     RuntimeCapabilities, RuntimeCapability,
 };
@@ -60,7 +60,7 @@ fn working_agent(generation: u64, last_seq: u64) -> Agent {
             operation: None,
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::settled(NOW.into()),
+        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

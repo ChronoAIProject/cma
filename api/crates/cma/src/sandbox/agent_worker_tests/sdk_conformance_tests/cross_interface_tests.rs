@@ -106,7 +106,9 @@ fn semantic_output(logs: &[AgentLogEntry]) -> Vec<Value> {
 }
 
 async fn exercise(route: Route) -> Vec<Value> {
-    let (harness, agent) = ready_sdk_agent("public-outcome").await;
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = harness.admit("public-outcome", vec![]).await;
+    let agent = harness.drive_ready(&agent.id).await;
     let probe = runtime_tests::RuntimeProbe::gated();
     let (router, worker) =
         conversation_router_with_probe(&harness, Some(probe.clone()), "public-first-worker").await;

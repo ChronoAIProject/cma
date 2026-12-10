@@ -14,7 +14,7 @@ use axum::{
 };
 use layer2_core::{
     profiles::{SkillRef, SkillSource},
-    sandbox::{Agent, AgentEffect, AgentSkillInstallStatus},
+    sandbox::{Agent, AgentSkillInstallStatus},
     AgentId, SkillId,
 };
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ impl From<Agent> for AgentSkillsView {
             .work
             .receipts
             .iter()
-            .any(|receipt| receipt.effect == AgentEffect::MaterializeHome);
+            .any(|r| r.step == layer2_core::sandbox::AgentWorkStep::MaterializeHome);
         let mut items = agent
             .work
             .resolved_skills
@@ -175,7 +175,11 @@ async fn view(
     let (can_add, can_upgrade) = layer2_core::sandbox::agent_live_skills::capacity(&agent);
     let mut view = AgentSkillsView::from(agent);
     if idle
-        && sandbox.status == layer2_core::sandbox::SandboxStatus::Active
+        && matches!(
+            sandbox.status,
+            layer2_core::sandbox::SandboxStatus::Active
+                | layer2_core::sandbox::SandboxStatus::CredentialRotating
+        )
         && sandbox.lifecycle.checkpoint_capture.is_none()
     {
         view.can_install = match support {

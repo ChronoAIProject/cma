@@ -8,7 +8,7 @@ mod supervision;
 
 const OPERATION_CONCURRENCY: usize = 4;
 const SCAN_INTERVAL: Duration = Duration::from_millis(250);
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[async_trait::async_trait]
 pub(super) trait SweepWork: Send + Sync {

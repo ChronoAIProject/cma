@@ -27,8 +27,8 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
         &f,
         true,
         crate::config::RelayCapacityConfig {
-            observer_limit: 2,
-            ..Default::default()
+            limit: 2,
+            control_reserve: 1,
         },
     )
     .await;
@@ -76,10 +76,6 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
         drop(live);
     }
     available(&replicas, &expected).await;
-    let second = request(owner).send().await.unwrap();
-    assert_eq!(second.status(), reqwest::StatusCode::OK);
-    expected[owner] = 0;
-    available(&replicas, &expected).await;
     for index in [owner, peer] {
         let refused = request(index).send().await.unwrap();
         assert_eq!(refused.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
@@ -103,7 +99,7 @@ async fn observation_relay_admits_once_retains_bodies_and_preserves_control_rese
             .unwrap()
             .contains("invalid_run_request"));
     }
-    drop((local, second));
+    drop(local);
     available(&replicas, &[2, 2]).await;
     let remote = request(peer).send().await.unwrap();
     assert_eq!(remote.status(), reqwest::StatusCode::OK);

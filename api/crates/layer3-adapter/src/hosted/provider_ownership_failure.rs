@@ -30,7 +30,6 @@ pub enum OwnershipFailureReason {
     HttpAuthRefused,
     HttpRefused,
     MalformedReply,
-    LocalCapacityRefused,
     TransportUnavailable,
     Deadline,
     AuthorityLost,
@@ -45,7 +44,6 @@ impl OwnershipFailureReason {
             Self::HttpAuthRefused => "http_auth_refused",
             Self::HttpRefused => "http_refused",
             Self::MalformedReply => "malformed_reply",
-            Self::LocalCapacityRefused => "local_capacity_refused",
             Self::TransportUnavailable => "transport_unavailable",
             Self::Deadline => "deadline",
             Self::AuthorityLost => "authority_lost",
@@ -142,7 +140,6 @@ impl OwnershipExchangeFailure {
             | OwnershipFailureReason::HttpAuthRefused
             | OwnershipFailureReason::HttpRefused
             | OwnershipFailureReason::MissingRoute => Failure::Invalid,
-            OwnershipFailureReason::LocalCapacityRefused => Failure::Unavailable,
             OwnershipFailureReason::TransportUnavailable => Failure::Unclassified,
         }
     }

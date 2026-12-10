@@ -101,31 +101,26 @@ pub(super) async fn create_checked(
     // A ready artifact must still have its complete exact byte backup. This
     // revalidation is content proof only; it never grants live-source exclusion.
     sealed::open_with_limits(&config, plan_path, expected, budget.remaining_limits()?)?;
-    let verify_database = || {
-        archive.verify_database(&database)?;
-        if database.identity()? != closed_directory
-            || database.file_identity("ledger.sqlite3")? != closed_file
-        {
-            return Err(changed());
-        }
-        Ok(())
-    };
-    verify_database()?;
+    archive.verify_database(&database)?;
+    if database.identity()? != closed_directory
+        || database.file_identity("ledger.sqlite3")? != closed_file
+    {
+        return Err(changed());
+    }
     budget.check()?;
-    let ready_sha256 = archive.ready(
+    archive.json(
+        "ready.json",
         &serde_json::json!({
             "format":"runtime-ledger-import-ready-v1", "admission":"import_held",
             "writer_exclusion":"unproved", "plan_sha256":expected,
             "inventory_sha256":inventory_digest, "database_sha256":database_hash,
             "summary":summary,
         }),
-        verify_database,
     )?;
     summary["format"] = "runtime-ledger-import-ready-v1".into();
     summary["writer_exclusion"] = "unproved".into();
     summary["plan_sha256"] = expected.into();
     summary["database_sha256"] = database_hash.into();
-    summary["ready_sha256"] = ready_sha256.into();
     Ok(summary)
 }
 
@@ -149,11 +144,12 @@ async fn fill(
         boundary(Boundary::Authority)?;
     }
     let mut processes = Vec::new();
-    for (scope, index) in analysis.retained_journals(&plan.inventory)? {
+    for ((scope, _), group) in &analysis.journals {
+        let index = group.selected.ok_or_else(invalid)?;
         let bytes = plan.inventory.read(index, budget)?;
         let mut scoped = config.clone();
-        if scope != 0 {
-            scoped.generation = scope;
+        if *scope != 0 {
+            scoped.generation = *scope;
         }
         let operation = Record::decode(&bytes, &scoped)?.operation();
         if matches!(operation.subject, Subject::OpenAgent { .. })
@@ -162,9 +158,9 @@ async fn fill(
                 &operation.operation_id,
             )
         {
-            processes.push((scope, index));
+            processes.push((*scope, index));
         }
-        store.journal(scope, bytes).await?;
+        store.journal(*scope, bytes).await?;
         boundary(Boundary::Journal)?;
     }
     let mut expected_processes = 0;

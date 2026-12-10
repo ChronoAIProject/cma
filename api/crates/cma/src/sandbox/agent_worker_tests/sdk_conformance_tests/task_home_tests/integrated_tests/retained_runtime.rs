@@ -1,12 +1,11 @@
 use super::*;
-use layer3_adapter::hosted::{
-    HostedAgentOpenSettings, HostedBackend, HostedControlTransport, HostedMutation,
-    HostedMutationReceipt,
-};
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, HostedControlTransport};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{
-    AgentSlot, ConversationChannel, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
+    AgentLaunch, ConversationChannel, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
     HomeVolumeStore, RuntimeAdoptionRequest, RuntimeObservation,
 };
 
@@ -74,24 +73,15 @@ impl HostedBackend for RetainedProvider {
         );
         self.native.transport.exchange(handle, request).await
     }
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        panic!("a retained reader must not mutate the runtime")
-    }
-    async fn attach_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: &AgentSlot,
-        _: u64,
-        _: &str,
-        _: &str,
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
         _: HostedAgentOpenSettings,
         _: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        panic!("a retained reader must not attach to a conversation")
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("a retained reader must not open another conversation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("a retained reader must not tear down the runtime")

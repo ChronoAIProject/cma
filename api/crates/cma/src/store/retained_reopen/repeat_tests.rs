@@ -3,15 +3,7 @@ use crate::store::sandbox_events::{event_id, read_event};
 
 const RECEIPT: &str = "retained_reopen_receipt";
 
-/// Pinned on the heap before the caller polls it, like the other fixtures.
-fn seed_repeat<'a>(
-    store: &'a MongoSandboxStore,
-    name: &'a str,
-) -> impl std::future::Future<Output = RetainedReopenRequest> + 'a {
-    Box::pin(build_seed_repeat(store, name))
-}
-
-async fn build_seed_repeat(store: &MongoSandboxStore, name: &str) -> RetainedReopenRequest {
+async fn seed_repeat(store: &MongoSandboxStore, name: &str) -> RetainedReopenRequest {
     let child = live(store, name, false).await;
     let snapshot = store
         .retained_suspended_reopen_snapshot(&child.sandbox_id)
@@ -135,10 +127,6 @@ async fn retained_repeat_admission_serializes_identical_and_distinct_keys() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_repeat_reconciliation_requires_the_exact_event_receipt() {
-    pinned(repeat_reconciliation_scenario).await
-}
-
-async fn repeat_reconciliation_scenario() {
     let (client, name, store) = database().await;
     let request = seed_repeat(&store, "sbx_repeat_commit").await;
     let mut session = client.start_session().await.unwrap();
@@ -190,10 +178,6 @@ async fn repeat_reconciliation_scenario() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_repeat_receipt_replays_from_retirement_archive() {
-    pinned(archive_replay_scenario).await
-}
-
-async fn archive_replay_scenario() {
     use crate::retirement_archive::{export, tests::Custody, verify};
     use crate::store::retirement_archive::prepare_source;
 

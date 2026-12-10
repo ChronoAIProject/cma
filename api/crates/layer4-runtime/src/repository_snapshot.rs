@@ -89,7 +89,6 @@ pub(crate) async fn prepare(
     prepare_source(config, home, request, None).await
 }
 
-#[cfg(test)]
 pub(crate) async fn prepare_pinned(
     config: &RuntimeConfig,
     home: &Path,

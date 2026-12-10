@@ -20,7 +20,6 @@ pub(crate) use fenced::ConfirmedDeletion;
 // Provisional E1 scope names; storage-owner confirmation and NyxID grants are pending.
 const MAINTENANCE_SCOPE: &str = "proxy object:read object:list object:delete";
 const MAX_LIST_BYTES: usize = 256 * 1024;
-const MAX_BUCKET_LIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
 pub(crate) struct StorageMaintenance {
@@ -107,61 +106,6 @@ impl StorageMaintenance {
         }
     }
 
-    fn bucket_url(&self) -> Option<url::Url> {
-        let path = self.objects.path().strip_suffix("/objects")?;
-        let mut url = self.objects.clone();
-        url.set_path(path);
-        url.set_query(None);
-        Some(url)
-    }
-
-    async fn list_objects_from_bucket(
-        &self,
-        prefix: &str,
-        cursor: Option<&str>,
-        deadline: Instant,
-    ) -> Result<BlobPage, BlobMaintenanceError> {
-        let url = self.bucket_url().ok_or(DocumentError::Unavailable)?;
-        let response = self.send(Method::GET, url, deadline).await?;
-        if !response.status().is_success() {
-            return Err(unavailable(&response));
-        }
-        let reply: BucketListReply =
-            serde_json::from_slice(&bounded(response, MAX_BUCKET_LIST_BYTES).await?)
-                .map_err(|_| DocumentError::Corrupt)?;
-        if reply.error.is_some() {
-            return Err(DocumentError::Corrupt.into());
-        }
-        let mut keys: Vec<String> = reply
-            .data
-            .objects
-            .into_iter()
-            .map(|entry| entry.key)
-            .filter(|key| key.starts_with(prefix))
-            .collect();
-        if keys.iter().any(|key| !valid_key(key)) {
-            return Err(DocumentError::Corrupt.into());
-        }
-        keys.sort();
-        keys.dedup();
-        if let Some(after) = cursor {
-            keys.retain(|key| key.as_str() > after);
-        }
-        let next = if keys.len() > MAX_BLOB_PAGE_KEYS {
-            keys.truncate(MAX_BLOB_PAGE_KEYS);
-            keys.last().cloned()
-        } else {
-            None
-        };
-        if next
-            .as_ref()
-            .is_some_and(|n| n.len() > MAX_BLOB_CURSOR_BYTES)
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
-        Ok(BlobPage { keys, next })
-    }
-
     async fn list_objects(
         &self,
         prefix: &str,
@@ -176,11 +120,6 @@ impl StorageMaintenance {
             url.query_pairs_mut().append_pair("cursor", cursor);
         }
         let response = self.send(Method::GET, url, deadline).await?;
-        if response.status() == StatusCode::BAD_REQUEST {
-            return self
-                .list_objects_from_bucket(prefix, cursor, deadline)
-                .await;
-        }
         if !response.status().is_success() {
             return Err(unavailable(&response));
         }
@@ -256,19 +195,6 @@ struct ListReply {
 struct ListData {
     keys: Vec<String>,
     next: Option<String>,
-}
-#[derive(Deserialize)]
-struct BucketListReply {
-    data: BucketListData,
-    error: Option<serde_json::Value>,
-}
-#[derive(Deserialize)]
-struct BucketListData {
-    objects: Vec<BucketObject>,
-}
-#[derive(Deserialize)]
-struct BucketObject {
-    key: String,
 }
 
 fn unavailable(response: &Response) -> BlobMaintenanceError {

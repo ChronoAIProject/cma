@@ -79,10 +79,11 @@ async fn live_upgrade_is_idempotent_busy_refusal_is_accurate_and_retry_keeps_his
 fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempts() {
     let ready = installed();
     let mut next = ready.clone();
-    let item = agent_live_skills::admitted_intent(&ready, reference("1.1"));
-    assert_eq!(item.previous, Some(material("1.0")));
+    let mut item = AgentSkillInstallation::new(reference("1.1"));
+    item.previous = Some(material("1.0"));
     next.work.live_skills.push(item);
-    next.work.ready_at = next.updated_at.clone();
+    next.work
+        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[1]
         .previous
@@ -93,17 +94,20 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
     next.work.live_skills[1].previous = Some(material("1.0"));
     next.work.live_skills[1].status = AgentSkillInstallStatus::Failed;
     next.work.live_skills[1].error = Some("destination_changed".into());
-    next.work.settle(next.updated_at.clone());
+    next.work
+        .schedule(AgentWorkStep::None, next.updated_at.clone());
     assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
     assert_eq!(
         agent_live_skills::effective(&next.work, &reference("1.0").id),
         Some(&material("1.0"))
     );
     let mut retry = next.clone();
-    let item = agent_live_skills::admitted_intent(&next, reference("1.2"));
-    assert_eq!(item.previous, Some(material("1.0")));
+    let mut item = AgentSkillInstallation::new(reference("1.2"));
+    item.previous = Some(material("1.0"));
     retry.work.live_skills.push(item);
-    retry.work.ready_at.clone_from(&next.updated_at);
+    retry
+        .work
+        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
     assert!(agent_live_skills::is_install_admission(&next, &retry));
 }
 #[test]
@@ -148,10 +152,11 @@ fn skill_slots_count_effective_identifiers_not_upgrade_history() {
     }
     assert_eq!(agent_live_skills::capacity(&ready), (false, true));
     let mut next = ready.clone();
-    let item = agent_live_skills::admitted_intent(&ready, reference("1.1"));
-    assert_eq!(item.previous, Some(material("1.0")));
+    let mut item = AgentSkillInstallation::new(reference("1.1"));
+    item.previous = Some(material("1.0"));
     next.work.live_skills.push(item);
-    next.work.ready_at = next.updated_at.clone();
+    next.work
+        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     let item = &mut ready.work.live_skills[0];
     item.status = AgentSkillInstallStatus::Failed;
@@ -254,7 +259,8 @@ fn preparation_retry_metadata_is_bounded_and_cannot_be_admitted_or_added_to_ordi
     upgrade.previous = Some(material("1.0"));
     upgrade.preparation_retries = 1;
     next.work.live_skills.push(upgrade);
-    next.work.ready_at = next.updated_at.clone();
+    next.work
+        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
     assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[1].preparation_retries =

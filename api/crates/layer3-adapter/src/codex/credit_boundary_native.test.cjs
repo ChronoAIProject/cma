@@ -5,7 +5,8 @@ const { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
+const { bridgePath } = require("./persist_conversations.cjs");
+const { processRpc } = require("./native_tools_fixture.cjs");
 const { creditFixture } = require("./credit_boundary_fixture.cjs");
 
 function history(root, sessionId) {

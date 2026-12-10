@@ -19,9 +19,6 @@ const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[path = "updates_coalesce_tests.rs"]
 mod coalesce_tests;
 #[cfg(test)]
-#[path = "updates_replay_tests.rs"]
-mod replay_tests;
-#[cfg(test)]
 #[path = "updates_terminal_tests.rs"]
 mod terminal_tests;
 #[cfg(test)]
@@ -49,7 +46,7 @@ pub(super) fn spawn_observed(
     let (finished, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
         let _finished = finished;
-        let recording = crate::store::transaction_terminal::box_future(|| async move {
+        let recording = async move {
             let Ok(attachment) = activated.await else {
                 return;
             };
@@ -104,15 +101,12 @@ pub(super) fn spawn_observed(
             if let Some(registry) = registry.upgrade() {
                 registry.connection_ended(attachment).await;
             }
-        });
+        };
         match authority {
             Some(authority) => {
-                // Normal completion already retires the exact recorder nonce.
-                // Owner-wide cleanup is reserved for lost execution authority.
-                if authority.run(recording).await.is_err() {
-                    if let Some(registry) = cleanup.upgrade() {
-                        registry.detach_owner(&authority.token);
-                    }
+                let _ = authority.run(recording).await;
+                if let Some(registry) = cleanup.upgrade() {
+                    registry.detach_owner(&authority.token);
                 }
             }
             None => recording.await,

@@ -43,7 +43,8 @@ pub(super) fn worktree_indexes() -> Vec<IndexModel> {
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(collection, worktree_indexes())
+    collection
+        .create_indexes(worktree_indexes())
         .await
         .map(|_| ())
         .map_err(|error| layer2_core::StoreError::Unavailable(format!("worktree indexes: {error}")))

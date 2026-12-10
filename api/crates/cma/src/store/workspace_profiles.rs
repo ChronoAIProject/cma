@@ -244,7 +244,6 @@ impl MongoProfileStore {
         published_at: String,
         initial: Option<&WorkspaceProfile>,
     ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
-        let _writer = self.serialize_lifecycle_profile_write().await;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             super::profiles::retry_pause(attempt, initial.is_some()).await;
@@ -263,24 +262,16 @@ impl MongoProfileStore {
                 }
                 return Err(ProfileStoreError::Unavailable(error.to_string()));
             }
-            let publication = async {
-                self.seal_profile_lifecycle(
-                    initial.map(|profile| profile.owner.as_str()),
-                    &mut session,
-                )
-                .await?;
-                advance_publication(
-                    &self.workspace_profiles,
-                    &mut session,
-                    id.as_str(),
-                    expected,
-                    &published_at,
-                    initial.is_some(),
-                )
-                .await
-            }
-            .await;
-            let (profile, number) = match publication {
+            let (profile, number) = match advance_publication(
+                &self.workspace_profiles,
+                &mut session,
+                id.as_str(),
+                expected,
+                &published_at,
+                initial.is_some(),
+            )
+            .await
+            {
                 Ok(value) => value,
                 Err(PublishError::Domain(error)) => {
                     let _ = session.abort_guarded().await;

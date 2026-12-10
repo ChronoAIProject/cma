@@ -37,7 +37,7 @@ mod tools;
 pub(crate) use custody::MongoBindingCredentials;
 pub(in crate::store) use retry::BindingTransactionError;
 pub(crate) use tools::MongoProviderToolSource;
-pub(in crate::store) mod documents;
+mod documents;
 use documents::*;
 #[cfg(test)]
 mod admission_tests;
@@ -49,8 +49,6 @@ mod ceiling_tests;
 mod existing_tests;
 #[cfg(test)]
 mod mongo_tests;
-#[cfg(test)]
-pub(super) use association_tests::attach as attach_association_fixture;
 #[cfg(test)]
 pub(super) use mongo_tests::insert_retained_binding_fixture;
 #[cfg(test)]

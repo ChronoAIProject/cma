@@ -5,8 +5,8 @@ use axum::http::HeaderValue;
 use super::{parse_canonical_https_origin, required};
 
 pub(crate) mod canary;
-mod pinned_image;
-use pinned_image::{parse_pinned_image, SHA256_SEPARATOR};
+mod pool_rollout;
+use pool_rollout::{parse_pinned_image, SHA256_SEPARATOR};
 
 const MAX_URL_LENGTH: usize = 2_048;
 
@@ -45,7 +45,10 @@ pub(crate) struct RuntimeConfig {
     pub migration: super::runtime_migration::RuntimeMigrationConfig,
     pub agent_sandbox: Option<layer3_adapter::agent_sandbox::AgentSandboxConfig>,
     pub agent_sandbox_connection: Option<layer3_adapter::agent_sandbox::RemoteKubernetesConfig>,
+    pub native_pool_audit_principal: Option<String>,
+    pub native_pool_dispatch_marker: bool,
     pub agent_sandbox_runtime_transport: layer3_adapter::hosted::NativeRuntimeTransport,
+    pub legacy_receiver_image: Option<layer3_adapter::hosted::LegacyReceiverImage>,
     pub stale_turn_runtime_digest: Option<String>,
     pub(crate) staging_sandbox: super::StagingSandboxControls,
     pub(crate) inspection_refusal: Option<super::InspectionRefusalControl>,
@@ -67,6 +70,7 @@ pub(crate) struct RuntimeConfig {
     /// ordinary Agent creation from silently changing its runtime.
     pub machine_sandbox_image: Option<String>,
     pub runtime_pointer: Option<crate::runtime_pointer::RuntimePointerConfig>,
+    pub(crate) pool_rollout: pool_rollout::PoolRollout,
     pub(crate) runtime_canary_releases: canary::Catalog,
     pub(crate) runtime_canary_writes: canary::WriteScope,
     pub(crate) retained_runtime_writes: canary::WriteScope,
@@ -111,14 +115,6 @@ impl fmt::Debug for RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// True when Warm Pool v2 is composed (agent-sandbox provider + home policy),
-    /// matching `composition::warm_pool_v2::attach`. Under WPv2, background AM-SA
-    /// collection LIST calls on Sandboxes, SandboxClaims, Pods and PVCs are skipped.
-    pub(crate) fn warm_pool_v2_enabled(&self) -> bool {
-        self.agent_sandbox.is_some()
-            && (self.agent_sandbox_home_policy.is_some() || self.home_policy.is_some())
-    }
-
     pub(super) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
         provider: Provider,
@@ -295,6 +291,9 @@ impl RuntimeConfig {
             .into());
         }
 
+        let legacy_receiver_image = super::agent_sandbox::legacy_receiver_image(lookup)?;
+        let (native_pool_audit_principal, native_pool_dispatch_marker) =
+            super::agent_sandbox::dispatch_recording(lookup, agent_sandbox.is_some())?;
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
         if let Some(digest) = &stale_turn_runtime_digest {
             if !digest
@@ -310,6 +309,21 @@ impl RuntimeConfig {
         )?;
         if runtime_pointer.is_some() && (!allocate_agent_sandbox || agent_sandbox.is_none()) {
             return Err("runtime pointer following requires native allocation".into());
+        }
+        let pool_rollout = pool_rollout::PoolRollout::from_lookup(
+            lookup,
+            runtime_pointer.is_none() && allocate_agent_sandbox && agent_sandbox.is_some(),
+            machine_sandbox_image.is_some(),
+        )?;
+        if legacy_receiver_image.is_some()
+            && (agent_sandbox.is_none()
+                || agent_sandbox_runtime_transport
+                    == layer3_adapter::hosted::NativeRuntimeTransport::Direct)
+        {
+            return Err(
+                "CHRONO_LEGACY_RECEIVER_IMAGE_PROOF requires a Kubernetes-bound native transport"
+                    .into(),
+            );
         }
         let github_repository_runtime_images = lookup("CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES")?
             .map(|images| {
@@ -327,7 +341,10 @@ impl RuntimeConfig {
             migration: super::runtime_migration::RuntimeMigrationConfig::from_lookup(lookup)?,
             agent_sandbox,
             agent_sandbox_connection,
+            native_pool_audit_principal,
+            native_pool_dispatch_marker,
             agent_sandbox_runtime_transport,
+            legacy_receiver_image,
             stale_turn_runtime_digest,
             staging_sandbox: super::StagingSandboxControls::from_lookup(lookup)?,
             inspection_refusal: super::InspectionRefusalControl::from_lookup(
@@ -347,6 +364,7 @@ impl RuntimeConfig {
             github_repository_runtime_images,
             machine_sandbox_image,
             runtime_pointer,
+            pool_rollout,
             runtime_canary_releases,
             runtime_canary_writes,
             retained_runtime_writes,

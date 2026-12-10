@@ -3,58 +3,84 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_work_reopen_reconciliation_requires_every_exact_artifact() {
-    use super::publication_tests::startup_ready_case;
-    use layer2_core::sandbox::store::AgentStartupPublication;
-
-    let (client, name, store, claim, proof, at) =
-        startup_ready_case("agent_work_reconcile", "conversation-reconcile").await;
-    let before_events = store
-        .sandbox_events(&claim.sandbox.id, 0, 100)
+    let (client, name) = database("agent_work_reconcile").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (parent, mut worktree, claimed) = claimed_agent_work_fixture(&store, "reconcile").await;
+    let claimed = ready_publication_claim(claimed, "conversation-reconcile");
+    replace_agent_fixture(&store, &claimed).await;
+    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    let mut next = claimed.clone();
+    next.work
+        .advance(
+            "worker",
+            fence,
+            AgentWorkStep::PublishConnection,
+            NOW.into(),
+        )
+        .unwrap();
+    next.transition(AgentStatus::Ready, NOW.into(), None)
+        .unwrap();
+    let expected_worktree_revision = worktree.revision;
+    worktree.transition(WorktreeStatus::Ready).unwrap();
+    let log_kinds = vec![
+        AgentLogKind::ConversationOpened {
+            conversation_id: "conversation-reconcile".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        },
+    ];
+    next.conversation.last_seq += u64::try_from(log_kinds.len()).unwrap();
+    let event_kind = SandboxEventKind::AgentStatusChanged {
+        agent_id: next.id.clone(),
+        from: AgentStatus::Starting,
+        to: AgentStatus::Ready,
+    };
+    store
+        .commit_agent_work(AgentWorkMutation {
+            expected_agent_revision: claimed.revision,
+            holder: "worker".into(),
+            fence,
+            agent: next.clone(),
+            worktree: Some(VersionedWorktree {
+                expected_revision: expected_worktree_revision,
+                worktree: worktree.clone(),
+            }),
+            appended_at: NOW.into(),
+            sandbox_event: Some(event_kind.clone()),
+            agent_logs: log_kinds.clone(),
+        })
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .publish_startup_ready(&claim, &proof, &at)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Committed
-    );
-    let agent = store.get_agent(&claim.agent.id).await.unwrap().unwrap();
-    let logs = store
-        .agent_log(&agent.id, claim.agent.conversation.last_seq, 10)
-        .await
-        .unwrap();
-    assert_eq!(logs.len(), 2);
-    let events = store
-        .sandbox_events(&claim.sandbox.id, 0, 100)
-        .await
-        .unwrap();
-    assert_eq!(events.len(), before_events.len() + 1);
+    let logs = log_kinds
+        .into_iter()
+        .enumerate()
+        .map(|(offset, kind)| AgentLogEntry {
+            agent_id: next.id.clone(),
+            seq: offset as u64 + 1,
+            appended_at: NOW.into(),
+            kind,
+        })
+        .collect::<Vec<_>>();
     let receipt = PublicationReceipt {
         segmented: None,
         retirement_woken: false,
-        agent,
-        worktree: Some(
-            store
-                .get_worktree(&claim.worktree.id)
-                .await
-                .unwrap()
-                .unwrap(),
-        ),
+        agent: next,
+        worktree: Some(worktree),
         sign_in_sandbox: None,
         logs,
-        event: events.last().cloned(),
+        event: Some(SandboxEvent {
+            sandbox_id: parent.id.clone(),
+            seq: 1,
+            appended_at: NOW.into(),
+            kind: event_kind,
+        }),
     };
     drop(store);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
 
-    assert_eq!(
-        reopened
-            .publish_startup_ready(&claim, &proof, &at)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Replayed
-    );
     assert!(reconcile_publication(&reopened, &receipt).await.unwrap());
     let mut wrong_agent = receipt.clone();
     wrong_agent.agent.title = Some("wrong".into());
@@ -81,7 +107,7 @@ async fn agent_work_reopen_reconciliation_requires_every_exact_artifact() {
     );
     reopened
         .agent_log
-        .delete_one(doc! { "agent_id": receipt.agent.id.as_str(), "seq": i64::try_from(receipt.logs[1].seq).unwrap() })
+        .delete_one(doc! { "agent_id": receipt.agent.id.as_str(), "seq": 2_i64 })
         .await
         .unwrap();
     assert!(matches!(

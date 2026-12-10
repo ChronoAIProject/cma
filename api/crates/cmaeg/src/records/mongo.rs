@@ -83,8 +83,8 @@ struct ListedHead {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedReplicaKind {
-    #[serde(rename = "kind")]
-    _kind: ReplicaKind,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -435,7 +435,7 @@ impl MongoRecords {
                     owner: r.owner,
                     version: r.version as u64,
                 },
-                is_replica: r.replica.is_some(),
+                is_replica: r.replica.is_some_and(|replica| replica.kind.is_some()),
             })
             .collect())
     }

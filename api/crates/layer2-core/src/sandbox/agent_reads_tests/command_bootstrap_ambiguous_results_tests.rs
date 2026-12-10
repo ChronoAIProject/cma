@@ -61,7 +61,7 @@ async fn creation_refresh_never_retries_ambiguous_commit_or_other_refusals() {
                 let recovered = recovered.expect("same key must recover the committed receipt");
                 assert_eq!(accepted.receipt.command_id, original.envelope.command_id);
                 assert_eq!(accepted.receipt.response_id, original.response_id);
-                assert_eq!(recovered, accepted);
+                assert_eq!(recovered.receipt, accepted.receipt);
             } else {
                 let CommandAdmissionError::Ledger(error) = outcome.unwrap_err() else {
                     panic!("expected ledger refusal");

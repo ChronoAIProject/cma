@@ -1,4 +1,3 @@
-import { ProtocolError } from '../errors.js';
 import {
   array,
   boolean,
@@ -6,47 +5,19 @@ import {
   object,
   optional,
   positiveInteger,
-  record,
   tagged,
   text,
   type Output,
 } from '../schema.js';
 
-const eligibility = object({
-  allowed: boolean,
-  reason: optional(
-    enumeration('not_active', 'not_paused', 'checkpoint_in_progress', 'work_in_progress'),
-  ),
-});
-export type SandboxLifecycleEligibility = Output<typeof eligibility>;
-const currentOperation = object({
-  op_id: (value) => {
-    const id = text(value);
-    if (id.length === 0) throw new ProtocolError('expected a nonempty operation ID');
-    return id;
-  },
-  op_kind: enumeration(
-    'claim_prepared_sandbox',
-    'provision_sandbox',
-    'pause_sandbox',
-    'revive_sandbox',
-    'update_sandbox_image',
-    'retire_sandbox',
-  ),
-  phase: enumeration('executing', 'fencing_rollback'),
-});
-// Released servers before the numbered lifecycle report an in-flight
-// operation by purpose and stage. Read exactly those released values so a
-// client deployed ahead of its server keeps working; this carries no
-// operation identity and grants no action.
-const releasedPausePhases = [
+const pausePhase = enumeration(
   'capture_and_publish_checkpoint',
   'pause_agents',
   'teardown_runtime',
   'publish_paused',
   'resume_writers',
-] as const;
-const releasedRevivePhases = [
+);
+const revivePhases = [
   'checkpoint_verification',
   'runtime_provisioning',
   'credential_delivery',
@@ -55,39 +26,40 @@ const releasedRevivePhases = [
   'queued_message_delivery',
   'publish_active',
 ] as const;
-const releasedOperation = tagged(
+const revivePhase = enumeration(...revivePhases);
+const rotationPhase = enumeration(
+  'capture_and_publish_checkpoint',
+  'pause_agents',
+  'teardown_runtime',
+  ...revivePhases,
+);
+
+const eligibility = object({
+  allowed: boolean,
+  reason: optional(
+    enumeration('not_active', 'not_paused', 'checkpoint_in_progress', 'work_in_progress'),
+  ),
+});
+export type SandboxLifecycleEligibility = Output<typeof eligibility>;
+const checkpoint = object({
+  phase: enumeration('capture', 'resume_writers'),
+  started_at: text,
+  epoch: positiveInteger,
+});
+export type SandboxCheckpoint = Output<typeof checkpoint>;
+const operation = tagged(
   {
-    pause: object({
-      purpose: enumeration('pause'),
-      phase: enumeration(...releasedPausePhases),
-      started_at: text,
-    }),
-    revive: object({
-      purpose: enumeration('revive'),
-      phase: enumeration(...releasedRevivePhases),
-      started_at: text,
-    }),
+    pause: object({ purpose: enumeration('pause'), phase: pausePhase, started_at: text }),
+    revive: object({ purpose: enumeration('revive'), phase: revivePhase, started_at: text }),
     image_rotation: object({
       purpose: enumeration('image_rotation'),
-      phase: enumeration(
-        'capture_and_publish_checkpoint',
-        'pause_agents',
-        'teardown_runtime',
-        ...releasedRevivePhases,
-      ),
+      phase: rotationPhase,
       started_at: text,
     }),
   },
   'purpose',
 );
-export type SandboxOperation = Output<typeof currentOperation>;
-/** A released operation has neither an operation ID nor a numbered kind. */
-export type ReleasedSandboxOperation = Output<typeof releasedOperation> & {
-  readonly op_id?: undefined;
-  readonly op_kind?: undefined;
-};
-const operation = (value: unknown): SandboxOperation | ReleasedSandboxOperation =>
-  'purpose' in record(value) ? releasedOperation(value) : currentOperation(value);
+export type SandboxLifecycleOperation = Output<typeof operation>;
 const interruption = object({
   cause: enumeration('out_of_memory', 'runtime_restarted', 'runtime_unavailable'),
   detected_at: text,
@@ -102,6 +74,7 @@ export const sandboxLifecycleResult = object({
   result_due_at: optional(text),
   continuing: boolean,
   owner_slot_released: optional(boolean),
+  blocked_retirement_step: optional(text),
   actions: array(enumeration('observe', 'retire')),
   retry_after_seconds: optional(positiveInteger),
 });
@@ -109,6 +82,23 @@ export const sandboxLifecycle = object({
   result: optional(sandboxLifecycleResult),
   pause: eligibility,
   revive: eligibility,
+  checkpoint: optional(checkpoint),
+  background_save: optional(
+    object({
+      phase: enumeration(
+        'capturing',
+        'preparing_export',
+        'exporting',
+        'uploading',
+        'finishing',
+        'saved',
+        'cancelled',
+      ),
+      started_at: text,
+      captured_at: optional(text),
+      epoch: positiveInteger,
+    }),
+  ),
   operation: optional(operation),
   interruption: optional(interruption),
 });

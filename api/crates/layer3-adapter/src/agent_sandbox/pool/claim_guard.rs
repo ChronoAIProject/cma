@@ -2,7 +2,7 @@
 use super::{api_error, AgentSandboxPools, NativePoolClaim};
 use crate::{agent_sandbox::claim_guard, Result};
 use k8s_openapi::api::core::v1::Pod;
-use kube::ResourceExt;
+use kube::{api::ListParams, ResourceExt};
 
 impl AgentSandboxPools {
     pub(super) async fn guard_claim_ready(&self, original: &NativePoolClaim) -> Result<()> {
@@ -16,25 +16,37 @@ impl AgentSandboxPools {
                 .sandbox_name
                 .as_deref()
                 .ok_or_else(|| super::unavailable("native claim has no assigned Sandbox"))?;
-            let (member, pod) = tokio::join!(self.members.get(name), self.pods.get_opt(name));
+            let selector = super::super::pods::selector(name);
+            let parameters = ListParams::default().labels(&selector).limit(3);
+            let (member, page) = tokio::join!(self.members.get(name), self.pods.list(&parameters),);
             let member = member.map_err(api_error)?;
             self.member_owned(&member, &current)?;
-            let Some(value) = pod.map_err(api_error)? else {
-                return Err(super::unavailable(
-                    "native claim needs exactly one owned Pod",
-                ));
-            };
+            let page = page.map_err(api_error)?;
+            if page
+                .metadata
+                .continue_
+                .is_some_and(|value| !value.is_empty())
+            {
+                return Err(super::unavailable("guarded Pod inventory is incomplete"));
+            }
             let uid = member.uid().expect("member ownership validated UID");
-            let pod: Pod = serde_json::from_value(
-                serde_json::to_value(value).map_err(|_| super::rejected("invalid guarded Pod"))?,
-            )
-            .map_err(|_| super::rejected("invalid guarded Pod"))?;
-            if !super::super::model::owned_pod(&pod, &self.config, name, &uid) {
+            let mut owned = Vec::new();
+            for value in page.items {
+                let pod: Pod = serde_json::from_value(
+                    serde_json::to_value(value)
+                        .map_err(|_| super::rejected("invalid guarded Pod"))?,
+                )
+                .map_err(|_| super::rejected("invalid guarded Pod"))?;
+                if super::super::model::owned_pod(&pod, &self.config, name, &uid) {
+                    owned.push(pod);
+                }
+            }
+            if owned.len() != 1 {
                 return Err(super::unavailable(
                     "native claim needs exactly one owned Pod",
                 ));
             }
-            claim_guard::sample(&member, &pod)
+            claim_guard::sample(&member, &owned[0])
         })
         .await
         .map(|_| ())

@@ -11,8 +11,8 @@ use layer2_core::profiles::{
     AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
 };
 use layer2_core::sandbox::{
-    SandboxCredentialAuthority, SandboxCredentialState, SandboxHome, SandboxHomeRecovery,
-    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
+    SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits, SandboxOrigin,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
 };
 use layer2_core::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 
@@ -179,61 +179,25 @@ impl SandboxCredentialCustody for MemoryCustody {
 
 #[derive(Default)]
 struct ProviderState {
-    mints: Arc<AtomicUsize>,
+    mints: AtomicUsize,
     revoke_failures: AtomicUsize,
     revoked: Mutex<Vec<String>>,
     mint_requests: Mutex<Vec<serde_json::Value>>,
     rebound: AtomicBool,
-    seed_services: Option<Vec<ServiceId>>,
 }
 
-async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::Value> {
-    let mut services = vec![
-        serde_json::json!({
-            "id": "provider-service-id",
-            "slug": "service-a",
-            "name": "Service A",
-            "is_active": true
-        }),
-        serde_json::json!({
-            "id": "provider-github-id",
-            "slug": "api-github",
-            "name": "GitHub",
-            "is_active": true
-        }),
-    ];
-    if let Some(seed_services) = &state.seed_services {
-        services.extend(seed_services.iter().map(|service| {
-            serde_json::json!({
-                "id": format!("fixture-provider-{}", service.as_str()),
-                "slug": service.as_str(),
-                "name": service.as_str(),
-                "is_active": true,
-            })
-        }));
-    } else {
-        services.extend([
-            serde_json::json!({
-                "id": "provider-baseline-model-id",
-                "slug": "baseline-model",
-                "name": "Baseline Model",
-                "is_active": true
-            }),
-            serde_json::json!({
-                "id": "provider-chrono-model-id",
-                "slug": "chrono-llm-public",
-                "name": "Public Model",
-                "is_active": true
-            }),
-            serde_json::json!({
-                "id": "provider-profile-service-id",
-                "slug": "profile-service",
-                "name": "Profile Service",
-                "is_active": true
-            }),
-        ]);
-    }
-    Json(serde_json::Value::Array(services))
+async fn services() -> Json<serde_json::Value> {
+    Json(serde_json::json!([{
+        "id": "provider-service-id",
+        "slug": "service-a",
+        "name": "Service A",
+        "is_active": true
+    }, {
+        "id": "provider-github-id",
+        "slug": "api-github",
+        "name": "GitHub",
+        "is_active": true
+    }]))
 }
 
 async fn mint(
@@ -270,16 +234,7 @@ async fn revoke(State(state): State<Arc<ProviderState>>, Path(id): Path<String>)
 }
 
 async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    provider_with_seed_services(None).await
-}
-
-async fn provider_with_seed_services(
-    seed_services: Option<Vec<ServiceId>>,
-) -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    let state = Arc::new(ProviderState {
-        seed_services,
-        ..Default::default()
-    });
+    let state = Arc::new(ProviderState::default());
     let app = Router::new()
         .route("/api/v1/user-services", get(services))
         .route("/api/v1/api-keys/scope-plan", post(node_access_tests::plan))
@@ -302,63 +257,7 @@ async fn provider_with_seed_services(
     (base_url, state, server)
 }
 
-pub(in crate::sandbox) struct RoutedCredentialProvider {
-    pub(in crate::sandbox) controller: Arc<ManagedSandboxCredentials>,
-    effects: Arc<ProviderState>,
-    server: tokio::task::JoinHandle<()>,
-}
-
-impl RoutedCredentialProvider {
-    pub(in crate::sandbox) async fn new(
-        custody: Arc<crate::store::MongoSandboxCredentialStore>,
-    ) -> Self {
-        Self::with_seed_services(custody, None).await
-    }
-
-    pub(in crate::sandbox) async fn with_services(
-        custody: Arc<crate::store::MongoSandboxCredentialStore>,
-        services: Vec<ServiceId>,
-    ) -> Self {
-        Self::with_seed_services(custody, Some(services)).await
-    }
-
-    async fn with_seed_services(
-        custody: Arc<crate::store::MongoSandboxCredentialStore>,
-        seed_services: Option<Vec<ServiceId>>,
-    ) -> Self {
-        let (base_url, effects, server) = provider_with_seed_services(seed_services).await;
-        let controller = ManagedSandboxCredentials::new(
-            Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
-            Arc::new(Tokens::default()),
-            custody,
-        );
-        Self {
-            controller,
-            effects,
-            server,
-        }
-    }
-
-    pub(in crate::sandbox) fn mint_counter(&self) -> Arc<AtomicUsize> {
-        self.effects.mints.clone()
-    }
-
-    pub(in crate::sandbox) fn mint_requests(&self) -> Vec<serde_json::Value> {
-        self.effects.mint_requests.lock().unwrap().clone()
-    }
-
-    pub(in crate::sandbox) fn revoked(&self) -> Vec<String> {
-        self.effects.revoked.lock().unwrap().clone()
-    }
-}
-
-impl Drop for RoutedCredentialProvider {
-    fn drop(&mut self) {
-        self.server.abort();
-    }
-}
-
-pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
+fn sandbox() -> layer2_core::sandbox::Sandbox {
     let now = "2026-09-05T00:00:00Z".to_string();
     layer2_core::sandbox::Sandbox {
         id: SandboxId("sbx_credential_test".into()),
@@ -374,7 +273,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 1_024,
-                service_scopes: vec![ServiceId::new("service-a")],
+                nyxid_services: vec![ServiceId::new("service-a")],
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -384,7 +283,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
                 environment_variables: Vec::new(),
             },
         },
-        status: SandboxStatus::Provisioning,
+        status: SandboxStatus::Installing,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {
@@ -399,7 +298,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::settled(now.clone()),
+        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -447,32 +346,20 @@ async fn service_access_never_reuses_pregrant_or_stale_worker_custody() {
     before.credential.current = Some(initial.authority.clone());
     before.credential.delivered = true;
     before.status = SandboxStatus::Paused;
-    let mut home = SandboxHome::reserve(
-        &before.id,
-        layer3_adapter::HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 64,
-            template_name: "empty".into(),
-            template_generation: "fixture-generation".into(),
-        },
-    )
-    .unwrap();
-    home.bind(layer3_adapter::HomeVolumeReceipt {
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "service-access-home".into(),
-        storage_generation: "fixture-volume".into(),
-        native_authority: None,
-    })
-    .unwrap();
-    before.lifecycle.runtime_generation_high_water = 1;
-    before.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
-        home_identity: home.attachment().unwrap().identity().unwrap(),
-        source_generation: 1,
-        resume_pause: None,
-    }));
-    before.lifecycle.home = Some(Box::new(home));
+    before.work.step = SandboxWorkStep::None;
+    before.lifecycle.checkpoints.latest = Some(
+        layer2_core::sandbox::SandboxCheckpointRef::seal(
+            &layer3_adapter::CheckpointReceipt {
+                epoch: 1,
+                object_reference: "checkpoints/service-access".into(),
+                sha256: "a".repeat(64),
+                writers: layer3_adapter::WriterState::Resumed,
+            },
+            &[],
+            before.updated_at.clone(),
+        )
+        .unwrap(),
+    );
     let mut granted = before.clone();
     granted
         .grant_service_access(

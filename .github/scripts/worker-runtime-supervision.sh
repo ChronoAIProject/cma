@@ -10,11 +10,28 @@ export CMA_SUPERVISION_EVIDENCE_DIR="$proof/evidence"
 mkdir -p "$CMA_SUPERVISION_EVIDENCE_DIR"
 export RUST_MIN_STACK=33554432
 npm install --prefix "$proof/tools" --ignore-scripts --no-audit --no-fund \
-  @openai/codex@0.165.0 > "$proof/install.log" 2>&1
+  @openai/codex@0.147.0 @agentclientprotocol/codex-acp@1.4.0 > "$proof/install.log" 2>&1
 export CMA_CODEX_TEST_BINARY="$proof/tools/node_modules/.bin/codex"
+export CMA_ACP_TEST_BRIDGE="$proof/tools/node_modules/@agentclientprotocol/codex-acp/dist/index.js"
+node - "$repository" "$CMA_ACP_TEST_BRIDGE" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.join(process.argv[2], 'api/crates/layer3-adapter/src/codex');
+const dest = process.argv[3];
+let source = fs.readFileSync(dest, 'utf8');
+for (const [file, name] of [
+  ['persist_conversations', 'persistConversations'], ['subscription_auth', 'subscriptionAuth'],
+  ['managed_model_catalog', 'managedModelCatalog'], ['runtime_observations', 'runtimeObservations'],
+  ['required_access_tool', 'requiredAccessTool'], ['session_commands', 'sessionCommands'],
+  ['agent_instructions', 'agentInstructions'], ['turn_steering', 'turnSteering'],
+  ['open_completion', 'openCompletion'],
+]) source = require(path.join(root, file + '.cjs'))[name](source);
+require('node:assert/strict').equal(require('node:crypto').createHash('sha256').update(source).digest('hex'),
+  'ed2ce5c01e53b0a991bab1fd6ccbd44d0182967b3eda44ab21538881be27dc4c');
+fs.writeFileSync(dest, source);
+JS
 export CMA_TEST_RUNTIME_BINARY="$repository/api/target/debug/layer4-runtime"
-export CMA_ACP_TEST_BRIDGE="$repository/api/target/debug/cma-codex-acp"
-cargo +1.96.1 build --locked --manifest-path "$repository/api/Cargo.toml" -p layer4-runtime -p cma-codex-acp \
+cargo +1.96.1 build --locked --manifest-path "$repository/api/Cargo.toml" -p layer4-runtime \
   > "$proof/runtime-build.log" 2>&1
 node - "$repository" "$proof" <<'JS'
 const fs = require('node:fs');

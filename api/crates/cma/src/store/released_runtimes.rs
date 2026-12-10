@@ -10,8 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use super::durability::majority_collection;
 
-mod admission;
-mod bootstrap;
 mod legacy_dispatch;
 mod source;
 mod writers;
@@ -19,7 +17,7 @@ pub(super) use legacy_dispatch::{
     pin_first_dispatch, pin_replacement_dispatch, reserve_initial_runtime_image,
 };
 pub(crate) use source::StoreReleasedRuntime;
-pub(crate) use writers::{BootWriter, FenceOutcome, ResolverLease};
+pub(crate) use writers::{BootWriter, ResolverLease};
 
 pub(crate) const COLLECTION: &str = "released_runtimes";
 pub(crate) const TRANSITIONS_COLLECTION: &str = "released_runtime_transitions";
@@ -82,13 +80,8 @@ impl MongoReleasedRuntimes {
         }
     }
 
-    pub(in crate::store) fn with_database(&self, database: &Database) -> Self {
-        Self::open(database, &self.deployment)
-    }
-
-    #[cfg(test)]
     pub(crate) async fn initialize(&self) -> Result<(), layer2_core::StoreError> {
-        super::schema::ensure_collections(&self.database, &[COLLECTION, TRANSITIONS_COLLECTION])
+        super::schema::initialize_collections(&self.database, &[COLLECTION, TRANSITIONS_COLLECTION])
             .await
     }
 
@@ -296,12 +289,10 @@ impl MongoReleasedRuntimes {
         };
         let operation = self.lanes.update_one(filter, update);
         let result = match session {
-            Some(session) => operation
-                .session(session)
-                .await
-                .map_err(writers::fence_write_error)?,
-            None => operation.await.map_err(unavailable)?,
-        };
+            Some(session) => operation.session(session).await,
+            None => operation.await,
+        }
+        .map_err(unavailable)?;
         if result.matched_count == 1 {
             Ok(())
         } else {
@@ -347,7 +338,7 @@ impl MongoReleasedRuntimes {
             })
             .session(session)
             .await
-            .map_err(writers::fence_write_error)?;
+            .map_err(unavailable)?;
         Ok(())
     }
 
@@ -432,6 +423,30 @@ impl MongoReleasedRuntimes {
             Err(SandboxStoreError::Conflict)
         }
     }
+
+    pub(crate) async fn fence_current(
+        &self,
+        record: &ReleasedLaneRecord,
+        session: &mut ClientSession,
+    ) -> Result<(), SandboxStoreError> {
+        let result = self
+            .lanes
+            .update_one(
+                doc! {
+                    "_id": self.id(record.lane), "revision": revision(record.revision)?,
+                    "document_schema_version": SCHEMA_VERSION, "record.frozen": false,
+                },
+                doc! {"$inc": {"decision_fence": 1_i64}},
+            )
+            .session(session)
+            .await
+            .map_err(unavailable)?;
+        if result.matched_count == 1 {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
 }
 
 impl super::sandbox_mongo::MongoSandboxStore {
@@ -473,8 +488,6 @@ impl MongoReleasedRuntimes {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "released_runtimes_tests.rs"]
 mod tests;

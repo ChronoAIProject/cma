@@ -14,18 +14,14 @@ mod maintenance;
 pub(crate) mod relay;
 mod renewal;
 mod retirement;
-pub(crate) mod shard_router;
-pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
-#[cfg(test)]
-use layer2_core::AgentId;
 use layer2_core::{
     agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::AgentStore,
+    AgentId,
 };
-#[cfg(test)]
-use std::collections::BTreeMap;
 use std::{
+    collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
@@ -36,8 +32,6 @@ use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
-    ownership: Option<Arc<crate::store::agent_ownership::MongoAgentOwnership>>,
-    mongo_store: Option<Arc<MongoSandboxStore>>,
     store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
@@ -45,10 +39,13 @@ pub(crate) struct AgentManager {
     failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
+    retired_since: Mutex<BTreeMap<AgentId, Instant>>,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<drain_episode::DrainEpisode>,
+    handoffs: Mutex<BTreeMap<AgentId, Instant>>,
     contained: receiver_containment::ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
+    retirement_capture: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
     containment_times: Mutex<containment::IntentTimes>,
     supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
     supervisor_outcome: OnceLock<Result<(), String>>,
@@ -106,12 +103,11 @@ impl AgentManager {
         policy: MaintenancePolicy,
         batch_renewal: bool,
     ) -> Result<Arc<Self>, String> {
-        let ownership = store
-            .agent_ownership
-            .clone()
-            .ok_or("ownership store is missing")?;
         let coordinator = OwnershipCoordinator::prepare_with_policy_options(
-            ownership.clone(),
+            store
+                .agent_ownership
+                .clone()
+                .ok_or("ownership store is missing")?,
             Member {
                 instance_id: store
                     .agent_manager_instance()
@@ -129,11 +125,8 @@ impl AgentManager {
             batch_renewal,
         );
         registry.install_ownership(coordinator.clone());
-        coordinator.install_pause_lookup(store.clone());
         let manager = Arc::new(Self {
             coordinator,
-            ownership: Some(ownership),
-            mongo_store: Some(store.clone()),
             store,
             registry,
             serving: AtomicBool::new(false),
@@ -141,10 +134,13 @@ impl AgentManager {
             failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
+            retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
+            handoffs: Mutex::new(BTreeMap::new()),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
+            retirement_capture: OnceLock::new(),
             containment_times: Mutex::default(),
             supervisor: tokio::sync::Mutex::new(None),
             supervisor_outcome: OnceLock::new(),
@@ -164,16 +160,17 @@ impl AgentManager {
             confirmed_ownership: Mutex::new(Instant::now()),
             failed_by_expiry: AtomicBool::new(false),
             coordinator,
-            ownership: None,
-            mongo_store: None,
             store,
             registry,
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
+            retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
+            handoffs: Mutex::new(BTreeMap::new()),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
+            retirement_capture: OnceLock::new(),
             containment_times: Mutex::default(),
             supervisor: tokio::sync::Mutex::new(None),
             supervisor_outcome: OnceLock::new(),

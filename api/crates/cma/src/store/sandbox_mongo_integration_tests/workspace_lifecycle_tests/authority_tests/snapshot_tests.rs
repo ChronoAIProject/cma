@@ -3,7 +3,6 @@ use super::*;
 #[test]
 fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
     use crate::store::work_lease_update::{sandbox_matches, workspace_matches};
-    use layer2_core::sandbox::WorkspaceWorkLease;
     let mut sandbox = sandbox("sbx_committed_renewal");
     sandbox
         .work
@@ -14,13 +13,14 @@ fn committed_content_reconciliation_accepts_only_original_monotonic_renewal() {
         )
         .unwrap();
     let mut workspace = workspace(&sandbox, "wks_committed_renewal", "committed");
-    let fence = workspace.work.next_fence;
-    workspace.work.lease = Some(WorkspaceWorkLease {
-        holder: "original".into(),
-        fence,
-        expires_at: "2026-09-05T00:00:05Z".into(),
-    });
-    workspace.work.next_fence = fence.checked_add(1).unwrap();
+    workspace
+        .work
+        .claim(
+            "original".into(),
+            "2026-09-05T00:00:00Z",
+            "2026-09-05T00:00:05Z".into(),
+        )
+        .unwrap();
     let mut renewed_sandbox = sandbox.clone();
     let mut renewed_workspace = workspace.clone();
     // Both dates are expired: this checks committed identity, not write authority.
@@ -56,24 +56,26 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
     let (client, name) = database("work_snapshot_renewal").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
-    let parent = seed_ordinary_provisioning_sandbox(&first, Kind::Sandbox.id()).await;
+    seed(&first).await;
     let mut sandbox = first
-        .claim_sandbox_work(&parent.id, "original", at(0), at(5))
+        .claim_sandbox_work(
+            &SandboxId(Kind::Sandbox.id().into()),
+            "original",
+            at(0),
+            at(5),
+        )
         .await
         .unwrap()
         .unwrap();
-    // The ordinary renewal path also accepts retained Workspace claims.
-    // Seed that preimage so the snapshot test exercises its original renewal path.
-    let mut workspace = workspace(&parent, Kind::Workspace.id(), "server-claim");
-    let fence = workspace
-        .claim_work("original".into(), &at(0), at(5))
-        .unwrap();
-    assert_eq!(fence, 1);
-    workspace.revision += 1;
-    first
-        .workspaces
-        .insert_one(crate::store::workspaces::workspace_document(&workspace).unwrap())
+    let mut workspace = first
+        .claim_workspace_work(
+            &WorkspaceId(Kind::Workspace.id().into()),
+            "original",
+            at(0),
+            at(5),
+        )
         .await
+        .unwrap()
         .unwrap();
     let until = at(12);
     assert_eq!(
@@ -116,8 +118,10 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
     // A terminal mutation clears this exact lease; preservation must not retain it.
     let revision = workspace.revision;
     let lease = workspace.work.lease.clone().unwrap();
-    assert!(workspace.work.owns(&lease.holder, lease.fence));
-    workspace.work.reset_schedule(at(0));
+    workspace
+        .work
+        .advance(&lease.holder, lease.fence, WorkspaceWorkStep::None, at(0))
+        .unwrap();
     let failure = TypedFailure {
         class: "fixture_failed".into(),
         detail: "test completion".into(),
@@ -152,14 +156,17 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
-    use layer2_core::sandbox::store::SandboxEventStore;
-
     let (client, name) = database("work_snapshot_transaction").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
-    let parent = seed_ordinary_provisioning_sandbox(&first, Kind::Sandbox.id()).await;
+    seed(&first).await;
     let mut sandbox = first
-        .claim_sandbox_work(&parent.id, "original", at(0), at(5))
+        .claim_sandbox_work(
+            &SandboxId(Kind::Sandbox.id().into()),
+            "original",
+            at(0),
+            at(5),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -172,8 +179,6 @@ async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
     let revision = sandbox.revision;
     sandbox.name = "transaction-renamed".into();
     sandbox.revision += 1;
-    let events_before = first.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
-    let event = SandboxEventKind::Created;
     first
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
@@ -181,17 +186,15 @@ async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
             expected_revision: revision,
             sandbox: Box::new(sandbox.clone()),
             event_at: at(0),
-            event: event.clone(),
+            event: SandboxEventKind::WorkStepCompleted {
+                step: sandbox.work.step,
+            },
         })
         .await
         .unwrap();
     let observed = second.get_sandbox(&sandbox.id).await.unwrap().unwrap();
     assert_eq!(observed.work.lease.as_ref().unwrap().expires_at, until);
     assert_eq!(observed.name, sandbox.name);
-    let events = second.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
-    assert_eq!(events.len(), events_before.len() + 1);
-    assert_eq!(&events[..events_before.len()], events_before.as_slice());
-    assert_eq!(events.last().unwrap().kind, event);
 
     let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap();
     let literal = doc! {"value":"$record.owner","nested":{"$add":[1_i32,2_i32]}};

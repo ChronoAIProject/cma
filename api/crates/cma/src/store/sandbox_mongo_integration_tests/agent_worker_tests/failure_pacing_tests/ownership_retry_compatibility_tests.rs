@@ -1,7 +1,12 @@
-use super::ownership_retry_wake_tests::{fixture, read_hint, seed_predecessor_hint};
+use super::ownership_retry_wake_tests::fixture;
 use super::*;
-use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
-use crate::store::agent_failure_pacing::{discovery, ownership::FIELD as HINT};
+use crate::sandbox::ownership_retry_hint::{
+    AdvisoryDecision, HintWriteResult, OwnershipRetryHints,
+};
+use crate::store::agent_failure_pacing::{
+    discovery,
+    ownership::{record::TestObservation, FIELD as HINT},
+};
 use crate::store::agents::{agent_replacement_fields, read_agent};
 
 #[tokio::test]
@@ -10,7 +15,7 @@ async fn ownership_retry_hint_unchanged_predecessor_decoder_and_updates_accept_b
     // These are the actual predecessor codec/update functions, unchanged by M2.
     // No copied or relaxed domain schema participates in this contract.
     for segmented in [false, true] {
-        let (client, name, store, agent, _, hint) = fixture("retry_compatibility").await;
+        let (client, name, store, agent, authority, _) = fixture("retry_compatibility").await;
         if segmented {
             use crate::store::agent_log_segments::{incarnation, FORMAT};
             store.agents.update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": {
@@ -18,7 +23,8 @@ async fn ownership_retry_hint_unchanged_predecessor_decoder_and_updates_accept_b
                 "agent_log_incarnation": incarnation(&agent), "agent_log_head_revision": 1_i64,
             }}).await.unwrap();
         }
-        seed_predecessor_hint(&store, &agent, &hint).await;
+        let observed = TestObservation::capture(&store, &agent, &authority.token).await;
+        assert_eq!(observed.write().await, HintWriteResult::Recorded);
         let original = store
             .agents
             .find_one(doc! {"_id": agent.id.as_str()})
@@ -69,8 +75,8 @@ async fn ownership_retry_hint_unchanged_predecessor_decoder_and_updates_accept_b
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_flag_off_and_missing_ownership_skip_reads_and_writes() {
-    let (client, name, store, agent, _, observed) = fixture("retry_flag_matrix").await;
-    seed_predecessor_hint(&store, &agent, &observed).await;
+    let (client, name, store, agent, authority, observed) = fixture("retry_flag_matrix").await;
+    assert_eq!(observed.write().await, HintWriteResult::Recorded);
     let original = store
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})
@@ -90,7 +96,7 @@ async fn ownership_retry_hint_flag_off_and_missing_ownership_skip_reads_and_writ
             inactive.preflight(&agent.id).await,
             AdvisoryDecision::Proceed
         );
-        assert_eq!(read_hint(&inactive, &agent).await.as_ref(), Some(&observed));
+        assert!(inactive.capture(&agent, &authority.token).await.is_none());
         assert!(Arc::new(inactive).ownership_retry_hints().is_none());
         assert_eq!(
             store
@@ -138,7 +144,7 @@ async fn ownership_retry_hint_never_blocks_real_stop_admission_or_its_worker_cla
     for hint_first in [true, false] {
         let (client, name, store, agent, authority, observed) = fixture("retry_stop").await;
         if hint_first {
-            seed_predecessor_hint(&store, &agent, &observed).await;
+            assert_eq!(observed.write().await, HintWriteResult::Recorded);
             assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Hold);
         }
         let now = SystemTime::now();
@@ -150,40 +156,21 @@ async fn ownership_retry_hint_never_blocks_real_stop_admission_or_its_worker_cla
             })
             .await
             .unwrap();
-        assert_eq!(
-            read_hint(&store, &agent).await,
-            hint_first.then(|| observed.clone())
-        );
+        assert_eq!(observed.write().await, HintWriteResult::Stale);
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
-        let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
-        let scope = layer2_core::agent_ownership::WorkScope {
-            member_instance_id: &authority.token.instance_id,
-            protocol: authority.token.protocol,
-            buckets: &buckets,
-            placement_revision: 1,
-        };
-        let due = store
-            .due_scoped_agent_controls(&scope, now, 10, &Default::default())
-            .await
-            .unwrap();
-        let [candidate] = due.as_slice() else {
-            panic!("the admitted Stop must remain discoverable despite the retry hint");
-        };
-        assert_eq!(candidate.id, agent.id);
-        let (stopped, _, _, _, lease, status, owner_epoch) = authority
-            .run(store.claim_scoped_agent_control(&scope, candidate, now))
+        let stopped = authority
+            .run(store.claim_agent_work(
+                &agent.id,
+                "stop-worker",
+                layer2_core::rfc3339_at(now),
+                layer2_core::rfc3339_at(now + Duration::from_secs(600)),
+            ))
             .await
             .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
-        assert_eq!(status, AgentStatus::Stopping);
-        assert_eq!(
-            lease.op_kind,
-            layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-        );
-        assert_eq!(lease.owner_member, authority.token.instance_id);
-        assert_eq!(owner_epoch, authority.token.epoch);
+        assert_eq!(stopped.work.step, AgentWorkStep::FenceInteraction);
         assert_eq!(
             store
                 .agents

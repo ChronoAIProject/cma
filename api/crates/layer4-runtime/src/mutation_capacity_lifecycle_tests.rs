@@ -1,5 +1,7 @@
 use super::*;
-use crate::mutation_journal::{HistoricalAgentHome, HistoricalAgentOpen, HistoricalAgentRemoval};
+use layer3_adapter::wire::{
+    AgentCloseReceipt, AgentHomeReceipt, AgentHomeRemoveReceipt, AgentOpenReceipt,
+};
 use layer3_adapter::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot, WorktreeReceipt};
 
 fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json::Value)> {
@@ -52,7 +54,7 @@ fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json
         ),
         (
             create.clone(),
-            serde_json::to_value(HistoricalAgentHome {
+            serde_json::to_value(AgentHomeReceipt {
                 operation_id: create.operation_id,
                 request_sha256: create.request_sha256,
                 agent_id: AgentSlot::new(&agent),
@@ -62,7 +64,7 @@ fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json
         ),
         (
             open.clone(),
-            serde_json::to_value(HistoricalAgentOpen {
+            serde_json::to_value(AgentOpenReceipt {
                 operation_id: open.operation_id,
                 request_sha256: open.request_sha256,
                 agent_id: AgentSlot::new(&agent),
@@ -74,7 +76,7 @@ fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json
         ),
         (
             close.clone(),
-            serde_json::to_value(HistoricalAgentRemoval {
+            serde_json::to_value(AgentCloseReceipt {
                 operation_id: close.operation_id,
                 request_sha256: close.request_sha256,
                 agent_id: AgentSlot::new(&agent),
@@ -83,7 +85,7 @@ fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json
         ),
         (
             remove_home.clone(),
-            serde_json::to_value(HistoricalAgentRemoval {
+            serde_json::to_value(AgentHomeRemoveReceipt {
                 operation_id: remove_home.operation_id,
                 request_sha256: remove_home.request_sha256,
                 agent_id: AgentSlot::new(&agent),

@@ -9,17 +9,20 @@ use super::agent_operation_dispatch::{
 use super::agent_operation_service::operation_store_error;
 use super::queued_message::{
     queued_message_origin, QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS, QUEUED_MESSAGE_RECOVERY_CODE,
-    QUEUED_MESSAGE_RECOVERY_DETAIL,
+    QUEUED_MESSAGE_RECOVERY_DETAIL, QUEUED_MESSAGE_RECOVERY_EVENT_CLASS,
 };
-use super::store::{AgentStore, SandboxMutationGuard};
+use super::store::{
+    AgentStore, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
+    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
+};
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationFailure, AgentOperationIntent,
     AgentOperationReceipt, AgentOperationService, AgentStatus, QueuedMessageState, Sandbox,
-    SandboxStatus,
+    SandboxEventKind, SandboxWorkStep, TypedFailure,
 };
 
 impl AgentOperationService {
-    /// Dispatch an existing FIFO item once its parent has published Active.
+    /// Dispatch one exact FIFO queue item under a claimed sandbox lifecycle authority.
     pub async fn dispatch_lifecycle_queued_message(
         &self,
         sandbox: &Sandbox,
@@ -46,23 +49,83 @@ impl AgentOperationService {
         sandbox: &Sandbox,
         agent_id: &AgentId,
         queued_message_sequence: u64,
+        retry_at: String,
         at: String,
     ) -> Result<(), AgentOperationError> {
         let current = AgentStore::get_agent(self.store.as_ref(), agent_id)
             .await
             .map_err(operation_store_error)?
             .ok_or(AgentOperationError::NotFound)?;
-        let (next_agent, log) =
-            propose_stale_queue_recovery(sandbox, &current, queued_message_sequence, &at)?;
-        self.commit_admission(
-            &current,
-            next_agent,
-            vec![log],
-            at,
-            SandboxMutationGuard::capture(sandbox),
+        let queue_index =
+            require_stale_queue_dispatch(sandbox, &current, queued_message_sequence, &at)?;
+        let operation_sequence = current
+            .conversation
+            .operation
+            .as_ref()
+            .expect("the stale queue fence was validated")
+            .sequence;
+        let failure = AgentOperationFailure::new(
+            QUEUED_MESSAGE_RECOVERY_CODE,
+            QUEUED_MESSAGE_RECOVERY_DETAIL,
+            at.clone(),
+        )
+        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+
+        let mut next_agent = current.clone();
+        next_agent
+            .conversation
+            .operation
+            .as_mut()
+            .expect("the stale queue fence was validated")
+            .require_recovery(failure)
+            .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+        next_agent.conversation.queued_messages[queue_index]
+            .require_recovery()
+            .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+        let logs = vec![operation_log(&next_agent, operation_sequence)?];
+        next_agent.revision = current
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| AgentOperationError::Corrupt("agent revision overflow".into()))?;
+        next_agent.conversation.last_seq = current
+            .conversation
+            .last_seq
+            .checked_add(1)
+            .ok_or_else(|| AgentOperationError::Corrupt("agent log sequence overflow".into()))?;
+        next_agent.updated_at = at.clone();
+
+        let lease = sandbox
+            .work
+            .lease
+            .as_ref()
+            .ok_or(AgentOperationError::StaleWorkAuthority)?;
+        let mut next_sandbox = sandbox.clone();
+        next_sandbox
+            .retry_lifecycle(retry_at, &lease.holder, lease.fence, at.clone())
+            .map_err(|_| AgentOperationError::StaleWorkAuthority)?;
+        SandboxLifecycleExecutionStore::commit_sandbox_lifecycle(
+            self.store.as_ref(),
+            SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(sandbox),
+                sandbox: next_sandbox,
+                agents: vec![SandboxLifecycleAgentMutation {
+                    expected_revision: current.revision,
+                    agent: next_agent,
+                    logs,
+                }],
+                agent_scope: SandboxLifecycleAgentScope::Touched,
+                appended_at: at,
+                events: vec![SandboxEventKind::WorkStepFailed {
+                    step: SandboxWorkStep::RunLifecycleOperation,
+                    failure: TypedFailure {
+                        class: QUEUED_MESSAGE_RECOVERY_EVENT_CLASS.into(),
+                        detail: QUEUED_MESSAGE_RECOVERY_DETAIL.into(),
+                    },
+                }],
+            },
         )
         .await
-        .map(|_| ())
+        .map_err(operation_store_error)
     }
 
     async fn fence_lifecycle_queue_item(
@@ -121,14 +184,51 @@ impl AgentOperationService {
                 to: AgentStatus::Working,
             },
         ];
-        self.commit_admission(
-            &current,
-            next_agent,
-            logs,
-            at,
-            SandboxMutationGuard::capture(sandbox),
+        next_agent.conversation.last_seq = current
+            .conversation
+            .last_seq
+            .checked_add(
+                u64::try_from(logs.len()).map_err(|_| {
+                    AgentOperationError::Corrupt("agent log sequence overflow".into())
+                })?,
+            )
+            .ok_or_else(|| AgentOperationError::Corrupt("agent log sequence overflow".into()))?;
+
+        let lease = sandbox
+            .work
+            .lease
+            .as_ref()
+            .ok_or(AgentOperationError::StaleWorkAuthority)?;
+        let mut next_sandbox = sandbox.clone();
+        next_sandbox
+            .publish_lifecycle_queue_progress(&lease.holder, lease.fence, at.clone())
+            .map_err(|_| AgentOperationError::StaleWorkAuthority)?;
+        SandboxLifecycleExecutionStore::commit_sandbox_lifecycle(
+            self.store.as_ref(),
+            SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(sandbox),
+                sandbox: next_sandbox,
+                agents: vec![SandboxLifecycleAgentMutation {
+                    expected_revision: current.revision,
+                    agent: next_agent,
+                    logs,
+                }],
+                agent_scope: SandboxLifecycleAgentScope::Touched,
+                appended_at: at,
+                events: vec![
+                    SandboxEventKind::AgentStatusChanged {
+                        agent_id: current.id,
+                        from: AgentStatus::Ready,
+                        to: AgentStatus::Working,
+                    },
+                    SandboxEventKind::WorkStepCompleted {
+                        step: SandboxWorkStep::RunLifecycleOperation,
+                    },
+                ],
+            },
         )
-        .await?;
+        .await
+        .map_err(operation_store_error)?;
 
         let prompt_id = layer3_adapter::PromptIdentity::new(
             &target.conversation_id,
@@ -150,36 +250,6 @@ impl AgentOperationService {
     }
 }
 
-pub(super) fn propose_stale_queue_recovery(
-    sandbox: &Sandbox,
-    current: &Agent,
-    sequence: u64,
-    at: &str,
-) -> Result<(Agent, AgentLogKind), AgentOperationError> {
-    let queue_index = require_stale_queue_dispatch(sandbox, current, sequence, at)?;
-    let failure = AgentOperationFailure::new(
-        QUEUED_MESSAGE_RECOVERY_CODE,
-        QUEUED_MESSAGE_RECOVERY_DETAIL,
-        at,
-    )
-    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let mut next = current.clone();
-    let operation = next
-        .conversation
-        .operation
-        .as_mut()
-        .ok_or(AgentOperationError::Conflict)?;
-    operation
-        .require_recovery(failure)
-        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let operation_sequence = operation.sequence;
-    next.conversation.queued_messages[queue_index]
-        .require_recovery()
-        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let log = operation_log(&next, operation_sequence)?;
-    Ok((next, log))
-}
-
 fn require_stale_queue_dispatch(
     sandbox: &Sandbox,
     agent: &Agent,
@@ -188,9 +258,6 @@ fn require_stale_queue_dispatch(
 ) -> Result<usize, AgentOperationError> {
     if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
         return Err(AgentOperationError::NotFound);
-    }
-    if sandbox.status != SandboxStatus::Active {
-        return Err(AgentOperationError::StaleWorkAuthority);
     }
     let queue_index = agent
         .conversation
@@ -243,16 +310,14 @@ fn require_queue_dispatchable(
     if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
         return Err(AgentOperationError::NotFound);
     }
-    if sandbox.status != SandboxStatus::Active {
-        return Err(AgentOperationError::StaleWorkAuthority);
-    }
     if agent.status != AgentStatus::Ready {
         return Err(AgentOperationError::StatusConflict {
             status: agent.status,
         });
     }
     if agent.conversation.active_turn.is_some()
-        || !agent.work.is_settled()
+        || agent.work.step.is_pending()
+        || agent.work.lease.is_some()
         || agent.requested_stop_reason.is_some()
         || agent
             .conversation

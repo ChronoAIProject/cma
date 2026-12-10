@@ -88,26 +88,6 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             }
             SandboxAdmissionName::Allocate(base) => allocated_name(&state, &sandbox.owner, base),
         };
-        if sandbox.status == SandboxStatus::Provisioning && sandbox.operation_lease().is_none() {
-            let kind = if sandbox.runtime.is_some() {
-                crate::sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox
-            } else {
-                crate::sandbox::lifecycle::MajorOpKind::ProvisionSandbox
-            };
-            let admitted_at_ms = crate::seconds_from_rfc3339(&admission.event_at)
-                .and_then(|seconds| i64::try_from(seconds).ok())
-                .and_then(|seconds| seconds.checked_mul(1_000))
-                .unwrap_or(1);
-            let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
-                None,
-                format!("create:{}", sandbox.id),
-                kind,
-                "in-memory-admission".into(),
-                admitted_at_ms,
-            )
-            .ok_or(SandboxStoreError::Conflict)?;
-            sandbox.hydrate_operation_lease(Some(lease));
-        }
         let mut candidate = state.clone();
         let id = sandbox.id.clone();
         create_record!(candidate, sandboxes, id.clone(), sandbox.clone())?;
@@ -156,9 +136,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         let operation = sandbox
-            .in_flight_operation()
-            .filter(|lease| lease.op_kind == crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
-            .map(|lease| &lease.op_id);
+            .lifecycle
+            .operation
+            .as_ref()
+            .map(|operation| &operation.authority().operation_id);
         Ok(state
             .runtime_loss_images
             .get(&sandbox.id)
@@ -247,26 +228,18 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let Some(current) = state.sandboxes.get_mut(&claimed.id) else {
             return Ok(None);
         };
-        fn operation_fence(
-            sandbox: &Sandbox,
-        ) -> Option<(
-            &str,
-            crate::sandbox::lifecycle::MajorOpKind,
-            u64,
-            crate::sandbox::lifecycle::OpExecPhase,
-        )> {
-            sandbox.operation_lease().map(|lease| {
-                (
-                    lease.op_id.as_str(),
-                    lease.op_kind,
-                    lease.op_fence,
-                    lease.phase,
-                )
-            })
-        }
-        if current.status != claimed.status
+        if current.work.step != claimed.work.step
             || current.owner != claimed.owner
-            || operation_fence(current) != operation_fence(claimed)
+            || current
+                .lifecycle
+                .operation
+                .as_ref()
+                .map(|value| &value.authority().operation_id)
+                != claimed
+                    .lifecycle
+                    .operation
+                    .as_ref()
+                    .map(|value| &value.authority().operation_id)
             || current.retirement_archive_pending()
             || current.lifecycle.checkpoint_capture.is_some()
         {
@@ -319,11 +292,6 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .retain(|_, (sandbox_id, _, _)| sandbox_id != id);
         state.sandbox_events.remove(id);
         state.workspaces.retain(|_, row| &row.sandbox_id != id);
-        let state = &mut *state;
-        let workspaces = &state.workspaces;
-        state
-            .workspace_effects
-            .retain(|workspace_id, _| workspaces.contains_key(workspace_id));
         state.worktrees.retain(|_, row| &row.sandbox_id != id);
         state.agents.retain(|_, row| &row.sandbox_id != id);
         state

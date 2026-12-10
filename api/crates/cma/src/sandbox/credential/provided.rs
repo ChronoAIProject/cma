@@ -54,7 +54,7 @@ impl ManagedSandboxCredentials {
             .as_ref()
             .ok_or_else(|| CoreError::InvalidState("missing binding environment".into()))?
             .sandbox
-            .service_scopes;
+            .nyxid_services;
         let mut material =
             Self::provided_material(&binding.sandbox_id, &binding.owner, services, credential)?;
         material.source = binding.credential_source();

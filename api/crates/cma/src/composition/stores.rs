@@ -3,10 +3,7 @@ use std::sync::Arc;
 
 use crate::{config::Config, store::MongoStores};
 
-pub(super) async fn connect(
-    config: &Config,
-    worker_holder: &str,
-) -> Result<Arc<MongoStores>, String> {
+pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String> {
     // The one released-default authority, shared by every consumer of new work
     // and by every store copy handed out while the stores open.
     let released: Arc<dyn layer3_adapter::ReleasedRuntimeSource> =
@@ -61,6 +58,7 @@ pub(super) async fn connect(
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
+    sandbox_model.retirement_stop_wake_enabled = config.features.retirement_reauthorization;
     sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
     sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
@@ -121,7 +119,7 @@ pub(super) async fn connect(
             (*stores.sandbox_model)
                 .clone()
                 .enable_agent_ownership_with_admission(
-                    worker_holder.to_owned(),
+                    uuid::Uuid::new_v4().to_string(),
                     config.features.am_member_write_admission,
                 )
                 .await
@@ -159,8 +157,10 @@ pub(super) async fn connect(
                 ),
         );
     }
-    Arc::make_mut(&mut stores.sandbox_model).agent_command_admitted =
-        Some(Arc::new(tokio::sync::Notify::new()));
+    if config.features.pace_idle_agent_discovery {
+        Arc::make_mut(&mut stores.sandbox_model).agent_command_admitted =
+            Some(Arc::new(tokio::sync::Notify::new()));
+    }
     Arc::make_mut(&mut stores.agent_lifecycle).global_sandbox_limit = config.global_sandbox_limit;
     Ok(Arc::new(
         stores

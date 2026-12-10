@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 #[tokio::test]
@@ -71,17 +70,7 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
                 .unwrap();
                 original.lifecycle.home = Some(Box::new(home));
             }
-            let lease = ActiveOpLease::successor(
-                original.operation_lease(),
-                "retire-loss".into(),
-                MajorOpKind::RetireSandbox,
-                "fixture-worker".into(),
-                i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
-            )
-            .unwrap();
-            original
-                .begin_retirement(NOW.into(), lease.clone())
-                .unwrap();
+            original.begin_retirement(NOW.into()).unwrap();
             store
                 .lock()
                 .sandboxes
@@ -95,7 +84,7 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
             let retired_runtime = store.get_sandbox(&original.id).await.unwrap().unwrap();
             assert_eq!(retired_runtime.status, SandboxStatus::Retiring);
             assert!(retired_runtime.runtime.is_none());
-            assert_eq!(retired_runtime.in_flight_operation(), Some(&lease));
+            assert!(retired_runtime.lifecycle.operation.is_none());
             assert!(retired_runtime.lifecycle.checkpoint_capture.is_none());
             assert_eq!(
                 retired_runtime.lifecycle.checkpoints,
@@ -103,10 +92,7 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
             );
             assert_eq!(retired_runtime.lifecycle.home, original.lifecycle.home);
             assert_eq!(retired_runtime.credential, original.credential);
-            assert_eq!(
-                retired_runtime.operation_lease().unwrap().op_kind,
-                MajorOpKind::RetireSandbox
-            );
+            assert_eq!(retired_runtime.work.step, SandboxWorkStep::StopAgents);
             for before in [&live, &starting, &stopping] {
                 let after = store.get_agent(&before.id).await.unwrap().unwrap();
                 assert_eq!(after.status, AgentStatus::Stopped);
@@ -125,8 +111,8 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
                 );
                 assert_eq!(after.conversation.active_turn, None);
                 assert!(after.conversation.queued_messages.is_empty());
-                assert!(after.operation_lease().is_none());
-                assert!(after.work.is_settled());
+                assert_eq!(after.work.step, AgentWorkStep::None);
+                assert!(after.work.lease.is_none());
                 assert!(after.work.cleanup_debt.is_empty());
                 after.validate_conversation().unwrap();
             }

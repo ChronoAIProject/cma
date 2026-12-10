@@ -133,7 +133,9 @@ async fn settings_authorization_busy_queue_and_recovery_refuse_before_runtime_ef
                 .push(QueuedAgentMessage::new(1, "queued".into(), NOW.into()).unwrap());
         }
         if case == 4 {
-            ready.status = AgentStatus::Restarting;
+            ready
+                .work
+                .schedule(AgentWorkStep::PublishConnection, NOW.into());
         }
         store.create_agent(ready.clone()).await.unwrap();
         let (sender, inputs) = recording_sender(Ok(()));
@@ -204,6 +206,9 @@ async fn uncertain_settings_block_input_until_exact_replayed_settings_are_confir
     ));
     // A replacement process restores the exact serialized desired settings.
     saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    saved
+        .work
+        .schedule(AgentWorkStep::PublishConnection, NOW.into());
     saved.work.next_fence = 3;
     saved.work.lease = Some(AgentWorkLease {
         holder: WORKER.into(),

@@ -26,7 +26,10 @@ pub(super) async fn check_parent(
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let parent = read_sandbox(&document).map_err(ApplyError::Domain)?;
     if parent.owner != current.owner
-        || (parent.status != SandboxStatus::Active && !current.profile_bootstrap_is_ready(&parent))
+        || !matches!(
+            parent.status,
+            SandboxStatus::Installing | SandboxStatus::Active
+        )
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }

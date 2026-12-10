@@ -101,31 +101,26 @@ async fn lookup_failure_preserves_recovery_of_an_ambiguous_committed_command() {
     let test = fixture().await;
     let body = Some(json!({"text":"one"}));
     test.commands.unknown.store(true, Ordering::SeqCst);
-    // Keep the outer claim pending so retries still need the common ledger.
-    test.outer.fail_complete.store(true, Ordering::SeqCst);
-    let (status, problem) =
-        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
-            .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(problem["code"], "store_failed");
+    test.commands
+        .lose_recovery_read
+        .store(true, Ordering::SeqCst);
+    assert_eq!(
+        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     let original = records(&test).await;
     assert_eq!(original.len(), 1);
-
     assert_eq!(
-        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
-            .await,
-        (StatusCode::ACCEPTED, json!({"queued":true}))
+        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
     );
-    test.authority
-        .custody_unavailable
-        .store(true, Ordering::SeqCst);
-    let (status, problem) =
-        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
-            .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(problem["code"], "instance_service_unavailable");
-    test.authority
-        .custody_unavailable
+    assert_eq!(test.commands.reserves.load(Ordering::SeqCst), 1);
+    test.commands
+        .lookup_unavailable
         .store(false, Ordering::SeqCst);
     assert_eq!(
         agents_tests::json_response(&test.router, request("admin", "input", "one", body)).await,
@@ -161,38 +156,4 @@ async fn initial_body_validation_refusal_still_replays_its_exact_receipt() {
     }
     assert!(records(&test).await.is_empty());
     assert_eq!(test.commands.reserves.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn recovery_read_outage_keeps_the_original_command_and_key() {
-    let test = fixture().await;
-    let body = Some(json!({"text":"one"}));
-    test.commands.unknown.store(true, Ordering::SeqCst);
-    test.commands
-        .lose_recovery_read
-        .store(true, Ordering::SeqCst);
-    assert_eq!(
-        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
-            .await
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    let original = records(&test).await;
-    assert_eq!(original.len(), 1);
-    assert_eq!(
-        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
-            .await
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    assert_eq!(test.commands.reserves.load(Ordering::SeqCst), 1);
-    test.commands
-        .lookup_unavailable
-        .store(false, Ordering::SeqCst);
-    assert_eq!(
-        agents_tests::json_response(&test.router, request("admin", "input", "one", body)).await,
-        (StatusCode::ACCEPTED, json!({"queued":true}))
-    );
-    assert_eq!(records(&test).await, original);
-    assert_eq!(test.commands.reserves.load(Ordering::SeqCst), 1);
 }

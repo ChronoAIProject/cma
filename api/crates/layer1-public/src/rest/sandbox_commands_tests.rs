@@ -1,7 +1,4 @@
-use super::{
-    agents_tests as agents, instances_tests::runtime_update_tests::native_runtime_update_sandbox,
-    resource_access_tests, sandbox_commands_router,
-};
+use super::{agents_tests as agents, resource_access_tests, sandbox_commands_router};
 use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
@@ -101,10 +98,7 @@ impl Fixture {
     pub async fn new() -> Self {
         let store = Arc::new(InMemorySandboxStore::default());
         store
-            .create_sandbox(native_runtime_update_sandbox(
-                agents::sandbox("sbx_route", "owner-a"),
-                false,
-            ))
+            .create_sandbox(agents::sandbox("sbx_route", "owner-a"))
             .await
             .unwrap();
         let authority = Arc::new(Authority(Mutex::new(Ok(OrganizationRole::Admin))));

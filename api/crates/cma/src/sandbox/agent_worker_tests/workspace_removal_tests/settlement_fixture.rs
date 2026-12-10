@@ -1,368 +1,291 @@
 use super::*;
-use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use layer2_core::sandbox::store::{
+    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
+    AgentConnectionRecoveryRequest, AgentLogStore, AgentStore, AgentWorkDiscovery,
+    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationParents, AgentWorkerStore, Page,
+    PageRequest, SandboxStore, SandboxStoreError, WorkspaceStore, WorktreeStore,
+};
+use layer2_core::sandbox::{AgentLogEntry, Worktree};
+use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::RuntimeObservation;
+use layer3_adapter::wire::{
+    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireFailure,
+};
+use layer3_adapter::{AgentLaunch, ConversationChannel, RuntimeObservation};
 use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
 
-pub(super) async fn run_next_removal_pass(
-    worker: &WorkspaceWorker,
-    id: &WorkspaceId,
-) -> Result<(), SandboxStoreError> {
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
-
-    // Ordinary work may requeue before its numbered custody expires.
-    tokio::time::timeout(
-        ActiveOpLease::LEASE_DURATION + Duration::from_secs(5),
-        async {
-            loop {
-                if worker.run_one(id, SystemTime::now()).await? {
-                    return Ok(());
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        },
-    )
-    .await
-    .expect("Workspace removal did not resume after the numbered claim expired")
+pub(super) struct OwnerStopTestStore {
+    pub(super) inner: Arc<InMemorySandboxStore>,
+    pub(super) has_receipt: AtomicBool,
+    pub(super) receipt_failures: Mutex<VecDeque<SandboxStoreError>>,
+    pub(super) workspace_read_failures: Mutex<VecDeque<SandboxStoreError>>,
+    pub(super) publish_outcomes: Mutex<VecDeque<Result<AgentWorkPublication, SandboxStoreError>>>,
+    pub(super) try_publish_calls: AtomicUsize,
 }
 
-pub(super) async fn admit_ready_agent(harness: &Harness, key: &str) -> Agent {
-    use super::super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
-    use layer2_core::sandbox::store::AgentStartupPublication;
-
-    let agent = harness.admit(key, Vec::new()).await;
-    let claim = claim_memory_startup(harness, &agent).await;
-    let receipt = memory_startup_receipt(harness, &claim).await;
-    let published = harness
-        .store
-        .publish_startup_ready(&claim, &receipt, &rfc3339_at(SystemTime::now()))
-        .await
-        .unwrap();
-    assert_eq!(published, AgentStartupPublication::Committed);
-    let ready = harness.stored(&agent.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert!(ready.operation_lease().is_none());
-    ready
-}
-
-pub(super) async fn assert_new_child_refused(harness: &Harness, agent: &Agent) {
-    let result = harness
-        .store
-        .admit_agent(AgentAdmission {
-            binding: None,
-            created_by: None,
-            owner: harness.workspace.owner.clone(),
-            workspace_id: harness.workspace.id.clone(),
-            agent_id: AgentId::generate(),
-            worktree_id: WorktreeId::generate(),
-            profile: agent.profile.clone(),
-            capabilities: agent.capabilities.clone(),
-            title: None,
-            first_message: None,
-            origin: AgentOrigin::Manual,
-            creation_key: "after-removal".into(),
-            event_at: rfc3339_at(SystemTime::now()),
+impl OwnerStopTestStore {
+    pub(super) fn new(inner: Arc<InMemorySandboxStore>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            has_receipt: AtomicBool::new(true),
+            receipt_failures: Mutex::default(),
+            workspace_read_failures: Mutex::default(),
+            publish_outcomes: Mutex::default(),
+            try_publish_calls: AtomicUsize::new(0),
         })
-        .await;
-    assert!(matches!(result, Err(SandboxStoreError::WorkspaceNotReady)));
+    }
 }
 
-// The memory fixture has no shard-routed Agent dispatcher. Use its guarded
-// publication entry points with the real numbered receiver receipts.
-pub(super) async fn settle_memory_removal_control(harness: &Harness, id: &AgentId) {
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use layer2_core::sandbox::store::{AgentWorkMutation, VersionedWorktree};
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest, WorktreeTarget};
+#[async_trait::async_trait]
+impl SandboxStore for OwnerStopTestStore {
+    async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
+        self.inner.create_sandbox(sandbox).await
+    }
 
-    let store = &harness.store;
-    let mut current = harness.stored(id).await;
-    let admitted = current.operation_lease().unwrap();
-    let claim_at = admitted.lease_until_ms;
-    let lease = admitted
-        .take_over("workspace-removal-agent".into(), claim_at)
-        .unwrap();
-    let at = rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_millis(claim_at as u64));
-    current.hydrate_operation_lease(Some(lease.clone()));
-    current.revision += 1;
-    store
-        .save_agent(current.revision - 1, current.clone())
-        .await
-        .unwrap();
-    let mut tree = store
-        .get_worktree(&current.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let expected_tree_revision = tree.revision;
-    let runtime = harness
-        .adapter
-        .runtime_status(&harness.runtime)
-        .await
-        .unwrap();
-    let provenance = MutationProvenance {
-        originating_fence: lease.originating_fence(),
-        runtime: RuntimeIdentity {
-            sandbox_id: runtime.sandbox_id,
-            generation: runtime.generation,
-            home_identity: runtime.home_identity,
-            boot_id: runtime.boot_id,
-        },
-        workspace_id: Some(current.workspace_id.to_string()),
-    };
+    async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.inner.get_sandbox(id).await
+    }
 
-    let mut next = current.clone();
-    let mut logs = Vec::new();
-    let event;
-    let mut stop = None;
-    let mut purge = None;
-    let keys = lease.effect_keys(id.as_str());
-    let slot = AgentSlot::new(id.as_str());
-    if lease.op_kind == MajorOpKind::StopAgent {
-        let request = StopAgentRequest::new_v4(
-            lease.op_fence,
-            StopAgentPayload {
-                rt_op_id: keys.supervisor_operation_key("stop_agent").to_string(),
-                slot,
-            },
-            provenance,
-        );
-        stop = Some(
-            harness
-                .adapter
-                .stop_agent(&harness.runtime, &request)
-                .await
-                .unwrap(),
-        );
-        logs.extend(next.settle_owner_stop(&at).unwrap());
-        next.work.settle(at.clone());
-        next.transition(
-            AgentStatus::Stopped,
-            at.clone(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-        if tree.status == WorktreeStatus::Creating {
-            tree.transition(WorktreeStatus::Failed).unwrap();
+    async fn save_sandbox(
+        &self,
+        expected_revision: u64,
+        sandbox: Sandbox,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner.save_sandbox(expected_revision, sandbox).await
+    }
+
+    async fn list_sandboxes(
+        &self,
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        self.inner.list_sandboxes(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl WorkspaceStore for OwnerStopTestStore {
+    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
+        self.inner.create_workspace(workspace).await
+    }
+
+    async fn get_workspace(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        if let Some(error) = self.workspace_read_failures.lock().unwrap().pop_front() {
+            return Err(error);
         }
-        logs.push(AgentLogKind::Stopped {
-            reason: AgentStopReason::Owner.as_str().into(),
-        });
-        event = SandboxEventKind::AgentStatusChanged {
-            agent_id: id.clone(),
-            from: AgentStatus::Stopping,
-            to: AgentStatus::Stopped,
-        };
-    } else {
-        assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
-        let request = PurgeAgentSlotRequest::new_v4(
-            lease.op_fence,
-            PurgeAgentSlotPayload {
-                rt_op_id: keys
-                    .supervisor_operation_key("purge_agent_slot")
-                    .to_string(),
-                slot,
-                worktree: Some(WorktreeTarget {
-                    workspace: harness.workspace.name.clone(),
-                    name: tree.name.clone(),
-                }),
-            },
-            provenance,
-        );
-        purge = Some(
-            harness
-                .adapter
-                .purge_agent_slot(&harness.runtime, &request)
-                .await
-                .unwrap(),
-        );
-        next.work.cleanup_debt.clear();
-        next.work.settle(at.clone());
-        next.transition(AgentStatus::Deleted, at.clone(), None)
-            .unwrap();
-        tree.status = WorktreeStatus::Removed;
-        tree.revision += 1;
-        logs.push(AgentLogKind::Deleted);
-        event = SandboxEventKind::AgentDeleted {
-            agent_id: id.clone(),
-        };
+        self.inner.get_workspace(id).await
     }
 
-    next.conversation.last_seq += logs.len() as u64;
-    let mutation = AgentWorkMutation {
-        expected_agent_revision: current.revision,
-        holder: lease.owner_member,
-        fence: lease.op_fence,
-        agent: next,
-        worktree: (tree.revision != expected_tree_revision).then_some(VersionedWorktree {
-            expected_revision: expected_tree_revision,
-            worktree: tree,
-        }),
-        appended_at: at,
-        sandbox_event: Some(event),
-        agent_logs: logs,
-    };
-    if let Some(receipt) = stop.as_ref() {
-        store.commit_agent_stop(mutation, receipt).unwrap();
-    } else {
-        store
-            .commit_agent_delete(mutation, purge.as_ref().unwrap())
-            .unwrap();
+    async fn save_workspace(
+        &self,
+        expected_revision: u64,
+        workspace: Workspace,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner
+            .save_workspace(expected_revision, workspace)
+            .await
+    }
+
+    async fn list_workspaces(
+        &self,
+        sandbox_id: &SandboxId,
+        page: &PageRequest,
+    ) -> Result<Page<Workspace>, SandboxStoreError> {
+        self.inner.list_workspaces(sandbox_id, page).await
     }
 }
 
-#[tokio::test]
-async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
-    use layer2_core::sandbox::store::{WorkspaceAdmission, WorkspaceAdmissionKind};
-    use layer2_core::sandbox::WorktreeStatus;
+#[async_trait::async_trait]
+impl WorktreeStore for OwnerStopTestStore {
+    async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
+        self.inner.create_worktree(worktree).await
+    }
 
-    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let store = &harness.store;
-    let now = SystemTime::now();
-    let at = rfc3339_at(now);
-    let agent = harness.admit("offline-removal", Vec::new()).await;
-    let original = store
-        .get_workspace(&harness.workspace.id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut tree = store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let checkout = tree.path.clone();
-    tree.path = format!("{}/.worktrees/substitute", original.path);
-    tree.revision += 1;
-    store
-        .save_worktree(tree.revision - 1, tree.clone())
-        .await
-        .unwrap();
+    async fn get_worktree(&self, id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError> {
+        self.inner.get_worktree(id).await
+    }
 
-    let paused = super::cascade_regression_tests::guarded_pause(&harness, now).await;
-    assert_eq!(
-        harness.stored(&agent.id).await.status,
-        AgentStatus::Starting
-    );
-    let request_count = harness.backend.requests().await.len();
-    let before_events = store.sandbox_events(&paused.id, 0, 100).await.unwrap();
-    assert!(matches!(
-        store
-            .begin_workspace_removal(&original.id, &original.owner, at.clone())
-            .await,
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-    assert_eq!(
-        store.get_workspace(&original.id).await.unwrap().as_ref(),
-        Some(&original)
-    );
-    assert!(store
-        .pending_workspace_removal_paths(&paused)
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        store.sandbox_events(&paused.id, 0, 100).await.unwrap(),
-        before_events
-    );
+    async fn save_worktree(
+        &self,
+        expected_revision: u64,
+        worktree: Worktree,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner.save_worktree(expected_revision, worktree).await
+    }
 
-    tree.path = checkout;
-    tree.revision += 1;
-    store.save_worktree(tree.revision - 1, tree).await.unwrap();
-    let removed = store
-        .begin_workspace_removal(&original.id, &original.owner, at.clone())
-        .await
-        .unwrap();
-    assert_eq!(removed.status, WorkspaceStatus::Removed);
-    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
-    assert_eq!(
-        store
-            .get_worktree(&agent.worktree_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        WorktreeStatus::Removed
-    );
-    let mut expected = vec![
-        (original.id.to_string(), original.path.clone()),
-        (
-            agent.id.to_string(),
-            format!("/home/cma/.cma/agents/{}/home", agent.id),
-        ),
-    ];
-    expected.sort_unstable();
-    assert_eq!(
-        store.pending_workspace_removal_paths(&paused).unwrap(),
-        expected
-    );
-    let mut different_home = paused.clone();
-    different_home.lifecycle.home = None;
-    assert_eq!(
-        store.pending_workspace_removal_paths(&different_home),
-        Err(SandboxStoreError::Conflict)
-    );
-
-    let successor = preparing_workspace(&harness, &original.name, &at);
-    assert_ne!(successor.id, original.id);
-    assert_eq!(successor.path, original.path);
-    store
-        .admit_workspace(WorkspaceAdmission {
-            binding: None,
-            workspace: successor.clone(),
-            kind: WorkspaceAdmissionKind::Manual,
-            event_at: at.clone(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        store
-            .begin_workspace_removal(&original.id, &original.owner, at)
-            .await
-            .unwrap(),
-        removed
-    );
-    assert_eq!(
-        store.get_workspace(&successor.id).await.unwrap(),
-        Some(successor)
-    );
-    let current = store.get_sandbox(&paused.id).await.unwrap().unwrap();
-    assert_eq!(
-        store.pending_workspace_removal_paths(&current).unwrap(),
-        expected
-    );
-    assert_eq!(
-        store
-            .sandbox_events(&current.id, 0, 100)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|event| {
-                matches!(&event.kind, SandboxEventKind::WorkspaceRemoved { workspace_id }
-                if workspace_id == &original.id)
-            })
-            .count(),
-        1
-    );
-    assert_eq!(harness.backend.requests().await.len(), request_count);
+    async fn list_worktrees(
+        &self,
+        workspace_id: &WorkspaceId,
+        page: &PageRequest,
+    ) -> Result<Page<Worktree>, SandboxStoreError> {
+        self.inner.list_worktrees(workspace_id, page).await
+    }
 }
 
-pub(super) enum StopFault {
-    ProviderUnavailable,
-    AcknowledgementLost,
-    StaleAcknowledgement,
-    WorkspaceRevisionChanged {
-        store: Arc<crate::store::MongoSandboxStore>,
-        workspace: Box<Workspace>,
-    },
-    PublicationAborted {
-        client: mongodb::Client,
-        app_name: String,
-    },
+#[async_trait::async_trait]
+impl AgentStore for OwnerStopTestStore {
+    async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.inner.create_agent(agent).await
+    }
+
+    async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.inner.get_agent(id).await
+    }
+
+    async fn save_agent(
+        &self,
+        expected_revision: u64,
+        agent: Agent,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner.save_agent(expected_revision, agent).await
+    }
+
+    async fn list_agents(
+        &self,
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Agent>, SandboxStoreError> {
+        self.inner.list_agents(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentLogStore for OwnerStopTestStore {
+    async fn append_agent_log(
+        &self,
+        agent_id: &AgentId,
+        appended_at: String,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        self.inner
+            .append_agent_log(agent_id, appended_at, kind)
+            .await
+    }
+
+    async fn agent_log(
+        &self,
+        agent_id: &AgentId,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.inner.agent_log(agent_id, after, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentWorkerStore for OwnerStopTestStore {
+    async fn has_owner_stop_receipt(&self, agent: &Agent) -> Result<bool, SandboxStoreError> {
+        if let Some(error) = self.receipt_failures.lock().unwrap().pop_front() {
+            return Err(error);
+        }
+        Ok(self.has_receipt.load(Ordering::SeqCst)
+            && agent.requested_stop_reason == Some(AgentStopReason::Owner)
+            && agent
+                .work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.step == AgentWorkStep::CloseProcess))
+    }
+
+    async fn try_publish_agent_work(
+        &self,
+        mutation: AgentWorkMutation,
+        parents: AgentWorkPublicationParents,
+    ) -> Result<AgentWorkPublication, SandboxStoreError> {
+        self.try_publish_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(outcome) = self.publish_outcomes.lock().unwrap().pop_front() {
+            return outcome;
+        }
+        let sandbox = self
+            .inner
+            .get_sandbox(&mutation.agent.sandbox_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let workspace = self
+            .inner
+            .get_workspace(&mutation.agent.workspace_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let worktree = self
+            .inner
+            .get_worktree(&mutation.agent.worktree_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        if sandbox.revision != parents.sandbox_revision
+            || workspace.revision != parents.workspace_revision
+            || worktree.revision != parents.worktree_revision
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        self.inner.commit_agent_work(mutation).await?;
+        Ok(AgentWorkPublication::Published)
+    }
+
+    async fn live_agent_connections(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
+        self.inner.live_agent_connections(page).await
+    }
+
+    async fn schedule_agent_connection_recovery(
+        &self,
+        request: AgentConnectionRecoveryRequest,
+    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
+        self.inner.schedule_agent_connection_recovery(request).await
+    }
+
+    async fn due_agent_work_filtered(
+        &self,
+        now: &str,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        self.inner.due_agent_work_filtered(now, limit, filter).await
+    }
+
+    async fn claim_agent_work(
+        &self,
+        id: &AgentId,
+        holder: &str,
+        now: String,
+        lease_expires_at: String,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        self.inner
+            .claim_agent_work(id, holder, now, lease_expires_at)
+            .await
+    }
+
+    async fn commit_agent_work(
+        &self,
+        mutation: AgentWorkMutation,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner.commit_agent_work(mutation).await
+    }
 }
 
 pub(super) struct ProofTestBackend {
     pub(super) backend: InMemoryHostedBackend,
-    pub(super) faults: Arc<Mutex<VecDeque<StopFault>>>,
+    pub(super) restart_supported: AtomicBool,
+    pub(super) status_failures: Mutex<VecDeque<AdapterError>>,
+    pub(super) close_proof_failures: Mutex<VecDeque<Result<WireFailure, AdapterError>>>,
+    pub(super) close_proofs: AtomicUsize,
+}
+
+impl ProofTestBackend {
+    pub(super) fn new(backend: InMemoryHostedBackend) -> Arc<Self> {
+        Arc::new(Self {
+            backend,
+            restart_supported: AtomicBool::new(false),
+            status_failures: Mutex::default(),
+            close_proof_failures: Mutex::default(),
+            close_proofs: AtomicUsize::new(0),
+        })
+    }
 }
 
 #[async_trait::async_trait]
@@ -387,62 +310,41 @@ impl HostedBackend for ProofTestBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        self.backend.exchange(handle, request).await
+        if let RequestFrame::ProveAgentProcessClosed(proof) = &request {
+            self.close_proofs.fetch_add(1, Ordering::SeqCst);
+            if let Some(injected) = self.close_proof_failures.lock().unwrap().pop_front() {
+                return match injected {
+                    Ok(failure) => Ok(ResponseFrame::Failure(failure)),
+                    Err(error) => Err(error),
+                };
+            }
+            return Ok(ResponseFrame::ProveAgentProcessClosed(proof.clone()));
+        }
+        if matches!(request, RequestFrame::RuntimeStatus(_)) {
+            if let Some(error) = self.status_failures.lock().unwrap().pop_front() {
+                return Err(error);
+            }
+        }
+        match self.backend.exchange(handle, request).await? {
+            ResponseFrame::RuntimeStatus(mut status) => {
+                status.agent_process_restart = self.restart_supported.load(Ordering::SeqCst);
+                Ok(ResponseFrame::RuntimeStatus(status))
+            }
+            response => Ok(response),
+        }
     }
 
-    async fn exchange_mutation(
+    async fn open_agent(
         &self,
         handle: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        if !matches!(request, HostedMutation::Stop(_)) {
-            return self.backend.exchange_mutation(handle, request).await;
-        }
-        let fault = self.faults.lock().unwrap().pop_front();
-        if matches!(fault, Some(StopFault::ProviderUnavailable)) {
-            return Err(AdapterError::Unavailable("runtime Stop timed out".into()));
-        }
-        let mut receipt = self.backend.exchange_mutation(handle, request).await?;
-        match fault {
-            Some(StopFault::AcknowledgementLost) => {
-                return Err(AdapterError::Unavailable(
-                    "Stop acknowledgement was lost".into(),
-                ));
-            }
-            Some(StopFault::StaleAcknowledgement) => {
-                let HostedMutationReceipt::Stop(acknowledgement) = &mut receipt else {
-                    unreachable!("Stop must return a typed Stop acknowledgement");
-                };
-                acknowledgement.authority_fence -= 1;
-            }
-            Some(StopFault::WorkspaceRevisionChanged {
-                store,
-                mut workspace,
-            }) => {
-                let revision = workspace.revision;
-                workspace.revision += 1;
-                store.save_workspace(revision, *workspace).await.unwrap();
-            }
-            Some(StopFault::PublicationAborted { client, app_name }) => {
-                use mongodb::bson::doc;
-                client
-                    .database("admin")
-                    .run_command(doc! {
-                        "configureFailPoint": "failCommand",
-                        "mode": {"times": 1},
-                        "data": {
-                            "appName": app_name,
-                            "failCommands": ["commitTransaction"],
-                            "errorCode": 112_i32,
-                            "errorLabels": ["TransientTransactionError"],
-                        },
-                    })
-                    .await
-                    .unwrap();
-            }
-            None | Some(StopFault::ProviderUnavailable) => {}
-        }
-        Ok(receipt)
+        launch: FencedRequest<AgentLaunch>,
+        resume: Option<String>,
+        settings: HostedAgentOpenSettings,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        self.backend
+            .open_agent(handle, launch, resume, settings, updates)
+            .await
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {

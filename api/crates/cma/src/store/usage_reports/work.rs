@@ -17,39 +17,19 @@ impl ReportingStore {
     ) -> Result<Option<ReportLease>> {
         let at = now();
         self.check_circuit(at)?;
-        // Retained jobs use different states so predecessor workers cannot
-        // claim them and replace their fixed retention with the legacy TTL.
-        let filter = doc! {"logical_expires_at":{"$gt":at as i64},"$or":[
-        {"state":"pending"},{"state":"running","lease_until":{"$lte":at as i64}},
-        {"kind":views::VIEW_KIND,"state":"view_pending"},
-        {"kind":views::VIEW_KIND,"state":"view_running","lease_until":{"$lte":at as i64}}]};
-        if self
-            .collection(JOBS)
-            .find_one(filter.clone())
-            .projection(doc! {"_id": 1})
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?
-            .is_none()
-        {
-            return Ok(None);
-        }
         if !self.lease(slot, holder, 70).await? {
             return Ok(None);
         }
-        let d = self
-            .collection(JOBS)
-            .find_one_and_update(
-                filter,
-                vec![doc! {"$set":{"state":{"$cond":[{"$eq":["$kind",views::VIEW_KIND]},"view_running","running"]},
+        // Retained jobs use different states so predecessor workers cannot
+        // claim them and replace their fixed retention with the legacy TTL.
+        let d=self.collection(JOBS).find_one_and_update(doc!{"logical_expires_at":{"$gt":at as i64},"$or":[
+            {"state":"pending"},{"state":"running","lease_until":{"$lte":at as i64}},
+            {"kind":views::VIEW_KIND,"state":"view_pending"},
+            {"kind":views::VIEW_KIND,"state":"view_running","lease_until":{"$lte":at as i64}}]},
+            vec![doc!{"$set":{"state":{"$cond":[{"$eq":["$kind",views::VIEW_KIND]},"view_running","running"]},
                 "lease_holder":holder,"lease_until":(at+70) as i64,"bytes":0_i64,
-                "generation":{"$add":["$generation",1_i64]}}}],
-            )
-            .sort(doc! {"created_at":1})
-            .return_document(ReturnDocument::After)
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?;
+                "generation":{"$add":["$generation",1_i64]}}}])
+            .sort(doc!{"created_at":1}).return_document(ReturnDocument::After).max_time(DB_DEADLINE).await.map_err(unavailable)?;
         let Some(d) = d else {
             self.release(slot, holder).await?;
             return Ok(None);

@@ -22,7 +22,7 @@ def fixture_receipt(**changes):
     from staging_cd_contract import GROUP, SCHEMA
     identity = fixture_identity(**changes)
     contract = ({"schema": SCHEMA, "source": identity["source"],
-                 "runtime_contract": "4", "bootstrap": "1", "home_layout": "2"}
+                 "runtime_contract": "3", "bootstrap": "1", "home_layout": "2"}
                 if identity["component"] in GROUP else None)
     return published_receipt(identity, "sha256:" + "d" * 64, "e" * 64,
                              {"detected": 3, "blocking": 0, "advisory": 2, "reviewed": 1, "allowlisted": 0},
@@ -33,7 +33,7 @@ def fixture_runtime_receipt(component="runtime", **changes):
     receipt = fixture_receipt(component=component, **changes)
     receipt["runtime_smoke"] = {"schema": "cma-runtime-smoke-v1", "source": receipt["source"],
         "digest": receipt["digest"], "archive": receipt["archive"], "evidence": "f" * 64,
-        "scope": "local-contract-4-no-provider-or-model", "passed": True}
+        "scope": "local-contract-3-no-provider-or-model", "passed": True}
     return receipt
 
 

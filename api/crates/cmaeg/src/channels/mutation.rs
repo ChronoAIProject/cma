@@ -7,9 +7,6 @@ use cmaeg_core::{
     seal::MasterKeyRing,
 };
 
-/// Only an explicitly retired provider binding admits this owner-read cleanup.
-pub(super) const PRUNE_RETIRED_BINDING: &str = "prune-retired-binding";
-
 pub(crate) fn enabled_from_env() -> Result<bool, crate::ConfigError> {
     crate::config::channel_mutation_custody_enabled()
 }
@@ -85,7 +82,6 @@ impl Reservation {
         desired.mutation = None;
         let mut completed = Vec::new();
         let held = records.channel_mutation_custody()
-            || intent.fingerprint == PRUNE_RETIRED_BINDING
             || current.mutation.is_some()
             || super::update_replay::Replay::is_keyed_fingerprint(&intent.fingerprint);
         if let Some(previous) = &current.mutation {

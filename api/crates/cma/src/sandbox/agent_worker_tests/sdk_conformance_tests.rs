@@ -25,7 +25,6 @@ use crate::projections::{AgentProjectionServices, UnavailableSandboxResources};
 mod approval_tests;
 mod binding_tests;
 mod bootstrap_tests;
-pub(super) use bootstrap_tests::ScopedBootstrap;
 mod cancellation_tests;
 mod cross_interface_tests;
 mod mongo_tests;
@@ -154,7 +153,7 @@ impl TestServer {
 }
 
 async fn start_server(port: u16) -> TestServer {
-    let harness = Arc::new(Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await);
+    let harness = Arc::new(Harness::new(Arc::new(EmptyAgentSkillResolver)).await);
     let (router, command_worker) = conversation_router(&harness).await;
     let (shutdown, receiver) = oneshot::channel();
     let shutdown = Arc::new(Mutex::new(Some(shutdown)));
@@ -237,73 +236,6 @@ async fn conversation_router(
     conversation_router_with_probe(harness, None, "official-sdk-command-worker").await
 }
 
-pub(super) async fn command_worker_for_startup<S: FixtureStore>(
-    harness: &Harness<S>,
-    holder: &str,
-) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
-    let (_, context) = projection_components(harness, None).await;
-    v2_tests::command_worker_for_live_registry(harness, context, holder)
-}
-
-pub(in crate::sandbox) fn command_worker_for_retained_startup(
-    store: Arc<crate::store::MongoSandboxStore>,
-    registry: Arc<LiveAgentRegistry>,
-    sandbox: &Sandbox,
-    workspace: &Workspace,
-    agent: &Agent,
-    holder: &str,
-) -> Arc<layer2_core::sandbox::agent_io::AgentCommandWorker> {
-    use layer2_core::resource_access::ResourceAccessService;
-    use layer2_core::sandbox::agent_io::AgentCommandWorker;
-    use layer2_core::sandbox::{AgentService, FixedSandboxCredentialPrerequisite};
-
-    let profiles = Arc::new(InMemoryProfileStore::default());
-    let defaults = PlatformDefaults {
-        sandbox_profile: SandboxProfileRef::new(
-            sandbox.profile.id.clone(),
-            sandbox.profile.revision,
-        ),
-        workspace_profile: WorkspaceProfileRef::new(
-            workspace.profile.id.clone(),
-            workspace.profile.revision,
-        ),
-        agent_profile: AgentProfileRef::new(agent.profile.id.clone(), agent.profile.revision),
-    };
-    let context = AgentContextService::new(
-        SandboxService::new(
-            store.clone(),
-            profiles.clone(),
-            SandboxPolicy::default(),
-            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-        ),
-        WorkspaceService::new(store.clone(), profiles.clone()),
-        AgentService::new(
-            store.clone(),
-            profiles.clone(),
-            registry.clone(),
-            agent.capabilities.clone(),
-        ),
-        profiles,
-        Arc::new(defaults),
-    );
-    let authority = Arc::new(v2_tests::Authority(agent.owner.clone()));
-    let operations = AgentOperationService::new(store.clone(), registry);
-    let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
-    AgentCommandWorker::new(
-        store.clone(),
-        Arc::new(crate::commands::ResourceCommandExecution {
-            source_guard: None,
-            authority,
-            access,
-            store,
-            operations,
-            context,
-        }),
-        holder.into(),
-    )
-    .unwrap()
-}
-
 async fn conversation_router_with_probe<S: FixtureStore>(
     harness: &Harness<S>,
     probe: Option<Arc<runtime_tests::RuntimeProbe>>,
@@ -315,12 +247,6 @@ async fn conversation_router_with_probe<S: FixtureStore>(
     let (services, context) = projection_components(harness, probe).await;
     v2_tests::compose(harness, services, context, worker_holder)
 }
-pub(super) async fn startup_projection_components<S: FixtureStore>(
-    harness: &Harness<S>,
-) -> (AgentProjectionServices, Arc<AgentContextService>) {
-    projection_components(harness, None).await
-}
-
 async fn projection_components<S: FixtureStore>(
     harness: &Harness<S>,
     probe: Option<Arc<runtime_tests::RuntimeProbe>>,
@@ -395,20 +321,7 @@ async fn projection_components<S: FixtureStore>(
     (services, context)
 }
 
-async fn ready_sdk_agent(key: &str) -> (Harness, Agent) {
-    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-    let admitted = harness.admit(key, vec![]).await;
-    let claim = super::startup_scheduling_tests::claim_memory_startup(&harness, &admitted).await;
-    publish_sdk_startup(&harness, claim).await;
-    let ready = harness.stored(&admitted.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert!(ready.operation_lease().is_none());
-    (harness, ready)
-}
-
 async fn drive_agent_readiness(harness: Arc<Harness>) {
-    use super::startup_scheduling_tests::try_claim_memory_startup;
-
     loop {
         let agents = harness
             .store
@@ -417,79 +330,16 @@ async fn drive_agent_readiness(harness: Arc<Harness>) {
             .unwrap();
         assert!(agents.next.is_none(), "SDK fixture exceeded one owner page");
         for agent in agents.items {
-            let Some(claim) = try_claim_memory_startup(&harness, &agent).await else {
-                continue;
-            };
-            publish_sdk_startup(&harness, claim).await;
+            if agent.status == AgentStatus::Starting
+                || agent.work.step == AgentWorkStep::PublishConnection
+            {
+                harness
+                    .worker
+                    .run_one(&agent.id, SystemTime::now())
+                    .await
+                    .unwrap();
+            }
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-}
-
-async fn publish_sdk_startup(
-    harness: &Harness,
-    claim: layer2_core::sandbox::store::AgentStartupClaim,
-) {
-    use layer2_core::sandbox::store::AgentStartupPublication;
-    use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
-    use layer3_adapter::{AgentOpenRequest, ConversationId};
-
-    use super::startup_scheduling_tests::memory_startup_receipt;
-
-    let proof = memory_startup_receipt(harness, &claim).await;
-    assert_eq!(
-        harness
-            .store
-            .publish_startup_ready(&claim, &proof, &rfc3339_at(SystemTime::now()))
-            .await
-            .unwrap(),
-        AgentStartupPublication::Committed
-    );
-    let options = crate::sandbox::runtime_options(&claim.agent, &claim.sandbox, &claim.worktree);
-    let binding = claim.sandbox.runtime.as_ref().unwrap();
-    let identity = HostedAttachmentIdentity {
-        runtime: harness.runtime.clone(),
-        slot: options.slot.clone(),
-        authority_fence: proof.authority_fence,
-        boot_id: binding.boot_id.clone().unwrap(),
-        rt_op_id: proof.effect_key.clone(),
-        conversation_id: ConversationId::new(proof.conversation_id.as_str()),
-        stream_id: None,
-    };
-    let request = AgentOpenRequest::new(
-        &proof.effect_key,
-        options,
-        Some(proof.conversation_id.clone()),
-    );
-    let (updates, receive) = mpsc::channel(256);
-    let channel = with_hosted_attachment_identity(
-        identity,
-        harness.adapter.reconnect_agent(
-            &harness.runtime,
-            proof.authority_fence,
-            &request,
-            &proof.conversation_id,
-            updates,
-        ),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        channel.conversation_id.as_deref(),
-        Some(proof.conversation_id.as_str())
-    );
-    let attachment = harness
-        .registry
-        .attach(
-            claim.agent.id,
-            proof.conversation_id,
-            proof.runtime_generation,
-            proof.authority_fence,
-            claim.agent.capabilities,
-            channel.input,
-            receive,
-            harness.updates.clone(),
-        )
-        .unwrap();
-    harness.registry.publish_and_activate(&attachment).unwrap();
 }

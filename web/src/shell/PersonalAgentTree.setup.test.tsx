@@ -3,7 +3,10 @@ import { expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
 import { Tree, type TreeProps } from './Tree';
 
-function draw(overrides: Partial<TreeProps> = {}, status: 'provisioning' = 'provisioning') {
+function draw(
+  overrides: Partial<TreeProps> = {},
+  status: 'provisioning' | 'installing' = 'installing',
+) {
   return (
     <Tree
       viewerId="owner"
@@ -30,7 +33,7 @@ function draw(overrides: Partial<TreeProps> = {}, status: 'provisioning' = 'prov
   );
 }
 
-it.each(['provisioning'] as const)(
+it.each(['provisioning', 'installing'] as const)(
   'offers the verified %s parent without dispatching an Agent command',
   (status) => {
     const onNavigate = vi.fn(),
@@ -55,7 +58,7 @@ it.each([{ viewerId: 'other-owner' }, { refreshError: 'Checking status' }])(
 );
 
 it('does not offer a parent whose identity differs from the Agent summary', () => {
-  const items = navigationFixture('provisioning', 'starting').map((item) => ({
+  const items = navigationFixture('installing', 'starting').map((item) => ({
     ...item,
     sandbox: { ...item.sandbox, id: 'sbx_other', owner: 'owner' },
   }));

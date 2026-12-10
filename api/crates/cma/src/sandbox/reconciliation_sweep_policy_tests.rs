@@ -6,7 +6,7 @@ use layer2_core::{
 use std::sync::{Arc, Mutex};
 
 #[path = "reconciliation_explicit_update_policy_tests.rs"]
-pub(in crate::sandbox::reconciliation::sweep) mod explicit_updates;
+mod explicit_updates;
 
 struct Settings(Mutex<Option<StoredPlatformSettings>>);
 
@@ -77,22 +77,14 @@ async fn disabled_and_grace_sweeps_finish_without_scanning_pause_candidates() {
     let at = now();
     assert!(reconciler.run_due(at).await.unwrap());
     assert!(!store.keys("authority").is_empty());
-    // With automatic pause off, the sweep still pages candidates once so a
-    // queued explicit update is found, but it never schedules a pause.
-    assert_eq!(store.keys("candidates"), ["start", "sbx_001"]);
+    assert!(store.keys("candidates").is_empty());
     assert!(store.keys("pause").is_empty());
-    assert!(store.pauses.lock().unwrap().is_empty());
     enable(&settings, at, 900);
     assert!(reconciler
         .run_due(at + Duration::from_secs(899))
         .await
         .unwrap());
-    assert_eq!(
-        store.keys("candidates"),
-        ["start", "sbx_001", "start", "sbx_001"]
-    );
-    assert!(store.keys("pause").is_empty());
-    assert!(store.pauses.lock().unwrap().is_empty());
+    assert!(store.keys("candidates").is_empty());
     assert!(reconciler.progress.lock().await.is_none());
 
     let eligible_at = at + Duration::from_secs(900);
@@ -244,49 +236,22 @@ async fn platform_spend_is_evaluated_even_when_an_earlier_sweep_phase_keeps_fail
 }
 
 /// An Active, bound copy of a fixture candidate, valid for the pause store.
-/// Pausing requires a retained persistent Home and the bound boot identity, so
-/// the copy carries both.
-pub(in crate::sandbox::reconciliation::sweep) fn active(
-    index: usize,
-    always_on: bool,
-) -> layer2_core::sandbox::Sandbox {
+fn active(index: usize, always_on: bool) -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{
-        RuntimeBinding, SandboxCredentialAuthority, SandboxHome, SandboxStatus, SandboxWorkState,
+        RuntimeBinding, SandboxCredentialAuthority, SandboxStatus, SandboxWorkState,
+        SandboxWorkStep,
     };
-    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
     let mut value = fixtures::sandbox(index);
     let at = value.created_at.clone();
     value.status = SandboxStatus::Active;
-    value.hydrate_operation_lease(None);
     value.profile.always_on = always_on.then_some(true);
     value.runtime = Some(RuntimeBinding {
-        boot_id: Some("b".repeat(32)),
+        boot_id: None,
         runtime_id: format!("runtime-{index}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: at.clone(),
     });
-    let mut home = SandboxHome::reserve(
-        &value.id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture-storage".into(),
-            capacity_gib: 8,
-            template_name: "fixture-template".into(),
-            template_generation: "fixture-seed".into(),
-        },
-    )
-    .unwrap();
-    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "fixture-home-generation".into(),
-    })
-    .unwrap();
-    value.lifecycle.home = Some(Box::new(home));
     value.lifecycle.runtime_generation_high_water = 1;
     value.credential.key_generation = 1;
     value.credential.delivered = true;
@@ -298,7 +263,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn active(
         expires_at: "2026-10-05T00:00:00Z".into(),
         grant_fingerprint: "a".repeat(64),
     });
-    value.work = SandboxWorkState::settled(at);
+    value.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, at);
     value
 }
 
@@ -346,7 +311,9 @@ async fn the_platform_spend_phase_pauses_keep_alive_and_agentless_sandboxes() {
 async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_restarted() {
     for stopped in [false, true] {
         let (store, reconciler, settings) = live().await;
-        let reconciler = reconciler.with_platform_spend(Arc::new(Platform(Some(stopped))));
+        let reconciler = reconciler
+            .with_runtime_version("fixture-image".into())
+            .with_platform_spend(Arc::new(Platform(Some(stopped))));
         enable(&settings, now() - Duration::from_secs(1_800), 900);
         assert!(reconciler.run_due(now()).await.unwrap());
         // One binding read per pass; the runtime-update phase reads every
@@ -359,132 +326,4 @@ async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_
         }
         assert_eq!(store.keys("pause").len(), 3);
     }
-}
-
-pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
-    use super::fixtures::mongo::*;
-    use mongodb::bson::{doc, Document};
-    use tokio::time::Instant;
-
-    let (db, store, queries) = traced_mongo().await;
-    let (leader_routing, routing) = super::cadence_tests::two_replicas(&db).await;
-    let view = routing.snapshot(Instant::now()).unwrap();
-    assert!(!view.is_rank_zero());
-    let owned = view.my_assigned_buckets();
-    let mut ids = Vec::new();
-    for index in (0..500)
-        .filter(|index| {
-            let id = sandbox(*index).id;
-            owned
-                .binary_search(&layer2_core::sandbox_shard_id(id.as_str()))
-                .is_ok()
-        })
-        .take(34)
-    {
-        ids.push(insert(&db, &store, index).await);
-    }
-    let damaged = ids.get(33).expect("fixture has a second owned page");
-    let rows = db.collection::<Document>("sandboxes");
-    let identity = doc! {"_id": damaged.as_str()};
-    rows.update_one(
-        identity.clone(),
-        doc! {"$set": {"record.id": "sbx_damaged"}},
-    )
-    .await
-    .unwrap();
-    let store = Arc::new(store);
-    let (candidate, orphan) = reconciler(store.clone(), routing, true).await;
-    queries.lock().unwrap().clear();
-    assert!(candidate.run_due(SystemTime::now()).await.is_err());
-    assert!(contains_runtime(&candidate, &orphan).await);
-    assert!(queries.lock().unwrap().iter().all(|query| {
-        !query.contains_key("sort")
-            || query
-                .get_document("filter")
-                .unwrap()
-                .contains_key("shard_id")
-    }));
-    rows.update_one(identity, doc! {"$set": {"record.id": damaged.as_str()}})
-        .await
-        .unwrap();
-    finish(&candidate).await;
-    assert!(contains_runtime(&candidate, &orphan).await);
-    assert_eq!(
-        db.collection::<Document>("native_cold_pool_retirements")
-            .count_documents(doc! {"_id.orphan_reconciliation": true})
-            .await
-            .unwrap(),
-        0
-    );
-
-    let routing = leader_routing;
-    assert!(routing.snapshot(Instant::now()).unwrap().is_rank_zero());
-    let control = SandboxReconciler::new(
-        store.clone(),
-        candidate.adapter,
-        candidate.policy,
-        "test".into(),
-    )
-    .with_dispatch_routing(routing, store, true);
-    queries.lock().unwrap().clear();
-    finish(&control).await;
-    assert!(!contains_runtime(&control, &orphan).await);
-    assert!(queries.lock().unwrap().iter().any(|query| {
-        query.contains_key("sort")
-            && !query
-                .get_document("filter")
-                .unwrap()
-                .contains_key("shard_id")
-    }));
-    db.drop().await.unwrap();
-}
-
-pub(in crate::sandbox::reconciliation::sweep) async fn partial_authority() {
-    use super::fixtures::mongo::*;
-    use crate::agent_manager::shard_router::DispatchRouting;
-    use mongodb::bson::{doc, Document};
-
-    let (db, store, queries) = traced_mongo().await;
-    for i in 0..34 {
-        insert(&db, &store, i).await;
-    }
-    let rows = db.collection::<Document>("sandboxes");
-    let target = doc! {"_id": "sbx_033"};
-    let damaged = rows
-        .update_one(
-            target.clone(),
-            doc! {"$set": {"record.id": "sbx_malformed"}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(damaged.modified_count, 1);
-    queries.lock().unwrap().clear();
-    let (candidate, orphan) = reconciler(Arc::new(store), DispatchRouting::fixture(), false).await;
-    assert!(candidate.run_due(SystemTime::now()).await.is_err());
-    assert!(contains_runtime(&candidate, &orphan).await);
-    let repaired = rows
-        .update_one(target, doc! {"$set": {"record.id": "sbx_033"}})
-        .await
-        .unwrap();
-    assert_eq!(repaired.modified_count, 1);
-    finish(&candidate).await;
-    assert!(!contains_runtime(&candidate, &orphan).await);
-    {
-        let trace = queries.lock().unwrap();
-        let discovery: Vec<_> = trace
-            .iter()
-            .filter_map(|cmd| cmd.get_document("filter").ok())
-            .filter(|filter| {
-                filter.get_document("shard_id").is_ok() && !filter.contains_key("status")
-            })
-            .map(|filter| {
-                filter
-                    .get_document("_id")
-                    .ok()
-                    .and_then(|range| range.get_str("$gt").ok())
-            })
-            .collect();
-        assert_eq!(discovery, [None, Some("sbx_031"), Some("sbx_031")]);
-    }
-    db.drop().await.unwrap();
 }

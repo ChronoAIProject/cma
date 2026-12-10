@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { agentClient } from '../test/agent';
-import { sandboxFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { SandboxPage } from './SandboxPage';
 
 vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
@@ -16,6 +16,7 @@ const update: SandboxRuntimeUpdate = {
   updateAvailable: true,
   state: 'available',
   canUpdate: true,
+  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
 };
 const permissions = {
@@ -139,27 +140,13 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
 });
 
 it('keeps a parked conversation paused through a refused retry and shows the owner request ID', async () => {
-  const parent = sandboxFixture('active');
-  const parked = {
-    ...parent,
-    lifecycle: {
-      ...parent.lifecycle!,
-      result: {
-        state: 'failed' as const,
-        code: 'runtime_update_parked',
-        operationId: 'update-operation',
-        startedAt: parent.updatedAt,
-        continuing: false,
-        actions: ['observe', 'retire'] as const,
-      },
-    },
-  };
+  const parked = parkedRuntimeResultFixture();
   const parkedUpdate: SandboxRuntimeUpdate = {
     ...update,
     targetVersion: update.currentVersion!,
     retryTargetVersion: update.latestVersion,
     state: 'failed',
-    startedAt: parked.lifecycle!.result!.startedAt,
+    startedAt: parked.lifecycle!.operation!.startedAt,
     failure: { code: 'terminal_validation', message: 'Retry the runtime update to continue.' },
   };
   const sandbox = { ...parked, owner: 'owner', runtimeUpdate: parkedUpdate };
@@ -277,7 +264,7 @@ it.each([
     const runtime = screen.getByRole('region', { name: 'Runtime' });
     expect(runtime).toHaveTextContent('Runtime update unavailable');
     expect(runtime).toHaveTextContent('A newer managed runtime version is available.');
-    expect(runtime).not.toHaveTextContent('Start the update when you’re ready.');
+    expect(runtime).not.toHaveTextContent('Update now');
     expect(runtime).not.toHaveTextContent('Wait for the current Sandbox operation to finish.');
     const action = screen.getByRole('button', { name: 'Update runtime' });
     expect(action).toBeDisabled();
@@ -287,9 +274,7 @@ it.each([
     fireEvent.click(action);
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
-    const details = runtime.querySelector('details')!;
-    expect(details).toHaveAttribute('open');
-    expect(details).not.toHaveTextContent(/automatic updates/i);
+    expect(screen.getByText('Unavailable while the Sandbox needs attention')).toBeVisible();
     expect(screen.getByText(update.currentVersion!)).toBeVisible();
     expect(screen.getByText(update.latestVersion)).toBeVisible();
   },

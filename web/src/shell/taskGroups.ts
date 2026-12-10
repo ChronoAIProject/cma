@@ -1,6 +1,6 @@
 import { elapsedTime } from '../agent/workspaceTime';
 import type { AgentSummary } from '../api/types';
-import { isLifecycleActionStatus, type TaskStatus } from './taskStatus';
+import type { TaskStatus } from './taskStatus';
 export const TASK_GROUPS = [
   'Needs attention',
   'Active',
@@ -22,7 +22,6 @@ export function taskGroup(
     status === 'working' ||
     status === 'not_started' ||
     status === 'starting' ||
-    isLifecycleActionStatus(status) ||
     status === 'waiting_approval'
   )
     return 'Active';

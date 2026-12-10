@@ -8,9 +8,8 @@ const MAX_RETAINED: usize = 1024;
 const REAP_BATCH: usize = 16;
 const REAP_INTERVAL: Duration = Duration::from_secs(5);
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(super) struct ClaimRetry {
-    candidate: Candidate,
     pub(super) revision: u64,
     pub(super) failed_attempt_id: Uuid,
     pub(super) submitted_at: Instant,
@@ -36,8 +35,7 @@ pub(super) struct ClaimRetries {
 }
 
 impl ClaimRetries {
-    pub(super) fn submit(&mut self, candidate: &Candidate, revision: u64, failed_attempt_id: Uuid) {
-        let id = &candidate.id;
+    pub(super) fn submit(&mut self, id: &AgentId, revision: u64, failed_attempt_id: Uuid) {
         if self
             .entries
             .get(id)
@@ -53,7 +51,6 @@ impl ClaimRetries {
         let submitted_at = Instant::now();
         let jitter = u64::from(failed_attempt_id.as_bytes()[0]) % 151;
         let retry = ClaimRetry {
-            candidate: candidate.clone(),
             revision,
             failed_attempt_id,
             submitted_at,
@@ -66,12 +63,6 @@ impl ClaimRetries {
                 pending: true,
             },
         );
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.reap_cursor = None;
-        self.reap_after = None;
     }
 
     pub(super) fn finish(&mut self, id: &AgentId) {
@@ -97,7 +88,7 @@ impl ClaimRetries {
             .filter(|(_, entry)| entry.pending && entry.retry.ready_at <= Instant::now())
             .min_by_key(|(_, entry)| entry.retry.ready_at)?;
         entry.pending = false;
-        Some((id.clone(), entry.retry.clone()))
+        Some((id.clone(), entry.retry))
     }
 
     fn spent_batch(&mut self, in_flight: &BTreeSet<AgentId>, now: Instant) -> Vec<SpentRetry> {
@@ -149,26 +140,15 @@ impl ClaimRetries {
 
 impl ScheduledWork {
     pub(super) fn reap_claim_retries(&mut self) {
-        let Some(view) = self.refresh_placement() else {
-            return;
-        };
         let spent = self
             .claim_retries
             .spent_batch(&self.in_flight, Instant::now());
         if spent.is_empty() {
             return;
         }
-        let routing = self.routing.clone();
         let worker = Arc::clone(&self.worker);
-        let revision = view.placement_revision();
-        let metadata = TaskMetadata::new(TaskKind::ClaimRetryReap(revision));
+        let metadata = TaskMetadata::new(TaskKind::ClaimRetryReap);
         let task = self.tasks.spawn(async move {
-            if routing
-                .snapshot(Instant::now())
-                .is_none_or(|view| view.placement_revision() != revision)
-            {
-                return Ok(TaskOutput::ReapedClaimRetries(Vec::new()));
-            }
             let checked = futures_util::future::join_all(spent.into_iter().map(|entry| {
                 let worker = &worker;
                 async move {
@@ -187,30 +167,26 @@ impl ScheduledWork {
     }
 
     pub(super) fn fill_slots(&mut self) {
-        let Some(view) = self.refresh_placement() else {
-            return;
-        };
-        let scope = view.work_scope().expect("local placement");
         while self.has_execution_slot() {
-            let (candidate, retry) = if let Some((_, retry)) = self.claim_retries.take_due() {
-                (retry.candidate.clone(), Some(retry))
+            let (id, retry) = if let Some((id, retry)) = self.claim_retries.take_due() {
+                (id, Some(retry))
             } else {
-                let Some(candidate) = self.queued.pop_front() else {
+                let Some(id) = self.queued.pop_front() else {
                     break;
                 };
-                if self.claim_retries.pending(&candidate.id) {
+                if self.claim_retries.pending(&id) {
                     continue;
                 }
-                (candidate, None)
+                (id, None)
             };
-            if !scope.accepts(&candidate) || !self.in_flight.insert(candidate.id.clone()) {
+            if !self.in_flight.insert(id.clone()) {
                 continue;
             }
             let worker = Arc::clone(&self.worker);
             let priority = self.reconciliation.clone();
-            let routing = self.routing.clone();
-            let mut metadata = TaskMetadata::new(TaskKind::Agent(candidate.clone()));
-            if let Some(retry) = &retry {
+            let work_id = id.clone();
+            let mut metadata = TaskMetadata::new(TaskKind::Agent(id));
+            if let Some(retry) = retry {
                 metadata.attempt = metadata
                     .attempt
                     .with_workspace_wait_revision(retry.revision);
@@ -219,13 +195,6 @@ impl ScheduledWork {
             let enqueued_at = self.enqueued_at;
             let discovery_id = self.queued_discovery_id;
             let task = self.tasks.spawn(async move {
-                if !routing
-                    .snapshot(Instant::now())
-                    .and_then(|view| view.work_scope().map(|scope| scope.accepts(&candidate)))
-                    .unwrap_or(false)
-                {
-                    return Ok(TaskOutput::Agent(ScheduleOutcome::Idle));
-                }
                 if let Some(retry) = retry {
                     diagnostics::claim_retry_started(&attempt, retry);
                 } else {
@@ -234,7 +203,7 @@ impl ScheduledWork {
                 let _priority = priority.foreground();
                 // The query and local queue confer no authority; claim using fresh time.
                 worker
-                    .run_one(&candidate, SystemTime::now(), &attempt, &routing)
+                    .run_one(&work_id, SystemTime::now(), &attempt)
                     .await
                     .map(TaskOutput::Agent)
             });
@@ -252,28 +221,24 @@ mod tests {
         let first = AgentId("agt_first".into());
         let extra = AgentId("agt_extra".into());
         let mut retries = ClaimRetries::default();
-        retries.submit(&fixture_candidate(first.clone(), 1), 7, Uuid::nil());
+        retries.submit(&first, 7, Uuid::nil());
         tokio::time::advance(Duration::from_millis(100)).await;
         let (id, retry) = retries.take_due().unwrap();
         assert_eq!((id, retry.revision), (first.clone(), 7));
 
         for index in 1..MAX_RETAINED {
-            retries.submit(
-                &fixture_candidate(AgentId(format!("agt_{index}")), 1),
-                7,
-                Uuid::nil(),
-            );
+            retries.submit(&AgentId(format!("agt_{index}")), 7, Uuid::nil());
         }
-        retries.submit(&fixture_candidate(extra.clone(), 1), 7, Uuid::nil());
+        retries.submit(&extra, 7, Uuid::nil());
         assert!(!retries.pending(&extra));
 
         // The ordinary sweep rediscovers the first Agent and exhausts its
         // claim again. It still cannot schedule another retry at revision 7.
-        retries.submit(&fixture_candidate(first.clone(), 1), 7, Uuid::nil());
+        retries.submit(&first, 7, Uuid::nil());
         assert!(!retries.pending(&first));
 
         retries.finish(&first);
-        retries.submit(&fixture_candidate(extra.clone(), 1), 7, Uuid::nil());
+        retries.submit(&extra, 7, Uuid::nil());
         assert!(retries.pending(&extra));
     }
 
@@ -283,17 +248,12 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let probe = Arc::new(Probe::default());
-        let mut work = ScheduledWork::new(
-            probe.clone(),
-            1,
-            crate::background::BackgroundBudget::new(),
-            DispatchRouting::fixture(),
-        );
+        let mut work =
+            ScheduledWork::new(probe.clone(), 1, crate::background::BackgroundBudget::new());
         let agent = |index| AgentId(format!("agt_{index:04}"));
         let fresh = agent(MAX_RETAINED);
         for index in 0..MAX_RETAINED {
-            work.claim_retries
-                .submit(&fixture_candidate(agent(index), 1), 7, Uuid::nil());
+            work.claim_retries.submit(&agent(index), 7, Uuid::nil());
         }
         tokio::time::advance(Duration::from_millis(100)).await;
         for _ in 0..MAX_RETAINED {
@@ -301,8 +261,7 @@ mod tests {
                 .take_due()
                 .expect("all attempts are spent");
         }
-        work.claim_retries
-            .submit(&fixture_candidate(fresh.clone(), 1), 7, Uuid::nil());
+        work.claim_retries.submit(&fresh, 7, Uuid::nil());
         assert!(!work.claim_retries.pending(&fresh));
 
         work.reap_claim_retries();
@@ -312,8 +271,7 @@ mod tests {
             probe.retry_revision_reads.load(Ordering::SeqCst),
             REAP_BATCH
         );
-        work.claim_retries
-            .submit(&fixture_candidate(fresh.clone(), 1), 7, Uuid::nil());
+        work.claim_retries.submit(&fresh, 7, Uuid::nil());
         assert!(
             !work.claim_retries.pending(&fresh),
             "failed reads retain the spent records"
@@ -338,10 +296,9 @@ mod tests {
         );
 
         work.claim_retries
-            .submit(&fixture_candidate(agent(REAP_BATCH), 1), 7, Uuid::nil());
+            .submit(&agent(REAP_BATCH), 7, Uuid::nil());
         assert!(!work.claim_retries.pending(&agent(REAP_BATCH)));
-        work.claim_retries
-            .submit(&fixture_candidate(fresh.clone(), 1), 7, Uuid::nil());
+        work.claim_retries.submit(&fresh, 7, Uuid::nil());
         assert!(work.claim_retries.pending(&fresh));
         assert!(!work
             .claim_retries

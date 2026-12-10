@@ -86,12 +86,17 @@ async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_r
         });
     }
     f.arrived(64).await;
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while f.control.userinfo_calls.load(Ordering::SeqCst) != 65 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
     let (refused, events) = capture(identity::request_for_bearer(&f.auth, token.into())).await;
     assert_refusal(refused);
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 65);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
 
@@ -116,7 +121,7 @@ async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_r
         .await
         .unwrap()
         .is_none());
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 67);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 67);
     assert_admission(&events, "verification_capacity");
 }
@@ -150,7 +155,7 @@ async fn token_fence_capacity_is_distinct_and_returns_the_verification_permit() 
         .await
         .unwrap()
         .is_none());
-    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 2);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
     assert_eq!(f.auth.verification_slots.available_permits(), 64);
     assert_admission(&events, "verification_fence_capacity");

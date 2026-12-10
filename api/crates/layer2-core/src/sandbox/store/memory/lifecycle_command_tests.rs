@@ -1,27 +1,48 @@
 use std::sync::Arc;
 
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox, NOW};
+use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
 use crate::sandbox::store::{
     SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
     SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, SandboxStoreError,
 };
-use crate::sandbox::{SandboxEventKind, SandboxReviveCause, SandboxStatus};
+use crate::sandbox::{
+    SandboxEventKind, SandboxLifecycleOperation, SandboxPausePhase, SandboxReviveCause,
+    SandboxStatus, SandboxWorkStep,
+};
 use crate::SubjectId;
 
 use super::InMemorySandboxStore;
 
 #[tokio::test]
-async fn concurrent_revive_during_pause_preserves_authority_and_fences_stale_publication() {
-    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+async fn concurrent_pause_cancellation_preserves_authority_and_fences_stale_publication() {
+    for phase in [
+        SandboxPausePhase::CaptureAndPublishCheckpoint,
+        SandboxPausePhase::PauseAgents,
+    ] {
         let store = Arc::new(InMemorySandboxStore::default());
         let mut value = stored_sandbox();
-        let mut lease = operation(&value, MajorOpKind::PauseSandbox);
-        value.begin_pause(NOW.into(), None, lease.clone()).unwrap();
+        value.begin_pause(NOW.into(), None).unwrap();
         value.revision = 1;
-        lease.phase = phase;
-        value.hydrate_operation_lease(Some(lease.clone()));
+        if let Some(SandboxLifecycleOperation::Pause {
+            phase: current,
+            checkpoint_epoch,
+            ..
+        }) = value.lifecycle.operation.as_mut()
+        {
+            *current = phase;
+            if phase == SandboxPausePhase::PauseAgents {
+                *checkpoint_epoch = Some(1);
+                value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+            }
+        }
         store.create_sandbox(value.clone()).await.unwrap();
+        let authority = value
+            .lifecycle
+            .operation
+            .as_ref()
+            .unwrap()
+            .authority()
+            .clone();
         let mut tasks = Vec::new();
         for _ in 0..16 {
             let store = store.clone();
@@ -39,101 +60,101 @@ async fn concurrent_revive_during_pause_preserves_authority_and_fences_stale_pub
             }));
         }
         let mut scheduled = 0;
-        let mut already_scheduled = 0;
         for task in tasks {
             let SandboxLifecycleCommandResult::Accepted(outcome) = task.await.unwrap() else {
-                panic!("pause cancellation was refused for phase {phase:?}");
+                panic!("pause cancellation was refused");
             };
-            match outcome.disposition {
-                SandboxLifecycleCommandDisposition::Scheduled => scheduled += 1,
-                SandboxLifecycleCommandDisposition::AlreadyScheduled => already_scheduled += 1,
-                SandboxLifecycleCommandDisposition::AlreadySatisfied => {
-                    panic!("pause was still in progress for phase {phase:?}")
-                }
-            }
-        }
-        let stored = store.get_sandbox(&value.id).await.unwrap().unwrap();
-        let active = stored.in_flight_operation().unwrap();
-        assert_eq!(active.op_id, lease.op_id);
-        assert_eq!(active.op_fence, lease.op_fence);
-        assert_eq!(active.phase, OpExecPhase::FencingRollback);
-        let events = store.sandbox_events(&stored.id, 0, 10).await.unwrap();
-        if phase == OpExecPhase::Executing {
-            assert_eq!(scheduled, 1);
-            assert_eq!(already_scheduled, 15);
-            assert_eq!(stored.revision, value.revision + 1);
-            assert_eq!(events.len(), 1);
+            scheduled +=
+                usize::from(outcome.disposition == SandboxLifecycleCommandDisposition::Scheduled);
+            assert_eq!(outcome.sandbox.status, SandboxStatus::Pausing);
             assert_eq!(
-                events[0].kind,
-                SandboxEventKind::PauseCancellationRequested {
-                    op_id: lease.op_id.clone(),
-                    op_fence: lease.op_fence,
-                }
+                outcome
+                    .sandbox
+                    .lifecycle
+                    .operation
+                    .as_ref()
+                    .unwrap()
+                    .authority(),
+                &authority
             );
-        } else {
-            assert_eq!(scheduled, 0);
-            assert_eq!(already_scheduled, 16);
-            assert_eq!(stored, value);
-            assert!(events.is_empty());
+            assert!(matches!(
+                outcome.sandbox.lifecycle.operation,
+                Some(SandboxLifecycleOperation::Pause {
+                    phase: SandboxPausePhase::ResumeWriters,
+                    ..
+                })
+            ));
         }
-        let mut newer = stored.clone();
-        newer.revision += 1;
-        store
-            .save_sandbox(stored.revision, newer.clone())
-            .await
-            .unwrap();
-        let mut stale = stored.clone();
+        assert_eq!(scheduled, 1);
+        let stored = store.get_sandbox(&value.id).await.unwrap().unwrap();
+        assert_eq!(stored.revision, value.revision + 1);
+        let mut stale = value.clone();
         stale.revision += 1;
         assert_eq!(
-            store.save_sandbox(stored.revision, stale).await,
+            store.save_sandbox(value.revision, stale).await,
             Err(SandboxStoreError::Conflict)
         );
-        assert_eq!(store.get_sandbox(&stored.id).await.unwrap(), Some(newer));
+        assert_eq!(store.get_sandbox(&value.id).await.unwrap(), Some(stored));
     }
 }
 
 #[tokio::test]
 async fn teardown_admission_and_foreign_ownership_refuse_pause_cancellation() {
-    let store = InMemorySandboxStore::default();
-    let mut value = stored_sandbox();
-    let lease = operation(&value, MajorOpKind::PauseSandbox);
-    value.begin_pause(NOW.into(), None, lease).unwrap();
-    value.runtime = None;
-    value.revision = 1;
-    value.validate().unwrap();
-    store.create_sandbox(value.clone()).await.unwrap();
-    assert_eq!(
-        store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-                value.id.clone(),
-                SubjectId("stranger".into()),
-                NOW.into(),
-                SandboxReviveCause::TriggerLaunch
-            ))
-            .await,
-        Err(SandboxStoreError::NotFound)
-    );
-    assert_eq!(
-        store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-                value.id.clone(),
-                value.owner.clone(),
-                NOW.into(),
-                SandboxReviveCause::TriggerLaunch
-            ))
+    for phase in [
+        SandboxPausePhase::TeardownRuntime,
+        SandboxPausePhase::PublishPaused,
+    ] {
+        let store = InMemorySandboxStore::default();
+        let mut value = stored_sandbox();
+        value.begin_pause(NOW.into(), None).unwrap();
+        value.revision = 1;
+        value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+        if let Some(SandboxLifecycleOperation::Pause {
+            phase: current,
+            checkpoint_epoch,
+            ..
+        }) = value.lifecycle.operation.as_mut()
+        {
+            *current = phase;
+            *checkpoint_epoch = Some(1);
+        }
+        if phase == SandboxPausePhase::PublishPaused {
+            value.runtime = None;
+        }
+        store.create_sandbox(value.clone()).await.unwrap();
+        assert_eq!(
+            store
+                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+                    value.id.clone(),
+                    SubjectId("stranger".into()),
+                    NOW.into(),
+                    SandboxReviveCause::TriggerLaunch
+                ))
+                .await,
+            Err(SandboxStoreError::NotFound)
+        );
+        assert_eq!(
+            store
+                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+                    value.id.clone(),
+                    value.owner.clone(),
+                    NOW.into(),
+                    SandboxReviveCause::TriggerLaunch
+                ))
+                .await
+                .unwrap(),
+            SandboxLifecycleCommandResult::NotEligible(value.clone())
+        );
+        assert_eq!(
+            store.get_sandbox(&value.id).await.unwrap(),
+            Some(value.clone())
+        );
+        assert!(store
+            .sandbox_events(&value.id, 0, 10)
             .await
-            .unwrap(),
-        SandboxLifecycleCommandResult::NotEligible(value.clone())
-    );
-    assert_eq!(
-        store.get_sandbox(&value.id).await.unwrap(),
-        Some(value.clone())
-    );
-    assert!(store
-        .sandbox_events(&value.id, 0, 10)
-        .await
-        .unwrap()
-        .is_empty());
+            .unwrap()
+            .is_empty());
+    }
 }
 
 #[tokio::test]
@@ -161,12 +182,14 @@ async fn pause_binds_owner_status_revision_work_and_event_in_one_application() {
     );
     assert_eq!(outcome.sandbox.status, SandboxStatus::Pausing);
     assert_eq!(outcome.sandbox.revision, expected_revision + 1);
-    value
-        .validate_operation_successor(
-            outcome.sandbox.in_flight_operation().unwrap(),
-            MajorOpKind::PauseSandbox,
-        )
-        .unwrap();
+    assert_eq!(
+        outcome.sandbox.work.step,
+        SandboxWorkStep::RunLifecycleOperation
+    );
+    assert!(matches!(
+        outcome.sandbox.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Pause { .. })
+    ));
     assert_eq!(
         store.sandbox_events(&value.id, 0, 10).await.unwrap()[0].kind,
         SandboxEventKind::StatusChanged {
@@ -216,12 +239,7 @@ async fn repeated_and_concurrent_pause_commands_mutate_exactly_once() {
     assert_eq!(replayed, 15);
     let stored = store.get_sandbox(&value.id).await.unwrap().unwrap();
     assert_eq!(stored.revision, value.revision + 1);
-    value
-        .validate_operation_successor(
-            stored.in_flight_operation().unwrap(),
-            MajorOpKind::PauseSandbox,
-        )
-        .unwrap();
+    assert_eq!(stored.lifecycle.next_authority, 2);
     assert_eq!(
         store.sandbox_events(&value.id, 0, 10).await.unwrap().len(),
         1
@@ -232,9 +250,8 @@ async fn repeated_and_concurrent_pause_commands_mutate_exactly_once() {
 async fn pause_hides_foreign_ownership_and_never_overwrites_other_work() {
     let store = InMemorySandboxStore::default();
     let mut busy = stored_sandbox();
-    let lease = operation(&busy, MajorOpKind::RetireSandbox);
-    busy.begin_retirement(NOW.into(), lease).unwrap();
-    busy.revision = 1;
+    busy.work
+        .schedule(SandboxWorkStep::MintRotatedCredential, NOW.into());
     store.create_sandbox(busy.clone()).await.unwrap();
 
     let foreign = store
@@ -269,16 +286,22 @@ async fn pause_hides_foreign_ownership_and_never_overwrites_other_work() {
 }
 
 #[tokio::test]
-async fn numbered_retirement_takes_precedence_over_pause() {
-    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+async fn credential_rotation_and_retirement_take_precedence_over_pause() {
+    for (index, status, step) in [
+        (
+            0,
+            SandboxStatus::CredentialRotating,
+            SandboxWorkStep::MintRotatedCredential,
+        ),
+        (1, SandboxStatus::Retiring, SandboxWorkStep::StopAgents),
+    ] {
         let store = InMemorySandboxStore::default();
         let mut value = stored_sandbox();
-        let mut lease = operation(&value, MajorOpKind::RetireSandbox);
-        value.begin_retirement(NOW.into(), lease.clone()).unwrap();
-        value.revision = 1;
-        lease.phase = phase;
-        value.hydrate_operation_lease(Some(lease));
+        value.id.0 = format!("sbx_precedence_{index}");
+        value.status = status;
+        value.work.schedule(step, NOW.into());
         store.create_sandbox(value.clone()).await.unwrap();
+
         let result = store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
                 value.id.clone(),
@@ -321,16 +344,16 @@ async fn revive_pins_checkpoint_and_replays_without_changing_its_cause() {
         first.disposition,
         SandboxLifecycleCommandDisposition::Scheduled
     );
-    value
-        .validate_operation_successor(
-            first.sandbox.in_flight_operation().unwrap(),
-            MajorOpKind::ReviveSandbox,
-        )
-        .unwrap();
-    assert_eq!(
-        first.sandbox.lifecycle.checkpoints,
-        value.lifecycle.checkpoints
-    );
+    let Some(SandboxLifecycleOperation::Revive {
+        cause,
+        checkpoint_epoch,
+        ..
+    }) = first.sandbox.lifecycle.operation.as_ref()
+    else {
+        panic!("revive operation was not persisted");
+    };
+    assert_eq!(*cause, SandboxReviveCause::AgentMessage);
+    assert_eq!(*checkpoint_epoch, Some(9));
 
     let replay = store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
@@ -432,7 +455,6 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     let revive_store = InMemorySandboxStore::default();
     let mut paused = stored_sandbox();
     paused.id.0 = "sbx_overflowing_revive".into();
-    paused.lifecycle.home = Some(Box::new(retained_launch_home(&paused.id)));
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
     paused.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
@@ -461,24 +483,8 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     );
 }
 
-fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLease {
-    ActiveOpLease::successor(
-        value.operation_lease(),
-        format!("{}-fixture", value.id),
-        kind,
-        "fixture-worker".into(),
-        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
-    )
-    .unwrap()
-}
-
-pub(super) fn stored_sandbox() -> crate::sandbox::Sandbox {
+fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
-    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
-    value.lifecycle.runtime_generation_high_water = 1;
-    let binding = value.runtime.as_mut().unwrap();
-    binding.provision_generation = Some(1);
-    binding.boot_id = Some("a".repeat(32));
     value.revision = 1;
     value
 }
@@ -495,13 +501,13 @@ async fn funding_pause_fence_cannot_mutate_a_newer_sandbox_revision() {
         .save_sandbox(value.revision, changed.clone())
         .await
         .unwrap();
-    let command = SandboxLifecycleCommand::pause_for_prepaid_funding(
+    let command = SandboxLifecycleCommand::pause(
         value.id.clone(),
         value.owner,
         NOW.into(),
         Some("funding unavailable".into()),
-        value.revision,
-    );
+    )
+    .at_revision(value.revision);
     assert_eq!(
         store.schedule_sandbox_lifecycle(command.clone()).await,
         Err(SandboxStoreError::Conflict)

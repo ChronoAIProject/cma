@@ -289,9 +289,7 @@ impl OwnershipCoordinator {
         };
         let result = self
             .handoff(authority, async {
-                authority
-                    .revoke_transports_with_pauses(self.pause_lookup())
-                    .await?;
+                authority.revoke_transports().await?;
                 attempt.confirmed();
                 Ok(())
             })

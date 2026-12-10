@@ -1,205 +1,174 @@
-//! Qualify guarded startup publication and recovery of the confirmed attachment.
+//! Complete an actually opened prepared conversation and publish Ready in one commit.
+use std::time::SystemTime;
 
-mod tests;
+use layer2_core::rfc3339_at;
+use layer2_core::sandbox::store::{
+    AgentWorkMutation, PreparedAgentOpenContext, SandboxStoreError, VersionedWorktree,
+};
+use layer2_core::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind, WorktreeStatus,
+};
 
-mod claim_tests {
-    use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use layer2_core::operation_keys::sandbox_shard_id;
-    use layer2_core::profiles::content_digest;
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use layer2_core::sandbox::store::AgentStore;
-    use layer2_core::sandbox::{
-        Agent, AgentStatus, AgentStopReason, AgentTitle, AgentTitleStore, SandboxStoreError,
-        SetAgentTitleOutcome,
-    };
-    use layer2_core::SandboxId;
-    use mongodb::bson::{doc, serialize_to_bson, Document};
+use super::support::{
+    bump_log_sequence, claimed_fence, record_receipt, AgentContext, RequestEvidence,
+};
+use super::AgentWorker;
+use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentTarget};
 
-    async fn assert_refuses_changed_child_custody(
-        fixture: &PreparedTransferFixture,
-        admitted: &Agent,
-        initial_command: &Document,
-    ) {
-        let agents = fixture.database.collection::<Document>("agents");
-        let filter = doc! {"_id": fixture.agent_id.as_str()};
-        let original = agents.find_one(filter.clone()).await.unwrap().unwrap();
-        let mut profile = admitted.profile.clone();
-        profile.content.system_prompt = "Changed settings".into();
-        profile.digest = content_digest(&profile.content).unwrap();
-        let foreign_sandbox = SandboxId::generate();
-        let cases = [
-            (
-                "missing StartAgent lease",
-                doc! {"$unset": {"op_lease": ""}},
-            ),
-            (
-                "advanced StartAgent fence",
-                doc! {"$set": {"op_lease.op_fence": 2_i64}},
-            ),
-            (
-                "different operation",
-                doc! {"$set": {
-                    "op_lease.op_kind": serialize_to_bson(&MajorOpKind::StopAgent).unwrap(),
-                }},
-            ),
-            (
-                "Stop intent",
-                doc! {"$set": {
-                    "record.requested_stop_reason": serialize_to_bson(&AgentStopReason::Owner).unwrap(),
-                }},
-            ),
-            (
-                "Stopped Agent",
-                doc! {"$set": {
-                    "status": "stopped", "record.status": "stopped", "work_pending": false,
-                }},
-            ),
-            (
-                "different Agent profile",
-                doc! {"$set": {
-                    "record.profile": serialize_to_bson(&profile).unwrap(),
-                }},
-            ),
-            (
-                "different reserved session",
-                doc! {"$set": {
-                    "record.work.warm_conversation_id": "different-conversation",
-                }},
-            ),
-            (
-                "different Sandbox lineage",
-                doc! {"$set": {
-                    "sandbox_id": foreign_sandbox.as_str(),
-                    "shard_id": i32::from(sandbox_shard_id(foreign_sandbox.as_str())),
-                    "record.sandbox_id": foreign_sandbox.as_str(),
-                }},
-            ),
-            (
-                "already-open conversation",
-                doc! {"$set": {
-                    "record.conversation.conversation_id": "already-open",
-                }},
-            ),
-        ];
-        for (case, change) in cases {
-            let updated = agents.update_one(filter.clone(), change).await.unwrap();
-            assert_eq!(updated.modified_count, 1, "{case}");
-            let changed = agents.find_one(filter.clone()).await.unwrap().unwrap();
-            let result = fixture.publish(fixture.result()).await;
-            assert!(
-                matches!(
-                    result,
-                    Err(SandboxStoreError::Conflict)
-                        | Ok(Confirmed::StaleFence | Confirmed::Superseded)
-                ),
-                "{case}: {result:?}"
-            );
-            assert_eq!(
-                agents.find_one(filter.clone()).await.unwrap(),
-                Some(changed)
-            );
-            assert_eq!(fixture.command().await, *initial_command);
-            agents
-                .replace_one(filter.clone(), original.clone())
-                .await
-                .unwrap();
+mod connection;
+mod recovery;
+
+impl AgentWorker {
+    pub(super) async fn publish_prepared_open_ready(
+        &self,
+        agent: &Agent,
+        context: &AgentContext,
+        evidence: &RequestEvidence,
+        attachment: &LiveAgentAttachment,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        let first_ready = agent.ready_at.is_none();
+        let publication_started = tokio::time::Instant::now();
+        let identity = attachment.identity();
+        if agent.work.warm_conversation_id.as_deref() != Some(identity.conversation_id.as_str())
+            || agent.conversation.settings.is_some()
+            || !agent.profile.content.skills.is_empty()
+            || !crate::agent_lifecycle::guidance::is_prepared_prompt(
+                &agent.profile.content.system_prompt,
+            )
+            || agent.work.resolved_skills.as_deref() != Some(&[])
+        {
+            return Ok(false);
         }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn prepared_claim_accepts_only_the_next_claim_and_owner_startup_metadata() {
-        let fixture = PreparedTransferFixture::with_automatic_title().await;
-        let receiver = fixture.receiver();
-        let initial = fixture.command().await;
-        let agent = fixture
-            .store
-            .get_agent(&fixture.agent_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let title = AgentTitle::new("Owner title during prepared startup").unwrap();
-        assert_eq!(
-            fixture
-                .store
-                .set_user_agent_title(&agent.id, &title, layer2_core::now_rfc3339())
-                .await
-                .unwrap(),
-            SetAgentTitleOutcome::Set
-        );
-        let edited = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(edited.title.as_deref(), Some(title.as_str()));
-        assert_eq!(edited.revision, agent.revision + 1);
-        assert_eq!(
-            edited.conversation.last_seq,
-            agent.conversation.last_seq + 1
-        );
-
-        for mismatch in 0..7 {
-            let mut proof = fixture.execute(receiver.clone()).await.unwrap();
-            match mismatch {
-                0 => proof.resources.authority_fence += 1,
-                1 => proof.resources.receipt.rt_op_id = "f".repeat(64),
-                2 => proof
-                    .resources
-                    .receipt
-                    .resources
-                    .branch
-                    .push_str("-different"),
-                3 => proof
-                    .resources
-                    .receipt
-                    .resources
-                    .home
-                    .push_str("-different"),
-                4 => proof.resources.receipt.resources.base_commit = "f".repeat(40),
-                5 => {
-                    proof.resources.receipt.conversation_id =
-                        layer3_adapter::ConversationId::new("different-conversation")
+        let observed = PreparedAgentOpenContext {
+            sandbox: context.sandbox.clone(),
+            workspace: context.workspace.clone(),
+            worktree: context.worktree.clone(),
+        };
+        let committed = self
+            .retry_startup_publication(agent.clone(), &context.sandbox, now, |current, at| {
+                let observed = observed.clone();
+                let evidence = evidence.clone();
+                let identity = identity.clone();
+                async move {
+                    let fence = claimed_fence(&current, &self.config.holder)?;
+                    let target = LiveAgentTarget {
+                        agent_id: current.id.clone(),
+                        conversation_id: identity.conversation_id.clone(),
+                        runtime_generation: identity.runtime_generation,
+                    };
+                    let staged = self
+                        .dependencies
+                        .registry
+                        .staged_attachment(&target, fence)
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    if staged
+                        .as_ref()
+                        .is_none_or(|staged| staged.identity() != identity)
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    let mutation = prepared_ready_mutation(
+                        current,
+                        &observed,
+                        evidence,
+                        &self.config.holder,
+                        at,
+                    )?;
+                    self.dependencies
+                        .store
+                        .commit_prepared_agent_open_ready(mutation, observed)
+                        .await
                 }
-                _ => proof.resources.receipt.output_stream_id = uuid::Uuid::nil(),
-            }
-            assert!(
-                !matches!(
-                    fixture.publish(proof).await,
-                    Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
-                ),
-                "mismatch {mismatch}"
+            })
+            .await?;
+        if committed && first_ready {
+            let ready_at = SystemTime::now();
+            let publish_ready_ms = publication_started.elapsed().as_millis() as u64;
+            let startup_phases = self.take_startup_timing(&agent.id);
+            self.schedule_completion_event(
+                agent.clone(),
+                "prepared",
+                "warm",
+                super::create_completion::CompletionTiming {
+                    admission_ms: None,
+                    admitted_desktop: None,
+                    admitted_machine_included: None,
+                    ready_at,
+                    publish_ready_ms,
+                    startup_phases,
+                },
             );
-            assert_eq!(
-                fixture.store.get_agent(&fixture.agent_id).await.unwrap(),
-                Some(edited.clone())
-            );
-            assert_eq!(fixture.command().await, initial);
         }
-        assert_refuses_changed_child_custody(&fixture, &edited, &initial).await;
-        let proof = fixture.execute(receiver.clone()).await.unwrap();
-        assert_eq!(
-            fixture.publish(proof).await.unwrap(),
-            Confirmed::Applied(())
-        );
-        let ready = fixture
-            .store
-            .get_agent(&fixture.agent_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(ready.status, AgentStatus::Ready);
-        assert_eq!(ready.title, edited.title);
-        assert_eq!(
-            ready.conversation.conversation_id,
-            Some(fixture.result.receipt.conversation_id.to_string())
-        );
-        let first_message = edited.conversation.first_message.as_ref().unwrap();
-        assert_eq!(first_message.text, "Use the retained workspace");
-        assert_eq!(
-            ready.conversation.first_message.as_ref(),
-            Some(first_message)
-        );
-        let command = fixture.command().await;
-        assert_eq!(command.get("_id"), initial.get("_id"));
-        assert_eq!(command.get_str("status").unwrap(), "queued");
-        fixture.database.drop().await.unwrap();
+        Ok(committed)
     }
 }
+
+fn prepared_ready_mutation(
+    mut agent: Agent,
+    observed: &PreparedAgentOpenContext,
+    evidence: RequestEvidence,
+    holder: &str,
+    now: SystemTime,
+) -> Result<AgentWorkMutation, SandboxStoreError> {
+    let expected = agent.revision;
+    let fence = claimed_fence(&agent, holder)?;
+    let stamp = rfc3339_at(now);
+    let conversation_id = agent
+        .work
+        .warm_conversation_id
+        .clone()
+        .ok_or(SandboxStoreError::Conflict)?;
+    agent.conversation.conversation_id = Some(conversation_id.clone());
+    agent.conversation.runtime_generation = Some(1);
+    record_receipt(&mut agent, evidence, &stamp)?;
+    agent
+        .work
+        .advance(
+            holder,
+            fence,
+            AgentWorkStep::PublishConnection,
+            stamp.clone(),
+        )
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    agent
+        .transition(AgentStatus::Ready, stamp.clone(), None)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let mut tree = observed.worktree.clone();
+    tree.transition(WorktreeStatus::Ready)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let logs = vec![
+        AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::OpenConversation,
+        },
+        AgentLogKind::ConversationOpened {
+            conversation_id,
+            runtime_generation: 1,
+        },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        },
+    ];
+    bump_log_sequence(&mut agent, logs.len())?;
+    Ok(AgentWorkMutation {
+        expected_agent_revision: expected,
+        holder: holder.into(),
+        fence,
+        worktree: Some(VersionedWorktree {
+            expected_revision: observed.worktree.revision,
+            worktree: tree,
+        }),
+        appended_at: stamp,
+        sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: agent.id.clone(),
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        }),
+        agent,
+        agent_logs: logs,
+    })
+}
+
+#[cfg(test)]
+mod tests;

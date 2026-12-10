@@ -90,7 +90,8 @@ impl Peer {
         let fixture = Fixture::new(&format!("http://{address}"));
         let holder = CredentialHolder::new();
         holder
-            .install(&CredentialPlan {
+            .install(&CredentialFrame {
+                operation_id: "fixture-github-write".into(),
                 value: CREDENTIAL.into(),
                 custody_generation: Some(7),
                 github_route: Some(layer3_adapter::GithubCredentialRoute {

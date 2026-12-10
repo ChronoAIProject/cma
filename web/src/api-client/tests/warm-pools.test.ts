@@ -139,30 +139,6 @@ describe('native warm pool controls', () => {
       target_replicas: 0,
     });
   });
-  it('accepts settled replays for all three keyed writes', async () => {
-    const t = transport();
-    t.answer(pool, 200);
-    const options = { idempotencyKey: 'settled-command' };
-    expect(
-      await t.client.admin.configureWarmPool(
-        { cpu_millis: 1000, memory_mib: 1024, target_replicas: 3 },
-        options,
-      ),
-    ).toEqual(pool);
-    expect(
-      await t.client.admin.resizeWarmPool(
-        pool.id,
-        { expected_revision: 1, target_replicas: 3 },
-        options,
-      ),
-    ).toEqual(pool);
-    expect(
-      await t.client.admin.reconcileWarmPool(pool.id, { expected_revision: 1 }, options),
-    ).toEqual(pool);
-    for (const call of t.calls)
-      expect(new Headers(call.init.headers).get('Idempotency-Key')).toBe(options.idempotencyKey);
-  });
-
   it('preserves unknown readiness and rejects mismatched resource receipts', async () => {
     const t = transport();
     t.answer({

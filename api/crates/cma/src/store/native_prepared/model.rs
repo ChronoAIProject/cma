@@ -1,14 +1,15 @@
 //! Immutable preparation inputs and the exact ownership transfer receipt.
 
 use layer2_core::profiles::{
-    content_digest, AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess,
-    SandboxProfileSnapshot, WorkspaceLocation, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+    content_digest, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProvider,
+    ModelAccess, SandboxProfileContent, SandboxProfileSnapshot, WorkspaceLocation,
+    WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
-use layer2_core::profiles::{AgentProfileRef, SandboxProfileContent, WorkspaceProfileContent};
-use layer2_core::sandbox::{ProvisioningExecution, WarmWorkspacePlan};
-use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
-use layer2_core::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
-use layer2_core::{ServiceId, SubjectId};
+use layer2_core::sandbox::{
+    ProvisioningExecution, SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState,
+    WarmWorkspacePlan,
+};
+use layer2_core::{AgentProfileId, SandboxProfileId, ServiceId, SubjectId, WorkspaceProfileId};
 use layer3_adapter::HomeVolumePolicy;
 use serde::{Deserialize, Serialize};
 
@@ -246,9 +247,7 @@ impl Record {
         if self.payload.plan != self.plan.warm
             || (matches!(
                 self.payload.state,
-                WarmSandboxState::Bootstrapping
-                    | WarmSandboxState::Ready
-                    | WarmSandboxState::Claimed
+                WarmSandboxState::Installing | WarmSandboxState::Ready | WarmSandboxState::Claimed
             ) && (self.payload.home.is_none()
                 || self
                     .payload

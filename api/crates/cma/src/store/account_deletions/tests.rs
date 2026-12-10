@@ -14,7 +14,6 @@ async fn fixture() -> (mongodb::Client, Database, MongoAccountDeletionStore) {
     (client, db, store)
 }
 
-mod checkpoint_readback;
 mod corruption;
 mod leases;
 mod queries;

@@ -85,18 +85,9 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
         .unwrap()
         .unwrap();
     let revision = parent.revision;
-    let mut suspended = super::lifecycle_test_support::sandbox().runtime.unwrap();
-    suspended.provision_generation = Some(1);
-    suspended.boot_id = Some("a".repeat(32));
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.work = SandboxWorkState::settled(NOW.into());
-    parent.lifecycle.home = Some(Box::new(
-        super::lifecycle_test_support::retained_launch_home(&parent.id),
-    ));
-    parent.lifecycle.runtime_generation_high_water = 1;
-    parent.lifecycle.suspended_runtime = Some(Box::new(suspended));
-    parent.lifecycle.home_recovery = parent.lifecycle.select_home_recovery().unwrap();
+    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -114,11 +105,13 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
         FirstMessageDelivery::Queued
     );
     let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert_eq!(reviving.status, SandboxStatus::Reviving);
-    assert_eq!(
-        reviving.operation_lease().map(|lease| lease.op_kind),
-        Some(crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
-    );
+    assert!(matches!(
+        reviving.lifecycle.operation,
+        Some(SandboxLifecycleOperation::Revive {
+            cause: SandboxReviveCause::AgentCreation,
+            ..
+        })
+    ));
     assert!(!reviving.restores_agent(&agent));
 }
 
@@ -368,7 +361,7 @@ async fn create_returns_typed_readiness_and_limit_refusals() {
             AgentServiceError::WorkspaceNotReady,
         ),
         (
-            SandboxStatus::Provisioning,
+            SandboxStatus::Installing,
             WorkspaceStatus::Ready,
             AgentServiceError::SandboxNotReady,
         ),
@@ -589,7 +582,7 @@ fn service_error_codes_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                op_kind: crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+                step: AgentWorkStep::PublishStopped,
             },
             "agent_work_conflict",
         ),

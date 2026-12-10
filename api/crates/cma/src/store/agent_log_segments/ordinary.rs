@@ -3,9 +3,7 @@
 use super::{
     corrupt,
     projection::{self, EvidenceRecord},
-    read_format,
-    reads::{read_head_with_prefetched, visit_range_with_agent, PrefetchedHead, PrefetchedTail},
-    visit_range, Head, LogRange,
+    read_format, read_head, visit_range, Head, LogRange,
 };
 use crate::store::{
     agent_log_integrity::TransactionLogError, agents::read_agent, sandbox_mongo::MongoSandboxStore,
@@ -14,38 +12,16 @@ use layer2_core::sandbox::{
     agent_io::AnswerContext, Agent, AgentLogEntry, AgentLogKind, AgentLogProjectionState,
 };
 use mongodb::{
-    bson::{doc, Document, RawDocumentBuf},
+    bson::{doc, Document},
     ClientSession,
 };
 
 type Result<T> = std::result::Result<T, TransactionLogError>;
 
-pub(in crate::store) struct PrefetchedSource {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub active_proof: Option<Option<Document>>,
-    pub unexpected_seal: Option<Option<Document>>,
-    pub prev_seal: Option<Option<Document>>,
-    pub creation: Option<Option<Document>>,
-    pub outside: Option<bool>,
-    pub tail_witness: Option<Option<RawDocumentBuf>>,
-}
-
 pub(in crate::store) async fn source(
     store: &MongoSandboxStore,
     agent: &Agent,
     row: &Document,
-    session: &mut ClientSession,
-) -> Result<Option<(Head, AgentLogProjectionState)>> {
-    source_with_prefetched(store, agent, row, None, session).await
-}
-
-pub(in crate::store) async fn source_with_prefetched(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    row: &Document,
-    prefetched: Option<PrefetchedSource>,
     session: &mut ClientSession,
 ) -> Result<Option<(Head, AgentLogProjectionState)>> {
     if read_agent(row)? != *agent {
@@ -54,48 +30,13 @@ pub(in crate::store) async fn source_with_prefetched(
     if read_format(row)?.is_none() {
         return Ok(None);
     }
-    store.segment_logs.note_observed();
-    let (prefetched_head, prefetched_projection, prefetched_tail) = match prefetched {
-        Some(prefetched) => (
-            Some(PrefetchedHead {
-                head: prefetched.head,
-                corrupt_audit: prefetched.corrupt_audit,
-                unexpected_seal: prefetched.unexpected_seal,
-                creation: prefetched.creation,
-                outside: prefetched.outside,
-                segments_empty: false,
-            }),
-            Some(prefetched.projection),
-            PrefetchedTail {
-                active_proof: prefetched.active_proof,
-                prev_seal: prefetched.prev_seal,
-                witness: prefetched.tail_witness,
-                source_keys_proved: true,
-            },
-        ),
-        None => (
-            None,
-            None,
-            PrefetchedTail {
-                active_proof: None,
-                prev_seal: None,
-                witness: None,
-                source_keys_proved: true,
-            },
-        ),
-    };
-    let head = read_head_with_prefetched(store, row, session, false, prefetched_head).await?;
-    let state = match prefetched_projection {
-        Some(doc) => projection::validate_projection(doc.ok_or_else(corrupt)?, agent, &head)?,
-        None => projection::read(store, agent, &head, session).await?,
-    };
+    let head = read_head(store, row, session, false).await?;
+    let state = projection::read(store, agent, &head, session).await?;
     // An empty requested interval still certifies the bounded active tail and
     // its predecessor seal, and rejects unpublished rows beyond the head.
-    visit_range_with_agent(
+    visit_range(
         store,
         &head,
-        row,
-        prefetched_tail,
         LogRange {
             after: head.last_seq as u64,
             through: head.last_seq as u64,

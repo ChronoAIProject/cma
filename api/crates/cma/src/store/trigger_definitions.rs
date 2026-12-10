@@ -11,15 +11,13 @@ use layer2_core::trigger_domain::{
     TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage, TriggerPageRequest,
     TriggerPreview, TriggerRevision, TriggerStats, TriggerStore, TriggerStoreError,
 };
-use layer2_core::{SandboxId, StoreError};
+use layer2_core::StoreError;
 use mongodb::bson::Document;
-use mongodb::{Client, ClientSession, Collection};
-
-use super::outbox_debts::UnbindTarget;
-use super::sandbox_mongo::MongoSandboxStore;
+use mongodb::{Client, Collection};
 
 use super::durability::majority_collection;
-use super::sandbox_mongo::MongoProfileStore;
+use super::sandbox_mongo::{require_transaction_topology, MongoProfileStore};
+use super::schema::initialize_collections;
 
 pub(in crate::store) use launches::decode_launch_aggregate;
 pub(in crate::store) use launches::input_protocol::require_document as require_input_protocol_document;
@@ -83,41 +81,36 @@ impl MongoTriggerDefinitionStore {
         self
     }
 
-    #[cfg(test)]
     pub(super) async fn open(
         client: &Client,
         database_name: &str,
         profiles: Arc<MongoProfileStore>,
     ) -> Result<Self, StoreError> {
         let database = client.database(database_name);
-        super::sandbox_mongo::require_transaction_topology(&database).await?;
-        Self::prepare_schema(&database).await?;
-        Ok(Self::handles(&database, profiles))
-    }
-
-    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
-        crate::store::schema::ensure_collections(
-            database,
+        require_transaction_topology(&database).await?;
+        initialize_collections(
+            &database,
             &[TRIGGER_DEFINITIONS, TRIGGER_DEFINITION_REVISIONS],
         )
         .await?;
-        launches::LaunchCollections::prepare_schema(database).await?;
-        let profiles = Arc::new(MongoProfileStore::handles(database));
-        indexes::ensure(&Self::handles(database, profiles)).await
-    }
-
-    pub(super) fn handles(database: &mongodb::Database, profiles: Arc<MongoProfileStore>) -> Self {
-        Self {
+        let launch_data = launches::LaunchCollections::open(&database).await?;
+        let store = Self {
             initial_settings: Default::default(),
             empty_discovery: Default::default(),
-            client: database.client().clone(),
-            definitions: majority_collection(database, TRIGGER_DEFINITIONS),
-            revisions: majority_collection(database, TRIGGER_DEFINITION_REVISIONS),
+            client: client.clone(),
+            definitions: majority_collection(&database, TRIGGER_DEFINITIONS),
+            revisions: majority_collection(&database, TRIGGER_DEFINITION_REVISIONS),
             profiles,
-            launch_data: launches::LaunchCollections::handles(database),
+            launch_data,
             global_sandbox_limit: 0,
             launch_admission_policy: Default::default(),
-        }
+        };
+        indexes::ensure(&store).await?;
+        tracing::info!(
+            database = database_name,
+            "Trigger definition Mongo store ready"
+        );
+        Ok(store)
     }
 }
 
@@ -383,24 +376,3 @@ mod reference_integration_tests;
 
 #[cfg(test)]
 mod archive_mongo_tests;
-
-/// Seal local routing and return only channels attached to the retired
-/// bindings. Public Trigger profiles do not prove concrete route ownership.
-pub(in crate::store) async fn disable_owned_triggers(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    owner: &SubjectId,
-    prefetched_bindings: Option<Vec<Document>>,
-) -> Result<Vec<UnbindTarget>, mongodb::error::Error> {
-    let bindings = store
-        .retire_sandbox_route_bindings(tx, sandbox_id, owner, prefetched_bindings)
-        .await?;
-    if bindings.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    store
-        .capture_owned_channel_routes(tx, &bindings, owner)
-        .await
-}

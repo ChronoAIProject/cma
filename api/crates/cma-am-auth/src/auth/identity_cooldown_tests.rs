@@ -24,7 +24,6 @@ struct Provider {
     blocked: AtomicBool,
     reached: Notify,
     release: Notify,
-    barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
 
 async fn respond(State(state): State<Arc<Provider>>, request: Request) -> impl IntoResponse {
@@ -47,10 +46,6 @@ async fn respond(State(state): State<Arc<Provider>>, request: Request) -> impl I
             status: StatusCode::OK,
             after: "0",
         });
-    let barrier = state.barrier.lock().unwrap().clone();
-    if let Some(barrier) = barrier {
-        barrier.wait().await;
-    }
     if state.blocked.load(Ordering::SeqCst) {
         state.reached.notify_one();
         state.release.notified().await;
@@ -86,7 +81,6 @@ impl Fixture {
             blocked: AtomicBool::new(false),
             reached: Notify::new(),
             release: Notify::new(),
-            barrier: Mutex::new(None),
         });
         let app = Router::new().fallback(respond).with_state(provider.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -162,15 +156,16 @@ fn limited(result: Result<serde_json::Value, Error>) -> RetryAfter {
 async fn concurrent_and_sequential_bursts_dispatch_once_per_scope_during_cooldown() {
     let fixture = Fixture::new().await;
     fixture.reply("/userinfo", "alice", StatusCode::TOO_MANY_REQUESTS, "60");
-    assert!((1..=60).contains(
-        &limited(fixture.call("alice", "/userinfo", Endpoint::Userinfo).await).seconds()
-    ));
+    fixture.provider.blocked.store(true, Ordering::SeqCst);
     let mut tasks = tokio::task::JoinSet::new();
     for _ in 0..24 {
         let auth = fixture.auth.clone();
         let url = format!("{}/userinfo", fixture.base);
         tasks.spawn(async move { call(&auth, "alice", &url, Endpoint::Userinfo).await });
     }
+    fixture.provider.reached.notified().await;
+    fixture.provider.blocked.store(false, Ordering::SeqCst);
+    fixture.provider.release.notify_one();
     while let Some(result) = tasks.join_next().await {
         assert!((1..=60).contains(&limited(result.unwrap()).seconds()));
     }
@@ -180,26 +175,6 @@ async fn concurrent_and_sequential_bursts_dispatch_once_per_scope_during_cooldow
         ));
     }
     assert_eq!(fixture.calls("/userinfo", "alice"), 1);
-}
-
-#[tokio::test]
-async fn concurrent_calls_do_not_serialize_on_cooldown_lock_during_http_io() {
-    let fixture = Fixture::new().await;
-    *fixture.provider.barrier.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(2)));
-    let mut tasks = tokio::task::JoinSet::new();
-    for _ in 0..2 {
-        let auth = fixture.auth.clone();
-        let url = format!("{}/userinfo", fixture.base);
-        tasks.spawn(async move { call(&auth, "alice", &url, Endpoint::Userinfo).await });
-    }
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while let Some(result) = tasks.join_next().await {
-            assert!(result.unwrap().is_ok());
-        }
-    })
-    .await
-    .expect("concurrent calls for the same credential must overlap without holding cooldown lock");
-    assert_eq!(fixture.calls("/userinfo", "alice"), 2);
 }
 
 #[tokio::test]
@@ -337,14 +312,13 @@ async fn full_capacity_keeps_existing_backoff_and_never_bypasses_admission() {
 }
 
 #[tokio::test]
-async fn a_burst_after_expiry_reestablishes_cooldown_and_blocks_followup_burst() {
+async fn a_burst_after_expiry_still_sends_only_one_throttled_probe() {
     let fixture = Fixture::new().await;
     fixture.reply("/userinfo", "alice", StatusCode::TOO_MANY_REQUESTS, "60");
     limited(fixture.call("alice", "/userinfo", Endpoint::Userinfo).await);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(61)).await;
     tokio::time::resume();
-    limited(fixture.call("alice", "/userinfo", Endpoint::Userinfo).await);
     let mut tasks = tokio::task::JoinSet::new();
     for _ in 0..16 {
         let auth = fixture.auth.clone();

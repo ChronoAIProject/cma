@@ -10,14 +10,6 @@ use std::{
 
 mod recheck;
 
-async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<(DynamicObject, Pod, PodBinding)>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Sample>>,
-{
-    wait_with_recheck(stage, None, observe).await
-}
-
 fn observed(uid: &str, restarts: i32, ready: bool, crash: bool) -> Sample {
     let (member, pod) = resources(uid, restarts, ready, crash);
     sample(&member, &pod).unwrap()
@@ -176,7 +168,7 @@ async fn healthy_and_pending_then_ready_keep_the_original_binding() {
             vec![observed("pod-uid", 8, true, false)]
         }));
         let start = tokio::time::Instant::now();
-        let (_, _, binding) = wait("bind", || async {
+        let binding = wait("bind", || async {
             Ok(samples.lock().unwrap().pop_front().unwrap())
         })
         .await
@@ -224,7 +216,7 @@ async fn replacement_pod_does_not_inherit_restart_history() {
         observed("old-pod", 2, false, false),
         observed("new-pod", 9, true, false),
     ]));
-    let (_, _, binding) = wait("bind", || async {
+    let binding = wait("bind", || async {
         Ok(samples.lock().unwrap().pop_front().unwrap())
     })
     .await

@@ -65,7 +65,6 @@ fn work() -> ScheduledWork {
         Arc::new(tests::Probe::default()),
         1,
         crate::background::BackgroundBudget::new(),
-        DispatchRouting::fixture(),
     )
 }
 
@@ -81,21 +80,21 @@ async fn terminal_failures_keep_metadata_and_drop_private_error_and_ancestor_fie
         let id = AgentId("private-agent".into());
         for (kind, origin, error, phase, cause) in [
             (
-                TaskKind::Due(1),
+                TaskKind::Due,
                 Origin::Discovery,
                 SandboxStoreError::Unavailable("private-error".into()),
                 "discovery",
                 "store_unavailable",
             ),
             (
-                TaskKind::Reconcile(1),
+                TaskKind::Reconcile,
                 Origin::Reconciliation,
                 SandboxStoreError::Corrupt("private-error".into()),
                 "reconciliation",
                 "stored_data_invalid",
             ),
             (
-                TaskKind::Agent(fixture_candidate(id.clone(), 1)),
+                TaskKind::Agent(id.clone()),
                 Origin::Claim,
                 SandboxStoreError::Conflict,
                 "execution",
@@ -141,7 +140,7 @@ async fn task_panic_and_cancellation_retain_admission_identity_and_free_capacity
     let mut work = work();
     for panic in [true, false] {
         let id = AgentId("private-agent".into());
-        let metadata = TaskMetadata::new(TaskKind::Agent(fixture_candidate(id.clone(), 1)));
+        let metadata = TaskMetadata::new(TaskKind::Agent(id.clone()));
         let correlation = metadata.attempt.terminated(panic).attempt_id.to_string();
         let continuation = metadata.attempt.clone();
         let task = work.tasks.spawn(async move {

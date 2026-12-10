@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 pub(in crate::store) mod mongo;
 mod retry_tests;
@@ -7,80 +6,61 @@ mod settlement;
 
 #[test]
 fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
-    for (kind, from, to, expected) in [
+    for (from, to, status, expected) in [
         (
-            MajorOpKind::StopAgent,
-            AgentStatus::Stopping,
-            AgentStatus::Stopped,
+            AgentWorkStep::FenceInteraction,
+            AgentWorkStep::CloseProcess,
+            AgentStatus::Paused,
             AppendCapacity::StopOrFailure,
         ),
         (
-            MajorOpKind::DeleteAgent,
-            AgentStatus::Deleting,
-            AgentStatus::Deleted,
+            AgentWorkStep::CloseProcess,
+            AgentWorkStep::PublishStopped,
+            AgentStatus::Paused,
+            AppendCapacity::StopOrFailure,
+        ),
+        (
+            AgentWorkStep::EnsureProcessClosed,
+            AgentWorkStep::RemoveHome,
+            AgentStatus::Stopped,
+            AppendCapacity::Delete,
+        ),
+        (
+            AgentWorkStep::RemoveHome,
+            AgentWorkStep::RemoveWorktree,
+            AgentStatus::Failed,
+            AppendCapacity::Delete,
+        ),
+        (
+            AgentWorkStep::RemoveWorktree,
+            AgentWorkStep::PublishDeleted,
+            AgentStatus::Stopped,
             AppendCapacity::Delete,
         ),
     ] {
-        let mut current = conversation_agent_for_rules("agt_cleanup_capacity");
-        current.status = from;
-        current.work.settle(NOW.into());
-        current.requested_stop_reason =
-            (kind == MajorOpKind::StopAgent).then_some(AgentStopReason::Owner);
-        if kind == MajorOpKind::DeleteAgent {
-            current.stopped_at = Some(NOW.into());
-            current.stop_reason = Some(AgentStopReason::Owner);
-        }
-        let admitted_ms =
-            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-        let lease =
-            ActiveOpLease::successor(None, "cleanup".into(), kind, "worker".into(), admitted_ms)
-                .unwrap();
-        current.hydrate_operation_lease(Some(lease.clone()));
+        let mut current = agent_for_worker("agt_cleanup_capacity", NOW);
+        current.status = status;
+        current.work.step = from;
+        current.requested_stop_reason = status.is_live().then_some(AgentStopReason::Owner);
         let mut next = current.clone();
-        next.work.settle(MINUTE.into());
-        next.status = to;
-        next.requested_stop_reason = None;
+        next.work.step = to;
         next.updated_at = MINUTE.into();
-        next.revision += 1;
-        let (log, event) = if kind == MajorOpKind::StopAgent {
-            next.stop_reason = Some(AgentStopReason::Owner);
-            next.stopped_at = Some(MINUTE.into());
-            (
-                AgentLogKind::Stopped {
-                    reason: "owner".into(),
-                },
-                SandboxEventKind::AgentStatusChanged {
-                    agent_id: current.id.clone(),
-                    from,
-                    to,
-                },
-            )
-        } else {
-            next.deleted_at = Some(MINUTE.into());
-            (
-                AgentLogKind::Deleted,
-                SandboxEventKind::AgentDeleted {
-                    agent_id: current.id.clone(),
-                },
-            )
-        };
-        next.conversation.last_seq += 1;
         let mutation = AgentWorkMutation {
             expected_agent_revision: current.revision,
             holder: "worker".into(),
-            fence: lease.op_fence,
+            fence: 1,
             agent: next,
             worktree: None,
             appended_at: MINUTE.into(),
-            sandbox_event: Some(event),
-            agent_logs: vec![log.clone()],
+            sandbox_event: None,
+            agent_logs: vec![AgentLogKind::WorkStepCompleted { step: from }],
         };
         assert_eq!(publication_capacity(&current, &mutation), expected);
 
         let mut retry = mutation.clone();
-        retry.agent = current.clone();
-        retry.agent.work.attempts += 1;
-        retry.agent_logs = vec![AgentLogKind::LifecycleCapacityExhausted {
+        retry.agent.work.step = from;
+        retry.agent_logs = vec![AgentLogKind::WorkStepFailed {
+            step: from,
             failure: TypedFailure {
                 class: "agent_runtime_unavailable".into(),
                 detail: "The runtime is temporarily unavailable.".into(),
@@ -92,21 +72,23 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
         );
 
         let mut extra = mutation.clone();
-        extra.agent_logs.push(log);
+        extra
+            .agent_logs
+            .push(AgentLogKind::WorkStepCompleted { step: from });
         assert_eq!(
             publication_capacity(&current, &extra),
             AppendCapacity::Normal
         );
 
         let mut skipped = mutation.clone();
-        skipped.agent.status = from;
+        skipped.agent.work.step = AgentWorkStep::None;
         assert_eq!(
             publication_capacity(&current, &skipped),
             AppendCapacity::Normal
         );
 
         let mut wrong_evidence = mutation;
-        wrong_evidence.agent_logs = vec![AgentLogKind::ConversationGap { frames: 1 }];
+        wrong_evidence.agent_logs = vec![AgentLogKind::WorkStepCompleted { step: to }];
         assert_eq!(
             publication_capacity(&current, &wrong_evidence),
             AppendCapacity::Normal
@@ -117,20 +99,20 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
 #[test]
 fn agent_log_reconnect_does_not_consume_terminal_cleanup_headroom() {
     let mut current = conversation_agent_for_rules("agt_connection_capacity");
-    current.work.settle(NOW.into());
+    current.work.step = AgentWorkStep::PublishConnection;
     let mut next = current.clone();
+    next.work.step = AgentWorkStep::None;
     next.updated_at = MINUTE.into();
     let mutation = AgentWorkMutation {
         expected_agent_revision: current.revision,
         holder: "worker".into(),
-        fence: current.operation_fence(),
+        fence: 1,
         agent: next,
         worktree: None,
         appended_at: MINUTE.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::ConversationOpened {
-            conversation_id: current.conversation.conversation_id.clone().unwrap(),
-            runtime_generation: current.conversation.runtime_generation.unwrap(),
+        agent_logs: vec![AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::PublishConnection,
         }],
     };
     assert_eq!(
