@@ -106,6 +106,14 @@ async fn selection_replay_returns_its_original_result_after_a_later_replacement(
     let (status, first) = f.create(2050, "first").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{first}");
     let second = created(&f, 3000, "second").await;
+    let receipts = f.rows("operation_claims").await;
+    let first_receipt = receipts
+        .iter()
+        .find(|r| r.get_str("pool_id").ok() == first["id"].as_str())
+        .unwrap();
+    assert_eq!(first_receipt.get_str("admin_state").unwrap(), "settled");
+    assert!(first_receipt.get_datetime("expires_at").is_ok());
+    assert!(first_receipt.get_str("superseded_by").is_ok());
     let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
     let mut before = Vec::new();
     for name in collections {
@@ -362,5 +370,27 @@ async fn agent_racing_a_selection_captures_one_complete_size_and_image() {
         f.agent("after-selection").await,
         (capacity(3500), new_image)
     );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_bound_legacy_definition_keeps_its_identity_across_replacement() {
+    use mongodb::bson::{doc, Document};
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    let prior = f.store.pool_target(&old).await.unwrap().unwrap();
+    let spec = &prior.configuration.spec;
+    assert!(prior.binding.is_some());
+    f.db.collection::<Document>(WARM_POOL_TARGETS_V2)
+        .update_one(doc! {"_id":&old}, doc! {"$unset":{"configuration":""}})
+        .await
+        .unwrap();
+    let next = created(&f, 2000, "new").await;
+    let (status,restored)=fixture::send(&f.admin, axum::http::Method::POST, fixture::POOLS,"reselect",
+        serde_json::json!({"cpu_millis":spec.cpu_millis,"memory_mib":spec.memory_mib,"target_replicas":2})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{restored}");
+    assert_eq!(restored["id"], old);
+    assert_eq!(restored["disabled_pool"]["id"], next);
     f.db.drop().await.unwrap();
 }

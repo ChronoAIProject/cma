@@ -333,6 +333,26 @@ impl MongoWarmPoolV2Store {
             PreemptionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
         };
 
+        // This fence supersedes the previous request. Its worker can no longer settle the
+        // old key. Close the displaced receipt in the same transaction as the new write.
+        if let Some(prior) = &current.pending_admin_settlement {
+            let outcome = AdminSettledOutcome {
+                pool_id: current.target.pool_id.clone(),
+                status_code: prior.key.status_code,
+                status: current.target.status,
+                target_replicas: current.target.target_replicas,
+                settled_at_ms: req.now_ms,
+            };
+            super::admin_ledger::settle_admin_idempotency_in_session(
+                &self.operation_claims,
+                tx,
+                &prior.key,
+                &outcome,
+                req.now_ms,
+                Some(&req.op_id),
+            )
+            .await?;
+        }
         updated.target.target_replicas = target_replicas;
         updated.target.operator_replicas = Some(target_replicas);
         updated.target.op_lease = None;

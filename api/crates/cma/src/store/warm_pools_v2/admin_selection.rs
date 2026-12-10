@@ -123,7 +123,14 @@ impl MongoWarmPoolV2Store {
                     row.target.status,
                     WarmPoolStatus::Preparing | WarmPoolStatus::Active
                 )
-                || row.configuration.as_ref() != Some(config)
+                || !match &row.configuration {
+                    Some(stored) => stored == config,
+                    None => row.binding.as_ref().is_some_and(|binding| {
+                        binding.config_sha256 == config.config_sha256
+                            && binding.spec == config.spec
+                            && binding.pod_policy == config.pod_policy
+                    }),
+                }
         }) {
             return Ok(Err(AdminAdmitOutcome::RevisionConflict));
         }
@@ -132,14 +139,19 @@ impl MongoWarmPoolV2Store {
             .as_ref()
             .filter(|old| !same && old.target.target_replicas > 0)
         {
-            let old_config = old
+            let (old_spec, hash) = old
                 .configuration
                 .as_ref()
+                .map(|c| (&c.spec, &c.config_sha256))
+                .or_else(|| old.binding.as_ref().map(|b| (&b.spec, &b.config_sha256)))
                 .ok_or(WarmPoolV2StoreError::Invalid("previous pool configuration"))?;
+            if hash != &old.target.pool_id || old_spec.image.uri != old.image {
+                return Err(WarmPoolV2StoreError::Invalid("previous pool identity"));
+            }
             let snapshot = DisabledWarmPool {
                 id: old.target.pool_id.clone(),
-                cpu_millis: old_config.spec.cpu_millis,
-                memory_mib: old_config.spec.memory_mib,
+                cpu_millis: old_spec.cpu_millis,
+                memory_mib: old_spec.memory_mib,
                 target_replicas: old.target.target_replicas,
                 ready_replicas: ready(&old.target.pool_id),
             };

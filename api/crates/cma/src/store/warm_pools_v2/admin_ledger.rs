@@ -77,27 +77,24 @@ pub(super) async fn settle_admin_idempotency_in_session(
     key: &AdminOpSettlementKey,
     outcome: &AdminSettledOutcome,
     now_ms: i64,
+    superseded_by: Option<&str>,
 ) -> Result<(), WarmPoolV2StoreError> {
     let id_doc = operation_claim_id(&key.subject, &key.route, &key.idempotency_key);
     let bytes = serde_json::to_vec(outcome)
         .map_err(|_| WarmPoolV2StoreError::Invalid("settled_outcome_json"))?;
     let expires_at = DateTime::from_millis(now_ms.saturating_add(ADMIN_OUTCOME_RETENTION_MS));
-    let _ = operation_claims
+    let mut settled = doc! {
+        "outcome": Binary { subtype: BinarySubtype::Generic, bytes },
+        "admin_state":"settled",
+        "expires_at":expires_at,
+    };
+    if let Some(op) = superseded_by {
+        settled.insert("superseded_by", op);
+    }
+    operation_claims
         .update_one(
-            doc! {
-                "_id": id_doc,
-                "outcome": Bson::Null,
-            },
-            doc! {
-                "$set": {
-                    "outcome": Binary {
-                        subtype: BinarySubtype::Generic,
-                        bytes,
-                    },
-                    "admin_state": "settled",
-                    "expires_at": expires_at,
-                }
-            },
+            doc! { "_id":id_doc, "outcome":Bson::Null },
+            doc! {"$set":settled},
         )
         .session(tx)
         .await?;

@@ -325,6 +325,7 @@ impl MongoWarmPoolV2Store {
                             settle,
                             &settled,
                             observation.now_ms,
+                            None,
                         )
                         .await?;
                     }
