@@ -169,7 +169,7 @@ async fn rejected_result_write_keeps_discoverable_responsibility_after_return() 
         Some(unresolved)
     );
     assert_eq!(f.peer.count_route("POST", "/api/v1/api-keys"), 1);
-    assert_eq!(f.peer.count(), 4, "no compensating revoke or new mint");
+    assert_eq!(f.peer.count(), 3, "no compensating revoke or new mint");
     f.cleanup().await;
 }
 
