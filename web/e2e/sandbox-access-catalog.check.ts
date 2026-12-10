@@ -24,7 +24,15 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
             detail: '<html>private-catalog-diagnostic</html>',
           },
         })
-      : route.fulfill({ json: [{ id: 'api-github', name: 'GitHub' }] });
+      : route.fulfill({
+          json: [
+            {
+              id: 'api-github',
+              name: 'GitHub',
+              detail_url: 'https://catalog.example.test/services/catalog-github',
+            },
+          ],
+        });
   });
   const writes: { path: string; key?: string; body: unknown }[] = [];
   let status: 'pending' | 'succeeded' = 'pending';
@@ -65,6 +73,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   expect(catalogReads).toBeGreaterThanOrEqual(2);
   expect(writes).toEqual([]);
   await page.reload();
+  await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(access.getByText('Search to find services.')).toBeVisible();
   await expect(github).toHaveCount(0);
   await search.fill('GitHub');
@@ -89,6 +98,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   boundary.sandbox = { ...boundary.sandbox, nyxid_services: expanded };
   await expect(access.getByText('Agent key updated. Your Agent has been notified.')).toBeVisible();
   await page.reload();
+  await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(github).toBeChecked();
   for (const service of baseline) {
     await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeChecked();
@@ -107,6 +117,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
       },
     }),
   );
+  boundary.otherAgents = [boundary.agent];
   boundary.agent = {
     ...boundary.agent,
     id: 'agt_second',
