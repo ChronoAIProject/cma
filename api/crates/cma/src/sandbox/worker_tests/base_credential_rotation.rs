@@ -1,80 +1,150 @@
+use super::harness::fenced_mongo::Fixture;
 use super::*;
+use layer2_core::agent_ownership::WorkScope;
+use mongodb::bson::doc;
+
+#[path = "base_credential_expiry_provider.rs"]
+mod expiry_provider;
+
+include!("base_credential_rotation_fixture.rs");
 
 #[tokio::test]
-async fn rotation_runs_at_twelve_hours_and_revokes_only_after_delivery() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let first_active = harness.drive_active(&created.id, now).await;
-    let first = first_active.credential.current.clone().unwrap();
-    assert_eq!(
-        first_active.work.ready_at,
-        rfc3339_at(stamp_time(&first.issued_at) + CREDENTIAL_ROTATION_AGE)
-    );
-    let rotation_at = stamp_time(&first_active.work.ready_at);
-
-    harness.run(&created.id, rotation_at).await;
-    harness.run(&created.id, rotation_at).await;
-    harness.run(&created.id, rotation_at).await;
-    let delivered = harness.stored(&created.id).await;
-    assert_eq!(
-        delivered.work.step,
-        SandboxWorkStep::RevokeRotatedCredential
-    );
-    assert_eq!(delivered.credential.current.as_ref().unwrap().generation, 2);
-    assert_eq!(
-        delivered.credential.revoke_debt[0].provider_key_id,
-        first.provider_key_id
-    );
-    harness.run(&created.id, rotation_at).await;
-    harness.run(&created.id, rotation_at).await;
-    let active = harness.stored(&created.id).await;
-
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.credential.current.as_ref().unwrap().generation, 2);
-    assert!(active.credential.revoke_debt.is_empty());
-    assert_eq!(
-        harness.actions.snapshot(),
-        ["mint:1", "mint:2", "revoke:provider-key-1"]
-    );
-    assert_eq!(
-        harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Credential(_)))
-            .count(),
-        2
-    );
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn initial_delivery_refuses_a_managed_key_inside_the_expiry_margin() {
+    assert_expiring_create_rolls_back(false).await;
+    assert_expiring_create_rolls_back(true).await;
 }
 
-#[tokio::test]
-async fn expiry_margin_controls_delivery_and_the_earlier_rotation_deadline() {
-    let too_short = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    too_short.credentials.expire_after(CREDENTIAL_EXPIRY_MARGIN);
-    let created = too_short.create().await;
-    let now = start_time(&created);
-    too_short.run(&created.id, now).await;
-    too_short.run(&created.id, now).await;
-    too_short.run(&created.id, now).await;
-    let failed = too_short.stored(&created.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert_eq!(failed.failure.as_ref().unwrap().class, "terminal_security");
-    assert!(too_short
-        .backend
-        .requests()
-        .await
-        .iter()
-        .all(|(_, request)| !matches!(request, RequestFrame::Credential(_))));
+include!("base_credential_expiry_cases.rs");
 
-    let early = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    early.credentials.expire_after(Duration::from_secs(60 * 60));
-    let created = early.create().await;
-    let active = early.drive_active(&created.id, start_time(&created)).await;
-    let authority = active.credential.current.as_ref().unwrap();
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reopen() {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer3_adapter::create_allocation::{
+        AllocationObject, AllocationPost, AllocationResource, AllocationSend,
+        CreateAllocationRollback,
+    };
+    use layer3_adapter::HomeVolumeScope;
+
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let (database, store) = open_numbered_create_fixture().await;
+    let store = Arc::new(store);
+    let ctx = admit_numbered_create(&store, harness.create().await).await;
     assert_eq!(
-        active.work.ready_at,
-        rfc3339_at(stamp_time(&authority.expires_at) - CREDENTIAL_EXPIRY_MARGIN)
+        store
+            .begin_journaled_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
     );
+    assert_ne!(
+        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+    );
+    let (allocation, original) = store.create_allocation_journal(&ctx).unwrap();
+    let post = AllocationPost {
+        allocation: allocation.clone(),
+        scope: HomeVolumeScope::from_authority("fixture-provider", &["synthetic-scope"]).unwrap(),
+        namespace: "synthetic-tests".into(),
+        resource: AllocationResource::Sandbox,
+        name: "original-controller".into(),
+        request_digest: "a".repeat(64),
+    };
+    let outcomes = tokio::join!(original.begin_post(&post), original.begin_post(&post));
+    let outcomes = [outcomes.0.unwrap(), outcomes.1.unwrap()];
+    assert!(outcomes.contains(&AllocationSend::Send));
+    assert!(outcomes.contains(&AllocationSend::Observe(None)));
+
+    let mut late_claim = post.clone();
+    late_claim.resource = AllocationResource::Claim;
+    assert_eq!(
+        original.begin_post(&late_claim).await.unwrap(),
+        AllocationSend::Send
+    );
+
+    let phases = store.sandbox_phases("provisioning");
+    assert_eq!(
+        phases
+            .mark_fencing_rollback(&ctx, Some(RollbackCause::CreateCredentialExpiry))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::CreateCredentialExpiry)
+    );
+    assert_eq!(
+        original.begin_post(&post).await.unwrap(),
+        AllocationSend::Closed
+    );
+    assert_eq!(
+        original.begin_post(&late_claim).await.unwrap(),
+        AllocationSend::Closed
+    );
+    original.refuse_post(&late_claim).await.unwrap();
+
+    let store = Arc::new(
+        crate::store::MongoSandboxStore::open(database.client(), database.name())
+            .await
+            .unwrap(),
+    );
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &ctx.sandbox_id,
+            layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
+    let (_, successor) = store.create_allocation_journal(&ctx).unwrap();
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: ctx.lease.owner_member.clone(),
+        owner_epoch: ctx.owner_epoch,
+        write_fence: ctx.lease.op_fence,
+        action_key: ctx.quiescence_key().to_string(),
+        original_runtime: None,
+        native_claim: None,
+    };
+    let pending = successor
+        .fenced_post(&rollback, AllocationResource::Sandbox)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.post, post);
+    assert!(pending.object.is_none());
+    assert!(!pending.refused);
+    let refused = successor
+        .fenced_post(&rollback, AllocationResource::Claim)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(refused.post, late_claim);
+    assert!(refused.refused);
+    assert!(refused.object.is_none());
+    let mut stale = rollback.clone();
+    stale.write_fence -= 1;
+    assert!(successor
+        .fenced_post(&stale, AllocationResource::Sandbox)
+        .await
+        .unwrap()
+        .is_none());
+    let observed = AllocationObject {
+        uid: "original-controller-uid".into(),
+        resource_version: "7".into(),
+    };
+    successor.observe_post(&post, &observed).await.unwrap();
+    let mut replacement = observed.clone();
+    replacement.uid.push_str("-replacement");
+    assert!(successor.observe_post(&post, &replacement).await.is_err());
+    assert_eq!(
+        successor
+            .fenced_post(&rollback, AllocationResource::Sandbox)
+            .await
+            .unwrap()
+            .unwrap()
+            .object,
+        Some(observed)
+    );
+    database.drop().await.unwrap();
 }

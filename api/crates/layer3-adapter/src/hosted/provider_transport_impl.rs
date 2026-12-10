@@ -1,7 +1,52 @@
 use super::*;
 
+#[path = "provider_transport_impl/desktop_connection.rs"]
+mod desktop_connection;
+
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.request_sandbox_owner_watermark(handle, receiver).await
+    }
+
+    async fn challenge_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &crate::owner_protocol::SandboxTransportOwner,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
+        self.request_sandbox_owner_challenge(handle, owner).await
+    }
+
+    async fn confirm_sandbox_owner(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+        self.acknowledge_sandbox_owner(handle, confirmation).await
+    }
+
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.read_pending_open_notice(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        let (fence, operation, _) = request.authority();
+        super::super::startup_timing::with_operation(operation, fence, self.mutate(handle, request))
+            .await
+    }
+
     fn stale_turn_producer(&self) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
         self.qualified_stale_turn_producer()
     }
@@ -64,7 +109,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)?;
         let ownership = self
-            .receiver_lease(&endpoint)
+            .acquire_receiver_lease(&endpoint, None)
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)?;
         let proof = self.capacity_recovery_proof(&endpoint, request).await?;
@@ -144,57 +189,23 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opened.relay.abort();
             return Err(crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict);
         }
-        self.register_link(key, epochs, opened, ownership)
-            .await
-            .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
-            .map(|channel| (channel, proof.confirmation))
+        self.register_link_with_fence(
+            key,
+            epochs,
+            opened,
+            ownership.map(ownership::AcquiredLease::into_arc),
+            Some(request.writer_fence),
+        )
+        .await
+        .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
+        .map(|channel| (channel, proof.confirmation))
     }
 
     async fn open_desktop(
         &self,
         handle: &RuntimeHandle,
     ) -> crate::Result<crate::DesktopConnectionHandle> {
-        let endpoint = self.endpoint(handle).await?;
-        let stream = match &self.client {
-            RuntimeDiscovery::AgentSandbox(_) => Some(
-                self.native_stream(&endpoint, RuntimeStreamKind::Desktop)
-                    .await?,
-            ),
-            RuntimeDiscovery::Provider(_) => None,
-        };
-        let mut request = endpoint
-            .desktop()?
-            .as_str()
-            .into_client_request()
-            .map_err(|_| AdapterError::Rejected("runtime desktop request is invalid".into()))?;
-        let (name, token) = self.auth_header(&endpoint);
-        let mut header = http::HeaderValue::from_str(token)
-            .map_err(|_| AdapterError::Rejected("runtime token is not a valid header".into()))?;
-        header.set_sensitive(true);
-        request.headers_mut().insert(name, header);
-        let config = WebSocketConfig {
-            max_message_size: Some(8 * 1024 * 1024),
-            max_frame_size: Some(8 * 1024 * 1024),
-            ..WebSocketConfig::default()
-        };
-        let connected = async {
-            let connection: crate::DesktopConnectionHandle = if let Some(stream) = stream {
-                let (socket, _) =
-                    tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                        .await?;
-                Box::new(TungsteniteDesktopConnection { socket })
-            } else {
-                let (socket, _) =
-                    tokio_tungstenite::connect_async_with_config(request, Some(config), false)
-                        .await?;
-                Box::new(TungsteniteDesktopConnection { socket })
-            };
-            Ok::<_, tokio_tungstenite::tungstenite::Error>(connection)
-        };
-        tokio::time::timeout(CONNECT_DEADLINE, connected)
-            .await
-            .map_err(|_| AdapterError::Unavailable("runtime desktop connection timed out".into()))?
-            .map_err(|_| AdapterError::Unavailable("runtime desktop WebSocket failed".into()))
+        desktop_connection::open_desktop_connection(self, handle).await
     }
 
     async fn inspect_native_status(
@@ -218,6 +229,29 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .await
     }
 
+    async fn prove_native_runtime_boot(
+        &self,
+        handle: &RuntimeHandle,
+        pod: &crate::agent_sandbox::PodBinding,
+        digest: &str,
+        request: &crate::RuntimeStatusRequest,
+        boot_id: &str,
+    ) -> crate::Result<()> {
+        self.read_native_boot_before_publication(handle, pod, digest, request, boot_id)
+            .await
+    }
+
+    async fn publish_native_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox_id: &str,
+        digest: &str,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> crate::Result<()> {
+        self.publish_native_identity(handle, sandbox_id, digest, publish)
+            .await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -228,20 +262,23 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 return response;
             }
         }
-        self.require_supported_operation(&request)?;
-        #[cfg(test)]
         let status_request = matches!(&request, RequestFrame::RuntimeStatus(_));
         #[cfg(test)]
         if status_request {
             Self::test_status_boundary(false);
         }
+        let lane = if status_request {
+            native_pool::NativeHttpLane::Status
+        } else {
+            native_pool::NativeHttpLane::Control
+        };
         let endpoint = crate::file_read_diagnostics::transport(
             request.operation(),
             crate::file_read_diagnostics::TransportPhase::Endpoint,
-            self.endpoint(handle),
+            self.endpoint_for(handle, lane),
         )
         .await?;
-        let response = self.exchange_at(handle, &endpoint, request).await;
+        let response = self.control_for(Some(handle), &endpoint, &request).await;
         #[cfg(test)]
         if status_request && response.is_ok() {
             Self::test_status_boundary(true);
@@ -282,22 +319,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .map(Some)
     }
 
-    async fn verify_checkpoint_hold(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        // Require the sandbox binding, but do not transfer the archive again.
-        // The caller already published it and checks the pinned identity.
-        self.archive(handle).await?;
-        let endpoint = self.endpoint(handle).await?;
-        self.control_with_hold_recovery(
-            &endpoint,
-            &RequestFrame::CheckpointForTeardown(request.clone()),
-        )
-        .await
-    }
-
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
@@ -306,167 +327,151 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         ProviderHostedControlTransport::export_agent_history(self, handle, agent).await
     }
 
-    #[tracing::instrument(skip_all, fields(agent_id = launch.request.agent_id.as_str()))]
-    async fn open_agent(
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         mut settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        let mut timing = super::super::startup_timing::StartupTiming::new();
-        let key = (handle.clone(), launch.request.agent_id.clone());
-        let epochs = self.open_epochs(&key).await;
-        let endpoint =
-            crate::reopen_diagnostics::measure("open_endpoint", self.endpoint(handle)).await?;
-        timing.completed("transport_endpoint");
-        let ownership =
-            crate::reopen_diagnostics::measure("open_receiver", self.receiver_lease(&endpoint))
-                .await?;
-        let (mut receipt, socket) = self
-            .open_and_connect(
-                handle,
-                &endpoint,
-                &launch,
-                ownership.as_ref(),
-                &mut timing,
-                if resume_conversation.is_some() || settings.recovered_prompt.is_some() {
-                    RuntimeWorkloadClass::Continuity
-                } else {
-                    RuntimeWorkloadClass::Ordinary
-                },
+    ) -> crate::Result<ConversationChannel> {
+        super::super::acp_session_identity::validate(conversation_id)?;
+        if authority_fence == 0 || !std::path::Path::new(cwd).is_absolute() {
+            return Err(AdapterError::Rejected(
+                "invalid retained attachment authority".into(),
+            ));
+        }
+        use super::super::hosted_control_transport::observe_attachment_stream;
+
+        let key = (handle.clone(), slot.clone());
+        let (epochs, (_opening_guard, mut retired)) = {
+            let mut state = self.state.lock().await;
+            let epochs = (
+                state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
+                state.slot_epochs.get(&key).copied().unwrap_or(0),
+            );
+            (
+                epochs,
+                native_transport::ephemeral::register_opening_attachment(&mut state, handle),
             )
-            .await?;
-        timing.completed("conversation_transport");
-        let subscription = if settings.own_credential {
-            match &self.subscriptions {
-                Some(source) => Some(super::super::subscriptions::HostedSubscriptionBinding {
-                    source: source.clone(),
-                    sandbox_id: self.binding(handle).await?.sandbox_id,
-                    runtime: handle.clone(),
-                    agent: launch.request.agent_id.clone(),
-                }),
-                None => None,
-            }
-        } else {
-            None
         };
-        self.pin_output_policy(&mut settings);
-        let recovered_prompt = settings.recovered_prompt.take();
-        let open_reply_loss = if resume_conversation.is_none() && recovered_prompt.is_none() {
-            self.open_reply_loss_for(handle).await
-        } else {
-            None
-        };
-        let opened = crate::reopen_diagnostics::measure(
-            "conversation_handshake",
-            Bridge::open_with_relay_policy(
-                socket,
-                launch.request.agent_id.as_str(),
-                launch.request.cwd.clone(),
-                (
-                    settings,
-                    subscription,
-                    (self.bounded_update_relay, open_reply_loss),
+        let open_phase = async {
+            let (identity, pinned_stream) = self
+                .attachment_identity(&key, authority_fence, conversation_id)
+                .await?;
+            let endpoint = self.endpoint(handle).await?;
+            let ownership = self.acquire_receiver_lease(&endpoint, None).await?;
+            let url = match &identity {
+                Some(identity) => endpoint.conversation_for_receipt(identity)?,
+                None => endpoint.conversation(slot.as_str())?,
+            };
+            let socket = self
+                .exchange_on_receiver(
+                    &endpoint,
+                    ownership.as_ref().map(ownership::AcquiredLease::as_lease),
+                    ownership.as_ref().map(|_| slot),
+                    || async {
+                        self.check_direct_mutation_receiver(&endpoint).await?;
+                        self.connect_url(
+                            &endpoint,
+                            slot,
+                            url,
+                            None,
+                            RuntimeWorkloadClass::Continuity,
+                        )
+                        .await
+                    },
+                )
+                .await?;
+            let subscription = match (&self.subscriptions, settings.own_credential) {
+                (Some(source), true) => {
+                    Some(super::super::subscriptions::HostedSubscriptionBinding {
+                        source: source.clone(),
+                        sandbox_id: self.binding(handle).await?.sandbox_id,
+                        runtime: handle.clone(),
+                        agent: slot.clone(),
+                    })
+                }
+                _ => None,
+            };
+            self.pin_output_policy(&mut settings);
+            let prompt = settings.recovered_prompt.take();
+            let trace_identity = identity
+                .as_ref()
+                .map_or(conversation_id, |value| value.rt_op_id.as_str());
+            let opening = super::super::startup_timing::with_operation(
+                trace_identity,
+                authority_fence,
+                Bridge::open_with_relay_policy(
+                    socket,
+                    slot.as_str(),
+                    cwd.to_owned(),
+                    (settings, subscription, (self.bounded_update_relay, None)),
+                    Some(conversation_id.to_owned()),
+                    prompt,
+                    updates,
                 ),
-                resume_conversation,
-                recovered_prompt,
-                updates,
-            ),
+            );
+            let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
+                observe_attachment_stream(identity, stream, opening).await?
+            } else {
+                opening.await?
+            };
+            Ok::<_, AdapterError>((endpoint, ownership, opened))
+        };
+        let retired_error =
+            || AdapterError::Unavailable("agent link was closed or retired while opening".into());
+        let (endpoint, ownership, opened) = tokio::select! { biased;
+            _ = retired.wait_for(|cancelled| *cancelled) => return Err(retired_error()),
+            result = open_phase => result?,
+        };
+        let receiver_check = async {
+            match &ownership {
+                Some(lease) => {
+                    lease
+                        .as_lease()
+                        .check_control(self, &endpoint, Some(slot))
+                        .await
+                }
+                None => self.check_direct_mutation_receiver(&endpoint).await,
+            }
+        };
+        let selected_receiver = tokio::select! { biased;
+            _ = retired.wait_for(|cancelled| *cancelled) => Err(retired_error()),
+            result = receiver_check => result,
+        };
+        let exact_attachment = selected_receiver.and_then(|()| {
+            if opened.channel.conversation_id.as_deref() == Some(conversation_id) {
+                Ok(())
+            } else {
+                Err(AdapterError::Rejected(
+                    "runtime attached another conversation".into(),
+                ))
+            }
+        });
+        if let Err(error) = exact_attachment {
+            opened.bridge.retire().await;
+            opened.reader.abort();
+            opened.relay.abort();
+            return Err(error);
+        }
+        self.register_link_with_fence(
+            key,
+            epochs,
+            opened,
+            ownership.map(ownership::AcquiredLease::into_arc),
+            Some(authority_fence),
         )
-        .await?;
-        timing.completed("conversation_handshake");
-        let channel = self.register_link(key, epochs, opened, ownership).await?;
-        receipt.receipt.conversation_id = channel.conversation_id.clone();
-        Ok((channel, receipt))
+        .await
     }
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()> {
-        let links = {
-            let mut state = self.state.lock().await;
-            let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
-            *epoch = epoch.wrapping_add(1);
-            state.bindings.remove(handle);
-            state.native_http.retain(|(runtime, _), slot| {
-                if runtime == handle {
-                    slot.cancel();
-                    false
-                } else {
-                    true
-                }
-            });
-            state
-                .slot_epochs
-                .retain(|(runtime, _), _| runtime != handle);
-            let keys: Vec<_> = state
-                .links
-                .keys()
-                .filter(|(runtime, _)| runtime == handle)
-                .cloned()
-                .collect();
-            keys.into_iter()
-                .filter_map(|key| state.links.remove(&key))
-                .collect::<Vec<_>>()
-        };
-        for link in links {
-            link.stop().await;
-        }
-        Ok(())
-    }
-}
-
-struct TungsteniteDesktopConnection<S> {
-    socket: tokio_tungstenite::WebSocketStream<S>,
-}
-
-#[async_trait::async_trait]
-impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>
-    crate::DesktopConnection for TungsteniteDesktopConnection<S>
-{
-    async fn recv(&mut self) -> crate::Result<Option<crate::DesktopFrame>> {
-        use futures_util::StreamExt as _;
-        let Some(message) = self.socket.next().await else {
-            return Ok(None);
-        };
-        let message = message
-            .map_err(|_| AdapterError::Unavailable("runtime desktop stream closed".into()))?;
-        Ok(Some(match message {
-            tokio_tungstenite::tungstenite::Message::Binary(bytes) => {
-                crate::DesktopFrame::Binary(bytes.to_vec())
-            }
-            tokio_tungstenite::tungstenite::Message::Text(text) => {
-                crate::DesktopFrame::Text(text.to_string())
-            }
-            tokio_tungstenite::tungstenite::Message::Ping(bytes) => {
-                crate::DesktopFrame::Ping(bytes.to_vec())
-            }
-            tokio_tungstenite::tungstenite::Message::Pong(bytes) => {
-                crate::DesktopFrame::Pong(bytes.to_vec())
-            }
-            tokio_tungstenite::tungstenite::Message::Close(_) => crate::DesktopFrame::Close,
-            _ => return Ok(None),
-        }))
+        self.retire_runtime(handle).await
     }
 
-    async fn send(&mut self, frame: crate::DesktopFrame) -> crate::Result<()> {
-        use futures_util::SinkExt as _;
-        let message = match frame {
-            crate::DesktopFrame::Binary(bytes) => {
-                tokio_tungstenite::tungstenite::Message::Binary(bytes)
-            }
-            crate::DesktopFrame::Text(text) => tokio_tungstenite::tungstenite::Message::Text(text),
-            crate::DesktopFrame::Ping(bytes) => {
-                tokio_tungstenite::tungstenite::Message::Ping(bytes)
-            }
-            crate::DesktopFrame::Pong(bytes) => {
-                tokio_tungstenite::tungstenite::Message::Pong(bytes)
-            }
-            crate::DesktopFrame::Close => tokio_tungstenite::tungstenite::Message::Close(None),
-        };
-        self.socket
-            .send(message)
-            .await
-            .map_err(|_| AdapterError::Unavailable("runtime desktop stream closed".into()))
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.release_idle_native_http(handle).await;
     }
 }

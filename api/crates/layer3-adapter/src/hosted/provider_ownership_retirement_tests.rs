@@ -23,6 +23,7 @@ async fn retirement_probe_rechecks_failure_without_confirmation_or_owner_renewal
             pod_ip: address.ip(),
             runtime_container_id: Some("containerd://fixture".into()),
             runtime_restart_count: Some(0),
+            runtime_generation: None,
         };
         let endpoint =
             RuntimeEndpoint::parse("http://fixture.invalid", &format!("http://{address}"))

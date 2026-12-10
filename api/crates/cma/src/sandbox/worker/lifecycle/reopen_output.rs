@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::future::Future;
 use std::time::Duration;
 
@@ -8,69 +10,15 @@ use layer2_core::{now_rfc3339, AgentId};
 use layer3_adapter::{AdapterError, ConversationUpdate};
 use tokio::sync::mpsc;
 
-pub(super) use crate::agent_manager::relay::{output_refused, OUTPUT_REFUSED};
+const OUTPUT_REFUSED: &str =
+    "durable reopen output was refused: runtime output receipt is not contiguous with its conversation";
 
-/// Drain before open returns; ACK ownership passes only after a fenced commit.
-pub(super) async fn drain_while<T>(
-    operation: impl Future<Output = layer3_adapter::Result<T>>,
-    receiver: &mut mpsc::Receiver<ConversationUpdate>,
-    recorder: &dyn AgentUpdateRecorder,
-    agent_id: &AgentId,
-    guard: &AgentReopenGuard,
-    terminal_discontinuity: bool,
-) -> layer3_adapter::Result<T> {
-    if layer2_core::sandbox::store::WorkAuthority::active() {
-        layer2_core::sandbox::store::WorkAuthority::current()
-            .map_err(|_| AdapterError::Unavailable("ordinary work authority expired".into()))?;
-        // The enclosing worker independently renews and cancels this future.
-        // A captured wall-clock expiry cannot shorten a renewed long operation.
-        return tokio::time::timeout(
-            Duration::from_secs(1_800),
-            drain(
-                operation,
-                receiver,
-                recorder,
-                agent_id,
-                guard,
-                terminal_discontinuity,
-            ),
-        )
-        .await
-        .map_err(|_| AdapterError::Unavailable("reopen output operation timed out".into()))?;
-    }
-    let expires = guard
-        .sandbox
-        .lease
-        .as_ref()
-        .and_then(|lease| layer2_core::seconds_from_rfc3339(&lease.expires_at))
-        .ok_or_else(|| {
-            AdapterError::Rejected("reopen output requires a finite lifecycle lease".into())
-        })?;
-    let now = layer2_core::seconds_from_rfc3339(&now_rfc3339())
-        .expect("clock produces a valid timestamp");
-    let remaining = expires.saturating_sub(now);
-    // Tokio polls an immediately ready future even when its timeout is zero.
-    // Refuse before polling so an expired claim cannot begin the operation.
-    if remaining == 0 {
-        return Err(AdapterError::Unavailable(
-            "reopen output lifecycle lease expired".into(),
-        ));
-    }
-    tokio::time::timeout(
-        Duration::from_secs(remaining),
-        drain(
-            operation,
-            receiver,
-            recorder,
-            agent_id,
-            guard,
-            terminal_discontinuity,
-        ),
-    )
-    .await
-    .map_err(|_| AdapterError::Unavailable("reopen output lifecycle lease expired".into()))?
+enum RecordingError {
+    Discontinuity,
+    Adapter(AdapterError),
 }
 
+/// Acknowledge output after the fenced Agent restart recorder commits it.
 pub(crate) async fn drain<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     receiver: &mut mpsc::Receiver<ConversationUpdate>,
@@ -105,13 +53,13 @@ pub(crate) async fn drain<T>(
                             Ok(_) => break,
                             Err(AgentConversationError::Unavailable(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
                             Err(AgentConversationError::ReopenOutputDiscontinuity) if terminal_discontinuity => {
-                                return Err(AdapterError::Rejected(OUTPUT_REFUSED.into()));
+                                return Err(RecordingError::Discontinuity);
                             }
-                            Err(error) => return Err(AdapterError::Unavailable(format!("durable reopen output was refused: {error}"))),
+                            Err(error) => return Err(RecordingError::Adapter(AdapterError::Unavailable(format!("durable reopen output was refused: {error}")))),
                         }
                     }
                     if let Some(receipt) = receipt {
-                        receipt.acknowledge().await?;
+                        receipt.acknowledge().await.map_err(RecordingError::Adapter)?;
                     }
                     Ok(())
                 };
@@ -127,15 +75,16 @@ pub(crate) async fn drain<T>(
                         result = &mut recording => break result,
                     }
                 };
-                if let Err(error) = recorded {
-                    if output_refused(&error) {
-                        return Err(error);
+                match recorded {
+                    Ok(()) => {}
+                    Err(RecordingError::Discontinuity) => {
+                        return Err(AdapterError::Rejected(OUTPUT_REFUSED.into()));
                     }
-                    return match completed {
+                    Err(RecordingError::Adapter(error)) => return match completed {
                         Some(Err(original)) => Err(original),
                         Some(Ok(_)) => Err(error),
                         None => prefer_opening_failure(operation.as_mut(), error),
-                    };
+                    },
                 }
                 if let Some(result) = completed {
                     return result;
@@ -159,6 +108,5 @@ fn prefer_opening_failure<T>(
     }
 }
 
-#[cfg(test)]
 #[path = "reopen_output_tests.rs"]
 mod tests;

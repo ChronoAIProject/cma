@@ -110,14 +110,19 @@ pub(crate) fn sandbox_spec(
             .lifecycle
             .home
             .as_ref()
-            .and_then(|home| home.native_pool.as_ref())
-            .map(|native| {
+            .and_then(|home| {
+                home.native_pool
+                    .as_ref()
+                    .map(|pool| &pool.request)
+                    .or_else(|| home.retained_native_claim().map(|claim| &claim.request))
+            })
+            .map(|request| {
                 // Original pool authority stays immutable; the current binding
                 // records the actual image after an admitted software update.
                 sandbox
                     .retained_runtime_binding()
                     .map(|binding| binding.runtime_version.clone())
-                    .unwrap_or_else(|| native.request.pool.spec.image.uri.clone())
+                    .unwrap_or_else(|| request.pool.spec.image.uri.clone())
             });
     }
     Ok(spec)

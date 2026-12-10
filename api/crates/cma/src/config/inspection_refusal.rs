@@ -1,7 +1,6 @@
 //! Operator-only control for qualifying bound runtime inspection in staging.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use layer2_core::sandbox::AgentWorkStep;
 use layer2_core::SandboxId;
 
 const SETTING: &str = "CHRONO_STAGING_AGENT_INSPECTION_REFUSAL";
@@ -10,7 +9,6 @@ const MAX_WINDOW: Duration = Duration::from_secs(45 * 60);
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct InspectionRefusalControl {
     sandbox_id: SandboxId,
-    step: AgentWorkStep,
     expires_at: SystemTime,
 }
 
@@ -26,7 +24,7 @@ impl InspectionRefusalControl {
             return Ok(None);
         }
         Self::parse(&value, now).map(Some).ok_or_else(|| {
-            format!("{SETTING} requires one exact Sandbox ID, CloseProcess or PublishConnection, and a Unix expiry no more than 45 minutes ahead")
+            format!("{SETTING} requires one exact Sandbox ID, CloseProcess, and a Unix expiry no more than 45 minutes ahead")
         })
     }
 
@@ -40,29 +38,19 @@ impl InspectionRefusalControl {
         {
             return None;
         }
-        let (step, expires_at) = rest.split_once(':')?;
-        let step = match step {
-            "CloseProcess" => AgentWorkStep::CloseProcess,
-            "PublishConnection" => AgentWorkStep::PublishConnection,
-            _ => return None,
-        };
+        let expires_at = rest.strip_prefix("CloseProcess:")?;
         let expires_at = UNIX_EPOCH.checked_add(Duration::from_secs(expires_at.parse().ok()?))?;
         if expires_at > now.checked_add(MAX_WINDOW)? {
             return None;
         }
         Some(Self {
             sandbox_id: SandboxId(sandbox_id.into()),
-            step,
             expires_at,
         })
     }
 
-    pub(crate) fn expiry_for(
-        &self,
-        sandbox_id: &SandboxId,
-        step: AgentWorkStep,
-    ) -> Option<SystemTime> {
-        (&self.sandbox_id == sandbox_id && self.step == step).then_some(self.expires_at)
+    pub(crate) fn process_close_expiry(&self, sandbox_id: &SandboxId) -> Option<SystemTime> {
+        (&self.sandbox_id == sandbox_id).then_some(self.expires_at)
     }
 }
 

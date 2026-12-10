@@ -5,11 +5,9 @@ import './ConversationEmpty.css';
 
 const actions = {
   provisioning: 'preparing',
-  installing: 'preparing',
   preparing: 'preparing',
   creating: 'preparing',
   starting: 'preparing',
-  credential_rotating: 'preparing',
   rotating: 'preparing',
   active: 'ready',
   ready: 'ready',
@@ -20,6 +18,9 @@ const actions = {
   reviving: 'preparing',
   failed: 'failed',
   stopped: 'rest',
+  stopping: 'rest',
+  restarting: 'preparing',
+  deleting: 'rest',
   retiring: 'rest',
   retired: 'rest',
   removing: 'rest',

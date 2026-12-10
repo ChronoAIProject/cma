@@ -21,6 +21,7 @@ mod binding;
 mod computer_recovery;
 mod custody;
 mod delegated;
+mod direct_api_bearer;
 mod human_verification;
 #[cfg(test)]
 mod human_verification_tests;
@@ -35,6 +36,7 @@ mod responses_receipt_fixture;
 #[cfg(test)]
 mod responses_receipt_tests;
 mod sandbox_controls;
+mod startup;
 #[cfg(test)]
 mod test_fixture;
 
@@ -69,13 +71,21 @@ impl AgentCommandAdmissionAuthority for AuthState {
             .await
     }
 
+    fn prepare_direct_personal_authority(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+    ) -> Option<layer2_core::sandbox::agent_io::DirectPersonalAuthority> {
+        self.prepare_direct_independent_authority(context, credential)
+    }
+
     async fn command_admission_authority(
         &self,
         context: &layer2_core::resource_access::CallerContext,
         credential: &str,
         owner: &AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        self.require_actor_owner_accounts(&context.actor, owner)
+        self.require_admission_actor_owner_accounts(&context.actor, owner)
             .await?;
         if matches!(
             context.credential_source,
@@ -173,7 +183,9 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         caller: &Caller,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        self.require_command_account(&caller.subject).await?;
+        if !super::identity_lifetime::request_opening_standing_covers(self, &caller.subject) {
+            self.require_command_account(&caller.subject).await?;
+        }
         tokio::time::timeout(VERIFICATION_TIMEOUT, async {
             let mut state = self
                 .store

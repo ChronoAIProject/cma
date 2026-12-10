@@ -80,12 +80,13 @@ fn file_hash(path: &Path) -> [u8; 32] {
 async fn v1_completed_install_without_binding_refuses_real_startup() {
     let mut fixture = Fixture::new();
     let supervisor = fixture.start().await.unwrap();
-    let request = InstallRequest::new("restore-preflight-install", vec![]);
-    let response = supervisor.dispatch(RequestFrame::Install(request)).await;
-    assert!(
-        matches!(response, ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+    // Seed the completed historical record through the same durable installer
+    // used by bootstrap. The remainder of this test exercises real startup.
+    let request = crate::install::InstallIntent::new("restore-preflight-install", vec![]);
+    let receipt = crate::install::run(&fixture.config, &request)
+        .await
+        .unwrap();
+    assert_eq!(receipt.operation_id, request.operation_id);
     drop(supervisor);
 
     // Preserve an existing agent home, native conversation and worktree shape.

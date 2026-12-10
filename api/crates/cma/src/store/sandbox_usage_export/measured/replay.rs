@@ -232,8 +232,8 @@ fn same_assignment(old: &Binding, new: &Binding) -> bool {
         && old.native_sandbox_uid == new.native_sandbox_uid
         && old.pod_name == new.pod_name
         && old.pod_uid == new.pod_uid
-        && old.pvc_name == new.pvc_name
-        && old.pvc_uid == new.pvc_uid
+        && old.volume_name == new.volume_name
+        && old.volume_uid == new.volume_uid
         && old.claim_uid == new.claim_uid
         && old.sandbox_id == new.sandbox_id
         && old.owner_subject == new.owner_subject

@@ -33,7 +33,7 @@ pub(in crate::rest) async fn fixture() -> (
         .unwrap()
         .unwrap();
     let revision = workspace.revision;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, layer2_core::now_rfc3339());
+    workspace.work = WorkspaceWorkState::new(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store.save_workspace(revision, workspace).await.unwrap();
     let mut mapping = BindingConversation::new(
@@ -58,7 +58,7 @@ pub(in crate::rest) async fn fixture() -> (
     agent.deleted_at = Some(layer2_core::now_rfc3339());
     agent.conversation.last_seq = 0;
     agent.conversation.active_turn = None;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
+    agent.work = AgentWorkState::settled(layer2_core::now_rfc3339());
     store.create_agent(agent).await.unwrap();
     (app, store, binding, mapping)
 }

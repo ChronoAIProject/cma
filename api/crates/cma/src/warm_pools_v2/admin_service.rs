@@ -1,0 +1,365 @@
+//! Operator administration of Warm Pool v2 targets (`PoolOp 4`).
+//!
+//! Reads join durable targets with the provider's watch cache and make no
+//! provider request. Writes pass the three-state idempotency ledger: a fresh
+//! or still-executing write answers 202, a settled replay 200, a reused key
+//! with a different request 422, and a retired pool 410.
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use layer1_public::rest::admin::warm_pools::{
+    AdminPoolWriteOutcome, AdminWriteError, ConfigureWarmPoolBody, ReconcileWarmPoolBody,
+    ResizeWarmPoolBody, WarmPoolAdministration, WarmPoolError, WarmPoolList, WarmPoolView,
+};
+use layer2_core::operation_keys::ingress_payload_digest;
+use layer2_core::warm_pool::{
+    admit, LaneRelease, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
+    WarmPoolAdmissionState, WarmPoolLane, WarmPoolMode, WarmPoolStatus, MAX_TARGET_REPLICAS,
+};
+use layer2_core::{Caller, Capability};
+use layer3_adapter::agent_sandbox::NativePoolSpec;
+
+use super::admin_view::project;
+use super::ports::{
+    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord,
+    PoolWake,
+};
+use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
+
+pub(crate) const CONFIGURE_ROUTE: &str = "admin.warm_pools.configure";
+pub(crate) const RESIZE_ROUTE: &str = "admin.warm_pools.resize";
+pub(crate) const RECONCILE_ROUTE: &str = "admin.warm_pools.reconcile";
+
+pub(crate) struct WarmPoolV2Administration {
+    store: Arc<dyn PoolStore>,
+    control: Arc<dyn PoolControl>,
+    source: Arc<dyn ReleaseDesiredSource>,
+    planner: Arc<dyn PoolPlanner>,
+    wake: Arc<dyn PoolWake>,
+    member_id: String,
+}
+
+impl WarmPoolV2Administration {
+    pub(crate) fn new(
+        store: Arc<dyn PoolStore>,
+        control: Arc<dyn PoolControl>,
+        source: Arc<dyn ReleaseDesiredSource>,
+        planner: Arc<dyn PoolPlanner>,
+        wake: Arc<dyn PoolWake>,
+        member_id: String,
+    ) -> Self {
+        Self {
+            store,
+            control,
+            source,
+            planner,
+            wake,
+            member_id,
+        }
+    }
+
+    async fn lanes(&self) -> Result<Vec<LaneRelease>, WarmPoolError> {
+        let buckets: Vec<u16> = WarmPoolLane::ALL
+            .into_iter()
+            .map(WarmPoolLane::shard_id)
+            .collect();
+        self.store
+            .lane_releases(&buckets)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)
+    }
+
+    async fn desired(
+        &self,
+        lane: WarmPoolLane,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolError> {
+        self.source
+            .desired_for_lane(lane)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)
+    }
+
+    fn view(&self, record: &PoolTargetRecord, lanes: &[LaneRelease]) -> WarmPoolView {
+        project(record, self.control.observe(&record.target.pool_id), lanes)
+    }
+
+    /// An active lane default the provider observes, and whether it has a Ready spare.
+    fn lane_capacity(&self, lanes: &[LaneRelease], lane: WarmPoolLane) -> (Option<String>, bool) {
+        let Some(pool_id) = lanes
+            .iter()
+            .find(|release| release.lane == lane)
+            .and_then(|release| release.active_default_pool_id.clone())
+        else {
+            return (None, false);
+        };
+        match self.control.observe(&pool_id) {
+            Some(observed) if observed.observed && !observed.deleting => {
+                let claimable = observed.ready_replicas > 0;
+                (Some(pool_id), claimable)
+            }
+            _ => (None, false),
+        }
+    }
+
+    async fn admit_write(
+        &self,
+        write: AdminPoolWrite,
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        let admission = self
+            .store
+            .admit_admin_write(&write)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        match admission {
+            AdminAdmission::Accepted(record) => {
+                self.wake.pool_committed(&record.target.pool_id);
+                let lanes = self.lanes().await.unwrap_or_default();
+                Ok(AdminPoolWriteOutcome::accepted(self.view(&record, &lanes)))
+            }
+            AdminAdmission::Settled(record) => {
+                let lanes = self.lanes().await.unwrap_or_default();
+                Ok(AdminPoolWriteOutcome::settled(self.view(&record, &lanes)))
+            }
+            AdminAdmission::PayloadMismatch => Err(AdminWriteError::IdempotencyKeyReused),
+            AdminAdmission::RevisionConflict => Err(WarmPoolError::Conflict.into()),
+            AdminAdmission::NotWritable(status) => Err(lifecycle_refusal(
+                status,
+                write.mode.unwrap_or(WarmPoolMode::OperatorCustom),
+                write.target_replicas.unwrap_or(0),
+            )),
+            AdminAdmission::NotFound => Err(WarmPoolError::NotFound.into()),
+        }
+    }
+
+    async fn keyed_write(
+        &self,
+        caller: &Caller,
+        route: &'static str,
+        key: Option<&str>,
+        id: &str,
+        target_replicas: Option<u32>,
+        expected_revision: u64,
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        authorize(caller)?;
+        if id.is_empty() {
+            return Err(WarmPoolError::NotFound.into());
+        }
+        if target_replicas.is_some_and(|replicas| replicas > MAX_TARGET_REPLICAS) {
+            return Err(WarmPoolError::Invalid.into());
+        }
+        let payload = format!("{route}\n{id}\n{target_replicas:?}\n{expected_revision}");
+        let write = AdminPoolWrite {
+            caller_subject: caller.subject.as_str().to_owned(),
+            route,
+            idempotency_key: key.map(str::to_owned),
+            payload_digest: ingress_payload_digest(payload.as_bytes()),
+            pool_id: id.to_owned(),
+            lane: WarmPoolLane::Agent,
+            mode: None,
+            target_replicas,
+            configuration: None,
+            isolation_profile_sha256: String::new(),
+            expected_revision: Some(expected_revision),
+            owner_member: self.member_id.clone(),
+            now_ms: now_ms(),
+        };
+        self.admit_write(write).await
+    }
+}
+
+fn authorize(caller: &Caller) -> Result<(), WarmPoolError> {
+    caller
+        .require(Capability::ConfigurePlatform)
+        .map_err(|_| WarmPoolError::Forbidden)
+}
+
+/// Map a lifecycle refusal through the domain admission table.
+pub(crate) fn lifecycle_refusal(
+    status: WarmPoolStatus,
+    mode: WarmPoolMode,
+    target_replicas: u32,
+) -> AdminWriteError {
+    let decision = admit(
+        WarmPoolAdmissionState::new(status, mode),
+        WarmPoolAdmissionRequest::Resize { target_replicas },
+    );
+    match decision {
+        WarmPoolAdmissionDecision::Gone410 => AdminWriteError::Gone,
+        _ => AdminWriteError::Pool(WarmPoolError::Conflict),
+    }
+}
+
+#[async_trait]
+impl WarmPoolAdministration for WarmPoolV2Administration {
+    async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError> {
+        authorize(caller)?;
+        let (records, lanes) = tokio::try_join!(
+            async {
+                self.store
+                    .admin_pool_targets()
+                    .await
+                    .map_err(|_| WarmPoolError::Unavailable)
+            },
+            self.lanes(),
+        )?;
+        let agent = self.desired(WarmPoolLane::Agent).await?;
+        let machine = self.desired(WarmPoolLane::Machine).await?;
+        let (default_capacity_pool_id, default_claimable) =
+            self.lane_capacity(&lanes, WarmPoolLane::Agent);
+        let (machine_capacity_pool_id, machine_claimable) =
+            self.lane_capacity(&lanes, WarmPoolLane::Machine);
+        Ok(WarmPoolList {
+            items: records
+                .iter()
+                .map(|record| self.view(record, &lanes))
+                .collect(),
+            default_image: agent
+                .as_ref()
+                .map_or_else(String::new, |desired| desired.image.clone()),
+            default_cpu_millis: agent
+                .as_ref()
+                .map_or(0, |desired| desired.configuration.spec.cpu_millis),
+            default_memory_mib: agent
+                .as_ref()
+                .map_or(0, |desired| desired.configuration.spec.memory_mib),
+            default_config_sha256: agent.as_ref().map(|desired| desired.pool_id.clone()),
+            available: true,
+            machine_image: machine.as_ref().map(|desired| desired.image.clone()),
+            machine_config_sha256: machine.as_ref().map(|desired| desired.pool_id.clone()),
+            default_claim_pool_id: default_capacity_pool_id
+                .clone()
+                .filter(|_| default_claimable),
+            machine_claim_pool_id: machine_capacity_pool_id
+                .clone()
+                .filter(|_| machine_claimable),
+            default_capacity_pool_id,
+            machine_capacity_pool_id,
+            runtime_versions: Vec::new(),
+        })
+    }
+
+    async fn configure_outcome(
+        &self,
+        caller: &Caller,
+        key: &str,
+        body: ConfigureWarmPoolBody,
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        authorize(caller)?;
+        if body.target_replicas > MAX_TARGET_REPLICAS
+            || body.cpu_millis == 0
+            || body.memory_mib == 0
+        {
+            return Err(WarmPoolError::Invalid.into());
+        }
+        // Operators choose resources and a target; the image is always the released default.
+        let desired = self
+            .desired(WarmPoolLane::Agent)
+            .await?
+            .ok_or(WarmPoolError::Unavailable)?;
+        let spec = NativePoolSpec {
+            cold_canary: false,
+            generation: 0,
+            image: desired.configuration.spec.image.clone(),
+            cpu_millis: body.cpu_millis,
+            memory_mib: body.memory_mib,
+            home: desired.configuration.spec.home.clone(),
+        };
+        let mut planned = self
+            .planner
+            .plan(&spec)
+            .map_err(|_| WarmPoolError::Invalid)?;
+        let mode = if planned.configuration.config_sha256 == desired.pool_id {
+            WarmPoolMode::LaneDefault
+        } else {
+            WarmPoolMode::OperatorCustom
+        };
+        let mut pool_id = planned.configuration.config_sha256.clone();
+        if mode == WarmPoolMode::LaneDefault {
+            let lanes = self.lanes().await?;
+            if let Some(active_id) = lanes
+                .iter()
+                .find(|l| l.lane == WarmPoolLane::Agent)
+                .and_then(|l| l.active_default_pool_id.as_deref())
+            {
+                if let Ok(Some(active)) = self.store.pool_target(active_id).await {
+                    if active.target.status.accepts_claims() && desired.matches_target(&active) {
+                        pool_id = active.target.pool_id;
+                        planned.configuration = active.configuration;
+                    }
+                }
+            }
+        } else {
+            for generation in 0..1024_u64 {
+                if generation > 0 {
+                    planned = self
+                        .planner
+                        .plan(&spec.with_generation(generation))
+                        .map_err(|_| WarmPoolError::Invalid)?;
+                    pool_id = planned.configuration.config_sha256.clone();
+                }
+                match self.store.pool_target(&pool_id).await {
+                    Ok(Some(existing)) if existing.target.status == WarmPoolStatus::Retired => {
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        let payload = format!(
+            "{CONFIGURE_ROUTE}\n{}\n{}\n{}",
+            body.cpu_millis, body.memory_mib, body.target_replicas
+        );
+        let write = AdminPoolWrite {
+            caller_subject: caller.subject.as_str().to_owned(),
+            route: CONFIGURE_ROUTE,
+            idempotency_key: Some(key.to_owned()),
+            payload_digest: ingress_payload_digest(payload.as_bytes()),
+            pool_id,
+            lane: WarmPoolLane::Agent,
+            mode: Some(mode),
+            configuration: Some(planned.configuration),
+            isolation_profile_sha256: planned.isolation_profile_sha256,
+            target_replicas: Some(body.target_replicas),
+            expected_revision: None,
+            owner_member: self.member_id.clone(),
+            now_ms: now_ms(),
+        };
+        self.admit_write(write).await
+    }
+
+    async fn resize_outcome(
+        &self,
+        caller: &Caller,
+        key: Option<&str>,
+        id: &str,
+        body: ResizeWarmPoolBody,
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        self.keyed_write(
+            caller,
+            RESIZE_ROUTE,
+            key,
+            id,
+            Some(body.target_replicas),
+            body.expected_revision,
+        )
+        .await
+    }
+
+    async fn reconcile_outcome(
+        &self,
+        caller: &Caller,
+        key: Option<&str>,
+        id: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        self.keyed_write(
+            caller,
+            RECONCILE_ROUTE,
+            key,
+            id,
+            None,
+            body.expected_revision,
+        )
+        .await
+    }
+}

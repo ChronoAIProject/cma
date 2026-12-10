@@ -8,6 +8,21 @@ const CHILD_BATCH: i64 = 64;
 impl ReportingStore {
     pub(crate) async fn prune_cache(&self, at: u64) -> Result<()> {
         self.check_circuit(at)?;
+        let has_work = self
+            .collection(JOBS)
+            .find_one(doc! {"reserved":true,"$or":[
+                {"expires_at":{"$type":"date"}},
+                {"logical_expires_at":{"$lte":at as i64}},
+                {"kind":views::VIEW_KIND,"retire_after":{"$lte":at as i64}},
+            ]})
+            .projection(doc! {"_id": 1})
+            .max_time(DB_DEADLINE)
+            .await
+            .map_err(unavailable)?
+            .is_some();
+        if !has_work {
+            return Ok(());
+        }
         let holder = uuid::Uuid::new_v4().simple().to_string();
         if !self.lease(SLOT, &holder, SWEEP_SECONDS).await? {
             return Ok(());

@@ -239,7 +239,7 @@ fn observe_inner(
     let observed = timestamp(at)?;
     let created_at = timestamp(&sandbox.created_at)?;
     let mut allocation = Allocation::from_sandbox(sandbox);
-    let status = sandbox.status.name().to_string();
+    let status = sandbox.status.as_str().to_owned();
     let Some(previous) = previous else {
         if observed < created_at {
             return Err(UsageError::InvalidTime);

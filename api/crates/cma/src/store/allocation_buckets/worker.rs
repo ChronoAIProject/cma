@@ -234,7 +234,15 @@ impl ReportingStore {
             })
             .collect::<Result<Vec<_>>>()?;
         result.written = buckets.len();
-        let next = progress.next(lease.lane, lease.at, last, more);
+        let next = if progress.after.is_none() && states.is_empty() {
+            Progress {
+                after: None,
+                pass_complete: true,
+                ..progress.clone()
+            }
+        } else {
+            progress.next(lease.lane, lease.at, last, more)
+        };
         result.pass_complete = next.pass_complete;
         self.publish_allocation_buckets(lease, &buckets, &next)
             .await?;

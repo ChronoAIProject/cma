@@ -15,10 +15,20 @@ async fn receipt_loss_replays_the_same_terminal_until_acknowledged() {
     assert_eq!(replay.frames[0].cursor, 1);
     assert_eq!(replay.frames[0].bytes.as_ref(), terminal);
     assert!(!replay.finished_and_acknowledged);
+    let terminal_digest: [u8; 32] = Sha256::digest(terminal).into();
+    assert_eq!(replay.frames[0].payload_sha256, terminal_digest);
     assert!(output.acknowledge(output.stream_id(), 1).await);
     let acknowledged = output.snapshot(0).await.unwrap();
     assert!(acknowledged.frames.is_empty());
     assert!(acknowledged.finished_and_acknowledged);
+    assert_eq!(
+        output
+            .recovery_evidence()
+            .await
+            .unwrap()
+            .acknowledged_payload_sha256,
+        Some(Sha256::digest(terminal).into())
+    );
 }
 
 #[tokio::test]

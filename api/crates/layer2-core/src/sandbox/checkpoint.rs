@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, RestoreRequest};
+use layer3_adapter::{CheckpointReceipt, ConversationSnapshot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -194,15 +194,6 @@ impl SandboxCheckpointRef {
             return Err(invalid_checkpoint());
         }
         Ok(())
-    }
-
-    /// Project only the identity Layer 3 is allowed to restore.
-    pub fn restore_request(&self) -> Result<RestoreRequest, SandboxModelError> {
-        self.validate()?;
-        Ok(RestoreRequest {
-            object_reference: self.object_reference.clone(),
-            sha256: self.sha256.clone(),
-        })
     }
 
     fn canonical_digest(&self) -> Result<String, SandboxModelError> {

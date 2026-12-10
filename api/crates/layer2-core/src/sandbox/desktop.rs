@@ -46,12 +46,23 @@ pub enum DesktopAdmission {
     Protected,
 }
 
+/// Prepares the serving adapter from the authorized Sandbox snapshot.
+#[async_trait::async_trait]
+pub trait RetainedRuntimeHydrator: Send + Sync {
+    async fn hydrate(
+        &self,
+        sandbox: &super::Sandbox,
+        runtime: &RuntimeBinding,
+    ) -> layer3_adapter::Result<()>;
+}
+
 #[derive(Clone)]
 pub struct DesktopService {
     reads: Arc<AgentReadService>,
     adapter: Arc<dyn SandboxAdapter>,
     admission: DesktopAdmission,
     migration_tracking: bool,
+    runtime_hydrator: Option<Arc<dyn RetainedRuntimeHydrator>>,
 }
 
 pub struct DesktopConnection {
@@ -123,6 +134,7 @@ impl DesktopService {
             adapter,
             admission: DesktopAdmission::Disabled,
             migration_tracking: false,
+            runtime_hydrator: None,
         }
     }
 
@@ -134,6 +146,34 @@ impl DesktopService {
     pub fn with_runtime_migration_tracking(mut self, enabled: bool) -> Self {
         self.migration_tracking = enabled;
         self
+    }
+
+    pub fn with_runtime_hydrator(mut self, hydrator: Arc<dyn RetainedRuntimeHydrator>) -> Self {
+        self.runtime_hydrator = Some(hydrator);
+        self
+    }
+
+    async fn hydrate_runtime(
+        &self,
+        caller: &Caller,
+        id: &AgentId,
+        sandbox: &super::Sandbox,
+        runtime: &RuntimeBinding,
+    ) -> Result<(), DesktopError> {
+        if let Some(hydrator) = &self.runtime_hydrator {
+            hydrator
+                .hydrate(sandbox, runtime)
+                .await
+                .map_err(DesktopError::adapter)?;
+            let (current, binding) = self.authorize_sandbox(caller, id).await?;
+            if current.id != sandbox.id
+                || binding != *runtime
+                || current.lifecycle.home != sandbox.lifecycle.home
+            {
+                return Err(DesktopError::RuntimeUnavailable);
+            }
+        }
+        Ok(())
     }
 
     fn require_protected(&self) -> Result<(), DesktopError> {
@@ -223,6 +263,7 @@ impl DesktopService {
             })
         });
         tokio::time::timeout(Duration::from_secs(3), async {
+            self.hydrate_runtime(caller, id, &sandbox, &runtime).await?;
             let readiness = receiver
                 .check_readiness(
                     &handle,

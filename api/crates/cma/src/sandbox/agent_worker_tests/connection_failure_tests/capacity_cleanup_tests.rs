@@ -24,32 +24,42 @@ async fn byte_exhausted_worker_closes_and_deletes_with_original_runtime_effects(
 }
 
 async fn cleanup_case(bytes: bool) {
-    let (client, database, harness) = fixture().await;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::AgentWorkerStore;
+    use layer3_adapter::hosted::HostedMutation;
+
+    let (fixture, receiver) = super::super::ledger_hold_tests::scoped_receiver().await;
+    let harness = &fixture.harness;
     let agent = harness.admit("worker-capacity-cleanup", vec![]).await;
-    for _ in 0..5 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let current = harness.stored(&agent.id).await;
+    assert_eq!(current.status, AgentStatus::Ready);
     let ready =
         crate::store::fill_agent_capacity_fixture(harness.store.as_ref(), current, bytes).await;
     let started = std::time::Instant::now();
     let identity = ready.conversation.clone();
-    let before = harness.backend.requests().await.len();
+    let before = receiver.mutations().len();
     harness
         .store
         .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(SystemTime::now()),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..3 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
-    let stopped = harness.stored(&agent.id).await;
+    let stop = fixture.lease(&ready.id).await;
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&ready.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert!(stopped.work.lease.is_none());
+    assert!(harness
+        .store
+        .has_owner_stop_receipt(&stopped)
+        .await
+        .unwrap());
     assert_eq!(
         stopped.conversation.conversation_id,
         identity.conversation_id
@@ -58,96 +68,63 @@ async fn cleanup_case(bytes: bool) {
         stopped.conversation.runtime_generation,
         identity.runtime_generation
     );
-    assert!(stopped
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
     assert!(harness.registry.resolve(&Harness::target(&ready)).is_none());
+    let slot = AgentSlot::new(ready.id.as_str());
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(snapshot
-        .homes
-        .contains_key(&AgentSlot::new(agent.id.to_string())));
+    assert!(snapshot.homes.contains_key(&slot));
+    assert!(!snapshot.agents.contains_key(&slot));
     harness
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(SystemTime::now()),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..4 {
-        harness.run(&agent.id, SystemTime::now()).await;
-    }
-    let deleted = harness.stored(&agent.id).await;
+    let delete = fixture.lease(&ready.id).await;
+    assert_eq!(delete.op_kind, MajorOpKind::DeleteAgent);
+    assert!(delete.op_fence > stop.op_fence);
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let deleted = harness.stored(&ready.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
-    assert_eq!(deleted.work.step, AgentWorkStep::None);
-    assert!(deleted.work.lease.is_none());
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(!snapshot
-        .homes
-        .contains_key(&AgentSlot::new(agent.id.to_string())));
+    assert!(!snapshot.homes.contains_key(&slot));
     assert!(!snapshot
         .worktrees
         .contains_key(&("project".into(), "wt-1".into())));
-    let operations: Vec<_> = harness.backend.requests().await[before..]
-        .iter()
-        .map(|(_, request)| request.operation())
-        .collect();
-    assert_eq!(
-        operations,
-        [
-            WireOperation::CloseAgent,
-            WireOperation::RemoveAgentHome,
-            WireOperation::RemoveWorktree
-        ]
-    );
-    assert_eq!(
-        deleted.conversation.last_seq,
-        ready.conversation.last_seq + 7
-    );
+    let effects = receiver.mutations();
+    let [HostedMutation::Stop(close), HostedMutation::PurgeSlot(purge)] = &effects[before..] else {
+        panic!("expected one Stop followed by one slot purge")
+    };
+    assert_eq!(close.request.slot, slot);
+    assert_eq!(purge.request.slot, slot);
+    assert!(close.authority_fence >= stop.op_fence);
+    assert!(purge.authority_fence >= delete.op_fence);
+    assert!(deleted.conversation.last_seq > ready.conversation.last_seq);
     assert!(started.elapsed() < Duration::from_secs(120));
-    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
-    assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(deleted));
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let reopened = MongoSandboxStore::open(&client, fixture.database.name())
+        .await
+        .unwrap();
+    assert_eq!(reopened.get_agent(&ready.id).await.unwrap(), Some(deleted));
     let tail = reopened
-        .agent_log(&agent.id, ready.conversation.last_seq - 1, 20)
+        .agent_log(&ready.id, ready.conversation.last_seq - 1, 20)
         .await
         .unwrap();
     assert!(
-        matches!(&tail[0].kind, AgentLogKind::ToolOutputReported { output, .. }
-        if !output.text.is_empty())
+        matches!(&tail[0].kind, AgentLogKind::ToolOutputReported { output, .. } if !output.text.is_empty())
     );
     assert_eq!(tail.last().unwrap().kind, AgentLogKind::Deleted);
-    client.database(&database).drop().await.unwrap();
-}
-
-async fn fixture() -> (Client, String, Harness<MongoSandboxStore>) {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let client = Client::with_uri_str(&uri).await.unwrap();
-    fixture_with_client(client).await
-}
-
-async fn fixture_with_client(client: Client) -> (Client, String, Harness<MongoSandboxStore>) {
-    let database = format!("cma_worker_capacity_{}", uuid::Uuid::new_v4().simple());
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let mut harness =
-        Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-    harness.now = SystemTime::now();
-    // Exercise the production lease rather than the short default test lease.
-    let config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    assert_eq!(config.lease_duration, Duration::from_secs(18 * 60));
-    harness.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(store, harness.registry.clone()),
-        },
-        config,
+    assert_eq!(
+        tail.iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::Deleted))
+            .count(),
+        1
     );
-    (client, database, harness)
+    fixture.database.drop().await.unwrap();
 }
 
 async fn fill_history(

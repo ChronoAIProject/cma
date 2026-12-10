@@ -10,13 +10,14 @@ impl OwnershipCoordinator {
     pub(super) async fn acquire_contained(
         &self,
         id: &AgentId,
+        target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
             acquisition_refused("coordinator_not_ready");
             return Err(OwnershipError::Stale);
         }
         if let Some(authority) = self.local(id).await {
-            return Ok(Some(authority));
+            return Self::match_acquired_parent(authority, target);
         }
         let Ok(_admission) = self.acquisition.try_read() else {
             acquisition_refused("acquisition_admission_busy");
@@ -43,7 +44,7 @@ impl OwnershipCoordinator {
                 return Err(error);
             }
             if old.is_current() {
-                return Ok(Some(old.clone()));
+                return Self::match_acquired_parent(old.clone(), target);
             }
             if !old.retirement_pending() {
                 acquisition_refused("retained_authority_stale");
@@ -61,6 +62,9 @@ impl OwnershipCoordinator {
             None => None,
         };
         if let Some(operation) = existing {
+            if target.is_some_and(|target| operation.placement_target() != Some(target)) {
+                return Ok(None);
+            }
             return self
                 .join_acquisition(
                     id,
@@ -86,7 +90,7 @@ impl OwnershipCoordinator {
             acquisition_refused("receiver_cleanup_deferred");
             return Ok(None);
         }
-        let Some(operation) = self.start_acquisition(id, old.as_ref()) else {
+        let Some(operation) = self.start_acquisition_for(id, old.as_ref(), target) else {
             return Ok(None);
         };
         self.join_acquisition(
@@ -99,10 +103,30 @@ impl OwnershipCoordinator {
         .await
     }
 
+    pub(super) fn match_acquired_parent(
+        authority: Arc<Authority>,
+        target: Option<&AgentPlacementTarget>,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        if target.is_some_and(|target| authority.placement_target() != Some(target)) {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(Some(authority))
+    }
+
+    #[cfg(test)]
     pub(super) fn start_acquisition(
         &self,
         id: &AgentId,
         old: Option<&Arc<Authority>>,
+    ) -> Option<Arc<LeaseWrite>> {
+        self.start_acquisition_for(id, old, None)
+    }
+
+    pub(super) fn start_acquisition_for(
+        &self,
+        id: &AgentId,
+        old: Option<&Arc<Authority>>,
+        target: Option<&AgentPlacementTarget>,
     ) -> Option<Arc<LeaseWrite>> {
         let mut owned = self.owned.lock().unwrap();
         let member_until = self.member_deadline.lock().unwrap();
@@ -134,8 +158,12 @@ impl OwnershipCoordinator {
         }
         // Keep custody before the store task can issue a write.
         let slot = owned.entry(id.clone()).or_default();
-        let operation =
-            LeaseWrite::acquisition(self.store.clone(), id.clone(), self.instance_id.clone());
+        let operation = LeaseWrite::acquisition(
+            self.store.clone(),
+            id.clone(),
+            self.instance_id.clone(),
+            target.cloned(),
+        );
         slot.acquisition = Some(operation.clone());
         Some(operation)
     }
@@ -357,6 +385,9 @@ impl OwnershipCoordinator {
         } else {
             Authority::unpublished(token, self.store.clone(), self.policy)
         };
+        if let Some(target) = operation.placement_target() {
+            let _ = authority.placement_target.set(target.clone());
+        }
         if let Some(state) = completion {
             if state.settlement.is_none() {
                 state.settlement = Some(Settlement::Superseded { newer_epoch: epoch });

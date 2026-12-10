@@ -14,7 +14,7 @@ use layer1_public::rest::{
 };
 use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, Binary, Bson, DateTime},
+    bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::{IndexOptions, ReturnDocument},
     Collection, Database, IndexModel,
@@ -26,18 +26,23 @@ use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VER
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
+mod custody;
+mod startup;
 pub(crate) use canary_admission::CanaryProfiles;
+pub(super) use custody::seal_child_admission;
+pub(crate) use custody::LifecycleTakeover;
 #[cfg(test)]
 mod operator_stop_tests;
 pub(super) mod released;
+pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
 const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
-// Renewable claims are fenced by a fresh token on every acquisition. A
+// Renewable claims advance a durable fence on every acquisition. A
 // crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(90);
-pub(crate) const HEARTBEAT: Duration = Duration::from_secs(20);
+const LEASE: Duration = Duration::from_secs(5);
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
 pub(crate) const DISCOVERY_BATCH: usize = 16;
 const MAX_EVENTS: i32 = 32;
 
@@ -100,25 +105,23 @@ pub(crate) struct LifecycleInput {
     pub actor: Option<layer2_core::resource_access::ResourceActor>,
 }
 
-impl LifecycleInput {
-    pub(crate) fn captured_limits(&self) -> layer2_core::sandbox::SandboxLimits {
-        // Capacity was introduced with expandable inline Sandboxes. Historical
-        // admissions must recreate their original immutable one-slot profile.
-        let maximum = if self.capacity.is_some() { 16 } else { 1 };
-        layer2_core::sandbox::SandboxLimits {
-            max_workspaces: maximum,
-            max_agents_per_workspace: maximum,
+pub(crate) struct LifecycleAdmission {
+    input: LifecycleInput,
+    parent: Option<layer2_core::SandboxId>,
+}
+
+impl From<LifecycleInput> for LifecycleAdmission {
+    fn from(input: LifecycleInput) -> Self {
+        Self {
+            input,
+            parent: None,
         }
     }
+}
 
-    pub(crate) fn captured_capacity(
-        &self,
-        bounds: layer2_core::profiles::ProfileCapacityBounds,
-    ) -> layer3_adapter::SandboxCapacity {
-        self.capacity.unwrap_or(layer3_adapter::SandboxCapacity {
-            cpu_millis: bounds.min_cpu_millis,
-            memory_mib: bounds.min_memory_mib,
-        })
+impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmission {
+    fn from((input, parent): (LifecycleInput, Option<layer2_core::SandboxId>)) -> Self {
+        Self { input, parent }
     }
 }
 
@@ -137,7 +140,12 @@ pub(crate) struct LifecycleRecord {
     pub id: String,
     pub owner: String,
     pub key: String,
-    pub fingerprint: Binary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ingress_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payload_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_receipt: Option<super::creation_outcomes::TerminalReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creation_wire: Option<CreationWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,6 +167,8 @@ pub(crate) struct LifecycleRecord {
     pub events: Vec<LifecycleEvent>,
     #[serde(default)]
     pub sandbox_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shard_id: Option<u16>,
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_commit: Option<String>,
@@ -172,6 +182,8 @@ pub(crate) struct LifecycleRecord {
     #[serde(default)]
     pub connection: Option<AgentLifecycleConnectionRequired>,
     pub lease_expires_at: Option<DateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    op_lease: Option<mongodb::bson::Document>,
     #[serde(default)]
     pub lease_token: Option<String>,
     #[serde(default)]
@@ -199,8 +211,8 @@ pub(crate) struct RepositoryAccessPin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreationWire {
-    deployment: String,
-    digest: String,
+    pub(crate) deployment: String,
+    pub(crate) digest: String,
 }
 
 #[derive(Debug, Clone)]
@@ -227,56 +239,15 @@ pub(crate) struct MongoAgentLifecycleStore {
 }
 
 impl MongoAgentLifecycleStore {
+    #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        schema::initialize_collections(database, &[COLLECTION]).await?;
+        Self::prepare_schema(database).await?;
+        Ok(Self::handles(database))
+    }
+
+    pub(super) fn handles(database: &mongodb::Database) -> Self {
         let operations = majority_collection(database, COLLECTION);
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "owner": 1, "key": 1 })
-                    .options(
-                        IndexOptions::builder()
-                            .name(OWNER_KEY_INDEX.to_owned())
-                            .unique(true)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("lifecycle operation index: {error}"))
-            })?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "lease_expires_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! { "status": 1, "retry_at": 1, "created_at": 1 })
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        operations
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"status":1,"creation_fence.epoch":1,"_id":1})
-                    .options(
-                        IndexOptions::builder()
-                            .name("creation_terminal_recovery".to_owned())
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(driver)?;
-        canary_admission::ensure_admission_indexes(&operations).await?;
-        Ok(Self {
+        Self {
             creation_writer_epoch: None,
             creation_terminal_settlement_enabled: false,
             fresh_machine_image_origin_enabled: false,
@@ -284,7 +255,7 @@ impl MongoAgentLifecycleStore {
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
             released_lanes: None,
-        })
+        }
     }
 
     pub(crate) fn canary_database(&self) -> Database {
@@ -293,41 +264,26 @@ impl MongoAgentLifecycleStore {
             .database(&self.operations.namespace().db)
     }
 
-    /// Claim queued work or an expired worker, including legacy records whose
-    /// phase-ready event incorrectly overwrote the global running status.
-    pub(crate) async fn claim(&self, id: &str) -> Result<Option<LifecycleRecord>, StoreError> {
-        let filter = doc! {
-            "_id": id,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "$or": [
-                { "status": "queued", "$expr": due_or_unset("retry_at") },
-                { "status": { "$in": ["running", "ready"] }, "$expr": due_or_unset("lease_expires_at") },
-            ],
-        };
-        // Resolve both eligibility and the granted duration where the CAS runs.
-        // A delayed request must never acquire using its sender's old clock.
-        let update = vec![doc! {
-            "$set": {
-                "status": "running",
-                "updated_at": "$$NOW",
-                "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
-                "lease_token": uuid::Uuid::new_v4().to_string(),
-                "retry_at": Bson::Null,
-                "attempts": { "$add": ["$attempts", 1_i64] },
-            },
-        }];
-        self.operations
-            .find_one_and_update(filter, update)
-            .return_document(ReturnDocument::After)
-            .await
-            .map_err(driver)
+    pub(crate) async fn pending(&self) -> Result<Vec<String>, StoreError> {
+        self.discover(pending_filter(
+            DateTime::from_system_time(SystemTime::now()),
+        ))
+        .await
     }
 
-    pub(crate) async fn pending(&self) -> Result<Vec<String>, StoreError> {
-        let now = DateTime::from_system_time(SystemTime::now());
+    pub(crate) async fn pending_connection_waits(&self) -> Result<Vec<String>, StoreError> {
+        self.discover(
+            doc! { "status": "waiting_for_connection", "$expr": due_or_unset("retry_at"),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            },
+        )
+        .await
+    }
+
+    async fn discover(&self, filter: mongodb::bson::Document) -> Result<Vec<String>, StoreError> {
         let mut cursor = self
             .operations
-            .find(pending_filter(now))
+            .find(filter)
             .sort(doc! { "created_at": 1, "_id": 1 })
             .limit(DISCOVERY_BATCH as i64)
             .await
@@ -347,21 +303,7 @@ impl MongoAgentLifecycleStore {
         key: &str,
         request: &AgentLifecycleCreateRequest,
     ) -> Result<Option<LifecycleRecord>, StoreError> {
-        let existing = self
-            .operations
-            .find_one(doc! { "owner": owner.as_str(), "key": key })
-            .await
-            .map_err(driver)?;
-        if let Some(record) = &existing {
-            schema::require_current(record.document_schema_version)?;
-            if !same_request(&record.input.request, request)? {
-                return Err(StoreError::RevisionConflict {
-                    expected: 0,
-                    actual: 1,
-                });
-            }
-        }
-        Ok(existing)
+        self.lookup_ingress(owner, key, request).await
     }
 
     pub(crate) async fn read_for_owner(
@@ -370,7 +312,7 @@ impl MongoAgentLifecycleStore {
         id: &str,
     ) -> Result<Option<LifecycleRecord>, StoreError> {
         self.operations
-            .find_one(doc! { "_id": id })
+            .find_one(doc! { "_id": id, "owner": owner.as_str() })
             .await
             .map_err(driver)
             .and_then(|record| {
@@ -381,7 +323,6 @@ impl MongoAgentLifecycleStore {
                     })
                     .transpose()
             })
-            .map(|record| record.filter(|record| record.owner == owner.as_str()))
     }
 }
 
@@ -396,24 +337,16 @@ mod lease_tests;
 #[path = "agent_lifecycle_progress_tests.rs"]
 mod progress_tests;
 
-fn same_request(
-    left: &AgentLifecycleCreateRequest,
-    right: &AgentLifecycleCreateRequest,
-) -> Result<bool, StoreError> {
-    let encode = |value| {
-        serde_json::to_value(value)
-            .map_err(|error| StoreError::Malformed(format!("encode lifecycle input: {error}")))
-    };
-    Ok(encode(left)? == encode(right)?)
-}
-
 impl LifecycleRecord {
     pub(crate) fn lease(&self) -> Result<LifecycleLease, StoreError> {
+        let token = self
+            .lease_token
+            .as_deref()
+            .filter(|token| self.matches_token(token))
+            .ok_or_else(|| StoreError::Malformed("claimed lifecycle has invalid custody".into()))?;
         Ok(LifecycleLease {
             id: self.id.clone(),
-            token: self.lease_token.clone().ok_or_else(|| {
-                StoreError::Malformed("claimed lifecycle has no lease token".into())
-            })?,
+            token: token.to_owned(),
         })
     }
 
@@ -466,22 +399,4 @@ fn due_or_unset(field: &str) -> mongodb::bson::Document {
             { "$lte": [&path, "$$NOW"] },
         ] },
     ] }
-}
-
-/// Shared discovery boundary; future retries and live leases are not due work.
-pub(super) fn pending_filter(now: DateTime) -> mongodb::bson::Document {
-    doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "$or": [
-            { "status": "queued", "$or": [
-                { "retry_at": Bson::Null },
-                { "retry_at": { "$lte": now } },
-            ] },
-            { "status": { "$in": ["running", "ready"] }, "$or": [
-                { "lease_expires_at": { "$exists": false } },
-                { "lease_expires_at": Bson::Null },
-                { "lease_expires_at": { "$lte": now } },
-            ] },
-        ],
-    }
 }

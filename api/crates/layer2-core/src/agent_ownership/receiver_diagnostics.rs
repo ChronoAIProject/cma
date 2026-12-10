@@ -145,18 +145,40 @@ impl Authority {
         });
     }
 
-    pub(super) fn log_receiver_cleanup_acknowledged(
+    pub(super) fn log_receiver_cleanup(
         &self,
         receiver: &str,
         after_local_drain: bool,
+        cleanup: layer3_adapter::owner_protocol::ReceiverCleanup,
     ) {
+        use layer3_adapter::owner_protocol::ReceiverCleanup;
+        let (outcome, message) = match cleanup {
+            ReceiverCleanup::Acknowledged => ("acknowledged", "Receiver revocation acknowledged"),
+            ReceiverCleanup::StoppedAfterPause => (
+                "stopped_after_pause",
+                "Receiver stopped after committed Pause",
+            ),
+            ReceiverCleanup::StoppedBeforeRevive => (
+                "stopped_before_revive",
+                "Receiver from the boot replaced by committed Revive is absent",
+            ),
+            ReceiverCleanup::StoppedBeforeImageUpdate => (
+                "stopped_before_image_update",
+                "Receiver from the boot replaced by committed Image Update is absent",
+            ),
+            ReceiverCleanup::StoppedAfterRetirement => (
+                "stopped_after_retirement",
+                "Receiver stopped after committed Retirement",
+            ),
+            ReceiverCleanup::NoReceiver => return,
+        };
         let fields = self.correlation_for_receiver(Some(receiver));
         with_root(|| {
             tracing::info!(target: TARGET, parent: None,
                 agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
                 instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
                 epoch = self.token.epoch, stage = "receiver_revocation", after_local_drain,
-                outcome = "acknowledged", "Receiver revocation acknowledged");
+                outcome, "{}", message);
         });
     }
 

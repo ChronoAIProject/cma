@@ -58,7 +58,7 @@ async fn reused_holder_name_cannot_retry_or_complete_an_older_fence() {
     assert_eq!(completed, CommitOutcome::Recorded(s.work.clone().unwrap()));
     assert_eq!(s.publications, 1);
     assert_eq!(s.logs.len(), 2);
-    assert_eq!(s.fixture.agent.work.step, AgentWorkStep::None);
+    assert!(s.fixture.agent.work.is_settled());
 }
 
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn changed_input_or_native_target_after_handshake_cannot_complete() {
                         Some(FirstMessageRecord::new(&a.creation_key, "new input", NOW).unwrap())
                 }
                 3 => a.conversation.managed_guidance_revision += 1,
-                4 => a.work.receipts[0].request_sha256 = "f".repeat(64),
+                4 => a.work.original_open.as_mut().unwrap().request_sha256 = "f".repeat(64),
                 5 => a.conversation.active_turn = Some(5),
                 6 => a.work.next_fence += 1,
                 _ => a.revision += 1,

@@ -120,8 +120,7 @@ it('retains an editable draft and reports saving while holding both Enter and Se
       busy={false}
       inputAvailability={{
         allowed: false,
-        notice: 'Saving progress. Messages will be available when saving finishes.',
-        savingStartedAt: '2026-09-08T00:00:00Z',
+        notice: 'Progress is being saved. Messages will be available when saving finishes.',
       }}
       onSend={onSend}
       onStop={vi.fn()}
@@ -131,11 +130,14 @@ it('retains an editable draft and reports saving while holding both Enter and Se
   await actor.type(field, '  Keep this draft  {Enter}');
   expect(field).toBeEnabled();
   expect(field).toHaveValue('  Keep this draft  ');
-  expect(field).toHaveAccessibleDescription(/Saving progress/);
+  expect(field).toHaveAccessibleDescription(
+    'Progress is being saved. Messages will be available when saving finishes.',
+  );
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-  expect(screen.getByRole('status').querySelector('time')).toHaveAttribute(
-    'dateTime',
-    '2026-09-08T00:00:00Z',
+  const notice = screen.getByRole('status');
+  expect(notice).toBeVisible();
+  expect(notice).toHaveTextContent(
+    'Progress is being saved. Messages will be available when saving finishes.',
   );
   expect(onSend).not.toHaveBeenCalled();
   rerender(

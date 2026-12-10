@@ -37,7 +37,7 @@ async fn prepared(
 }
 
 async fn source(fixture: &Fixture) -> Ledger {
-    Ledger::open(
+    Ledger::open_historical_fixture(
         fixture.root.join("active"),
         fixture.config.clone(),
         false,

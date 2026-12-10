@@ -1,11 +1,12 @@
 //! Retired CMA archive boundary and pure decoding of historical object keys.
 //! Production has no storage credentials, HTTP client, or object mutation authority.
 
+#[cfg(test)]
 use std::time::Duration;
 
-use layer3_adapter::hosted::{
-    CheckpointArchiveDownload, CheckpointArchiveUpload, MAX_CHECKPOINT_ARCHIVE_BYTES,
-};
+#[cfg(test)]
+use layer3_adapter::hosted::CheckpointArchiveUpload;
+use layer3_adapter::hosted::{CheckpointArchiveDownload, MAX_CHECKPOINT_ARCHIVE_BYTES};
 use layer3_adapter::{AdapterError, Result};
 
 #[cfg(test)]
@@ -14,10 +15,12 @@ mod memory;
 mod tests;
 
 const PART_BYTES: u64 = 32 * 1024 * 1024;
+#[cfg(test)]
 pub(super) const UPLOAD_LIFETIME: Duration = Duration::from_secs(1_200);
 
 #[async_trait::async_trait]
 pub(crate) trait CheckpointBlobStore: Send + Sync {
+    #[cfg(test)]
     async fn upload(&self, key: &str, archive: CheckpointArchiveUpload) -> Result<()>;
     async fn download(
         &self,
@@ -43,6 +46,7 @@ pub(crate) struct RetiredCheckpointStorage;
 
 #[async_trait::async_trait]
 impl CheckpointBlobStore for RetiredCheckpointStorage {
+    #[cfg(test)]
     async fn upload(&self, _key: &str, _archive: CheckpointArchiveUpload) -> Result<()> {
         Err(retired())
     }

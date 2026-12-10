@@ -60,8 +60,17 @@ impl OwnershipCoordinator {
         owners: &mut ForeignReconciliationOwners,
         id: &AgentId,
     ) -> bool {
-        owners.0.remove(id).is_some_and(|deadline| {
-            Instant::now() < deadline
+        self.foreign_reconciliation_defer_until(owners, id)
+            .is_some()
+    }
+
+    pub fn foreign_reconciliation_defer_until(
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        id: &AgentId,
+    ) -> Option<Instant> {
+        owners.0.remove(id).filter(|deadline| {
+            Instant::now() < *deadline
                 && self.reconciliation_observation_ready()
                 && !self.owned.lock().unwrap().contains_key(id)
         })

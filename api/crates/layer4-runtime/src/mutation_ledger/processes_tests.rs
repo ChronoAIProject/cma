@@ -1,7 +1,7 @@
 use super::tests::{close, Fixture};
 use super::*;
+use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
 use crate::mutation_journal::{Status, Subject};
-use layer3_adapter::wire::{AgentCloseReceipt, AgentOpenReceipt};
 use layer3_adapter::AgentSlot;
 
 pub(super) fn open(config: &RuntimeConfig) -> Operation {
@@ -62,7 +62,7 @@ async fn process_projection_keeps_started_completed_and_ambiguous_until_complete
             Status::Started => None,
             Status::Completed => Some(
                 record
-                    .completed(&AgentOpenReceipt {
+                    .completed(&HistoricalAgentOpen {
                         operation_id: operation.operation_id.clone(),
                         request_sha256: operation.request_sha256.clone(),
                         agent_id: AgentSlot::new("agent"),
@@ -100,7 +100,7 @@ async fn process_projection_keeps_started_completed_and_ambiguous_until_complete
         ledger
             .finish(
                 close_record
-                    .completed(&AgentCloseReceipt {
+                    .completed(&HistoricalAgentRemoval {
                         operation_id: close().operation_id,
                         request_sha256: close().request_sha256,
                         agent_id: AgentSlot::new("agent"),
@@ -130,7 +130,7 @@ async fn terminal_storage_failure_rolls_back_projection_and_outcome_together() {
         .await
         .unwrap()
         .record
-        .completed(&AgentCloseReceipt {
+        .completed(&HistoricalAgentRemoval {
             operation_id: close().operation_id,
             request_sha256: close().request_sha256,
             agent_id: AgentSlot::new("agent"),

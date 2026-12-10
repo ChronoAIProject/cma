@@ -2,13 +2,14 @@
 
 use layer2_core::{
     agent_ownership::OwnershipError,
+    operation_keys::DeterministicKeyTree,
     sandbox::store::{AgentWorkClaimDetail, AgentWorkClaimError, SandboxStoreError},
     AgentId,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::{
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use tokio::time::Instant;
@@ -53,7 +54,11 @@ closed_codes!(DetailCode {
     ClaimRetryExhausted => "claim_retry_exhausted", ClaimReadFailed => "claim_read_failed",
     WorkspaceWaitParentFenceExhausted => "workspace_wait_parent_fence_exhausted",
     ClaimDriverFailed => "claim_driver_failed",
-    ClaimPublicationCustodyFailed => "claim_publication_custody_failed"
+    ClaimPublicationCustodyFailed => "claim_publication_custody_failed",
+    StartupWriteConflict => "startup_mongo_write_conflict",
+    StartupTransientAbort => "startup_mongo_transient_abort",
+    StartupUnknownCommit => "startup_mongo_unknown_commit",
+    StartupDeadline => "startup_store_deadline"
 });
 
 pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
@@ -82,9 +87,24 @@ pub(super) struct LifecycleAttempt {
 
 impl LifecycleAttempt {
     pub(super) fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
+        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+        let sequence = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        let local_id = (u128::from(std::process::id()) << 64) | u128::from(sequence);
+        Self::with_identity(phase, agent, Uuid::from_u128(local_id))
+    }
+
+    pub(super) fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
+        Self::with_identity(
+            Phase::Execution,
+            None,
+            diagnostic_id(keys, &format!("diagnostic.execution.{attempt}")),
+        )
+    }
+
+    fn with_identity(phase: Phase, agent: Option<&AgentId>, id: Uuid) -> Self {
         Self {
             phase,
-            id: Uuid::new_v4(),
+            id,
             agent_hash: agent.map(agent_hash),
             started: Instant::now(),
             continuation: Arc::new(AtomicU8::new(0)),
@@ -150,8 +170,12 @@ impl LifecycleAttempt {
     }
 
     pub(super) fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
+        use crate::store::agent_worker_transaction::startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
+            SandboxStoreError::TransactionCleanupCapacityExhausted => {
+                (CauseClass::StoreUnavailable, DetailCode::NotApplicable)
+            }
             SandboxStoreError::Unavailable(text) => (
                 CauseClass::StoreUnavailable,
                 match (origin, text.as_str()) {
@@ -159,6 +183,10 @@ impl LifecycleAttempt {
                     (Origin::Discovery, OWNED_AGENT_DISCOVERY_DEADLINE) => {
                         DetailCode::OwnedAgentDiscoveryDeadline
                     }
+                    (_, startup_transaction::WRITE_CONFLICT) => DetailCode::StartupWriteConflict,
+                    (_, startup_transaction::TRANSIENT_ABORT) => DetailCode::StartupTransientAbort,
+                    (_, startup_transaction::UNKNOWN_COMMIT) => DetailCode::StartupUnknownCommit,
+                    (_, startup_transaction::DEADLINE) => DetailCode::StartupDeadline,
                     _ => DetailCode::Suppressed,
                 },
             ),
@@ -254,6 +282,12 @@ impl LifecycleAttempt {
             },
         )
     }
+}
+
+pub(super) fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
+    let key = keys.supervisor_operation_key(action);
+    // Keep the existing diagnostic wire type. The key has 64 ASCII hex digits.
+    Uuid::parse_str(&key.as_str()[..32]).expect("derived key contains fixed hexadecimal digits")
 }
 
 pub(super) fn agent_hash(id: &AgentId) -> String {

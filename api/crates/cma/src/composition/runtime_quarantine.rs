@@ -2,7 +2,16 @@
 use super::*;
 use axum::{extract::DefaultBodyLimit, middleware, Router};
 
-pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result<Router, String> {
+pub(super) async fn compose(
+    config: &Config,
+    stores: Arc<MongoStores>,
+) -> Result<
+    (
+        Router,
+        Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
+    ),
+    String,
+> {
     let (_deletions, standing) = account_deletion::compose(config, &stores).await?;
     let activity = ActivityService::new(stores.activity.clone());
     let users = UserDirectory::new(stores.users.clone());
@@ -12,7 +21,7 @@ pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result
         .with_account_standing(standing)
         .with_creation_outcomes_enabled(outcomes.is_some());
     let policy = profile_route_policy();
-    profiles::seed_profiles(&stores, config, &policy).await?;
+    profiles::verify_profiles(&stores, config, &policy).await?;
     let operations: Arc<dyn OperationStore> = stores.operations.clone();
     let resources = rest::admin::platform_settings_router(settings.clone())
         .merge(rest::profiles_router(profiles::route_state(
@@ -40,12 +49,13 @@ pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result
             crate::auth::attach_subject,
         ));
     let probe = routes::mongo_readiness(config).await?;
-    Ok(router(public, crate::health::backend_free_router(probe))
+    let router = router(public, crate::health::backend_free_router(probe))
         .layer(middleware::from_fn_with_state(
             limits,
             crate::rate_limit::admit,
         ))
-        .layer(DefaultBodyLimit::max(crate::REQUEST_BODY_LIMIT_BYTES)))
+        .layer(DefaultBodyLimit::max(crate::REQUEST_BODY_LIMIT_BYTES));
+    Ok((router, outcomes))
 }
 
 fn router(public: Router, health: Router) -> Router {

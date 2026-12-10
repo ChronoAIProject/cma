@@ -34,7 +34,7 @@ fn sampled_support_obeys_counter_gaps_and_both_gauge_hold_expiries() {
     let values = vec![
         series(SourceMetric::CpuCounter, &[(0.0, 10.0), (150.0, 20.0)]),
         series(SourceMetric::WorkingSet, &[(0.0, 10.0), (150.0, 20.0)]),
-        series(SourceMetric::PvcUsed, &[(0.0, 10.0), (150.0, 20.0)]),
+        series(SourceMetric::VolumeUsed, &[(0.0, 10.0), (150.0, 20.0)]),
     ];
     let frozen = freeze_measured(expected.clone(), bindings.clone(), values.clone(), true).unwrap();
     let support = frozen.observed_support().unwrap();

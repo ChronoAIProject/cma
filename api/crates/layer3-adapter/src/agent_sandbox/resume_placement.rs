@@ -1,11 +1,8 @@
 //! A scheduling preference may reuse an attachment on the stopped Pod's node.
-use super::{model, pods, rejected, AgentSandboxClient, NativePoolHomeOrigin, Result};
+use super::{model, rejected, AgentSandboxClient, NativePoolHomeOrigin, Result};
 use crate::{provider::ProviderSandboxRequest, provider_request_digest};
 use k8s_openapi::api::{core::v1::PersistentVolume, storage::v1::VolumeAttachment};
-use kube::{
-    api::{DynamicObject, ListParams},
-    Api, Client, ResourceExt,
-};
+use kube::{api::DynamicObject, Api, Client, ResourceExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -302,32 +299,16 @@ impl AgentSandboxClient {
             return Ok(());
         }
         let name = member.name_any();
-        let params = ListParams::default()
-            .labels(&pods::selector(&name))
-            .limit(3);
-        let page = match tokio::time::timeout(READ_TIMEOUT, self.pods.list(&params)).await {
-            Ok(Ok(page)) => page,
+        let pod = match tokio::time::timeout(READ_TIMEOUT, self.pods.get_opt(&name)).await {
+            Ok(Ok(Some(pod))) => pod,
+            Ok(Ok(None)) => return Ok(()),
             _ => {
                 tracing::debug!("native resume placement could not observe the predecessor Pod");
                 return Ok(());
             }
         };
-        if page
-            .metadata
-            .continue_
-            .is_some_and(|value| !value.is_empty())
-        {
-            return Ok(());
-        }
         let claim = origin.storage_reference()?;
-        let mut owned = page
-            .items
-            .iter()
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &origin.sandbox_uid));
-        let Some(pod) = owned.next() else {
-            return Ok(());
-        };
-        if owned.next().is_some()
+        if !model::owned_pod(&pod, &self.config, &name, &origin.sandbox_uid)
             || pod.metadata.deletion_timestamp.is_some()
             || pod.uid().is_none()
         {

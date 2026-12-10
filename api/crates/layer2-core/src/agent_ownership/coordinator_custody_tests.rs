@@ -49,14 +49,19 @@ async fn abandoned_acquisition_before_or_after_commit_keeps_capacity_and_fences_
             .await
             .unwrap();
         let custody = coordinator.owned().await;
-        assert_eq!(custody.len(), 1);
-        assert_eq!(custody[0].token.agent_id, id);
-        assert!(!custody[0].is_current());
-        assert!(custody[0].retirement_pending());
-        assert_eq!(
-            store.inner.owner(&id).await.unwrap().unwrap().token,
-            custody[0].token
-        );
+        if before_pause {
+            assert_eq!(custody.len(), 1);
+            assert_eq!(custody[0].token.agent_id, id);
+            assert!(!custody[0].is_current());
+            assert!(custody[0].retirement_pending());
+            assert_eq!(
+                store.inner.owner(&id).await.unwrap().unwrap().token,
+                custody[0].token
+            );
+        } else {
+            assert!(custody.is_empty());
+            assert!(store.inner.owner(&id).await.unwrap().is_none());
+        }
     }
 }
 

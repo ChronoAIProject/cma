@@ -29,6 +29,16 @@ async fn only_the_attempts_own_transient_runtime_failure_is_transient() {
     assert_eq!(transient, None, "a store failure stays fatal");
     for refusal in [
         AdapterError::Rejected("runtime refused adoption".into()),
+        AdapterError::OperationIdentityConflict("runtime identity".into()),
+    ] {
+        let (_, transient) = classify(async { Err::<(), _>(provider_error(refusal)) }).await;
+        assert_eq!(
+            transient,
+            Some(StartupFailure::IdentityRefused),
+            "an identity refusal is never transient"
+        );
+    }
+    for refusal in [
         AdapterError::InputAuthorityUnavailable("input authority".into()),
         AdapterError::AtCapacity("no slot".into()),
     ] {
@@ -53,7 +63,11 @@ async fn a_swallowed_runtime_failure_never_reclassifies_a_later_store_failure() 
         Err::<(), _>(provider_error(AdapterError::Rejected("refused".into())))
     })
     .await;
-    assert_eq!(transient, None);
+    assert_eq!(
+        transient,
+        Some(StartupFailure::IdentityRefused),
+        "the returned refusal keeps its own class, never the swallowed timeout"
+    );
 }
 
 #[tokio::test]
@@ -61,7 +75,11 @@ async fn native_home_identity_refusal_is_classified_only_for_its_own_mapped_erro
     let missing_home =
         || AdapterError::Rejected("native home identity changed or disappeared".into());
     let (_, failure) = classify(async { Err::<(), _>(provider_error(missing_home())) }).await;
-    assert_eq!(failure, None);
+    assert_eq!(
+        failure,
+        Some(StartupFailure::IdentityRefused),
+        "an unmapped refusal is never the native home identity class"
+    );
     let (_, failure) = classify(async { Err::<(), _>(native_home_identity(missing_home())) }).await;
     assert_eq!(failure, Some(StartupFailure::NativeHomeIdentity));
 

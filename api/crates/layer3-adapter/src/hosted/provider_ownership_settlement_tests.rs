@@ -23,7 +23,6 @@ fn fence(address: std::net::SocketAddr, authority: &Arc<TestAuthority>) -> Arc<R
             .unwrap(),
         owner: authority.owner(),
         authority: Arc::downgrade(&binding),
-        legacy_incarnation: None,
     })
 }
 
@@ -55,6 +54,31 @@ fn raw_body(body: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn missing_revoke_route_never_settles_the_receiver() {
+    for typed in [false, true] {
+        let authority = TestAuthority::new(3);
+        let (receiver, calls, server) = response(
+            b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            &authority,
+        )
+        .await;
+        if typed {
+            let outcome = ReceiverSettlementWatch::default();
+            assert_eq!(receiver.settle_typed(&outcome).await, Err(Failure::Invalid));
+            assert_eq!(outcome.terminal(), Some(Failure::Invalid));
+        } else {
+            assert!(receiver.settle().await.is_err());
+        }
+        server.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let failure = authority.failure.get().unwrap();
+        assert_eq!(failure.phase, Phase::Revoke);
+        assert_eq!(failure.reason, Reason::MissingRoute);
+        assert_eq!(failure.http_status, Some(404));
+    }
+}
+
+#[tokio::test]
 async fn connection_refusal_and_deadline_recover_on_the_same_receiver() {
     for deadline in [false, true] {
         let authority = TestAuthority::new(3);
@@ -67,9 +91,7 @@ async fn connection_refusal_and_deadline_recover_on_the_same_receiver() {
         } else {
             drop(listener);
             assert_eq!(
-                receiver
-                    .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                    .await,
+                receiver.settle_typed(&outcome).await,
                 Err(Failure::Unavailable)
             );
             assert!(outcome.terminal().is_none());
@@ -99,18 +121,14 @@ async fn connection_refusal_and_deadline_recover_on_the_same_receiver() {
         });
         if deadline {
             assert_eq!(
-                receiver
-                    .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                    .await,
+                receiver.settle_typed(&outcome).await,
                 Err(Failure::Deadline)
             );
             assert!(outcome.terminal().is_none());
             release.send(()).unwrap();
         }
         assert_eq!(
-            receiver
-                .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                .await,
+            receiver.settle_typed(&outcome).await,
             Ok(ReceiverCleanup::Acknowledged)
         );
         assert!(outcome.terminal().is_none());
@@ -124,9 +142,7 @@ async fn connection_closed_without_reply_is_transient() {
     let (receiver, calls, server) = response(vec![], &authority).await;
     let outcome = ReceiverSettlementWatch::default();
     assert_eq!(
-        receiver
-            .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-            .await,
+        receiver.settle_typed(&outcome).await,
         Err(Failure::Unavailable)
     );
     assert!(outcome.terminal().is_none());
@@ -146,19 +162,13 @@ async fn matching_ack_uses_one_remote_attempt_in_both_projections() {
         if typed {
             assert_eq!(
                 receiver
-                    .settle_typed(
-                        ReceiverConfirmationCustody::PossiblyDelivered,
-                        &ReceiverSettlementWatch::default()
-                    )
+                    .settle_typed(&ReceiverSettlementWatch::default())
                     .await,
                 Ok(ReceiverCleanup::Acknowledged)
             );
         } else {
             assert_eq!(
-                receiver
-                    .settle(ReceiverConfirmationCustody::PossiblyDelivered)
-                    .await
-                    .unwrap(),
+                receiver.settle().await.unwrap(),
                 ReceiverCleanup::Acknowledged
             );
         }
@@ -239,9 +249,7 @@ async fn invalid_ack_and_status_never_acquire_a_transient_category() {
         let (receiver, calls, server) = response(bytes, &authority).await;
         let outcome = ReceiverSettlementWatch::default();
         assert_eq!(
-            receiver
-                .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                .await,
+            receiver.settle_typed(&outcome).await,
             Err(expected),
             "{change}"
         );
@@ -274,9 +282,7 @@ async fn current_exchange_classification_ignores_old_diagnostics_and_their_switc
                 let receiver = fence(listener.local_addr().unwrap(), &authority);
                 drop(listener);
                 assert_eq!(
-                    receiver
-                        .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                        .await,
+                    receiver.settle_typed(&outcome).await,
                     Err(Failure::Unavailable)
                 );
                 assert_eq!(outcome.terminal(), None);
@@ -290,9 +296,7 @@ async fn current_exchange_classification_ignores_old_diagnostics_and_their_switc
                 )
                 .await;
                 assert_eq!(
-                    receiver
-                        .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                        .await,
+                    receiver.settle_typed(&outcome).await,
                     Err(Failure::IncompatibleProtocol)
                 );
                 assert_eq!(outcome.terminal(), Some(Failure::IncompatibleProtocol));
@@ -318,11 +322,7 @@ async fn terminal_validation_survives_slow_diagnostics_and_cancellation() {
     let outcome = ReceiverSettlementWatch::default();
     let call = tokio::spawn({
         let outcome = outcome.clone();
-        async move {
-            receiver
-                .settle_typed(ReceiverConfirmationCustody::PossiblyDelivered, &outcome)
-                .await
-        }
+        async move { receiver.settle_typed(&outcome).await }
     });
     authority.diagnostic_entered.notified().await;
     assert_eq!(outcome.terminal(), Some(Failure::IncompatibleProtocol));

@@ -346,10 +346,11 @@ done
     const [name, ...args] = block.trim().split('\n');
     return [name, args[args.indexOf('-E') + 1]];
   }));
-  const boundary = ' & not test(=auth::account_standing::mongo_tests::replicas::fresh_snapshot_cannot_mask_real_database_permission_failure)';
-  const corpus = filters.all.slice(filters.all.indexOf(boundary));
+  const boundary = ' & not test(=store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows)';
   assert.ok(filters.all.includes(boundary));
+  const corpus = filters.all.slice(filters.all.indexOf(boundary));
   for (const mode of modes) {
+    assert.ok(filters[mode].includes(boundary), mode);
     assert.equal(filters[mode].slice(filters[mode].indexOf(boundary)), corpus, mode);
     if (mode !== 'all') assert.notEqual(filters[mode], filters.all, `${mode} must select its own workload`);
   }

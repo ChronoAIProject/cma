@@ -1,5 +1,6 @@
 use super::*;
 
+#[path = "shared_inventory_tests/task_status.rs"]
 mod task_status;
 
 #[tokio::test]

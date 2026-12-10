@@ -1,6 +1,6 @@
 //! Bind logical runtime authority to an adopted pool member without replacing its Pod template.
 use super::runtime_upgrade::{RuntimeUpgradeProof, UPGRADE_ANNOTATION};
-use kube::api::DynamicObject;
+use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
 
 use super::{
@@ -21,6 +21,17 @@ impl AgentSandboxPools {
         request: &ProviderSandboxRequest,
         name: &str,
     ) -> Result<DynamicObject> {
+        self.runtime_desired_with_member(origin, request, name)
+            .await
+            .map(|(desired, _)| desired)
+    }
+
+    pub(crate) async fn runtime_desired_with_member(
+        &self,
+        origin: &NativePoolHomeOrigin,
+        request: &ProviderSandboxRequest,
+        name: &str,
+    ) -> Result<(DynamicObject, Option<DynamicObject>)> {
         origin.validate_for(
             &self.config.namespace,
             &self.config.deployment,
@@ -51,7 +62,8 @@ impl AgentSandboxPools {
             if !self.member_spec(&member, origin, false)? {
                 return Err(rejected("native runtime home authority changed"));
             }
-            return self.runtime_desired_for_member(origin, &home, request, name, &member);
+            let desired = self.runtime_desired_for_member(origin, &home, request, name, &member)?;
+            return Ok((desired, Some(member)));
         }
         // The claim must still own the admitted member; disappearance or a
         // replacement claim cannot authorize a different runtime incarnation.
@@ -71,7 +83,8 @@ impl AgentSandboxPools {
                 &volume,
             )?,
         };
-        self.runtime_desired_for_home(origin, &home, request, name)
+        let desired = self.runtime_desired_for_home(origin, &home, request, name)?;
+        Ok((desired, None))
     }
 
     /// Pure rendering after the caller has verified the exact current home graph.
@@ -114,6 +127,9 @@ impl AgentSandboxPools {
         name: &str,
         proof: Option<&RuntimeUpgradeProof>,
     ) -> Result<DynamicObject> {
+        // Members never carry the direct-POST allocation key in annotations or digests.
+        let normalized = crate::agent_sandbox::pool_runtime::native_member_request(request)?;
+        let request: &ProviderSandboxRequest = &normalized;
         let image = match proof {
             Some(proof) => {
                 proof.validate_request(request)?;
@@ -121,13 +137,20 @@ impl AgentSandboxPools {
             }
             None => &origin.claim.request.pool.spec.image.uri,
         };
-        validate_request(&self.config.deployment, origin, home, request, image)?;
+        let generation = validate_request(&self.config.deployment, origin, home, request, image)?;
         let config = model::binding_config(&self.config, &origin.claim.request.pool);
-        let template = model::template(&config, &origin.claim.request.pool.spec)?;
-        let mut spec = model::sandbox_spec(&template, &origin.claim.request.pool);
+        let mut spec = if self.static_network_policy_mode {
+            let template = model::template_v2(&config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec_v2(&template)
+        } else {
+            let template = model::template(&config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec(&template, &origin.claim.request.pool)
+        };
         if !origin.claim.request.home.policy.is_native_vct() {
             spec["volumeClaimTemplates"] = json!([]);
             spec["podTemplate"]["spec"]["volumes"] = super::home::explicit_volumes(origin)?;
+        } else if is_resumed_native_vct_generation(origin, generation) {
+            strip_resumed_native_vct_spec(&mut spec);
         }
         if proof.is_some() {
             super::runtime_upgrade::replace_image(&mut spec, image)?;
@@ -170,7 +193,46 @@ impl AgentSandboxPools {
             request,
             &origin.claim.request.pool.spec.image.uri,
         )
+        .map(|_| ())
     }
+}
+
+pub(super) fn strip_readiness_probe(spec: &mut serde_json::Value) {
+    if let Some(container) = spec
+        .pointer_mut("/podTemplate/spec/containers/0")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        // Use shift_remove so remaining keys keep their canonical order under preserve_order.
+        container.shift_remove("readinessProbe");
+    }
+}
+
+pub(super) fn strip_resumed_native_vct_spec(spec: &mut serde_json::Value) {
+    // The persistent VCT PVC was already initialized on Gen 1, and resumed Pod
+    // readiness is proved by `pod_started_binding`; omitting both `initContainers`
+    // and `readinessProbe` removes startup init latency and extra kubelet probe ticks.
+    spec["podTemplate"]["spec"]["initContainers"] = json!([]);
+    strip_readiness_probe(spec);
+}
+
+pub(crate) fn is_resumed_native_vct_generation(
+    origin: &NativePoolHomeOrigin,
+    generation: u64,
+) -> bool {
+    origin.claim.request.home.policy.is_native_vct()
+        && generation >= 2
+        && generation > origin.claim.request.runtime_generation
+}
+
+pub(super) fn member_resumed_native_vct(
+    member: &DynamicObject,
+    origin: &NativePoolHomeOrigin,
+) -> bool {
+    member
+        .annotations()
+        .get("cma/runtime-generation")
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|generation| is_resumed_native_vct_generation(origin, generation))
 }
 
 fn validate_request(
@@ -179,7 +241,7 @@ fn validate_request(
     home: &HomeVolumeAttachment,
     request: &ProviderSandboxRequest,
     image: &str,
-) -> Result<()> {
+) -> Result<u64> {
     let identity = crate::hosted::provider_request_identity(request)?;
     let mut unfingerprinted = request.clone();
     unfingerprinted.metadata.remove("cma/spec-sha256");
@@ -253,5 +315,6 @@ fn validate_request(
         staging_startup_confirmed: false,
         environment,
     }
-    .validate()
+    .validate()?;
+    Ok(identity.generation)
 }

@@ -1,14 +1,27 @@
 //! Build, activate and retire a single execution generation on the process listener.
 use super::*;
+mod quarantine;
 use crate::{
     agent_manager::{AgentManager, DrainCause},
     image_manager_retirement,
 };
+use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
-const READY_POLL: Duration = Duration::from_millis(100);
+mod drain;
+mod openapi;
+use drain::{finish_drain, teardown};
+use openapi::OpenApi;
+
+const WORKER_POLL: Duration = Duration::from_millis(100);
+const SCHEMA_DEADLINE: Duration = Duration::from_secs(2);
 const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
 
+pub(super) struct Attempt {
+    pub check: crate::health::CompletedCheck,
+    pub number: u64,
+    pub started: Instant,
+}
 pub(super) enum Outcome {
     Stopped,
     Retry,
@@ -18,46 +31,70 @@ pub(super) async fn serve(
     config: &Config,
     gate: &Gate,
     task_cohorts: &telemetry::task_cohort::Cache,
-    probe: Option<&StartupProbe>,
-    startup_started: Instant,
+    probe: &StartupProbe,
+    attempt: Attempt,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
 ) -> Result<Outcome, String> {
-    let dependency = probe.map(|probe| Dependency::with_database(probe.database.clone()));
+    let Attempt {
+        check,
+        number,
+        started: startup_started,
+    } = attempt;
+    let dependency = Dependency::with_database(probe.database.clone(), check);
     #[cfg(feature = "qualification-hooks")]
     let qualification =
         qualification.map(|options| (options, cma_qualification::Registry::default()));
-    let composition = during_startup(
-        dependency.as_ref(),
-        observe(
-            "composition",
-            StartupComposition::build(
-                config,
-                #[cfg(feature = "qualification-hooks")]
-                qualification.as_ref().map(|(_, registry)| registry.clone()),
-            ),
-            |_| None,
-        ),
-    );
+    let build: BoxFuture<'_, Result<StartupComposition, String>> =
+        Box::pin(StartupComposition::build(
+            config,
+            #[cfg(feature = "qualification-hooks")]
+            qualification.as_ref().map(|(_, registry)| registry.clone()),
+        ));
+    let composition = during_startup(Some(&dependency), observe("composition", build, |_| None));
     let composition = match finish_startup(gate, None, composition).await? {
         Ok(composition) => composition,
-        Err(error) => return retry_if_temporary(dependency.as_ref(), gate, error),
+        Err(error) => return retry_if_temporary(Some(&dependency), gate, error),
     };
     let mut composition = match composition {
-        StartupComposition::ReleaseQuarantined(router) => {
-            let app = with_request_context(with_cors(router, config.cors_origins.clone()));
-            let service = gate::Generation::new(app, None, None, None);
-            if gate.publish(service.clone()) {
-                gate.stopped().await;
-            }
-            let deadline = gate
-                .stop_deadline()
-                .unwrap_or_else(|| Clock::now() + PRESTOP_LIMIT);
-            return service.join(deadline).await.map(|()| Outcome::Stopped);
+        StartupComposition::ReleaseQuarantined(router, outcomes) => {
+            return quarantine::serve(config, gate, probe, &dependency, router, outcomes).await;
         }
         StartupComposition::Execution(composition) => *composition,
     };
+    let schema_started = Clock::now();
+    match tokio::select! {
+        biased;
+        () = gate.stopped() => return Ok(Outcome::Stopped),
+        result = timeout(SCHEMA_DEADLINE, during_startup(
+            Some(&dependency),
+            async {
+                dependency::verify_lifecycle_schema(&probe.database).await?;
+                crate::store::migrations::startup_schema::verify(
+                    &probe.database,
+                    config,
+                    composition.runtime_pointer.is_some(),
+                    // The cold pool retirement journal is retired with Warm Pool v2.
+                    false,
+                ).await.map_err(str::to_owned)
+            },
+        )) => result,
+    } {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => return retry_if_temporary(Some(&dependency), gate, error),
+        Err(_) if recovery_enabled(config) => return Ok(Outcome::Retry),
+        Err(_) => return Err("Lifecycle schema verification exceeded its deadline".into()),
+    }
+    prerequisite(
+        "migration_and_indexes",
+        number,
+        startup_started,
+        schema_started,
+    );
     let manager = composition.agent_manager.clone();
-    if let (Some(dependency), Some(manager)) = (&dependency, &manager) {
+    if config.agent_manager_replicas.is_some() && manager.is_none() {
+        return Err("Agent Manager membership is required for execution".into());
+    }
+    if let Some(manager) = &manager {
         dependency.track(manager);
     }
     let mut shutdown = ShutdownCoordinator::new();
@@ -97,41 +134,123 @@ pub(super) async fn serve(
         telemetry::http::ContextRuntimePolicy(config.runtime_policy()),
     ));
     let workers = composition.workers.clone();
+    let mut openapi = OpenApi::default();
     let service = gate::Generation::new(
-        app,
+        openapi.protect(app),
         manager.clone(),
         composition.agent_relay.clone(),
-        dependency.clone(),
-    );
-    let init = during_startup(
-        dependency.as_ref(),
-        initialize(composition, &admission, &mut shutdown, gate),
-    );
-    let initialized = finish_startup(gate, Some(&admission), init).await?;
+        Some(dependency.clone()),
+    )
+    .with_execution((number, startup_started), composition.shard_router.clone());
+    let activation_started = Clock::now();
+    let initialized = finish_startup(
+        gate,
+        Some(&admission),
+        during_startup(Some(&dependency), activate(manager.as_ref())),
+    )
+    .await
+    .map_err(str::to_owned)
+    .and_then(|result| result);
     if let Err(error) = initialized {
-        teardown(config, gate, service, manager.as_ref(), shutdown).await?;
-        return retry_if_temporary(dependency.as_ref(), gate, error);
+        if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await {
+            return Err(format!("{error}. Generation drain failed: {cleanup}"));
+        }
+        return retry_if_temporary(Some(&dependency), gate, error);
     }
+    prerequisite(
+        if manager.is_some() {
+            "membership_activation"
+        } else {
+            "standalone_authority"
+        },
+        number,
+        startup_started,
+        activation_started,
+    );
     let mut admission_failed = None;
+    let mut coverage_hold = None;
+    let mut generation_deadline = None;
     if !gate.stopping() {
         tokio::select! {
             biased;
             () = gate.stopped() => (),
-            () = dependency_failed(probe, dependency.as_ref()) => (),
+            () = dependency_failed(probe, &dependency) => (),
             () = manager_failed(manager.as_deref()) => (),
-            result = wait_ready(dependency.as_ref(), || {
-                service.available() && workers.snapshot().iter().all(|worker| worker.available())
-            }) => {
+            result = wait_for_dependency(&service, &dependency) => {
                 if let Err(error) = result {
                     gate.close_for(DrainCause::StartupStalled);
                     admission_failed = Some(error);
                 } else if admission.open() && gate.publish(service.clone()) {
-                    serving_entry(startup_started);
-                    tokio::select! {
-                        biased;
-                        () = gate.stopped() => (),
-                        () = dependency_failed(probe, dependency.as_ref()) => (),
-                        () = manager_failed(manager.as_deref()) => (),
+                    'published: {
+                        serving_entry(startup_started);
+                        metrics::histogram!("cma_startup_ready_seconds", "outcome" => "published")
+                            .record(startup_started.elapsed().as_secs_f64());
+                        tracing::info!(generation = number, process_id = std::process::id(),
+                            phase = "background_started", "Agent Manager starting supervised recovery");
+                        coverage_hold = quarantine::coverage_hold(
+                            &mut shutdown, &dependency, composition.creation_outcomes.clone(),
+                        );
+                        let pointer = composition.runtime_pointer.clone();
+                        openapi.start(
+                            dependency.clone(),
+                            layer1_public::rest::openapi_cache::warm,
+                        );
+                        let verified = tokio::select! {
+                            biased;
+                            () = gate.stopped() => break 'published,
+                            () = dependency_failed(probe, &dependency) => break 'published,
+                            () = manager_failed(manager.as_deref()) => break 'published,
+                            result = composition.initialize_provider(&mut shutdown) => result,
+                        };
+                        if let Err(error) = verified {
+                            dependency.incompatible();
+                            admission_failed = Some(error);
+                            break 'published;
+                        }
+                        start_workers(composition, &mut shutdown);
+                        crate::store::runtime_routing::MongoRuntimeRouting::start_reconciliation(config, &mut shutdown);
+                        let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);
+                        tokio::pin!(failed);
+                        let result = {
+                            // Keep the pool future off the startup polling stack.
+                            let recover_pools =
+                                Box::pin(start_pool_recovery(pointer, &admission, &mut shutdown));
+                            let pools_ready = finish_startup(gate, Some(&admission), recover_pools);
+                            tokio::pin!(pools_ready);
+                            tokio::select! {
+                                biased;
+                                () = &mut failed => {
+                                    admission.close();
+                                    gate.withdraw();
+                                    if let Some(manager) = &manager {
+                                        manager.stop_admission();
+                                    }
+                                    let deadline = Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT;
+                                    generation_deadline = Some(deadline);
+                                    finish_drain(gate, deadline, async {
+                                        if pools_ready.await.map_err(str::to_owned)?.is_err() {
+                                            tracing::warn!("Pool recovery ended with an error during generation withdrawal");
+                                        }
+                                        Ok(false)
+                                    }).await
+                                }
+                                result = &mut pools_ready => result
+                                    .map_err(str::to_owned).and_then(|result| result).map(|()| true),
+                            }
+                        };
+                        match result {
+                            Ok(false) => (),
+                            Ok(true) => {
+                                tracing::info!(generation = number, process_id = std::process::id(),
+                                    phase = "pool_recovery_completed", "Agent Manager background progress");
+                                tokio::select! {
+                                    biased;
+                                    () = gate.stopped() => (),
+                                    () = failed => (),
+                                }
+                            }
+                            Err(error) => admission_failed = Some(error),
+                        }
                     }
                 }
             }
@@ -139,28 +258,41 @@ pub(super) async fn serve(
     }
     admission.close();
     gate.withdraw();
-    let deadline = Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT;
-    let recovering = probe.zip(dependency.as_ref()).zip(manager.as_ref()).filter(
-        |((probe, dependency), manager)| {
-            !gate.stopping()
-                && !dependency.has_failed()
-                && !probe.topology.has_failed()
-                && manager.coordinator.membership_expired()
-                && dependency.lost_since().is_some()
-        },
+    tracing::info!(
+        generation = number,
+        process_id = std::process::id(),
+        phase = "withdrawn",
+        elapsed_ms = startup_started.elapsed().as_millis(),
+        "Agent Manager withdrew execution admission"
     );
-    if let Some(((probe, _), manager)) = recovering {
+    let deadline =
+        generation_deadline.unwrap_or_else(|| Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT);
+    let recovering = manager.as_ref().filter(|manager| {
+        admission_failed.is_none()
+            && recovery_enabled(config)
+            && !gate.stopping()
+            && !dependency.has_failed()
+            && !probe.topology.has_failed()
+            && manager.coordinator.membership_expired()
+            && dependency.lost_since().is_some()
+    });
+    if let Some(manager) = recovering {
         manager.stop_admission();
         shutdown.signal();
         // A generation whose local work cannot be joined cannot be replaced.
         let join = async {
             service.join(deadline).await?;
             manager.join_recovering_supervisor(deadline).await?;
-            shutdown.drain_contained_workers(deadline).await
+            let (workers, cache) = tokio::join!(
+                shutdown.drain_contained_workers(deadline),
+                openapi.join(deadline),
+            );
+            workers?;
+            Ok(cache)
         };
-        finish_drain(gate, deadline, join).await?;
+        let joined = finish_drain(gate, deadline, join).await?;
         drop(service);
-        if !await_mongo(probe, gate, 0).await? {
+        if await_mongo(probe, gate, number).await?.is_none() {
             return Err(
                 "Agent Manager durable drain could not be confirmed while MongoDB was unavailable"
                     .into(),
@@ -170,19 +302,36 @@ pub(super) async fn serve(
         finish_drain(
             gate,
             deadline,
-            manager.drain_contained(DrainCause::OwnershipFailure, deadline),
+            manager.drain_after_membership_expiry(deadline),
         )
         .await?;
+        joined?;
+        quarantine::confirm_coverage_hold(coverage_hold).await?;
+        if gate.stopping() {
+            return Ok(Outcome::Stopped);
+        }
+        if dependency.has_failed() || probe.topology.has_failed() {
+            return Err(
+                "Agent Manager MongoDB topology or billing authority is incompatible".into(),
+            );
+        }
         return Ok(Outcome::Retry);
     }
-    teardown(config, gate, service, manager.as_ref(), shutdown).await?;
+    drain::teardown_with_openapi(
+        config,
+        gate,
+        service,
+        manager.as_ref(),
+        shutdown,
+        &mut openapi,
+    )
+    .await?;
+    quarantine::confirm_coverage_hold(coverage_hold).await?;
     if let Some(error) = admission_failed {
-        Err(error.into())
+        Err(error)
     } else if gate.stopping() {
         Ok(Outcome::Stopped)
-    } else if dependency.as_ref().is_some_and(Dependency::has_failed)
-        || probe.is_some_and(|probe| probe.topology.has_failed())
-    {
+    } else if dependency.has_failed() || probe.topology.has_failed() {
         Err("Agent Manager MongoDB topology or billing authority is incompatible".into())
     } else if !config.features.am_startup_health_serving
         && !config.features.am_failure_containment_enabled
@@ -200,14 +349,41 @@ async fn during_startup<T>(dependency: Option<&Dependency>, work: impl Future<Ou
     }
 }
 
-async fn dependency_failed(probe: Option<&StartupProbe>, dependency: Option<&Dependency>) {
-    if let (Some(probe), Some(dependency)) = (probe, dependency) {
-        tokio::select! {
-            () = probe.topology.failed() => (),
-            () = dependency.failed() => (),
+async fn dependency_failed(probe: &StartupProbe, dependency: &Dependency) {
+    tokio::select! {
+        () = probe.topology.failed() => (),
+        () = dependency.failed() => (),
+    }
+}
+
+async fn generation_failed(
+    probe: &StartupProbe,
+    dependency: &Dependency,
+    manager: Option<&AgentManager>,
+    workers: &crate::worker_supervision::Workers,
+) {
+    tokio::select! {
+        () = dependency_failed(probe, dependency) => (),
+        () = manager_failed(manager) => (),
+        () = wait_for_worker_failure(workers) => (),
+    }
+}
+
+async fn wait_for_worker_failure(workers: &crate::worker_supervision::Workers) {
+    loop {
+        if let Some(failed) = workers
+            .snapshot()
+            .into_iter()
+            .find(|worker| worker.required && matches!(worker.state, "restart_limited" | "stopped"))
+        {
+            tracing::error!(
+                worker = failed.worker,
+                state = failed.state,
+                "required worker lost execution capacity"
+            );
+            return;
         }
-    } else {
-        std::future::pending().await
+        tokio::time::sleep(WORKER_POLL).await;
     }
 }
 
@@ -245,99 +421,14 @@ async fn finish_startup<T>(
     Ok(outcome)
 }
 
-async fn initialize(
-    composition: ControlPlaneComposition,
-    admission: &Admission,
-    shutdown: &mut ShutdownCoordinator,
-    gate: &Gate,
-) -> Result<(), String> {
-    if gate.stopping() {
-        return Ok(());
-    }
-    let (writer_ready, outcome) = warm_pools(&composition, Some(admission), shutdown).await?;
-    if matches!(outcome, WarmPoolStartup::Stopping) || gate.stopping() {
-        return Ok(());
-    }
-    initialize_sandboxes(&composition, Some(admission)).await?;
-    if gate.stopping() {
-        return Ok(());
-    }
-    activate_and_start_workers(composition, shutdown, Some(admission), writer_ready).await
-}
-
-async fn teardown(
-    config: &Config,
-    gate: &Gate,
-    service: Arc<gate::Generation>,
-    manager: Option<&Arc<AgentManager>>,
-    shutdown: ShutdownCoordinator,
-) -> Result<(), String> {
-    gate.withdraw();
-    if !config.features.am_failure_containment_enabled {
-        return finish_legacy_drain(gate, async {
-            let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;
-            let requests = service.join(Clock::now() + HTTP_DRAIN_TIMEOUT).await;
-            finish(shutdown, drained.and(requests)).await
-        })
-        .await;
-    }
-    let deadline = gate
-        .stop_deadline()
-        .unwrap_or_else(|| Clock::now() + PRESTOP_LIMIT);
-    let cause = gate.stop_cause().unwrap_or(DrainCause::OwnershipFailure);
+async fn activate(manager: Option<&Arc<AgentManager>>) -> Result<(), String> {
     if let Some(manager) = manager {
-        manager.stop_admission();
-    }
-    finish_drain(gate, deadline, async {
-        let ownership = async {
-            match manager {
-                Some(manager) => manager.drain_contained(cause, deadline).await,
-                None => Ok(()),
-            }
-        };
-        let (requests, drained) = tokio::join!(service.join(deadline), ownership);
-        drop(service);
-        let workers = shutdown.drain_contained_workers(deadline).await;
-        drained.and(requests).and(workers)
-    })
-    .await
-}
-
-async fn finish_legacy_drain(
-    gate: &Gate,
-    work: impl Future<Output = Result<(), String>>,
-) -> Result<(), String> {
-    tokio::pin!(work);
-    tokio::select! {
-        biased;
-        () = gate.stopped() => {
-            if gate.stop_cause() == Some(DrainCause::Shutdown) {
-                work.await
-            } else {
-                timeout_at(gate.stop_deadline().expect("process drain is latched"), &mut work)
-                    .await
-                    .map_err(|_| "Agent Manager generation teardown exceeded its deadline")?
-            }
+        manager.activate().await?;
+        if !manager.is_ready() {
+            return Err("Agent Manager membership activation is unconfirmed".into());
         }
-        result = &mut work => result,
     }
-}
-
-async fn finish_drain(
-    gate: &Gate,
-    deadline: Clock,
-    work: impl Future<Output = Result<(), String>>,
-) -> Result<(), String> {
-    tokio::pin!(work);
-    let outcome = tokio::select! {
-        biased;
-        () = gate.stopped() => {
-            let stop = gate.stop_deadline().expect("process drain is latched");
-            timeout_at(deadline.min(stop), &mut work).await
-        }
-        result = timeout_at(deadline, &mut work) => result,
-    };
-    outcome.map_err(|_| "Agent Manager generation teardown exceeded its deadline")?
+    Ok(())
 }
 
 async fn manager_failed(manager: Option<&AgentManager>) {
@@ -348,24 +439,20 @@ async fn manager_failed(manager: Option<&AgentManager>) {
     }
 }
 
-async fn wait_ready(
-    dependency: Option<&Dependency>,
-    ready: impl Fn() -> bool,
-) -> Result<(), &'static str> {
-    let Some(dependency) = dependency else {
-        return Ok(());
-    };
-    let mut deadline = Clock::now() + NO_STARTUP_PROGRESS;
+async fn wait_for_dependency(
+    service: &gate::Generation,
+    dependency: &Dependency,
+) -> Result<(), String> {
+    let deadline = Clock::now() + SCHEMA_DEADLINE;
     loop {
-        if ready() {
+        if service.available() {
             return Ok(());
         }
-        if dependency.waiting_for_connectivity() {
-            deadline = Clock::now() + NO_STARTUP_PROGRESS;
-        } else if Clock::now() >= deadline {
-            return Err("Agent Manager startup readiness exceeded its progress deadline");
+        if Clock::now() >= deadline {
+            return Err("Agent Manager readiness prerequisites expired before publication".into());
         }
-        tokio::time::sleep(READY_POLL).await;
+        dependency.refresh_ownership_gate();
+        tokio::time::sleep(WORKER_POLL).await;
     }
 }
 
@@ -382,4 +469,4 @@ fn retry_if_temporary(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

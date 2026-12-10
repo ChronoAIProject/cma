@@ -5,9 +5,7 @@ use layer2_core::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceI
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
-use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-};
+use layer2_core::sandbox::{AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use std::time::{Duration, SystemTime};
 
@@ -565,7 +563,7 @@ fn agent() -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),

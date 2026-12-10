@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{MetricsError, Result, FINALIZATION_DELAY_SECONDS, RETENTION_SECONDS};
+pub use crate::sandbox::lifecycle::SandboxStatus as Status;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,22 +31,6 @@ pub struct Filters {
     pub sandbox_id: Option<String>,
     pub agent_id: Option<String>,
     pub search: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Provisioning,
-    Installing,
-    Active,
-    Pausing,
-    Paused,
-    Reviving,
-    CredentialRotating,
-    Rotating,
-    Retiring,
-    Retired,
-    Failed,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -143,7 +128,18 @@ impl ReportInput {
                 "Search must be a literal name or ID prefix of at most 128 characters.",
             ));
         }
-        self.filters.statuses.sort();
+        // Existing query identities depend on this order of status values.
+        self.filters.statuses.sort_by_key(|status| match status {
+            Status::Provisioning => 0,
+            Status::Active => 1,
+            Status::Pausing => 2,
+            Status::Paused => 3,
+            Status::Reviving => 4,
+            Status::Rotating => 5,
+            Status::Retiring => 6,
+            Status::Retired => 7,
+            Status::Failed => 8,
+        });
         self.filters.statuses.dedup();
         Ok(ReportQuery {
             from,
@@ -323,5 +319,32 @@ impl OwnerQuery {
             ..Default::default()
         }
         .validate(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_filter_keeps_canonical_query_order_and_rejects_retired_values() {
+        let input: ReportInput = serde_json::from_str(
+            r#"{"filters":{"statuses":["failed","active","retired","paused","active"]}}"#,
+        )
+        .unwrap();
+        let query = input.validate(1_800_000_000).unwrap();
+        assert_eq!(
+            query.filters.statuses,
+            [
+                Status::Active,
+                Status::Paused,
+                Status::Retired,
+                Status::Failed
+            ],
+        );
+        for retired in ["installing", "credential_rotating"] {
+            let input = serde_json::json!({"filters": {"statuses": [retired]}});
+            assert!(serde_json::from_value::<ReportInput>(input).is_err());
+        }
     }
 }

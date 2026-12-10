@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 use super::command_work_tests::{admit, fixture, request};
 use super::fixtures::*;
 use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore, PageRequest, SandboxStore};
+use crate::sandbox::store::{AgentLogStore, AgentStore, PageRequest};
 use crate::sandbox::*;
 
 #[path = "command_driver_attachment_tests.rs"]
@@ -64,21 +64,6 @@ impl AgentCommandExecution for Execution {
                 .claim_next_command(request(&agent, "competitor", &crate::now_rfc3339()))
                 .await
                 .unwrap();
-        }
-        let agent = self
-            .store
-            .get_agent(&command.receipt.envelope.agent_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let sandbox = self
-            .store
-            .get_sandbox(&agent.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        if command.awaits_connection_publication(&agent, &sandbox) {
-            return CommandReadiness::WaitingForAttachment;
         }
         CommandReadiness::Ready
     }

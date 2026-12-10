@@ -88,7 +88,7 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
     );
     assert!(saved.conversation.active_turn.is_none());
     assert!(saved.work.lease.is_none());
-    assert_eq!(saved.work.step, AgentWorkStep::None);
+    assert!(saved.work.is_settled());
     assert_eq!(saved.work.receipts, full.work.receipts);
     assert_eq!(saved.work.cleanup_debt, full.work.cleanup_debt);
     assert_eq!(

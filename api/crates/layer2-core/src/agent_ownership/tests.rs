@@ -1,4 +1,6 @@
+use super::test_support::MemoryOwnershipStore;
 use super::*;
+use crate::{AgentId, SandboxId};
 
 fn member(id: &str) -> Member {
     Member {
@@ -19,83 +21,158 @@ fn membership(ids: &[&str]) -> Membership {
     }
 }
 
-fn winner(agent: &AgentId, membership: &Membership) -> String {
-    candidates(agent, membership, None).unwrap()[0]
+fn winner(store: &MemoryOwnershipStore, parent: &SandboxId, membership: &Membership) -> String {
+    store
+        .preferred_member(parent, membership)
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone()
 }
 
-#[test]
-fn placement_is_order_independent_for_two_three_and_five_instances() {
-    for ids in [
-        vec!["a", "b"],
-        vec!["a", "b", "c"],
-        vec!["a", "b", "c", "d", "e"],
+#[tokio::test]
+async fn full_parent_member_refuses_claim_without_rerouting() {
+    let store = MemoryOwnershipStore::at_fixed_time(1);
+    let parent = SandboxId("parent".into());
+    let assigned = winner(&store, &parent, &membership(&["a", "b"]));
+    let other = if assigned == "a" { "b" } else { "a" };
+    let mut full = member(&assigned);
+    full.max_owned_agents = 1;
+    store.register(full).await.unwrap();
+    store.register(member(other)).await.unwrap();
+    let incumbent = AgentId("incumbent".into());
+    store.set_parent(incumbent.clone(), parent.clone());
+    let lease = store.acquire(&incumbent, &assigned).await.unwrap().unwrap();
+    let new = AgentId("new".into());
+    store.set_parent(new.clone(), parent);
+    assert!(store.acquire(&new, &assigned).await.unwrap().is_none());
+    assert!(store.acquire(&new, other).await.unwrap().is_none());
+    assert!(store.acquire(&incumbent, other).await.unwrap().is_none());
+    assert_eq!(
+        store.acquire(&incumbent, &assigned).await.unwrap(),
+        Some(lease)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
     ] {
-        let before = membership(&ids);
-        let mut reordered = before.clone();
-        reordered.members.reverse();
-        let mut counts = std::collections::BTreeMap::<String, usize>::new();
-        for index in 0..2_000 {
-            let agent = AgentId(format!("agent-{index}"));
-            let selected = winner(&agent, &before);
-            assert_eq!(selected, winner(&agent, &reordered));
-            *counts.entry(selected).or_default() += 1;
-        }
-        assert_eq!(counts.len(), ids.len());
-        for count in counts.values() {
-            // Guard against accidentally pinning nearly all work to one member.
-            assert!(*count > 1_000 / ids.len());
-            assert!(*count < 3_000 / ids.len());
-        }
-    }
-}
+        let store = std::sync::Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+        let parent = SandboxId("handoff-parent".into());
+        let destination = winner(&store, &parent, &membership(&["a", "b"]));
+        let incumbent = if destination == "a" { "b" } else { "a" };
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            member(incumbent),
+            false,
+            policy,
+        )
+        .await
+        .unwrap();
+        let agent = AgentId("retained-agent".into());
+        store.set_parent(agent.clone(), parent.clone());
+        let authority = coordinator.acquire(&agent).await.unwrap().unwrap();
 
-#[test]
-fn scale_up_moves_only_to_new_member_and_scale_down_only_from_departed_member() {
-    let two = membership(&["a", "b"]);
-    let three = membership(&["a", "b", "c"]);
-    let mut moved = 0;
-    for index in 0..1_000 {
-        let agent = AgentId(format!("agent-{index}"));
-        let before = winner(&agent, &two);
-        let after = winner(&agent, &three);
-        if before != after {
-            assert_eq!(after, "c");
-            moved += 1;
-        }
-        if after != "c" {
-            assert_eq!(winner(&agent, &two), after);
-        }
-    }
-    assert!((250..450).contains(&moved));
-}
+        let mut peer = member(&destination);
+        peer.max_owned_agents = 1;
+        store.register(peer).await.unwrap();
+        let filler = AgentId("filler".into());
+        store.set_parent(filler.clone(), parent.clone());
+        let filler = store.acquire(&filler, &destination).await.unwrap().unwrap();
+        assert_eq!(
+            winner(&store, &parent, &store.membership().await.unwrap()),
+            destination
+        );
+        let MaintenanceStep::Confirmed { hints, next_at } =
+            coordinator.maintain_step().await.unwrap()
+        else {
+            panic!("the incumbent should confirm the full destination membership");
+        };
+        assert!(hints.is_empty());
+        assert!(authority.is_current());
+        assert_eq!(
+            store.owner(&agent).await.unwrap().unwrap().token,
+            authority.token
+        );
 
-#[test]
-fn expired_draining_and_full_members_cannot_receive_new_claims() {
-    let mut members = membership(&["expired", "draining", "full", "available"]);
-    members.members[0].expires_at_ms = members.now_ms;
-    members.members[1].draining = true;
-    members.members[2].owned_agents = 256;
-    let agent = AgentId("agent".into());
-    let available = candidates(&agent, &members, None).unwrap();
-    assert_eq!(available.len(), 1);
-    assert_eq!(available[0].instance_id, "available");
-    let with_current = candidates(&agent, &members, Some("full")).unwrap();
-    assert_eq!(with_current.len(), 2);
-    members.members[3].owned_agents = 256;
-    assert!(candidates(&agent, &members, None).unwrap().is_empty());
+        store.release(&filler.token).await.unwrap();
+        assert_eq!(
+            winner(&store, &parent, &store.membership().await.unwrap()),
+            destination
+        );
+        tokio::time::sleep_until(next_at).await;
+        let handoffs = coordinator.maintain().await.unwrap();
+        let [candidate] = handoffs.as_slice() else {
+            panic!("the incumbent should be eligible for handoff");
+        };
+        assert!(std::sync::Arc::ptr_eq(candidate, &authority));
+        coordinator
+            .handoff(candidate, async { Ok(()) })
+            .await
+            .unwrap();
+        let replacement = store.acquire(&agent, &destination).await.unwrap().unwrap();
+        assert_eq!(replacement.token.instance_id, destination);
+        assert!(replacement.token.epoch > authority.token.epoch);
+    }
 }
 
 #[test]
 fn incompatible_live_protocol_blocks_the_entire_membership_until_expiry() {
+    let store = MemoryOwnershipStore::at_fixed_time(1);
+    let parent = SandboxId("sandbox".into());
     let mut members = membership(&["old", "new"]);
     members.members[1].protocol += 1;
     members.members[1].draining = true;
     assert_eq!(
-        candidates(&AgentId("agent".into()), &members, None),
+        store.preferred_member(&parent, &members),
         Err(OwnershipError::IncompatibleProtocol)
     );
     members.members[1].expires_at_ms = members.now_ms;
-    assert_eq!(winner(&AgentId("agent".into()), &members), "old");
+    assert_eq!(winner(&store, &parent, &members), "old");
+}
+
+#[tokio::test]
+async fn agents_in_one_persisted_parent_acquire_from_the_same_member() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        let store = std::sync::Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+        let a =
+            OwnershipCoordinator::register_with_policy(store.clone(), member("a"), false, policy)
+                .await
+                .unwrap();
+        let b =
+            OwnershipCoordinator::register_with_policy(store.clone(), member("b"), false, policy)
+                .await
+                .unwrap();
+        let parent = SandboxId("shared-parent".into());
+        let selected = winner(&store, &parent, &store.membership().await.unwrap());
+        let (owner, peer) = if selected == "a" { (a, b) } else { (b, a) };
+        for index in 0..2 {
+            let id = AgentId(format!("same-parent-{index}"));
+            store.set_parent(id.clone(), parent.clone());
+            let target = store.placement_target(&id).await.unwrap().unwrap();
+            assert_eq!(target.sandbox_id, parent);
+            assert!(peer.acquire_target(&target).await.unwrap().is_none());
+            let authority = if index == 0 {
+                owner.acquire_target(&target).await.unwrap().unwrap()
+            } else {
+                owner.acquire(&id).await.unwrap().unwrap()
+            };
+            assert_eq!(authority.token.instance_id, selected);
+            assert_eq!(authority.placement_target(), Some(&target));
+            let forged = AgentPlacementTarget {
+                sandbox_id: SandboxId("other-parent".into()),
+                ..target
+            };
+            assert!(matches!(
+                owner.acquire_target(&forged).await,
+                Err(OwnershipError::Stale)
+            ));
+        }
+    }
 }

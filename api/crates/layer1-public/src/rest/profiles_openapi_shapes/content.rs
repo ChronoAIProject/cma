@@ -219,7 +219,7 @@ impl From<SandboxProfileContentBody> for layer2_core::profiles::SandboxProfileCo
             runtime_image: None,
             cpu_millis: value.cpu_millis,
             memory_mib: value.memory_mib,
-            nyxid_services: value
+            service_scopes: value
                 .nyxid_services
                 .into_iter()
                 .map(layer2_core::ServiceId::new)
@@ -264,7 +264,7 @@ impl From<layer2_core::profiles::SandboxProfileContent> for SandboxProfileConten
             cpu_millis: value.cpu_millis,
             memory_mib: value.memory_mib,
             nyxid_services: value
-                .nyxid_services
+                .service_scopes
                 .into_iter()
                 .map(|service| service.to_string())
                 .collect(),

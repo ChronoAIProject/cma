@@ -1,11 +1,13 @@
 #[path = "composition_tests.rs"]
 mod composition;
+#[path = "../takeover/mongo_tests.rs"]
+mod takeover;
 
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
 use layer3_adapter::owner_protocol::{
-    ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
-    ReceiverSettlementWatch, TransportAuthority,
+    ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
+    TransportAuthority,
 };
 use std::sync::atomic::AtomicUsize;
 
@@ -24,7 +26,6 @@ impl ReceiverRevocation for Receiver {
     }
     async fn settle_typed(
         &self,
-        _: ReceiverConfirmationCustody,
         _: &ReceiverSettlementWatch,
     ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
         self.calls.fetch_add(1, Ordering::AcqRel);

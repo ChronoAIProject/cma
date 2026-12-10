@@ -2,10 +2,13 @@ use super::*;
 use async_trait::async_trait;
 use layer2_core::sandbox::{
     store::{AgentLogStore, AgentStore, SandboxStore},
-    AgentLogKind, AgentWorkStep, SandboxHome,
+    AgentLogKind, SandboxHome,
 };
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::sync::atomic::Ordering;
+
+#[path = "submission_admission_tests/startup_fixture.rs"]
+mod startup_fixture;
 
 #[derive(Clone, Copy)]
 pub(super) enum AdmissionFailure {
@@ -37,24 +40,43 @@ impl AgentCommandStore for AdmissionFailureStore {
         if attempt == 0 && matches!(self.first, AdmissionFailure::PublishConnection) {
             let id = &request.envelope.agent_id;
             let mut agent = self.inner.get_agent(id).await.unwrap().unwrap();
-            assert_eq!(agent.status, AgentStatus::Ready);
-            assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
+            assert_eq!(agent.status, AgentStatus::Starting);
+            assert_eq!(request.expected_agent_revision, agent.revision);
             let at = layer2_core::now_rfc3339();
+            let conversation_id = format!("conversation-{}", agent.id);
+            self.inner
+                .append_agent_log(
+                    id,
+                    at.clone(),
+                    AgentLogKind::ConversationOpened {
+                        conversation_id: conversation_id.clone(),
+                        runtime_generation: 1,
+                    },
+                )
+                .await
+                .unwrap();
             let event = self
                 .inner
                 .append_agent_log(
                     id,
                     at.clone(),
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection,
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Starting,
+                        to: AgentStatus::Ready,
                     },
                 )
                 .await
                 .unwrap();
             let revision = agent.revision;
-            agent.revision += 1;
+            assert_eq!(
+                agent.work.warm_conversation_id.as_ref(),
+                Some(&conversation_id)
+            );
+            agent.conversation.conversation_id = Some(conversation_id);
+            agent.conversation.runtime_generation = Some(1);
+            agent.work.settle(at.clone());
+            agent.transition(AgentStatus::Ready, at, None).unwrap();
             agent.conversation.last_seq = event.seq;
-            agent.work.schedule(AgentWorkStep::None, at);
             self.inner.save_agent(revision, agent).await.unwrap();
             assert_eq!(
                 AgentCommandStore::reserve_command(&*self.inner, request)
@@ -112,15 +134,7 @@ async fn admission_fixture(
 ) {
     let (state, store) = fixtures::conversation_fixture().await;
     let (agent, logs) = if matches!(first, AdmissionFailure::PublishConnection) {
-        let mut agent = fixtures::seeded_agent("agt_fixture", AgentStatus::Ready, 3, None);
-        agent.work.step = AgentWorkStep::PublishConnection;
-        (
-            agent,
-            vec![AgentLogKind::StatusChanged {
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }],
-        )
+        (startup_fixture::prepared_agent(&store).await, vec![])
     } else {
         (
             fixtures::seeded_agent("agt_fixture", AgentStatus::Working, 3, Some(1)),
@@ -131,12 +145,9 @@ async fn admission_fixture(
             }],
         )
     };
+    let sandbox_id = agent.sandbox_id.clone();
     fixtures::insert_agent(&store, agent, logs).await;
-    let mut parent = store
-        .get_sandbox(&layer2_core::SandboxId("sbx_route".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let mut parent = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -285,7 +296,13 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    assert_eq!(changed.status(), StatusCode::CONFLICT);
+    // A changed ordinary message under an admitted key returns 422 (#4945).
+    assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(changed.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())

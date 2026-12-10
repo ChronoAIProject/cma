@@ -47,6 +47,7 @@ pub(crate) async fn update(
         .request_as_operator(&caller, &SandboxId(id), &body.target_version)
         .await
         .map_err(problem)?;
+    let runtime_update = SandboxRuntimeUpdateView::new(&sandbox, service).await;
     let mut record = ActivityRecord::new(ActivityAction::Update, ActivityOutcome::Succeeded)
         .by(caller.subject)
         .on(ActivityTarget::Resource(format!("sandbox:{}", sandbox.id)));
@@ -59,14 +60,10 @@ pub(crate) async fn update(
     record
         .detail
         .record(DetailKey::Revision, sandbox.revision.to_string());
-    // Audit the admitted or queued target, including replays of accepted work.
-    let target = sandbox
-        .admitted_runtime_update_target()
-        .or_else(|| {
-            sandbox
-                .runtime_update_request()
-                .map(|r| r.target_version.as_str())
-        })
+    // The requested image stays distinct from the image used by the revive.
+    let target = runtime_update
+        .target_version
+        .as_deref()
         .unwrap_or(&body.target_version);
     record.detail.record(DetailKey::Runtime, target);
     record.detail.record(DetailKey::Setting, "runtime_update");
@@ -76,6 +73,6 @@ pub(crate) async fn update(
         .await
         .map_err(|_| HierarchyProblem::Unavailable)?;
     let mut view = SandboxView::from(&sandbox);
-    view.runtime_update = Some(SandboxRuntimeUpdateView::new(&sandbox, service).await);
+    view.runtime_update = Some(runtime_update);
     Ok((StatusCode::ACCEPTED, Json(view)))
 }

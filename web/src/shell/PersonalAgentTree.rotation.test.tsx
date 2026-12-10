@@ -6,13 +6,14 @@ import { navigationFixture } from '../test/hierarchy';
 import { AGENT_DETAIL } from '../test/agent';
 import { Tree, type TreeProps } from './Tree';
 
+const updateStartedAt = '2026-09-06T00:10:00Z';
 const update: SandboxRuntimeUpdate = {
   currentVersion: 'runtime-before',
   latestVersion: 'runtime-after',
   updateAvailable: true,
   state: 'failed',
   canUpdate: false,
-  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
+  startedAt: updateStartedAt,
   preservesHome: true,
 };
 
@@ -20,15 +21,18 @@ function items(
   agent: Partial<AgentSummary> = {},
   sandbox: Partial<SandboxDetail> = {},
 ): TreeProps['items'] {
-  return navigationFixture('rotating').map((item) => ({
+  return navigationFixture('active').map((item) => ({
     sandbox: {
       ...item.sandbox,
       lifecycle: {
         ...item.sandbox.lifecycle!,
-        operation: {
-          purpose: 'image_rotation',
-          phase: 'conversation_reopen',
-          startedAt: '2026-09-06T00:10:00Z',
+        result: {
+          state: 'failed',
+          code: 'runtime_update_parked',
+          operationId: 'update-operation',
+          startedAt: updateStartedAt,
+          continuing: false,
+          actions: ['observe', 'retire'],
         },
       },
       runtimeUpdate: update,
@@ -72,7 +76,7 @@ function tree(overrides: Partial<TreeProps> = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe('Agent navigation during environment updates', () => {
-  it('retains the loaded outcome through active, rotating, and stale navigation observations', () => {
+  it('retains the loaded outcome through active, parked, and stale navigation observations', () => {
     const currentTask = { agent: AGENT_DETAIL, status: 'failed' as const };
     const activeItems = items(
       { status: 'working' },
@@ -119,7 +123,7 @@ describe('Agent navigation during environment updates', () => {
       expect(container.querySelector('[data-pose="preparing"]')).toBeNull();
       const actor = userEvent.setup();
       await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
-      expect(screen.getByRole('menuitem', { name: /^Delete(?: Available|$)/ })).toHaveAttribute(
+      expect(screen.getByRole('menuitem', { name: /^Delete(?: |$)/ })).toHaveAttribute(
         'aria-disabled',
         'true',
       );
@@ -203,7 +207,16 @@ describe('Agent navigation during environment updates', () => {
     'does not infer failure from update state %s',
     (state) => {
       render(
-        tree({ items: items({}, { runtimeUpdate: state ? { ...update, state } : undefined }) }),
+        tree({
+          items: items({}, {
+            status: 'rotating',
+            lifecycle: {
+              ...navigationFixture('rotating')[0]!.sandbox.lifecycle!,
+              operation: { opId: 'current-update', opKind: 'update_sandbox_image', phase: 'executing' },
+            },
+            runtimeUpdate: state ? { ...update, state } : undefined,
+          }),
+        }),
       );
       const row = within(screen.getByRole('group', { name: 'Updating environment' })).getByRole(
         'treeitem',

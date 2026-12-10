@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
 
-use super::{
-    Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus,
-    SandboxWorkStep,
-};
+use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus};
 
 const MAX_ADDITIONAL_SERVICES: usize = 32;
 
@@ -122,9 +119,6 @@ impl Sandbox {
     pub(super) fn service_access_is_settled(&self) -> bool {
         self.status == SandboxStatus::Paused
             && self.runtime.is_none()
-            && self.work.step == SandboxWorkStep::None
-            && self.work.lease.is_none()
-            && self.lifecycle.operation.is_none()
             && self.lifecycle.checkpoint_capture.is_none()
             && self.credential.pending.is_none()
     }

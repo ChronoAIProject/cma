@@ -20,7 +20,13 @@ async fn cached_report_reflects_live_recovery_and_regression_preserving_cursor_o
     insert_sandboxes(
         &store,
         &[
-            rotating_sandbox(&parked_id, "owner-1", "Parked First", from, true),
+            updating_sandbox(
+                &parked_id,
+                "owner-1",
+                "Parked First",
+                from,
+                Some(SandboxStatus::Active),
+            ),
             active_sandbox(&active_id, "owner-1", "Active Second", from),
         ],
     )
@@ -30,16 +36,23 @@ async fn cached_report_reflects_live_recovery_and_regression_preserving_cursor_o
 
     // Report order for sort=status&order=asc is active_id ("active"), then parked_id ("failed").
     // Mutate BOTH live sandboxes after report generation: parked recovers -> active,
-    // and active regresses -> parked rotating.
+    // and the previously active Sandbox settles a failed update back to Paused.
     let recovered = active_sandbox(&parked_id, "owner-1", "Parked First", at);
-    let regressed = rotating_sandbox(&active_id, "owner-1", "Active Second", at, true);
+    let regressed = updating_sandbox(
+        &active_id,
+        "owner-1",
+        "Active Second",
+        at,
+        Some(SandboxStatus::Paused),
+    );
     for sb in [&recovered, &regressed] {
+        let mut row = crate::store::sandboxes::sandbox_document(sb, 2).unwrap();
+        if let Some(lease) = sb.operation_lease() {
+            row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
+        }
         store
             .collection("sandboxes")
-            .replace_one(
-                doc! {"_id": sb.id.as_str()},
-                crate::store::sandboxes::sandbox_document(sb, 2).unwrap(),
-            )
+            .replace_one(doc! {"_id": sb.id.as_str()}, row)
             .await
             .unwrap();
     }
@@ -58,13 +71,12 @@ async fn cached_report_reflects_live_recovery_and_regression_preserving_cursor_o
     .await;
     assert_eq!(code, 200);
     assert_eq!(item_ids(&p1), vec![active_id.clone()]);
-    assert_eq!(p1["items"][0]["status"], "rotating");
+    assert_eq!(p1["items"][0]["status"], "paused");
     assert_eq!(
         p1["items"][0]["lifecycle"],
         json!({
             "availability": "authoritative",
-            "status": "rotating",
-            "operation_purpose": "image_rotation",
+            "status": "paused",
             "parked_runtime_update": true
         })
     );
@@ -125,7 +137,7 @@ async fn live_hydration_degrades_safely_for_missing_quarantined_owner_mismatch_a
     // id(4): retired Sandbox with no doc in `sandboxes` (truly absent/purged)
     // id(5): quarantined retired Sandbox (state says "retired", undecodable quarantined doc)
     let s1 = active_sandbox(&id(1), "owner-1", "Alpha Healthy", from);
-    let s3 = rotating_sandbox(&id(3), "owner-1", "Gamma Quarantined", from, true);
+    let s3 = updating_sandbox(&id(3), "owner-1", "Gamma Quarantined", from, None);
 
     seed(
         &store,

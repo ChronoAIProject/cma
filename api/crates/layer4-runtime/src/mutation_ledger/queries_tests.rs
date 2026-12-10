@@ -1,7 +1,8 @@
 use super::tests::{add, close, remove, Fixture};
 use super::*;
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{Record, Status};
-use layer3_adapter::{wire::AgentCloseReceipt, AgentCloseRequest, AgentSlot};
+use layer3_adapter::{AgentCloseRequest, AgentSlot};
 
 fn named(name: &str) -> Operation {
     Operation::close_agent(&AgentCloseRequest::new(
@@ -9,11 +10,11 @@ fn named(name: &str) -> Operation {
         AgentSlot::new(name),
     ))
 }
-fn receipt(operation: &Operation) -> AgentCloseReceipt {
+fn receipt(operation: &Operation) -> HistoricalAgentRemoval {
     let crate::mutation_journal::Subject::CloseAgent { agent_id } = &operation.subject else {
         panic!("close")
     };
-    AgentCloseReceipt {
+    HistoricalAgentRemoval {
         operation_id: operation.operation_id.clone(),
         request_sha256: operation.request_sha256.clone(),
         agent_id: AgentSlot::new(agent_id),
@@ -92,7 +93,7 @@ async fn ten_thousand_resources_leave_only_started_work_in_bounded_indexed_recov
             snapshot.pending,
             snapshot.reserved_bytes
         ),
-        (10_003, 10_000, 3, 3 * budget::OUTCOME)
+        (10_003, 10_000, 3, 0)
     );
     let first = named("history-00000");
     ledger.admit(u64::MAX, vec![first.clone()]).await.unwrap();
@@ -102,7 +103,7 @@ async fn ten_thousand_resources_leave_only_started_work_in_bounded_indexed_recov
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt(&first)
     );
@@ -233,4 +234,50 @@ async fn ten_thousand_fences_keep_one_operation_and_exact_terminal_bytes() {
         Status::Completed
     );
     ledger.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn historical_sample_reopen_refuses_replaced_database_and_generation() {
+    let fixture = Fixture::new();
+    let (ledger, reopen) = Ledger::create_historical_sample_with_reopen(
+        fixture.database(),
+        fixture.config.clone(),
+        32_768,
+    )
+    .await
+    .unwrap();
+    ledger.close().await.unwrap();
+
+    let database = fixture.database().join("ledger.sqlite3");
+    let original = fixture.database().join("parked.sqlite3");
+    std::fs::rename(&database, &original).unwrap();
+    std::fs::copy(&original, &database).unwrap();
+    let unchanged = std::fs::read(&database).unwrap();
+    let refused = Ledger::reopen_historical_sample(&reopen)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, "mutation_ledger_invalid");
+    assert_eq!(std::fs::read(&database).unwrap(), unchanged);
+    std::fs::rename(&original, &database).unwrap();
+
+    let mut higher = fixture.config.clone();
+    higher.generation += 1;
+    Ledger::open_historical_fixture(fixture.database(), higher.clone(), false, 32_768)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let refused = Ledger::reopen_historical_sample(&reopen)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, "mutation_ledger_invalid");
+    Ledger::open_historical_fixture(fixture.database(), higher, false, 32_768)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
 }

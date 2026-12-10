@@ -1,9 +1,10 @@
 //! Process-local pacing for repeated stale acquisition of the same pending work.
 use super::*;
 use layer2_core::agent_ownership::{
-    Authority, OwnershipCoordinator, OwnershipError, STORE_DEADLINE_MS,
+    AgentPlacementTarget, Authority, OwnershipCoordinator, OwnershipError, STORE_DEADLINE_MS,
 };
 use layer2_core::sandbox::store::PendingAgentWork;
+use layer2_core::sandbox::AgentStatus;
 use std::collections::BTreeMap;
 use tokio::time::Instant;
 
@@ -58,7 +59,10 @@ impl Backoff {
                 entries.remove(&oldest);
             }
         }
-        let cap = if work.control_revision.is_some() {
+        let cap = if matches!(
+            work.status,
+            AgentStatus::Stopping | AgentStatus::Restarting | AgentStatus::Deleting
+        ) {
             CONTROL_CAP
         } else {
             BACKGROUND_CAP
@@ -75,7 +79,8 @@ impl Backoff {
         };
         if !delay.is_zero() {
             tracing::debug!(
-                step = work.step.operation_name(),
+                status = ?work.status,
+                operation = ?work.operation.as_ref().map(|(kind, _, _, _)| kind),
                 delay_ms = delay.as_millis() as u64,
                 "Delayed repeated stale Agent ownership acquisition"
             );
@@ -108,8 +113,9 @@ impl AgentWorker {
     pub(super) async fn acquire_pending_work(
         &self,
         coordinator: &OwnershipCoordinator,
-        id: &AgentId,
+        target: &AgentPlacementTarget,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        let id = &target.agent_id;
         let before = if self.acquisition_backoff.tracking(id, Instant::now()) {
             self.pending_work_for_acquisition(id).await
         } else {
@@ -121,7 +127,7 @@ impl AgentWorker {
         {
             return Ok(None);
         }
-        let result = coordinator.acquire(id).await;
+        let result = coordinator.acquire_target(target).await;
         match &result {
             Ok(Some(_)) => self.acquisition_backoff.clear(id),
             Err(OwnershipError::Stale) => {

@@ -1,37 +1,42 @@
 //! A paused provider object remains durable authority until resumed or deleted.
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_execution_support::{invalid_execution, valid_runtime_binding};
-use super::{
-    RuntimeBinding, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxModelError, SandboxPausePhase, SandboxStatus,
-};
+use super::{RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus};
 
 impl Sandbox {
+    /// Publish Pause after its caller confirms suspension of the exact runtime.
     pub fn complete_lifecycle_runtime_suspension(
         &mut self,
         holder: &str,
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.runtime.is_none() || self.retained_home_recovery().is_none() {
+        self.validate()?;
+        let at_ms = crate::seconds_from_rfc3339(&at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1_000))
+            .ok_or_else(invalid_execution)?;
+        if self.status != SandboxStatus::Pausing
+            || self.runtime.is_none()
+            || self.retained_home_recovery().is_none()
+            || self.in_flight_operation().is_none_or(|lease| {
+                lease.op_kind != MajorOpKind::PauseSandbox
+                    || lease.phase != OpExecPhase::Executing
+                    || lease.owner_member != holder
+                    || lease.op_fence != fence
+                    || at_ms >= lease.lease_until_ms
+                    || at_ms >= lease.deadline_at_ms
+            })
+        {
             return Err(invalid_execution());
         }
-        self.apply_claimed(holder, fence, at.clone(), at, |next| {
-            match next.lifecycle.operation.as_mut() {
-                Some(SandboxLifecycleOperation::Pause { phase, .. })
-                    if *phase == SandboxPausePhase::TeardownRuntime =>
-                {
-                    *phase = SandboxPausePhase::PublishPaused;
-                }
-                Some(SandboxLifecycleOperation::ImageRotation { phase, .. })
-                    if *phase == SandboxImageRotationPhase::TeardownRuntime =>
-                {
-                    *phase = SandboxImageRotationPhase::CheckpointVerification;
-                }
-                _ => return Err(invalid_execution()),
-            }
-            next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
-            Ok(())
-        })
+        let mut next = self.clone();
+        next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Paused, at, None)?;
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 
     pub(super) fn validate_suspended_runtime(&self) -> Result<(), SandboxModelError> {
@@ -50,23 +55,11 @@ impl Sandbox {
                 .is_none_or(|home| home.released || home.attachment().is_none())
             || !matches!(
                 self.status,
-                SandboxStatus::Pausing
-                    | SandboxStatus::Paused
+                SandboxStatus::Paused
                     | SandboxStatus::Reviving
                     | SandboxStatus::Rotating
                     | SandboxStatus::Failed
                     | SandboxStatus::Retiring
-            )
-        {
-            return Err(invalid_execution());
-        }
-        if self.status == SandboxStatus::Pausing
-            && !matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::Pause {
-                    phase: SandboxPausePhase::PublishPaused,
-                    ..
-                })
             )
         {
             return Err(invalid_execution());

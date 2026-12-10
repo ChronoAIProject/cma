@@ -1,0 +1,302 @@
+use super::*;
+
+static NEXT_LEASE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(in crate::hosted::provider_transport) struct ParkedReceiverLease {
+    pub(super) id: u64,
+    pub(super) runtime: Option<RuntimeHandle>,
+    pub(super) lease: Arc<ReceiverLease>,
+}
+
+pub(in crate::hosted::provider_transport) enum AcquiredLease {
+    Owned(Arc<ReceiverLease>),
+    Borrowed(Arc<ReceiverLease>),
+}
+
+impl AcquiredLease {
+    pub(in crate::hosted::provider_transport) fn as_lease(&self) -> &ReceiverLease {
+        match self {
+            Self::Owned(lease) | Self::Borrowed(lease) => lease,
+        }
+    }
+
+    pub(in crate::hosted::provider_transport) fn into_arc(self) -> Arc<ReceiverLease> {
+        match self {
+            Self::Owned(lease) | Self::Borrowed(lease) => lease,
+        }
+    }
+}
+
+pub(super) fn next_lease_id() -> u64 {
+    NEXT_LEASE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(super) fn receiver_identity(endpoint: &RuntimeEndpoint) -> crate::Result<String> {
+    Ok(format!(
+        "{}:{:?}:{:?}",
+        endpoint.control()?,
+        endpoint.retirement_receiver(),
+        endpoint.native_binding()
+    ))
+}
+
+pub(super) async fn evict_parked_lease(
+    state: &std::sync::Weak<Mutex<TransportState>>,
+    key: &(String, String),
+    lease_id: u64,
+) {
+    let Some(state) = state.upgrade() else {
+        return;
+    };
+    let evicted = {
+        let mut guard = state.lock().await;
+        if guard
+            .receiver_leases
+            .get(key)
+            .is_some_and(|parked| parked.id == lease_id)
+        {
+            guard.receiver_leases.remove(key)
+        } else {
+            None
+        }
+    };
+    drop(evicted);
+}
+
+pub(super) async fn evict_if_idle(
+    state: &Arc<Mutex<TransportState>>,
+    key: &(String, String),
+    lease_id: u64,
+) -> bool {
+    let evicted =
+        {
+            let mut guard = state.lock().await;
+            if guard.receiver_leases.get(key).is_some_and(|parked| {
+                parked.id == lease_id && Arc::strong_count(&parked.lease) == 1
+            }) {
+                guard.receiver_leases.remove(key)
+            } else {
+                None
+            }
+        };
+    let was_idle = evicted.is_some();
+    drop(evicted);
+    was_idle
+}
+
+impl ReceiverLease {
+    pub(super) fn is_live(&self) -> bool {
+        !self.renewal.is_finished() && self.authority.is_current()
+    }
+}
+
+pub(super) fn attempt_deadline(
+    window: Option<tokio::time::Instant>,
+) -> crate::Result<tokio::time::Instant> {
+    let now = tokio::time::Instant::now();
+    match window {
+        Some(deadline) if deadline <= now => Err(negotiation_budget_expired()),
+        Some(deadline) => Ok(deadline.min(now + NEGOTIATION_DEADLINE)),
+        None => Ok(now + INITIAL_NEGOTIATION_DEADLINE),
+    }
+}
+
+pub(super) fn negotiation_budget_expired() -> crate::AdapterError {
+    crate::AdapterError::Unavailable("file read receiver negotiation budget expired".into())
+}
+
+pub(super) struct OwnershipRenewalGuard {
+    renewals: Arc<std::sync::Mutex<BTreeMap<RuntimeHandle, usize>>>,
+    handle: RuntimeHandle,
+}
+
+impl Drop for OwnershipRenewalGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = guard.get_mut(&self.handle) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.remove(&self.handle);
+            }
+        }
+    }
+}
+
+impl TransportState {
+    pub(in crate::hosted::provider_transport) fn has_ownership_renewal(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> bool {
+        self.ownership_renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(handle)
+            .is_some_and(|count| *count > 0)
+    }
+
+    pub(super) fn track_ownership_renewal(&self, handle: RuntimeHandle) -> OwnershipRenewalGuard {
+        let mut guard = self
+            .ownership_renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard.entry(handle.clone()).or_insert(0) += 1;
+        OwnershipRenewalGuard {
+            renewals: self.ownership_renewals.clone(),
+            handle,
+        }
+    }
+
+    pub(in crate::hosted::provider_transport) fn evict_receiver_leases(
+        &mut self,
+        handle: &RuntimeHandle,
+    ) -> Vec<ParkedReceiverLease> {
+        let keys: Vec<_> = self
+            .receiver_leases
+            .iter()
+            .filter(|(_, parked)| {
+                parked.runtime.as_ref() == Some(handle) || !parked.lease.is_live()
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| self.receiver_leases.remove(&key))
+            .collect()
+    }
+}
+
+impl ProviderHostedControlTransport {
+    pub(in crate::hosted::provider_transport) async fn acquire_receiver_lease(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        deadline: Option<tokio::time::Instant>,
+    ) -> crate::Result<Option<AcquiredLease>> {
+        let Some(authority) = current_authority() else {
+            return Ok(None);
+        };
+        let owner = authority.owner();
+        owner.validate()?;
+        if let Some(reused) = self
+            .take_reusable_receiver_lease(endpoint, &authority, &owner)
+            .await?
+        {
+            return Ok(Some(reused));
+        }
+        Ok(self
+            .receiver_lease_with_budget(endpoint, deadline)
+            .await?
+            .map(|lease| AcquiredLease::Owned(Arc::new(lease))))
+    }
+
+    pub(in crate::hosted::provider_transport) async fn acquire_receiver_lease_for_control(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        request: &crate::wire::RequestFrame,
+    ) -> crate::Result<Option<AcquiredLease>> {
+        let deadline = crate::file_receiver_retry::deadline(request)
+            .filter(|_| endpoint.retirement_receiver().is_some());
+        self.acquire_receiver_lease(endpoint, deadline).await
+    }
+
+    async fn take_reusable_receiver_lease(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        authority: &Arc<dyn TransportAuthority>,
+        owner: &TransportOwner,
+    ) -> crate::Result<Option<AcquiredLease>> {
+        if !authority.is_current() {
+            return Ok(None);
+        }
+        let key = (owner.agent_id.clone(), receiver_identity(endpoint)?);
+        let (reused, stale) = {
+            let mut state = self.state.lock().await;
+            let mut stale = Vec::new();
+            let mut reused = None;
+            if let std::collections::btree_map::Entry::Occupied(entry) =
+                state.receiver_leases.entry(key)
+            {
+                if entry
+                    .get()
+                    .lease
+                    .matches(self, endpoint, authority, &owner.agent_id)?
+                    && authority.is_current()
+                {
+                    reused = Some(AcquiredLease::Owned(entry.remove().lease));
+                } else if !entry.get().lease.is_live() {
+                    stale.push(entry.remove());
+                }
+            }
+            if reused.is_none() {
+                if let Some((handle, _)) = endpoint.native_binding() {
+                    let link_key = (handle.clone(), AgentSlot(owner.agent_id.clone()));
+                    if let Some(lease) = state
+                        .links
+                        .get(&link_key)
+                        .filter(|link| !link.reader.is_finished() && !link.relay.is_finished())
+                        .and_then(|link| link._ownership.as_ref())
+                    {
+                        if lease.matches(self, endpoint, authority, &owner.agent_id)?
+                            && authority.is_current()
+                        {
+                            reused = Some(AcquiredLease::Borrowed(Arc::clone(lease)));
+                        }
+                    }
+                }
+            }
+            (reused, stale)
+        };
+        drop(stale);
+        Ok(reused)
+    }
+
+    pub(in crate::hosted::provider_transport) async fn park_receiver_lease(
+        &self,
+        runtime: Option<&RuntimeHandle>,
+        endpoint: &RuntimeEndpoint,
+        lease: Option<AcquiredLease>,
+    ) {
+        let Some(AcquiredLease::Owned(lease)) = lease else {
+            return;
+        };
+        if !lease.is_live() {
+            return;
+        }
+        let runtime = runtime
+            .cloned()
+            .or_else(|| endpoint.native_binding().map(|(handle, _)| handle.clone()));
+        let key = lease.cache_key.clone();
+        let id = lease.id;
+        let (discarded, replaced) = {
+            let mut state = self.state.lock().await;
+            if !lease.is_live() || !native_pool::state_matches_endpoint(&state, endpoint) {
+                (Some(lease), Vec::new())
+            } else {
+                let mut evicted = Vec::new();
+                if state.receiver_leases.len() >= 32 {
+                    let dead: Vec<_> = state
+                        .receiver_leases
+                        .iter()
+                        .filter(|(_, parked)| !parked.lease.is_live())
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for dead_key in dead {
+                        if let Some(removed) = state.receiver_leases.remove(&dead_key) {
+                            evicted.push(removed);
+                        }
+                    }
+                }
+                if let Some(previous) = state
+                    .receiver_leases
+                    .insert(key, ParkedReceiverLease { id, runtime, lease })
+                {
+                    evicted.push(previous);
+                }
+                (None, evicted)
+            }
+        };
+        drop(discarded);
+        drop(replaced);
+    }
+}

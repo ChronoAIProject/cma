@@ -2,7 +2,10 @@
 //! Callers hold the existing parent transaction fence and handle replay first.
 use std::collections::BTreeSet;
 
-use layer2_core::{sandbox::store::SandboxStoreError, SandboxId, WorkspaceId};
+use layer2_core::{
+    sandbox::{store::SandboxStoreError, AgentStatus},
+    SandboxId, WorkspaceId,
+};
 use mongodb::{
     bson::{doc, Bson},
     ClientSession,
@@ -68,11 +71,18 @@ pub(super) async fn agents(
     session: &mut ClientSession,
 ) -> Result<u64, CapacityError> {
     let mut ids = BTreeSet::new();
+    // Restart reserves a Workspace slot before its Agent can accept work.
+    let reserved_statuses: Vec<_> = super::agents::LIVE_STATUSES
+        .iter()
+        .copied()
+        .chain([AgentStatus::Restarting.name()])
+        .collect();
     let mut cursor = store
         .agents
         .find(doc! {
-            "workspace_id":workspace_id.as_str(),"status":{"$in":super::agents::LIVE_STATUSES},
-            "record.deleted_at":{"$exists":false},
+            "workspace_id": workspace_id.as_str(),
+            "status": {"$in": reserved_statuses},
+            "record.deleted_at": {"$exists": false},
         })
         .limit(17)
         .session(&mut *session)

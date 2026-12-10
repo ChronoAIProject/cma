@@ -72,7 +72,25 @@ impl PublicationStore {
                 agent.work.lease.as_mut().unwrap().fence += 1;
                 agent.work.next_fence += 1;
             }
-            Change::Step => agent.work.step = AgentWorkStep::CloseProcess,
+            Change::Step => {
+                use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+                let now_ms = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis()
+                    .try_into()
+                    .unwrap();
+                let mut control = ActiveOpLease::successor(
+                    None,
+                    "concurrent-stop".into(),
+                    MajorOpKind::StopAgent,
+                    "other-AM".into(),
+                    now_ms,
+                )
+                .unwrap();
+                control.op_fence = agent.operation_fence().checked_add(1).unwrap();
+                agent.hydrate_operation_lease(Some(control));
+            }
             Change::Runtime => {
                 agent.conversation.runtime_generation = Some(99);
                 agent.conversation.conversation_id = Some("other-conversation".into());
@@ -96,9 +114,7 @@ impl PublicationStore {
                             Some(AgentStopReason::Owner),
                         )
                         .unwrap();
-                    stopped
-                        .work
-                        .schedule(AgentWorkStep::None, stopped.updated_at.clone());
+                    stopped.work.settle(stopped.updated_at.clone());
                     self.inner
                         .save_agent(revision, stopped.clone())
                         .await
@@ -122,7 +138,26 @@ impl PublicationStore {
                     .unwrap();
                 let revision = parent.revision;
                 if matches!(change, Change::ParentPause) {
-                    parent.begin_pause(agent.updated_at.clone(), None).unwrap();
+                    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+                    let now_ms = i64::try_from(
+                        SystemTime::now()
+                            .duration_since(SystemTime::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis(),
+                    )
+                    .unwrap();
+                    let pause = ActiveOpLease::successor(
+                        parent.operation_lease(),
+                        format!("skill-parent-pause:{}", parent.id),
+                        MajorOpKind::PauseSandbox,
+                        "other-AM".into(),
+                        now_ms,
+                    )
+                    .unwrap();
+                    parent
+                        .begin_pause(agent.updated_at.clone(), None, pause)
+                        .unwrap();
                 } else {
                     parent.runtime.as_mut().unwrap().runtime_id = "replacement-runtime".into();
                     parent.revision += 1;

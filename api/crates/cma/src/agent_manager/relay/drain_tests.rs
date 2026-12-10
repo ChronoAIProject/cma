@@ -113,10 +113,7 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
             managers.push(manager);
         }
         let id = AgentId("drain-agent".into());
-        let membership = managers[0].coordinator.store.membership().await.unwrap();
-        let preferred = candidates(&id, &membership, None).unwrap()[0]
-            .instance_id
-            .clone();
+        let preferred = preferred_member(managers[0].coordinator.store.as_ref(), &id).await;
         let owner = managers
             .iter()
             .position(|manager| manager.coordinator.instance_id == preferred)

@@ -1,7 +1,5 @@
-use layer2_core::sandbox::{
-    Sandbox, SandboxCheckpointCapturePhase, SandboxImageRotationPhase, SandboxLifecycleBlocker,
-    SandboxLifecycleOperation, SandboxPausePhase, SandboxRevivePhase,
-};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxCheckpointCapturePhase, SandboxLifecycleBlocker};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -9,15 +7,34 @@ use utoipa::ToSchema;
 pub struct SandboxLifecycleEligibilityView {
     pub allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<String>)]
-    pub reason: Option<SandboxLifecycleBlocker>,
+    pub reason: Option<SandboxLifecycleBlockerView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleBlockerView {
+    NotActive,
+    NotPaused,
+    CheckpointInProgress,
+    WorkInProgress,
+}
+
+impl From<SandboxLifecycleBlocker> for SandboxLifecycleBlockerView {
+    fn from(value: SandboxLifecycleBlocker) -> Self {
+        match value {
+            SandboxLifecycleBlocker::NotActive => Self::NotActive,
+            SandboxLifecycleBlocker::NotPaused => Self::NotPaused,
+            SandboxLifecycleBlocker::CheckpointInProgress => Self::CheckpointInProgress,
+            SandboxLifecycleBlocker::WorkInProgress => Self::WorkInProgress,
+        }
+    }
 }
 
 impl From<Result<(), SandboxLifecycleBlocker>> for SandboxLifecycleEligibilityView {
     fn from(value: Result<(), SandboxLifecycleBlocker>) -> Self {
         Self {
             allowed: value.is_ok(),
-            reason: value.err(),
+            reason: value.err().map(Into::into),
         }
     }
 }
@@ -40,42 +57,51 @@ pub struct SandboxBackgroundSaveView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(tag = "purpose", rename_all = "snake_case")]
-pub enum SandboxLifecycleOperationView {
-    Pause {
-        #[schema(value_type = String)]
-        phase: SandboxPausePhase,
-        started_at: String,
-    },
-    Revive {
-        #[schema(value_type = String)]
-        phase: SandboxRevivePhase,
-        started_at: String,
-    },
-    ImageRotation {
-        #[schema(value_type = String)]
-        phase: SandboxImageRotationPhase,
-        started_at: String,
-    },
+pub struct SandboxLifecycleOperationView {
+    pub op_id: String,
+    pub op_kind: SandboxLifecycleOperationKindView,
+    pub phase: SandboxLifecycleOperationPhaseView,
 }
 
-impl From<&SandboxLifecycleOperation> for SandboxLifecycleOperationView {
-    fn from(value: &SandboxLifecycleOperation) -> Self {
-        let started_at = value.authority().requested_at.clone();
-        match value {
-            SandboxLifecycleOperation::Pause { phase, .. } => Self::Pause {
-                phase: *phase,
-                started_at,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleOperationKindView {
+    ClaimPreparedSandbox,
+    ProvisionSandbox,
+    PauseSandbox,
+    ReviveSandbox,
+    UpdateSandboxImage,
+    RetireSandbox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleOperationPhaseView {
+    Executing,
+    FencingRollback,
+}
+
+impl SandboxLifecycleOperationView {
+    fn from_lease(lease: &ActiveOpLease) -> Option<Self> {
+        use SandboxLifecycleOperationKindView as Kind;
+        use SandboxLifecycleOperationPhaseView as Phase;
+        let op_kind = match lease.op_kind {
+            MajorOpKind::ClaimPreparedSandbox => Kind::ClaimPreparedSandbox,
+            MajorOpKind::ProvisionSandbox => Kind::ProvisionSandbox,
+            MajorOpKind::PauseSandbox => Kind::PauseSandbox,
+            MajorOpKind::ReviveSandbox => Kind::ReviveSandbox,
+            MajorOpKind::UpdateSandboxImage => Kind::UpdateSandboxImage,
+            MajorOpKind::RetireSandbox => Kind::RetireSandbox,
+            _ => return None,
+        };
+        Some(Self {
+            op_id: lease.op_id.clone(),
+            op_kind,
+            phase: match lease.phase {
+                OpExecPhase::Executing => Phase::Executing,
+                OpExecPhase::FencingRollback => Phase::FencingRollback,
             },
-            SandboxLifecycleOperation::Revive { phase, .. } => Self::Revive {
-                phase: *phase,
-                started_at,
-            },
-            SandboxLifecycleOperation::ImageRotation { phase, .. } => Self::ImageRotation {
-                phase: *phase,
-                started_at,
-            },
-        }
+        })
     }
 }
 
@@ -141,11 +167,13 @@ impl From<&Sandbox> for SandboxLifecycleView {
             checkpoint: value.lifecycle.checkpoint_capture.as_ref().map(|capture| {
                 SandboxCheckpointView {
                     phase: capture.phase,
-                    started_at: capture.authority.requested_at.clone(),
+                    started_at: capture.started_at.clone(),
                     epoch: capture.checkpoint_epoch,
                 }
             }),
-            operation: value.lifecycle.operation.as_ref().map(Into::into),
+            operation: value
+                .in_flight_operation()
+                .and_then(SandboxLifecycleOperationView::from_lease),
         }
     }
 }
@@ -165,8 +193,6 @@ pub struct SandboxLifecycleResultView {
     pub continuing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_slot_released: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocked_retirement_step: Option<&'static str>,
     #[schema(value_type = Vec<String>)]
     pub actions: Vec<layer2_core::sandbox::SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,7 +209,6 @@ impl From<layer2_core::sandbox::SandboxLifecycleResult> for SandboxLifecycleResu
             result_due_at: value.result_due_at,
             continuing: value.continuing,
             owner_slot_released: value.owner_slot_released,
-            blocked_retirement_step: value.blocked_retirement_step,
             actions: value.actions,
             retry_after_seconds: value.retry_after_seconds,
         }

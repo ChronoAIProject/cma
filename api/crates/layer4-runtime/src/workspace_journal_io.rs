@@ -7,11 +7,160 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 
 use super::{corrupt, io_error, Record, Status, MAX_JOURNAL_BYTES, MAX_JOURNAL_ENTRIES};
-use crate::failure::{Result, RuntimeError};
+use crate::failure::Result;
+#[cfg(test)]
+use crate::failure::RuntimeError;
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const TEMP_PREFIX: &str = ".workspace-journal-";
 const TEMP_SUFFIX: &str = ".tmp";
+
+use crate::workspace_removal_intent::{read_cleanup, save_cleanup};
+use crate::workspace_removal_paths::{
+    artifact_workspace, checked_directory, trash_destination,
+    trash_identity_error as trash_invalid, trash_io_error,
+};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SharedMove {
+    pub relative: PathBuf,
+    pub workspace: Option<String>,
+    pub operation: String,
+    pub identity: (u64, u64),
+}
+
+// This lock spans the recorded move and its publication. It also lets a
+// replacement sweeper tell an active move apart from an interrupted one.
+pub(crate) fn shared_move_lock(root: &Path) -> Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(root)
+        .map_err(trash_io_error)
+}
+
+impl SharedMove {
+    pub(crate) fn private(&self, root: &Path) -> Result<PathBuf> {
+        let held = trash_destination(
+            root,
+            &self.relative,
+            self.identity,
+            &self.operation,
+            None,
+            true,
+        )?;
+        let name = held
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(trash_invalid)?;
+        Ok(root.join(format!(".shared-{name}")))
+    }
+
+    pub(crate) fn ready(&self, root: &Path) -> Result<PathBuf> {
+        let ready = trash_destination(
+            root,
+            &self.relative,
+            self.identity,
+            &self.operation,
+            self.workspace.as_deref(),
+            false,
+        )?;
+        if self.workspace.is_some() {
+            return Ok(ready);
+        }
+        let name = ready
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(trash_invalid)?;
+        Ok(root.join(format!("~artifact-{name}")))
+    }
+
+    fn record(&self, root: &Path) -> Result<PathBuf> {
+        let private = self.private(root)?;
+        let name = private.file_name().ok_or_else(trash_invalid)?;
+        Ok(root.join(format!(
+            ".publish-{:x}",
+            Sha256::digest(name.as_encoded_bytes())
+        )))
+    }
+
+    pub(crate) fn persist(&self, root: &Path) -> Result<()> {
+        save_cleanup(&self.record(root)?, self)
+    }
+
+    pub(crate) fn publish(&self, home: &Path, root: &Path) -> Result<()> {
+        self.sync_source_ancestor(home)?;
+        let private = self.private(root)?;
+        let private_relative = private.strip_prefix(home).map_err(|_| trash_invalid())?;
+        let metadata = checked_directory(home, private_relative)?;
+        if (metadata.dev(), metadata.ino()) != self.identity
+            || self
+                .workspace
+                .as_ref()
+                .is_some_and(|id| artifact_workspace(&private).ok().flatten().as_ref() != Some(id))
+        {
+            return Err(trash_invalid());
+        }
+        crate::fs_durability::rename_noreplace(&private, &self.ready(root)?)
+            .map_err(trash_io_error)?;
+        crate::fs_durability::remove_file(&self.record(root)?).map_err(trash_io_error)
+    }
+
+    fn sync_source_ancestor(&self, home: &Path) -> Result<()> {
+        let parent = self.relative.parent().ok_or_else(trash_invalid)?;
+        let ancestor = existing_trash_source_ancestor(home, parent)?;
+        if ancestor == home.join(parent) {
+            match std::fs::symlink_metadata(home.join(&self.relative)) {
+                Ok(metadata) if (metadata.dev(), metadata.ino()) == self.identity => {
+                    return Err(trash_invalid())
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(trash_io_error(error)),
+            }
+        }
+        crate::fs_durability::sync_directory(&ancestor).map_err(trash_io_error)
+    }
+}
+
+pub(super) fn existing_trash_source_ancestor(home: &Path, parent: &Path) -> Result<PathBuf> {
+    for relative in parent.ancestors() {
+        let ancestor = home.join(relative);
+        match std::fs::symlink_metadata(&ancestor) {
+            Ok(_) => {
+                checked_directory(home, relative)?;
+                return Ok(ancestor);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(trash_io_error(error)),
+        }
+    }
+    Err(trash_invalid())
+}
+
+pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Result<()> {
+    let lock = shared_move_lock(root)?;
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    let Some(saved) = read_cleanup::<SharedMove>(record)? else {
+        return Ok(());
+    };
+    let relative = saved.relative.to_str().ok_or_else(trash_invalid)?;
+    crate::paths::safe_relative(relative, "shared trash source")?;
+    if saved.relative.starts_with(".trash") || saved.record(root)? != record {
+        return Err(trash_invalid());
+    }
+    match std::fs::symlink_metadata(saved.private(root)?) {
+        Ok(_) => saved.publish(home, root),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::fs_durability::remove_file(record).map_err(trash_io_error)
+        }
+        Err(error) => Err(trash_io_error(error)),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileKind {
@@ -148,6 +297,18 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
         .map_err(|error| corrupt(&format!("decode workspace operation journal: {error}")))
 }
 
+pub(super) fn read_canonical(state_root: &Path, operation: &str) -> Result<Option<Record>> {
+    let directory = journal_directory(state_root);
+    match std::fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => read_record(&canonical_path(&directory, operation)),
+        Ok(_) => Err(corrupt(
+            "workspace operation journal is not a real directory",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error("inspect workspace operation journal", error)),
+    }
+}
+
 pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut file = match open_no_follow(path) {
         Ok(file) => file,
@@ -171,6 +332,7 @@ pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+#[cfg(test)]
 pub(super) fn persist_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = prepare_parent(path)?;
     let mut file = match OpenOptions::new().create_new(true).write(true).open(path) {

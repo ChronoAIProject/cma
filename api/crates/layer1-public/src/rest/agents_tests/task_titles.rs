@@ -171,9 +171,8 @@ async fn task_titles_keep_real_task_on_reconnect_and_owner_override_after_late_p
 
 #[tokio::test]
 async fn task_titles_initial_task_uses_explicit_purpose_and_never_names_setup() {
-    use layer2_core::sandbox::{
-        AgentWorkAuthority, AgentWorkLease, FirstMessagePurpose, FirstMessageRecord,
-    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{AgentWorkAuthority, FirstMessagePurpose, FirstMessageRecord};
     for purpose in [FirstMessagePurpose::Task, FirstMessagePurpose::Setup] {
         let fixture = fixture_with_registry(Arc::new(TitleRuntime)).await;
         let mut agent = seeded_agent("agt_initial_title", AgentStatus::Ready, 2, None);
@@ -181,13 +180,16 @@ async fn task_titles_initial_task_uses_explicit_purpose_and_never_names_setup() 
             FirstMessageRecord::new("initial-task", "Prepare the release report", NOW).unwrap();
         first.purpose = Some(purpose);
         agent.conversation.first_message = Some(first);
-        agent.work.step = AgentWorkStep::DispatchFirstMessage;
-        agent.work.next_fence = 2;
-        agent.work.lease = Some(AgentWorkLease {
-            holder: "title-worker".into(),
-            fence: 1,
-            expires_at: "2026-11-04T00:00:00Z".into(),
-        });
+        agent.hydrate_operation_lease(Some(
+            ActiveOpLease::successor(
+                None,
+                "initial-task".into(),
+                MajorOpKind::Turn,
+                "title-worker".into(),
+                i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+            )
+            .unwrap(),
+        ));
         insert_agent(&fixture.store, agent.clone(), vec![]).await;
         fixture
             .state

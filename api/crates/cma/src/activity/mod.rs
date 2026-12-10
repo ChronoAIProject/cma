@@ -155,8 +155,9 @@ pub async fn record(
         .map(MatchedPath::as_str)
         .unwrap_or_else(|| request.uri().path())
         .to_owned();
-    if matches!(path.as_str(), "/livez" | "/ready")
+    if matches!(path.as_str(), "/livez" | "/ready" | "/readyz")
         || path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
+        || path == "/api/v1/account/deletion"
     {
         return next.run(request).await;
     }

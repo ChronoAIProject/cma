@@ -1,9 +1,9 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
-    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxLifecycleOperation, SandboxModelError,
-    SandboxStatus, SandboxWorkStep, TypedFailure,
+    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, TypedFailure,
 };
 use crate::seconds_from_rfc3339;
 
@@ -27,9 +27,17 @@ pub struct SandboxRuntimeUpdateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<TypedFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_transition: Option<Box<super::RetainedRuntimeTransition>>,
+}
+
+impl SandboxRuntimeUpdateRequest {
+    pub fn is_terminal(&self) -> bool {
+        self.completed_at.is_some() || self.failed_at.is_some()
+    }
 }
 
 impl SandboxRuntimeUpdateState {
@@ -42,12 +50,22 @@ impl SandboxRuntimeUpdateState {
         if let Some(request) = &self.request {
             if !valid_version(&request.target_version)
                 || seconds_from_rfc3339(&request.requested_at).is_none()
-                || [&request.started_at, &request.completed_at]
-                    .into_iter()
-                    .flatten()
-                    .any(|at| seconds_from_rfc3339(at).is_none())
+                || [
+                    &request.started_at,
+                    &request.completed_at,
+                    &request.failed_at,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|at| seconds_from_rfc3339(at).is_none())
                 || (request.completed_at.is_some()
-                    && (request.started_at.is_none() || request.failure.is_some()))
+                    && (request.started_at.is_none()
+                        || request.failure.is_some()
+                        || request.failed_at.is_some()))
+                || (request.failed_at.is_some()
+                    && (request.started_at.is_none()
+                        || request.failure.is_none()
+                        || request.completed_at.is_some()))
             {
                 return Err(invalid());
             }
@@ -57,6 +75,33 @@ impl SandboxRuntimeUpdateState {
 }
 
 impl Sandbox {
+    /// Admit the same-image Revive and remember the exact requested image for
+    /// a separate UpdateSandboxImage operation after the Sandbox is Active.
+    pub fn begin_revive_with_followup_update(
+        &mut self,
+        target: String,
+        at: String,
+        lease: ActiveOpLease,
+    ) -> Result<(), SandboxModelError> {
+        if !self.supports_retained_runtime_update()
+            || self.requires_retained_runtime_transition()
+            || self.pending_followup_update().is_some()
+            || self
+                .retained_runtime_binding()
+                .is_none_or(|runtime| runtime.runtime_version == target)
+        {
+            return Err(SandboxModelError::invalid_value(
+                "sandbox.pending_followup_update",
+            ));
+        }
+        let mut next = self.clone();
+        next.begin_revive(at, lease)?;
+        next.hydrate_pending_followup_update(Some(target))?;
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
         self.runtime
             .as_ref()
@@ -67,7 +112,7 @@ impl Sandbox {
         self.has_managed_runtime_image()
             && self.lifecycle.home.as_ref().is_some_and(|home| {
                 !home.released
-                    && home.native_pool.is_some()
+                    && home.retained_native_claim().is_some()
                     && home
                         .attachment()
                         .is_some_and(|attachment| attachment.request.policy.is_native_vct())
@@ -88,20 +133,56 @@ impl Sandbox {
             .and_then(|state| state.request.as_ref())
     }
 
+    pub fn runtime_update_request_is_settled(&self) -> bool {
+        let Some(request) = self.runtime_update_request() else {
+            return true;
+        };
+        request.is_terminal()
+            || (self.lifecycle.settled_rollback_update
+                && matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+                && self.in_flight_operation().is_none()
+                && request.started_at.is_some()
+                && request.failure.is_some()
+                && request.retained_transition.is_none())
+    }
+
+    pub fn open_runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {
+        (!self.runtime_update_request_is_settled())
+            .then(|| self.runtime_update_request())
+            .flatten()
+    }
+
+    pub fn fail_followup_runtime_update(&mut self, failure: TypedFailure, at: String) {
+        let Some(target) = self.pending_followup_update().map(str::to_owned) else {
+            return;
+        };
+        let Some(request) = self
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .filter(|request| {
+                request.target_version == target
+                    && request.started_at.is_none()
+                    && !request.is_terminal()
+            })
+        else {
+            return;
+        };
+        request.started_at = Some(request.requested_at.clone());
+        request.failure = Some(failure);
+        request.failed_at = Some(at);
+    }
+
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        match self.lifecycle.operation.as_ref()? {
-            SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            } => Some(target_runtime_version),
-            SandboxLifecycleOperation::Revive { .. } => self
-                .runtime_update_request()
-                .filter(|request| request.started_at.is_some() && request.completed_at.is_none())
-                .map(|request| request.target_version.as_str()),
-            _ => None,
+        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
+            return None;
         }
+        self.open_runtime_update_request()
+            .filter(|request| request.started_at.is_some())
+            .map(|request| request.target_version.as_str())
     }
 
     /// Queueing does not stop a turn or alter runtime authority.
@@ -112,17 +193,15 @@ impl Sandbox {
         at: String,
     ) -> Result<bool, SandboxModelError> {
         self.validate()?;
-        if !self.has_managed_runtime_image()
+        if automatic
+            || !self.has_managed_runtime_image()
             || self.requires_retained_runtime_transition()
             || !valid_version(&target)
             || seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid());
         }
-        if let Some(request) = self
-            .runtime_update_request()
-            .filter(|r| r.completed_at.is_none())
-        {
+        if let Some(request) = self.open_runtime_update_request() {
             if request.retained_transition.is_some() || request.target_version != target {
                 return Err(invalid());
             }
@@ -131,22 +210,9 @@ impl Sandbox {
             }
             // Retained scoped clearance authorizes the original attempt only.
             // An ordinary explicit retry cannot renew that activity admission.
-            if self.lifecycle.runtime_migration_admission.is_some()
-                || self.work.lease.is_some()
-                || self.admitted_runtime_update_target() != Some(target.as_str())
-            {
-                return Err(invalid());
-            }
-            self.lifecycle
-                .runtime_update
-                .as_mut()
-                .and_then(|s| s.request.as_mut())
-                .ok_or_else(invalid)?
-                .failure = None;
-            self.work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
-            self.touch_runtime_update(at)?;
-            return Ok(true);
+            // Once rollback is required the store owns its continuation under
+            // the original lease. An owner replay cannot renew that authority.
+            return Err(invalid());
         }
         if self
             .retained_runtime_binding()
@@ -159,6 +225,7 @@ impl Sandbox {
         {
             return Err(invalid());
         }
+        self.lifecycle.settled_rollback_update = false;
         let state =
             self.lifecycle
                 .runtime_update
@@ -173,82 +240,11 @@ impl Sandbox {
             automatic,
             started_at: None,
             completed_at: None,
+            failed_at: None,
             failure: None,
             retained_transition: None,
         });
         self.touch_runtime_update(at)?;
-        Ok(true)
-    }
-
-    /// The runtime prerequisites for a daily check, before considering the release,
-    /// clock or existing request. Agent idleness is verified at rotation admission.
-    pub(super) fn daily_runtime_update_blocked_reason(&self) -> Option<&'static str> {
-        if let Some(reason) = self.status.runtime_update_blocked_reason() {
-            Some(reason)
-        } else if !self.supports_retained_runtime_update() {
-            Some("Automatic updates require a retained managed home.")
-        } else if self.requires_retained_runtime_transition() {
-            Some("Runtime updates for this retained startup policy require a deployment operator grant.")
-        } else if !self.managed_desktop_runtime_confirmed() {
-            Some("The current Desktop runtime could not be confirmed.")
-        } else {
-            None
-        }
-    }
-
-    /// Persist a daily watermark so restarts and new deployments cannot repeat a
-    /// check or turn ordinary image drift into an immediate replacement.
-    pub fn check_daily_runtime_update(
-        &mut self,
-        target: &str,
-        at: &str,
-    ) -> Result<bool, SandboxModelError> {
-        if self.daily_runtime_update_blocked_reason().is_some() {
-            return Ok(false);
-        }
-        if !valid_version(target) {
-            return Err(invalid());
-        }
-        let now = seconds_from_rfc3339(at).ok_or_else(invalid)?;
-        if self
-            .lifecycle
-            .runtime_update
-            .as_ref()
-            .is_some_and(|state| state.observed_version != target)
-        {
-            let state = self.lifecycle.runtime_update.as_mut().ok_or_else(invalid)?;
-            state.observed_version = target.into();
-            state.checked_at = at.into();
-            self.touch_runtime_update(at.into())?;
-            return Ok(true);
-        }
-        let boundary = now.saturating_add(6 * 3600) / 86400 * 86400;
-        let boundary = boundary.saturating_sub(6 * 3600);
-        if self.lifecycle.runtime_update.as_ref().is_some_and(|state| {
-            seconds_from_rfc3339(&state.checked_at).is_some_and(|checked| checked >= boundary)
-        }) {
-            return Ok(false);
-        }
-        let initialized = self.lifecycle.runtime_update.is_some();
-        let before = self.revision;
-        if initialized
-            && self
-                .runtime_update_request()
-                .is_none_or(|r| r.completed_at.is_some())
-        {
-            self.request_runtime_update(target.into(), true, at.into())?;
-        }
-        self.lifecycle
-            .runtime_update
-            .get_or_insert_with(|| SandboxRuntimeUpdateState {
-                checked_at: at.into(),
-                observed_version: target.into(),
-                request: None,
-            })
-            .checked_at = at.into();
-        if self.revision == before {
-            self.touch_runtime_update(at.into())?;
-        }
         Ok(true)
     }
 
@@ -258,33 +254,38 @@ impl Sandbox {
         self.validate()
     }
 
-    /// A failed update retains its precise phase and storage authority for retry.
+    /// Record failure under the exact admitted update without moving its deadline.
+    /// A retained rollback marker without failure evidence can also be repaired.
     pub fn park_failed_runtime_update(
         &mut self,
         failure: TypedFailure,
-        holder: &str,
-        fence: u64,
+        lease: &ActiveOpLease,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.admitted_runtime_update_target().is_none() {
+        if self.admitted_runtime_update_target().is_none()
+            || self.in_flight_operation() != Some(lease)
+            || (lease.phase == OpExecPhase::FencingRollback
+                && self
+                    .runtime_update_request()
+                    .is_some_and(|request| request.failure.is_some()))
+            || crate::seconds_from_rfc3339(&at).is_none()
+        {
             return Err(invalid());
         }
-        self.apply_claimed_with_step(
-            holder,
-            fence,
-            SandboxWorkStep::None,
-            at.clone(),
-            at,
-            |next| {
-                next.lifecycle
-                    .runtime_update
-                    .as_mut()
-                    .and_then(|s| s.request.as_mut())
-                    .ok_or_else(invalid)?
-                    .failure = Some(failure);
-                Ok(())
-            },
-        )
+        let mut next = self.clone();
+        let mut rollback = lease.clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        next.hydrate_operation_lease(Some(rollback));
+        next.work.reset_schedule(at.clone());
+        next.lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .ok_or_else(invalid)?
+            .failure = Some(failure);
+        next.touch_runtime_update(at)?;
+        *self = next;
+        Ok(())
     }
 }
 
@@ -292,10 +293,8 @@ impl SandboxStatus {
     pub fn runtime_update_blocked_reason(self) -> Option<&'static str> {
         Some(match self {
         Self::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
-        Self::Installing => "Runtime updates are unavailable while the Sandbox is installing software.",
         Self::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
         Self::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
-        Self::CredentialRotating => "Runtime updates are unavailable during Sandbox credential rotation.",
         Self::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
         Self::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
         Self::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
@@ -309,20 +308,61 @@ impl SandboxStatus {
 /// Deleted publication already requires the owned worktree to be Removed;
 /// retained turn and output-checkpoint fields are immutable terminal history.
 pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
+    runtime_update_agents_are_idle_with(agents, |_| false)
+}
+
+pub(super) fn runtime_update_agents_are_idle_for(parent: &Sandbox, agents: &[Agent]) -> bool {
+    runtime_update_agents_are_idle_with(agents, |agent| parked_by_pause(parent, agent))
+}
+
+fn parked_by_pause(parent: &Sandbox, child: &Agent) -> bool {
+    let (Some(pause), Some(parked)) = (parent.operation_lease(), child.operation_lease()) else {
+        return false;
+    };
+    let generation = parent
+        .retained_runtime_binding()
+        .and_then(|binding| binding.provision_generation);
+    // Op 6 uses a fresh fence on each Agent. A parent takeover can change
+    // its member and fence while preserving the operation ID and deadline.
+    parent.status == SandboxStatus::Paused
+        && pause.op_kind == MajorOpKind::PauseSandbox
+        && pause.phase == OpExecPhase::Executing
+        && child.status == AgentStatus::Paused
+        && child.sandbox_id == parent.id
+        && child.owner == parent.owner
+        && generation.is_some()
+        && child.conversation.runtime_generation == generation
+        && parked.op_kind == pause.op_kind
+        && parked.op_id == pause.op_id
+        && parked.phase == OpExecPhase::Executing
+        && parked.deadline_at_ms == pause.deadline_at_ms
+        && parked.op_fence > 0
+        && parked.op_fence == parked.originating_fence()
+        && parked.op_fence == child.operation_fence()
+}
+
+fn runtime_update_agents_are_idle_with(
+    agents: &[Agent],
+    is_settled_lease: impl Fn(&Agent) -> bool,
+) -> bool {
     agents.iter().all(|agent| {
         // Deletion preserves the interrupted turn as history. Once deletion
         // and cleanup finish, that historical sequence cannot be dispatched.
         // Keep every real queue, operation, lease and cleanup fence below.
         let deleted = agent.status == AgentStatus::Deleted;
-        (!agent.status.is_live()
-            || matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused))
-            && (!deleted
-                || (agent
-                    .deleted_at
-                    .as_deref()
-                    .and_then(seconds_from_rfc3339)
-                    .is_some()
-                    && agent.work.cleanup_debt.is_empty()))
+        matches!(
+            agent.status,
+            AgentStatus::Ready
+                | AgentStatus::Paused
+                | AgentStatus::Stopped
+                | AgentStatus::Failed
+                | AgentStatus::Deleted
+        ) && (!deleted
+            || (agent
+                .deleted_at
+                .as_deref()
+                .and_then(seconds_from_rfc3339)
+                .is_some()))
             && (deleted || agent.conversation.active_turn.is_none())
             && agent
                 .conversation
@@ -330,7 +370,8 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
                 .as_ref()
                 .is_none_or(|op| !op.blocks_dispatch())
             && agent.conversation.queued_messages.is_empty()
-            && !agent.work.step.is_pending()
+            && (agent.work.is_settled()
+                || (is_settled_lease(agent) && agent.work.is_settled_except_operation_lease()))
             && agent.work.lease.is_none()
             && agent.requested_stop_reason.is_none()
     })

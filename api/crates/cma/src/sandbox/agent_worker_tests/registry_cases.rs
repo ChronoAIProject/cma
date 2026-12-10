@@ -91,6 +91,7 @@ async fn registry_rejects_stale_generations_fences_and_attachment_tokens() {
     );
     registry.fence(&id, Some(1), 9);
     assert!(registry.resolve(&first_target).is_some());
+    registry.publish_and_activate(&first).unwrap();
 
     let (newer_input, newer_updates, _newer_sender) = channels();
     let newer = registry
@@ -107,7 +108,10 @@ async fn registry_rejects_stale_generations_fences_and_attachment_tokens() {
         .unwrap();
     registry.rollback(&first);
     assert!(registry.target_is_attached(&first_target));
-    registry.publish_and_activate(&first).unwrap();
+    assert_eq!(
+        registry.publish_and_activate(&first).unwrap_err(),
+        LiveAgentRegistryError::StaleGeneration
+    );
     registry.publish_and_activate(&newer).unwrap();
     registry.fence(&id, Some(1), 10);
     assert!(registry.resolve(&first_target).is_some());

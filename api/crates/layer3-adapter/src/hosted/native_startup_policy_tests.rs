@@ -1,5 +1,6 @@
 use super::*;
 use crate::hosted::HostedControlTransport;
+use crate::runtime_startup_policy::RetainedStartupPolicyExpectation;
 
 fn request() -> crate::RuntimeStatusRequest {
     crate::RuntimeStatusRequest {
@@ -114,7 +115,7 @@ async fn retained_startup_policy_requires_effective_false_on_the_exact_running_b
         boot_id: &boot,
         image: &image,
         config_digest: &config,
-        journal_recovery: false,
+        expectation: RetainedStartupPolicyExpectation::HistoricalJournal { enabled: false },
     };
     let handle = handle();
     let transport = &fixture.transport;

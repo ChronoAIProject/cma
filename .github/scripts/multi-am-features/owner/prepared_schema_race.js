@@ -39,9 +39,15 @@
 
   function proof(rows) {
     const {agent, sandbox, workspace, tree, reservation} = rows;
+    const lease = agent.op_lease;
+    const fence = Number(lease?.op_fence);
+    const originatingFence = Number(lease?.admitted_fence ?? lease?.op_fence);
     return {
       agentId: agent._id, sandboxId: sandbox._id,
-      schema: Number(tree[schema]), state: agent.status, step: agent.record.work.step,
+      schema: Number(tree[schema]), state: agent.status,
+      operation: typeof lease?.op_id === 'string' && lease.op_id
+        ? {kind: lease.op_kind, phase: lease.phase, fence, originatingFence,
+          idSha256: require('crypto').createHash('sha256').update(lease.op_id).digest('hex')} : null,
       cleanup_marked: Object.hasOwn(tree, cleanup),
       work_lease_changed: agent[marker]?.operation === operationId && agent[marker]?.barrier === scope.barrier
         && agent.work_lease_expires_at === agent[marker].replacement
@@ -54,7 +60,10 @@
   }
 
   function pending(value) {
-    return value.state === 'starting' && value.step === 'open_conversation'
+    const lease = value.operation;
+    return value.state === 'starting' && lease?.kind === 'start_agent' && lease.phase === 'executing'
+      && Number.isSafeInteger(lease.fence) && Number.isSafeInteger(lease.originatingFence)
+      && lease.originatingFence > 0 && lease.fence >= lease.originatingFence
       && value.receipt_count === 2 && value.conversation_unpublished && value.ready_fences_absent;
   }
 

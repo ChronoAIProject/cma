@@ -35,6 +35,8 @@ pub(super) fn client(config: kube::Config, metadata: &MetadataLayer) -> Result<k
     let service = ServiceBuilder::new()
         .layer(config.base_uri_layer())
         .option_layer(config.default_retry.then(retry::layer))
+        // Below the retry layer, each resend counts as its own attempt.
+        .layer(crate::kube_requests::KubeRequestLayer)
         .option_layer(auth)
         .layer(headers)
         .layer(tower_http::trace::TraceLayer::new_for_http())

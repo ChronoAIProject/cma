@@ -63,7 +63,7 @@ async fn observer_bridge_is_atomic_and_disabled_capture_gap_is_never_certified()
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "fixture".into(),
-        storage_generation: candidate.pvc_uid.clone(),
+        storage_generation: candidate.volume_uid.clone(),
     })
     .unwrap();
     parent.lifecycle.home = Some(Box::new(home));

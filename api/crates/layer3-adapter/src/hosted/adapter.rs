@@ -1,25 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Mutex};
 
-use super::reply::{
-    expect_ack, failure_error, operation_name, response_operation, valid_checkpoint_reference,
-    valid_sha256,
-};
+use super::reply::{failure_error, operation_name, response_operation};
 use super::{HostedAgentRuntime, HostedBackend, HostedDeployment};
-use crate::wire::{AgentRef, CredentialReceipt, RequestFrame, ResponseFrame};
+use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterCapabilities, AdapterError, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest,
-    AgentOpenRequest, AgentSlot, CheckpointHoldReceipt, CheckpointHoldRequest, CheckpointReceipt,
-    CheckpointRequest, CheckpointWriterResumeReceipt, CheckpointWriterResumeRequest,
-    ConversationChannel, ConversationSnapshot, ConversationUpdate, CredentialFrame,
-    DesktopConnectionHandle, InstallReceipt, InstallRequest, ResourceReading,
-    RestoreBootstrapReceipt, RestoreBootstrapRequest, RestoreRequest, RuntimeAdoptionRequest,
+    AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
+    ConversationUpdate, DesktopConnectionHandle, ResourceReading, RuntimeAdoptionRequest,
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
-    SetupReceipt, WorkspaceReceipt, WorkspaceRemoveRequest, WorkspaceRequest,
-    WorkspaceSetupRequest, WorktreeReceipt, WorktreeRef, WorktreeRequest, WriterState,
 };
 
 #[path = "adapter_agent.rs"]
@@ -28,8 +18,6 @@ mod agent;
 mod agent_resources;
 #[path = "adapter_attachment.rs"]
 mod attachment;
-#[path = "adapter_checkpoint.rs"]
-mod checkpoint;
 #[path = "adapter_context.rs"]
 mod context;
 #[path = "adapter_credential.rs"]
@@ -52,8 +40,19 @@ mod runtime_identity;
 mod runtime_lifecycle;
 #[path = "adapter_workspace.rs"]
 mod workspace;
-#[path = "adapter_writer_hold.rs"]
-mod writer_hold;
+
+pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Option<&'a str> {
+    agent_resources::worktree_branch_operation(name, branch)
+}
+
+pub(super) fn validate_agent_resource_receipt(
+    home: &str,
+    plan: &crate::wire::v4::AgentResourcePlan,
+    receipt: &crate::wire::v4::PreparedAgentResources,
+    operation: Option<&str>,
+) -> crate::Result<()> {
+    agent_resources::validate_receipt(home, plan, receipt, operation)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeState {
@@ -71,9 +70,10 @@ pub struct HostedAdapter {
     native_runtime_images: BTreeMap<String, crate::RuntimeImage>,
     home_volumes: Option<Arc<dyn crate::HomeVolumeStore>>,
     channel_tools: Option<Arc<dyn super::HostedChannelToolSource>>,
-    access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
+    pub(super) access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
     provider_tools: Option<Arc<dyn super::HostedProviderToolSource>>,
     states: Mutex<BTreeMap<RuntimeHandle, RuntimeState>>,
+    runtime_publications: std::sync::Mutex<BTreeMap<RuntimeHandle, std::sync::Weak<Mutex<()>>>>,
 }
 
 impl HostedAdapter {
@@ -92,6 +92,7 @@ impl HostedAdapter {
             access_tools: None,
             provider_tools: None,
             states: Mutex::new(BTreeMap::new()),
+            runtime_publications: Default::default(),
         }
     }
 
@@ -180,3 +181,7 @@ mod sandbox;
 
 #[path = "adapter_retained_policy.rs"]
 mod retained_policy;
+
+#[path = "adapter_backend_macros.rs"]
+mod backend_macros;
+pub(super) use backend_macros::{hosted_backend, native_hosted_backend, routing_hosted_backend};

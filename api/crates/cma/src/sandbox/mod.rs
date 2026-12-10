@@ -3,37 +3,37 @@
 pub(crate) mod agent_process_proof;
 mod agent_scheduler;
 mod agent_skills;
+pub(crate) use agent_skills::validate_skill_selection;
 mod agent_worker;
+pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
 mod capacity_scheduler;
-#[allow(
-    dead_code,
-    reason = "cleanup request seal awaits effect and restore integration"
-)]
-mod checkpoint_maintenance;
 mod composition;
 mod credential;
 pub(crate) mod funding;
 mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
-pub(crate) use credential::owner_tokens::ServiceAccessOwnerTokens;
+pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};
 mod home;
 mod home_native;
 mod live_agent_stopper;
 mod live_agents;
+mod native_image_update;
 pub(crate) mod native_prepared;
 mod policy;
 mod provenance_backfill;
+pub(crate) mod provision_pool_v2;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 mod model_request_budget;
-pub(crate) mod native_retirement_delivery;
-mod native_retirement_finalizer;
+pub(crate) mod native_retire;
+mod receiver_incarnation;
 mod reconciliation;
 pub(crate) mod retained_recovery;
 pub(crate) mod retained_runtime_service;
 pub(crate) mod runtime_attachment;
 mod runtime_mapping;
 mod scheduler;
+pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
 pub(crate) use stale_turn_reconciliation::assert_partial_does_not_request_stop;
@@ -46,7 +46,6 @@ pub(crate) mod titles;
 pub(crate) mod turn_timeout_worker;
 mod unavailable_credentials;
 pub(crate) mod unpublished_recovery;
-mod warmup;
 pub(crate) mod work_retry;
 pub(crate) mod worker;
 mod workspace_worker;
@@ -55,11 +54,13 @@ pub(crate) use agent_skills::OrnnAgentSkillResolver;
 pub(crate) use composition::{
     SandboxLifecycleComposition, SandboxLifecycleConfig, SandboxLifecycleDependencies,
 };
+pub(crate) use credential::IssuanceObservation;
+#[cfg(test)]
+pub(crate) use credential::RetirementAuthorityObservation;
 pub(crate) use credential::{
     CredentialCustodyError, CredentialError, CredentialIssuance, CredentialMaterial,
-    CredentialRevocation, IssuanceIdentity, IssuanceObservation, IssuanceState,
-    ManagedSandboxCredentials, OwnerTokenSource, SandboxCredentialController,
-    SandboxCredentialCustody,
+    CredentialRevocation, IssuanceIdentity, IssuanceState, ManagedSandboxCredentials,
+    OwnerTokenSource, SandboxCredentialController, SandboxCredentialCustody,
 };
 #[cfg(test)]
 pub(crate) use live_agents::record_update_for_test;
@@ -76,6 +77,67 @@ pub(crate) use title_worker::{scheduled_title_fixture, start_title_scheduler};
 pub(crate) use unavailable_credentials::UnavailableSandboxCredentials;
 
 #[cfg(test)]
+pub(crate) mod prepared_create_replay_test_support {
+    use super::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
+    use super::worker::fenced_timeout::{constructed, OperationContext};
+    use super::worker::native_create::PreparedCreateReceipt;
+    use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+    use std::sync::Arc;
+
+    pub(crate) struct ExecutedCreate {
+        pub(crate) database: mongodb::Database,
+        pub(crate) store: Arc<MongoSandboxStore>,
+        pub(crate) custody: Arc<MongoSandboxCredentialStore>,
+        pub(crate) operation: OperationContext,
+        pub(crate) receipt: PreparedCreateReceipt,
+        pub(crate) at: String,
+    }
+
+    impl ExecutedCreate {
+        pub(crate) fn receipt(&self) -> PreparedCreateReceipt {
+            PreparedCreateReceipt {
+                parent: self.receipt.parent.clone(),
+                lineage: self.receipt.lineage.clone(),
+                credential: self.receipt.credential.clone(),
+                resources: self.receipt.resources.clone(),
+            }
+        }
+
+        pub(crate) async fn new() -> Self {
+            // Each child future is built and boxed outside this frame.
+            let fixture = constructed(PreparedTransferFixture::new).await;
+            let receiver = fixture.receiver();
+            let receipt = constructed(|| fixture.execute(receiver.clone()))
+                .await
+                .unwrap();
+            assert_eq!(receipt.resources, fixture.result);
+            assert_eq!(
+                receiver.settled.lock().unwrap().as_ref(),
+                Some(&receipt.resources)
+            );
+            let requests = receiver.requests.lock().unwrap();
+            let [request] = requests.as_slice() else {
+                panic!("expected one scoped PrepareAgentResources call");
+            };
+            assert_eq!(request.authority_fence, fixture.operation.lease.op_fence);
+            assert_eq!(request.request.rt_op_id, receipt.resources.receipt.rt_op_id);
+            assert_eq!(
+                request.request.conversation_id,
+                receipt.resources.receipt.conversation_id
+            );
+            Self {
+                database: fixture.database,
+                store: fixture.store,
+                custody: fixture.custody,
+                operation: fixture.operation,
+                receipt,
+                at: fixture.at,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) use reconciliation::SandboxReconciler;
 #[cfg(test)]
 #[cfg(test)]
@@ -89,26 +151,24 @@ pub(crate) use worker_tests::exercise_native_retirement_finality;
 #[cfg(test)]
 pub(crate) use worker_tests::exercise_runtime_update_reopen_http;
 #[cfg(test)]
-pub(crate) use worker_tests::{restart_retirement_capture_fixture, restart_retirement_fixture};
-#[cfg(test)]
-pub(crate) use worker_tests::{
-    seed_sandbox_profile_with_capacity, ActionLog, AgentStopRecorder, MemoryCredentials,
-    WorkspaceRecorder,
-};
+pub(crate) use worker_tests::sealed_retirement_worker;
 
 pub(crate) mod legacy_credentials;
 
 #[cfg(test)]
 pub(crate) mod binding_lifecycle_test_support {
+    use std::sync::Arc;
+
+    use super::agent_worker::support::effects::ScopedAgentOperations;
+    use crate::store::MongoSandboxStore;
+
     pub(crate) use super::agent_skills::EmptyAgentSkillResolver;
-    pub(crate) use super::agent_worker::connection_output::drain_for_test as drain_connection_output;
     pub(crate) use super::agent_worker::{
         AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, ConnectionSweep,
     };
     pub(crate) use super::agent_worker::{
         CapacityRecoveryReconnect, ReconnectAction, RecoveryReconnect,
     };
-    pub(crate) use super::live_agent_stopper::DurableLiveAgentStopper;
     pub(crate) use super::live_agents::{
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
         LiveAgentConnectionLossHandler,
@@ -118,4 +178,22 @@ pub(crate) mod binding_lifecycle_test_support {
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,
     };
+
+    pub(crate) fn install_mongo_agent_operations(
+        worker: &Arc<AgentWorker>,
+        store: &Arc<MongoSandboxStore>,
+    ) {
+        worker
+            .install_scoped_operations(
+                ScopedAgentOperations {
+                    controls: worker.mongo_controls(store.clone()),
+                    connections: worker.scoped_connections(store.clone()),
+                },
+                store.scoped_agent_startup_writes().unwrap(),
+                layer3_adapter::codex::CodexConfig::default(),
+            )
+            .unwrap();
+    }
 }
+
+mod scoped_sandbox_effects;

@@ -22,7 +22,7 @@ const permissions = {
 };
 
 function surface(
-  status: SandboxStatus = 'installing',
+  status: SandboxStatus = 'provisioning',
   overrides: {
     parent?: Partial<SandboxDetail>;
     stale?: boolean;
@@ -75,7 +75,7 @@ function surface(
   return { ...render(draw()), props, draw, onNavigate, onAgentAction, controls };
 }
 
-it.each(['provisioning', 'installing'] as const)(
+it.each(['provisioning'] as const)(
   'offers only navigation from the %s panel and header while activity is loading',
   (status) => {
     const { onNavigate, onAgentAction, controls } = surface(status);
@@ -112,7 +112,7 @@ it.each([
   { parent: { owner: undefined } },
   { parent: { id: 'sbx_other' } },
 ])('does not offer a setup deletion path without verified access: %j', (overrides) => {
-  surface('installing', overrides);
+  surface('provisioning', overrides);
   expect(screen.queryByRole('button', { name: 'Cancel setup…' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(screen.queryByRole('menuitem', { name: /^Review environment/ })).not.toBeInTheDocument();

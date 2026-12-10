@@ -144,7 +144,16 @@ async fn task_experience_closure_preserves_exact_admitted_receipt_after_fresh_au
             ))
             .await
             .unwrap();
-        assert_eq!(reply.status(), StatusCode::CONFLICT);
+        // A reused message key with different intent returns 422 (#4945).
+        assert_eq!(reply.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let problem: Value =
+            serde_json::from_slice(&axum::body::to_bytes(reply.into_body(), 4096).await.unwrap())
+                .unwrap();
+        if protocol == "agui" {
+            assert_eq!(problem["code"], "idempotency_key_reused");
+        } else {
+            assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+        }
         let (status, history) = response(
             &closed,
             request(

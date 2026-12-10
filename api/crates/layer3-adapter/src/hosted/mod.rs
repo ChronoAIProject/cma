@@ -16,6 +16,9 @@ mod acp_session_identity;
 mod acp_settings;
 mod acp_turn;
 mod adapter;
+mod agent_resources {
+    pub(super) use super::adapter::worktree_branch_operation;
+}
 mod agent_sandbox_backend;
 mod backend;
 mod retained_startup_policy;
@@ -24,7 +27,6 @@ mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
 mod channel_tools;
 mod checkpoint_store;
-mod checkpoint_transport;
 mod context_goal;
 mod control_correlation;
 mod credit_error_json;
@@ -44,6 +46,8 @@ mod memory;
 mod nonexecuting;
 mod observation_retention;
 mod output_json_budget;
+#[cfg(test)]
+mod owner_forwarding_tests;
 mod permission_state;
 mod provider_backend;
 mod provider_endpoint;
@@ -56,6 +60,7 @@ mod released_selection_tests;
 mod reply;
 mod retained_json;
 mod runtime_decode;
+mod sandbox_owner;
 mod sign_in_retention;
 mod startup_timing;
 mod subscriptions;
@@ -66,7 +71,8 @@ pub use acp_open_completion::HostedOpenCompletionProtocol;
 pub use acp_open_reply_loss::HostedOpenReplyLoss;
 pub use adapter::HostedAdapter;
 pub use agent_sandbox_backend::{
-    AgentSandboxBackend, NativeStatusInspection, RuntimeBackends, RuntimeRoutingStore,
+    AgentSandboxBackend, NativeRuntimeHydration, NativeStatusInspection, RuntimeBackends,
+    RuntimeRoutingStore,
 };
 pub use backend::{HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend};
 pub use channel_tools::{HostedChannelToolBinding, HostedChannelToolSource};
@@ -80,9 +86,13 @@ pub(crate) use deployment::{
 };
 pub use deployment::{
     HostedDeployment, MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
+    SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
-pub use hosted_control_transport::HostedControlTransport;
+pub use hosted_control_transport::{
+    with_hosted_attachment_identity, HostedAttachmentIdentity, HostedControlTransport,
+    HostedMutation, HostedMutationReceipt,
+};
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use nonexecuting::IdleBootstrapProof;
@@ -92,9 +102,8 @@ pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
-pub use provider_transport::{
-    LegacyReceiverImage, NativeRuntimeTransport, ProviderHostedControlTransport,
-};
+pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
+pub use sandbox_owner::{matching_sandbox_owner, with_acknowledged_sandbox_owner};
 pub use subscriptions::{HostedSubscriptionCredential, HostedSubscriptionSource};
 
 #[cfg(test)]
@@ -121,7 +130,10 @@ mod cleanup_tests;
 mod recovery_tests;
 
 mod access_tools;
-pub use access_tools::{HostedAccessToolBinding, HostedAccessToolSource};
+pub use access_tools::{
+    with_numbered_access_tool_request, HostedAccessToolBinding, HostedAccessToolSource,
+    NumberedAccessToolOpen,
+};
 
 /// Derive the same permission identity used by the ACP bridge and durable replies.
 /// Runtime observations use this contract rather than inventing an approval ID.

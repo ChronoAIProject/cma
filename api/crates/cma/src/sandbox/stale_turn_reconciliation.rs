@@ -4,10 +4,15 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use layer2_core::{
     agent_ownership::OwnershipCoordinator,
-    sandbox::store::{SandboxStoreError, StaleTurnSettlement},
+    operation_keys::{DerivedOpKey, DeterministicKeyTree},
+    sandbox::{
+        agent_io::AdmittedAgentCommand,
+        store::{SandboxStoreError, StaleTurnSettlement},
+    },
 };
 use layer3_adapter::{
     stale_turn::{StaleTurnHold, StaleTurnProducer, MAX_SEAL_BYTES},
+    wire::v4::StaleTurnStopRequest,
     RuntimeHandle, SandboxAdapter,
 };
 use mongodb::bson::{DateTime, Document};
@@ -284,6 +289,7 @@ impl Worker {
                     &authority.token,
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
+                let stop_key = stop_operation_key(&evidence.command)?;
                 let producer =
                     producer_for(&expected.runtime).ok_or("producer_seal_unavailable")?;
                 // Reserve the response allowance even if decoding fails or the
@@ -331,7 +337,10 @@ impl Worker {
                             &authority.token,
                         )
                         .map_err(|_| "terminal_evidence_unavailable")?;
-                        if current != target || confirmed != expected {
+                        if current != target
+                            || confirmed != expected
+                            || stop_operation_key(&evidence.command)? != stop_key
+                        {
                             return Err("identity_changed");
                         }
                         if !self
@@ -340,7 +349,11 @@ impl Worker {
                         {
                             return Err("recorder_unavailable");
                         }
-                        return match producer.request_stale_turn_stop(&confirmed).await {
+                        let request = StaleTurnStopRequest {
+                            rt_op_id: stop_key.to_string(),
+                            target: confirmed,
+                        };
+                        return match producer.request_stale_turn_stop(&request).await {
                             Ok(()) => Err("producer_stop_pending"),
                             Err(StaleTurnHold::CanonicalResult) => Err("canonical_result"),
                             Err(StaleTurnHold::Unsupported | StaleTurnHold::Unconfirmed) => {
@@ -350,7 +363,7 @@ impl Worker {
                     }
                 };
                 let seal = producer_evidence.seal;
-                if !seal.matches(&expected) {
+                if !seal.matches_admitted_stop(&expected, stop_key.as_str()) {
                     return Err("producer_seal_unconfirmed");
                 }
                 let seal_bytes = serde_json::to_vec(&seal)
@@ -376,6 +389,9 @@ impl Worker {
                     Observation::Progressing => return Err("progressing"),
                     Observation::Quiet { .. } => return Err("identity_changed"),
                 };
+                if stop_operation_key(&evidence.command)? != stop_key {
+                    return Err("identity_changed");
+                }
                 if !self
                     .registry
                     .owned_target_is_recording(&target, &authority.token)
@@ -422,6 +438,22 @@ impl Worker {
         }
         metrics::counter!("cma_stale_turn_hold_total", "reason" => reason).increment(1);
     }
+}
+
+fn stop_operation_key(command: &AdmittedAgentCommand) -> Result<DerivedOpKey, &'static str> {
+    let dispatch = command
+        .work
+        .dispatch
+        .as_ref()
+        .ok_or("terminal_evidence_unavailable")?;
+    // A writer takeover changes the authority header, but the admitted dispatch stays fixed.
+    let claim = &dispatch.claim;
+    Ok(DeterministicKeyTree::new(
+        claim.agent_id.as_str(),
+        claim.command_id.as_str(),
+        claim.fence,
+    )
+    .supervisor_operation_key("stale_turn_stop"))
 }
 
 fn command_key(row: &Document) -> Result<&str, SandboxStoreError> {

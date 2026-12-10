@@ -78,10 +78,15 @@ async fn owner_always_on_refusal_and_relinquishment_preserve_revisions_and_absen
 
 #[tokio::test]
 async fn memory_maintenance_skips_always_on_then_pauses_after_revocation() {
-    use super::lifecycle_test_support::{agent, IDLE_AT, NOW};
+    use super::lifecycle_test_support::{agent, retained_launch_home, IDLE_AT, NOW};
     use super::store::{AgentLogStore, AgentStore};
     let store = InMemorySandboxStore::default();
     let mut current = sandbox();
+    current.lifecycle.home = Some(Box::new(retained_launch_home(&current.id)));
+    current.lifecycle.runtime_generation_high_water = 1;
+    let runtime = current.runtime.as_mut().unwrap();
+    runtime.provision_generation = Some(1);
+    runtime.boot_id = Some("a".repeat(32));
     current.revision = 1;
     store.create_sandbox(current.clone()).await.unwrap();
     let mut ready = agent("agt_exception", "conversation-exception", 1);

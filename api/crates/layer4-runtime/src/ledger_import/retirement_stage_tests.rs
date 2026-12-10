@@ -141,6 +141,36 @@ async fn archived_selection_uses_only_the_pinned_backup_after_live_sources_chang
 }
 
 #[tokio::test]
+async fn retirement_stage_keeps_the_archive_identity_when_retry_uses_the_same_seals() {
+    let fixture = completed_fixture();
+    let inputs = Inputs::new(&fixture);
+    let mut archive_ids = Vec::new();
+    for name in ["interrupted", "retried"] {
+        let output = fixture.root.join(name);
+        let result = retirement_stage::create_checked(
+            fixture.config.clone(),
+            inputs.input(),
+            &output,
+            |boundary| match (name, boundary) {
+                ("interrupted", Boundary::Ready) => Err(invalid()),
+                _ => Ok(()),
+            },
+        )
+        .await;
+        assert_eq!(result.is_ok(), name == "retried");
+        assert_eq!(output.join("ready.json").exists(), name == "retried");
+        archive_ids.push(
+            database(&output)
+                .query_row("SELECT archive_id FROM archive_metadata", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap(),
+        );
+    }
+    assert_eq!(archive_ids[0], archive_ids[1]);
+}
+
+#[tokio::test]
 async fn incorrect_or_changed_input_refuses_without_publishing_a_ready_archive() {
     for case in 0..4 {
         let fixture = completed_fixture();

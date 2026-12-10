@@ -7,10 +7,17 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
     let f = Fixture::new(500).await;
     let failed = retry(&f.agent);
     assert_eq!(failed.agent.status, f.agent.status);
-    assert_eq!(failed.agent.work.step, AgentWorkStep::CloseProcess);
+    let lease = failed.agent.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(Some(lease), f.agent.operation_lease());
+    assert_eq!(failed.agent.work.receipts, f.agent.work.receipts);
+    let publication = repeated_retry(&f.store, failed.clone()).await;
     let before = f.complete_reads.load(Ordering::SeqCst);
     let bounded = scans::isolated_test(reads::isolated_test(async {
-        f.store.commit_agent_work(failed.clone()).await.unwrap();
+        f.store
+            .commit_agent_work_repeated_failure(publication, None)
+            .await
+            .unwrap();
         assert_eq!(scans::snapshot(CALLER, true)[0], 0);
         reads::snapshot(AGENT_LOG)
     }))
@@ -23,31 +30,12 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
     );
 
     let current = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
-    let mut changed = retry(&current);
-    changed.agent = current.clone();
-    changed.appended_at = TWO_MINUTES.into();
+    let mut changed = fixture::stop_publication(&current, TWO_MINUTES);
     changed
         .agent
         .work
-        .advance(
-            "worker",
-            changed.fence,
-            AgentWorkStep::PublishStopped,
-            TWO_MINUTES.into(),
-        )
-        .unwrap();
-    changed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", current.id),
-        request_sha256: "b".repeat(64),
-        completed_at: TWO_MINUTES.into(),
-    });
-    changed.agent.revision += 1;
-    changed.agent.updated_at = TWO_MINUTES.into();
-    changed.agent.conversation.last_seq += 1;
-    changed.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::CloseProcess,
-    }];
+        .receipts
+        .push(fixture::close_receipt(&current, TWO_MINUTES));
     let before = f.complete_reads.load(Ordering::SeqCst);
     let full = scans::isolated_test(reads::isolated_test(async {
         f.store.commit_agent_work(changed.clone()).await.unwrap();
@@ -72,12 +60,19 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
     let f = Fixture::new(10_000).await;
+    f.change(doc! { "$unset": { INTEGRITY_FIELD: "" } }).await;
     scans::isolated_test(async {
         assert_eq!(
-            f.store.commit_agent_work(retry(&f.agent)).await,
+            f.store
+                .append_agent_log(
+                    &f.agent.id,
+                    MINUTE.into(),
+                    fixture::retained_failure("close_process", "runtime_unavailable"),
+                )
+                .await,
             Err(SandboxStoreError::AgentLogCapacityExceeded)
         );
-        assert_eq!(scans::snapshot(CALLER, true)[0], 1);
+        assert_eq!(scans::snapshot(ScanCaller::Other, true)[0], 1);
     })
     .await;
     for (at, ready_at) in [(MINUTE, TWO_MINUTES), (TWO_MINUTES, "2026-09-05T00:03:00Z")] {
@@ -95,7 +90,7 @@ async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
             &current,
             last.as_ref(),
             "worker",
-            current.work.lease.as_ref().unwrap().fence,
+            current.operation_lease().unwrap().op_fence,
             at,
             ready_at,
         )
@@ -104,10 +99,7 @@ async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
         scans::isolated_test(async {
             f.store.commit_agent_work(mutation).await.unwrap();
             assert_eq!(
-                scans::snapshot(
-                    ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                    true
-                )[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
                 1
             );
         })
@@ -128,24 +120,7 @@ async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn successful_close_keeps_full_validation_and_exact_effect_receipt() {
     let f = Fixture::new(500).await;
-    let mut mutation = retry(&f.agent);
-    mutation.agent = f.agent.clone();
-    mutation
-        .agent
-        .work
-        .advance(
-            "worker",
-            mutation.fence,
-            AgentWorkStep::PublishStopped,
-            MINUTE.into(),
-        )
-        .unwrap();
-    mutation.agent.revision += 1;
-    mutation.agent.updated_at = MINUTE.into();
-    mutation.agent.conversation.last_seq += 1;
-    mutation.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::CloseProcess,
-    }];
+    let mut mutation = fixture::stop_publication(&f.agent, MINUTE);
     scans::isolated_test(async {
         assert_eq!(
             f.store.commit_agent_work(mutation.clone()).await,
@@ -154,12 +129,11 @@ async fn successful_close_keeps_full_validation_and_exact_effect_receipt() {
         assert_eq!(scans::snapshot(CALLER, true)[0], 1);
     })
     .await;
-    mutation.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", f.agent.id),
-        request_sha256: "b".repeat(64),
-        completed_at: MINUTE.into(),
-    });
+    mutation
+        .agent
+        .work
+        .receipts
+        .push(fixture::close_receipt(&f.agent, MINUTE));
     scans::isolated_test(async {
         f.store.commit_agent_work(mutation.clone()).await.unwrap();
         assert_eq!(scans::snapshot(CALLER, true)[0], 1);

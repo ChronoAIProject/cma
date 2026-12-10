@@ -133,9 +133,7 @@ async fn generated_current_prefixes_are_fixed_points_of_complete_evidence_foldin
                         agent_id: agent.id.clone(),
                         seq: entries.len() as u64 + 1,
                         appended_at: crate::now_rfc3339(),
-                        kind: AgentLogKind::WorkStepCompleted {
-                            step: AgentWorkStep::None,
-                        },
+                        kind: AgentLogKind::Historical { payload: serde_json::json!({"type": "work_step_completed", "step": "none"}), preparation_failure: None, },
                     });
                 }
                 if suffix % 2 == 1 {

@@ -11,6 +11,7 @@ use fixture::Fixture;
 async fn unknown_issuance_retains_parent_at_transactional_purge() {
     for legacy in [false, true] {
         let f = Fixture::new("purge_unknown").await;
+        f.queue_ordinary_work().await;
         let mut intent = f.intent(IssuanceState::Unknown);
         if legacy {
             intent.identity = IssuanceIdentity::LegacyUnobserved;

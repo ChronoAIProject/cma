@@ -47,6 +47,10 @@ impl AgentEventStreamAuthorization {
         self.personal_caller.is_some()
     }
 
+    pub fn matches_request(&self, context: &CallerContext, id: &AgentId) -> bool {
+        &self.id == id && self.held.caller == context.caller && self.observing.is_none()
+    }
+
     /// Use the owner's independently fenced durable read path after losing
     /// shared read custody. Keep the original caller, lineage, and grant.
     pub fn use_personal_durable_reads(&mut self) -> bool {
@@ -115,9 +119,26 @@ impl AgentReadService {
         credential: Option<&str>,
         id: &AgentId,
     ) -> Result<AgentEventStreamAuthorization, AgentReadError> {
+        self.authorize_event_stream_with_opening_standing(context, credential, id, None)
+            .await
+    }
+
+    pub async fn authorize_event_stream_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        id: &AgentId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamAuthorization, AgentReadError> {
         let held = tokio::time::timeout(
             IO_BOUND,
-            self.authorized(context, credential, id, ResourceCapability::ViewHistory),
+            self.authorized_with_opening_standing(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewHistory,
+                opening,
+            ),
         )
         .await
         .map_err(|_| AgentReadError::Unavailable("event authorization timed out".into()))??;
@@ -178,6 +199,15 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<ResourceAccessSnapshot, AgentReadError> {
+        self.current_event_stream_snapshot_with_opening(authorization, None)
+            .await
+    }
+
+    pub(super) async fn current_event_stream_snapshot_with_opening(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<ResourceAccessSnapshot, AgentReadError> {
         if authorization.observing.is_some() {
             return self
                 .observation
@@ -198,7 +228,12 @@ impl AgentReadService {
         // never construct a caller from the resource's recorded owner.
         let snapshot = if let Some(caller) = &authorization.personal_caller {
             access
-                .authorize_personal(caller, &target, ResourceCapability::ViewHistory)
+                .authorize_personal_with_opening_standing(
+                    caller,
+                    &target,
+                    ResourceCapability::ViewHistory,
+                    opening,
+                )
                 .await
                 .map(|value| value.snapshot)
         } else {

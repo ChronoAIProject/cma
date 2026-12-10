@@ -44,6 +44,7 @@ pub(crate) async fn serve(
             },
             () = &mut shutdown => break,
         };
+        let _ = stream.set_nodelay(true);
         accepted = accepted.wrapping_add(1);
         let service = axum::Extension(ConnectInfo(peer)).layer(app.clone());
         let age = jittered(max_age, accepted);

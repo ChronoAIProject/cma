@@ -8,6 +8,7 @@ use crate::sandbox::binding_lifecycle_test_support::{
 };
 use crate::sandbox::LiveAgentRegistry;
 use crate::store::agent_capacity_recovery::{records, RecoveryService, RestartDecision};
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_capacity_recovery::{
     activation::RecoveryActivation,
     ports::{
@@ -233,7 +234,28 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         "restart".into(),
     ));
     let registry = Arc::new(LiveAgentRegistry::default());
-    let worker_store = Arc::new(reopened.clone());
+    let worker_store = Arc::new(
+        reopened
+            .clone()
+            .enable_agent_ownership("restart".into())
+            .await
+            .unwrap(),
+    );
+    let placement = worker_store.fixture_agent_placement(&saved).await;
+    let coordinator = OwnershipCoordinator::register(
+        worker_store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: "restart".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 32,
+        },
+    )
+    .await
+    .unwrap();
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: worker_store.clone(),
@@ -243,26 +265,34 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
             )),
             skills: Arc::new(EmptyAgentSkillResolver),
             updates: DurableAgentUpdateRecorder::new(worker_store.clone()),
-            operations: AgentOperationService::new(worker_store, registry.clone()),
+            operations: AgentOperationService::new(worker_store.clone(), registry.clone()),
             registry,
         },
-        AgentWorkerConfig::new("restart", "capacity-test"),
+        AgentWorkerConfig::new("restart", "capacity-test").with_ownership(Some(coordinator)),
     );
     worker.install_capacity_restart_for_test(router.clone());
+    let connections = worker.scoped_connections(worker_store);
+    let buckets = [layer2_core::sandbox_shard_id(placement.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "restart",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     // The actual restart discovery must include this completed schema-v2 Agent
     // even though completion leaves no pending ordinary work.
     let live = reopened
-        .live_agent_connections(&PageRequest::new(32, None).unwrap())
+        .live_agent_connections_in(&scope, None, 32)
         .await
         .unwrap();
     assert!(live
-        .items
+        .candidates
         .iter()
-        .any(|candidate| candidate.agent_id == agent.id));
+        .any(|candidate| candidate.id.agent_id == agent.id));
     native.fail_ack.store(true, Ordering::SeqCst);
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0,
@@ -275,8 +305,8 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         Some(saved.clone())
     );
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         1,
@@ -343,8 +373,8 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
     replace_agent_fixture(&store, &advanced).await;
     assert!(router.route(&agent.id).await.is_err());
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0
@@ -409,8 +439,8 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         Err(RecoveryError::Conflict)
     );
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0

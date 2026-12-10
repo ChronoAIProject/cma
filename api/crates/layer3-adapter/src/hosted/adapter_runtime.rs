@@ -11,6 +11,7 @@ mod status;
 
 #[path = "adapter_runtime_transition.rs"]
 mod transition;
+pub(super) use transition::validate_transition_permit;
 
 impl HostedAdapter {
     pub(super) async fn provision_receipted_exact(
@@ -63,32 +64,53 @@ impl HostedAdapter {
         observe_only: bool,
     ) -> crate::Result<()> {
         let rendered = self.retained_request(request, request.generation)?;
-        self.verify_spec_home(&request.spec).await?;
-        self.verify_adoption_home_route(request)?;
+        let home = self.verify_transition_home(request).await?;
         if observe_only {
             self.backend
-                .verify_suspended(&request.handle, &rendered, false)
-                .await?;
+                .verify_suspended_with_home(&request.handle, &rendered, home, false)
+                .await
         } else {
-            self.backend.suspend(&request.handle, &rendered).await?;
+            self.backend
+                .suspend_with_home(&request.handle, &rendered, home)
+                .await?;
             self.states.lock().await.remove(&request.handle);
+            self.verify_post_suspend_home(request).await
         }
-        self.verify_spec_home(&request.spec).await
     }
 
     pub(super) async fn inspect_retained_exact(
         &self,
         request: &RuntimeAdoptionRequest,
     ) -> crate::Result<crate::RetainedStartupPolicyPredecessor> {
-        let rendered = self.retained_request(request, request.generation)?;
+        // The native observer reconciles this render against the stopped member's
+        // recorded contract and digest before returning predecessor evidence.
+        let candidate = self.retained_request(request, request.generation)?;
         let home = request.spec.home_volume.as_deref().ok_or_else(|| {
             crate::AdapterError::Rejected("retained policy inspection requires a home".into())
         })?;
         self.verify_spec_home(&request.spec).await?;
         self.verify_adoption_home_route(request)?;
         crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
-            .inspect_retained_startup_policy(&request.handle, &rendered, home)
+            .inspect_retained_startup_policy(&request.handle, &candidate, home)
             .await
+    }
+
+    pub(super) async fn park_retained_exact(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+    ) -> crate::Result<()> {
+        let previous = self.retained_request(request, request.generation)?;
+        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
+            AdapterError::Rejected("retained policy parking requires a home".into())
+        })?;
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+            .park_retained_policy_with_home(&request.handle, &previous, home, admission)
+            .await?;
+        self.states.lock().await.remove(&request.handle);
+        self.verify_spec_home(&request.spec).await
     }
 
     pub(super) async fn provision_exact(
@@ -99,6 +121,23 @@ impl HostedAdapter {
     ) -> crate::Result<RuntimeHandle> {
         let mut request = self.deployment.render_runtime(spec, generation)?;
         request.funded_until = funded_until;
+        self.provision_rendered(spec, request).await
+    }
+
+    pub(super) async fn provision_rendered(
+        &self,
+        spec: &SandboxSpec,
+        request: ProviderSandboxRequest,
+    ) -> crate::Result<RuntimeHandle> {
+        if crate::create_allocation::ALLOCATION_DISPATCH
+            .try_with(|_| ())
+            .is_ok()
+            && !self.backend.supports_journaled_create(&request).await?
+        {
+            return Err(crate::AdapterError::Rejected(
+                "runtime route does not support journaled Create".into(),
+            ));
+        }
         self.verify_spec_home(spec).await?;
         if let Some(home) = &spec.home_volume {
             self.backend
@@ -113,6 +152,23 @@ impl HostedAdapter {
         };
         self.verify_spec_home(spec).await?;
         self.attach_state(handle, spec, identity).await
+    }
+
+    pub(crate) async fn observe_runtime_exact(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> crate::Result<Option<RuntimeObservation>> {
+        validate_adoption_handle(handle)?;
+        let Some(observation) = self.backend.observe_runtime(handle).await? else {
+            return Ok(None);
+        };
+        validate_inventory(std::slice::from_ref(&observation))?;
+        if observation.handle != *handle {
+            return Err(AdapterError::Rejected(
+                "provider returned a different runtime handle".into(),
+            ));
+        }
+        Ok(Some(observation))
     }
 
     pub(super) async fn inventory_exact(&self) -> crate::Result<Vec<RuntimeObservation>> {
@@ -305,14 +361,6 @@ impl HostedAdapter {
         Ok(())
     }
 
-    pub(super) async fn verify_bound_home(&self, handle: &RuntimeHandle) -> crate::Result<()> {
-        let state = self.known_state(handle).await?;
-        if let Some(home) = &state.home_volume {
-            self.verify_home(home).await?;
-        }
-        Ok(())
-    }
-
     pub(super) async fn verify_home(
         &self,
         home: &crate::HomeVolumeAttachment,
@@ -328,7 +376,7 @@ impl HostedAdapter {
 }
 
 impl RuntimeState {
-    fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
+    pub(super) fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
         Self {
             own_credential: spec.own_credential,
             home_directory: spec.home_directory.clone(),
@@ -348,7 +396,7 @@ fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
     }
 }
 
-fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
+pub(super) fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
     current.provision.sandbox_id == candidate.provision.sandbox_id
         && current.provision.generation < candidate.provision.generation
         && current.own_credential == candidate.own_credential

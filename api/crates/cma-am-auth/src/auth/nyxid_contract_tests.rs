@@ -67,12 +67,27 @@ fn verify(
 async fn discovery_identity_and_permission_contract_bind_one_credential() {
     let mut peer = Peer::start().await;
     let auth = auth(&peer.origin);
-    let task = verify(auth);
+    let task = verify(auth.clone());
     let discovery = peer.next().await;
     assert_eq!(discovery.method, Method::GET);
     assert_eq!(discovery.uri.path(), "/.well-known/openid-configuration");
     assert!(!discovery.headers.contains_key(header::AUTHORIZATION));
     discovery.json(metadata(&peer.origin));
+    let introspect = peer.next().await;
+    assert_identity_request(&introspect);
+    assert_eq!(introspect.uri.path(), "/oauth/introspect");
+    introspect.json(json!({"active":true,"sub":"contract-owner","permissions":[]}));
+    let evidence = finish(task).await.unwrap().unwrap();
+    assert_eq!(evidence.subject, SubjectId::new("contract-owner"));
+    assert_eq!(evidence.profile, Profile::default());
+    assert_eq!(peer.count(), 2);
+    assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 0);
+
+    // Interactive sign-in resolves both userinfo (profile) and introspection.
+    let metadata = auth.metadata().await.unwrap();
+    let resolve = tokio::spawn(async move {
+        identity::resolve_subject(&auth, &metadata, "contract-bearer").await
+    });
     for request in pair(&mut peer).await {
         if request.uri.path() == "/oauth/userinfo" {
             request.json(json!({"sub":"contract-owner","name":"Fixture"}));
@@ -80,9 +95,12 @@ async fn discovery_identity_and_permission_contract_bind_one_credential() {
             request.json(json!({"active":true,"sub":"contract-owner","permissions":[]}));
         }
     }
-    let evidence = finish(task).await.unwrap().unwrap();
-    assert_eq!(evidence.subject, SubjectId::new("contract-owner"));
-    assert_eq!(peer.count(), 3);
+    let (subject, permissions, profile) = finish(resolve).await.unwrap();
+    assert_eq!(subject, SubjectId::new("contract-owner"));
+    assert!(permissions.is_empty());
+    assert_eq!(profile.display_name.as_deref(), Some("Fixture"));
+    assert_eq!(peer.count(), 4);
+    assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 1);
 }
 
 #[tokio::test]
@@ -93,22 +111,26 @@ async fn identity_503_is_three_attempts_then_typed_unavailable_without_cached_su
     let started = tokio::time::Instant::now();
     let task = verify(auth.clone());
     for _ in 0..3 {
-        for request in pair(&mut peer).await {
-            request.respond(503, "synthetic upstream failure");
-        }
+        let request = peer.next().await;
+        assert_identity_request(&request);
+        assert_eq!(request.uri.path(), "/oauth/introspect");
+        request.respond(503, "synthetic upstream failure");
     }
     assert!(
         matches!(finish(task).await, Err(StoreError::Unavailable(code)) if code == "identity_provider_unavailable")
     );
     assert!(started.elapsed() <= Duration::from_millis(2500));
-    assert_eq!(peer.count(), 6);
+    assert_eq!(peer.count(), 3);
+    assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 0);
     // A new request must contact NyxID; failure is not a cached authorization.
     let task = verify(auth);
-    for request in pair(&mut peer).await {
-        request.json(json!({"active":true,"sub":"contract-owner","permissions":[]}));
-    }
+    let request = peer.next().await;
+    assert_identity_request(&request);
+    assert_eq!(request.uri.path(), "/oauth/introspect");
+    request.json(json!({"active":true,"sub":"contract-owner","permissions":[]}));
     assert!(finish(task).await.unwrap().is_some());
-    assert_eq!(peer.count(), 8);
+    assert_eq!(peer.count(), 4);
+    assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 0);
 }
 
 #[tokio::test]
@@ -117,7 +139,9 @@ async fn identity_total_deadline_cancels_pending_evidence_without_detached_retri
     let auth = auth(&peer.origin);
     *auth.metadata.write().await = Some(serde_json::from_value(metadata(&peer.origin)).unwrap());
     let task = verify(auth);
-    let held = pair(&mut peer).await;
+    let held = peer.next().await;
+    assert_identity_request(&held);
+    assert_eq!(held.uri.path(), "/oauth/introspect");
     tokio::time::pause();
     let deadline = tokio::time::Instant::now() + Duration::from_millis(2500);
     tokio::time::advance(Duration::from_millis(2500)).await;
@@ -128,7 +152,8 @@ async fn identity_total_deadline_cancels_pending_evidence_without_detached_retri
     assert_deadline(deadline);
     tokio::time::advance(Duration::from_secs(60)).await;
     tokio::task::yield_now().await;
-    assert_eq!(peer.count(), 2);
+    assert_eq!(peer.count(), 1);
+    assert_eq!(peer.count_route("GET", "/oauth/userinfo"), 0);
     drop(held);
 }
 

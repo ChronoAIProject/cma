@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useResourceActions } from './ResourceActions';
 import { agentClient } from './test/agent';
-import { sandboxFixture, parkedRuntimeUpdateFixture } from './test/hierarchy';
+import { sandboxFixture } from './test/hierarchy';
 import type { CmaWebClient } from './api/client';
 import { connectionClient, type ConnectionReport } from './connections/client';
 
@@ -253,7 +253,7 @@ it('surfaces an eventual failure even after accepted status was dismissed', asyn
 });
 
 it.each(['pause', 'resume'] as const)(
-  'releases an accepted %s when a runtime update needs retry while still rotating',
+  'releases an accepted %s when a runtime update has settled and needs retry',
   async (action) => {
     vi.useFakeTimers();
     vi.spyOn(connectionClient, 'check').mockResolvedValue(readyConnections());
@@ -264,24 +264,41 @@ it.each(['pause', 'resume'] as const)(
         client={agentClient({
           pauseSandbox: command,
           reviveSandbox: command,
-          readSandbox: async (id) => ({
-            ...(failed
-              ? parkedRuntimeUpdateFixture()
-              : sandboxFixture(action === 'pause' ? 'pausing' : 'reviving')),
-            id,
-            runtimeUpdate: failed
-              ? {
-                  currentVersion: 'registry.example/runtime:old',
-                  latestVersion: 'registry.example/runtime:new',
-                  targetVersion: 'registry.example/runtime:new',
-                  updateAvailable: true,
-                  state: 'failed',
-                  canUpdate: true,
-                  schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
-                  preservesHome: true,
-                }
-              : undefined,
-          }),
+          readSandbox: async (id) => {
+            const status = action === 'pause'
+              ? (failed ? 'active' : 'pausing')
+              : (failed ? 'paused' : 'reviving');
+            const sandbox = sandboxFixture(status);
+            return {
+              ...sandbox,
+              id,
+              lifecycle: failed
+                ? {
+                    ...sandbox.lifecycle!,
+                    result: {
+                      state: 'failed',
+                      code: 'runtime_update_parked',
+                      operationId: 'update-operation',
+                      startedAt: sandbox.updatedAt,
+                      continuing: false,
+                      actions: ['observe', 'retire'],
+                    },
+                  }
+                : sandbox.lifecycle,
+              runtimeUpdate: failed
+                ? {
+                    currentVersion: 'registry.example/runtime:old',
+                    latestVersion: 'registry.example/runtime:new',
+                    targetVersion: 'registry.example/runtime:new',
+                    updateAvailable: true,
+                    state: 'failed',
+                    canUpdate: true,
+                    preservesHome: true,
+                    startedAt: sandbox.updatedAt,
+                  }
+                : undefined,
+            };
+          },
         })}
       />,
     );

@@ -27,8 +27,8 @@ fn evidence(stamp: &str) -> (HomeSnapshotExportRequest, HomeSnapshotExportReceip
             native_authority: None,
             volume_id: home.volume_id.clone(),
             request_sha256: home.computed_sha256(),
-            storage_reference: "home-pvc".into(),
-            storage_generation: "home-pvc-uid".into(),
+            storage_reference: "home-storage".into(),
+            storage_generation: "home-storage-generation".into(),
         },
         request: home,
     };
@@ -95,9 +95,10 @@ fn exported_metadata_matches_content_based_sealing_at_the_capture_time() {
     assert_eq!(exported, from_bytes);
     exported.validate_export(&request, &receipt).unwrap();
     assert_eq!(
-        exported.restore_request().unwrap().sha256,
-        receipt.checkpoint.sha256
+        exported.object_reference,
+        receipt.checkpoint.object_reference
     );
+    assert_eq!(exported.sha256, receipt.checkpoint.sha256);
     assert!(!serde_json::to_string(&exported)
         .unwrap()
         .contains("captured conversation"));

@@ -14,23 +14,92 @@ use crate::store::{
     agents::{agent_replacement_fields, read_agent},
     sandbox_mongo::MongoSandboxStore,
 };
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
         SandboxStoreError,
     },
-    Agent, AgentLogEntry,
+    Agent, AgentLogEntry, AgentStatus,
 };
 use mongodb::bson::doc;
 
 pub(in crate::store) mod adoption;
 pub(in crate::store) mod checkpoint;
+mod retirement;
+pub(in crate::store) use retirement::{plan_retirement, RetirementPublication};
 
 pub(in crate::store) enum PublicationSource {
     Conversation,
     Checkpoint,
     StaleTurn,
     TurnPolicy,
+}
+
+pub(in crate::store) async fn fence_checkpoint_writer(
+    store: &MongoSandboxStore,
+    id: &layer2_core::AgentId,
+    owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), crate::store::agent_ownership::FenceError> {
+    let Some(ownership) = &store.agent_ownership else {
+        return Ok(());
+    };
+    let owner = owner.filter(|owner| &owner.agent_id == id).ok_or(
+        crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict),
+    )?;
+    ownership
+        .fence_transaction_typed(owner, scope.session())
+        .await
+}
+
+pub(in crate::store) async fn fence_checkpoint_replay(
+    store: &MongoSandboxStore,
+    authority: domain::publication::ReplayAuthority<'_>,
+    next: &AgentMessageCheckpoint,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), ApplyError> {
+    let row = scope
+        .find_one(&store.agents, doc! {"_id": authority.expected.id.as_str()})
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
+    let Some(saved) = saved.filter(|receipt| receipt.update_id == next.update_id) else {
+        return Ok(());
+    };
+    let actual = read_agent(&row).map_err(ApplyError::Domain)?;
+    domain::publication::require_checkpoint_replay(authority, &actual, &row, &saved, next)
+        .map_err(ApplyError::Domain)?;
+    // Write the observed Agent row so preemption and replay cannot both win.
+    domain::checkpoint::write_metadata(
+        store,
+        &actual,
+        &row,
+        doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
+        scope.session(),
+    )
+    .await
+}
+
+fn apply_legacy_boxed<'a>(
+    caller: ScanCaller,
+    store: &'a MongoSandboxStore,
+    mutation: &'a AgentConversationMutation,
+    session: &'a mut mongodb::ClientSession,
+    capacity: Option<&'a AgentConversationCapacitySettlement>,
+    exact_checkpoint: Option<&'a AgentMessageCheckpoint>,
+    full_checkpoint: bool,
+) -> BoxFuture<'a, Result<ConversationReceipt, ApplyError>> {
+    Box::pin(domain::publication::apply_mutation_with_capacity(
+        caller,
+        store,
+        mutation,
+        session,
+        capacity,
+        exact_checkpoint,
+        full_checkpoint,
+    ))
 }
 
 pub(in crate::store) async fn apply(
@@ -53,8 +122,7 @@ pub(in crate::store) async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    if !matches!(source, PublicationSource::Checkpoint)
-        && current.work.step.fences_conversation_output()
+    if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -79,7 +147,7 @@ pub(in crate::store) async fn apply(
             | PublicationSource::StaleTurn
             | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
         };
-        return Box::pin(domain::publication::apply_mutation_with_capacity(
+        return apply_legacy_boxed(
             caller,
             store,
             mutation,
@@ -87,7 +155,7 @@ pub(in crate::store) async fn apply(
             capacity,
             exact_checkpoint,
             checkpoint.is_none(),
-        ))
+        )
         .await;
     }
     Box::pin(apply_segmented(

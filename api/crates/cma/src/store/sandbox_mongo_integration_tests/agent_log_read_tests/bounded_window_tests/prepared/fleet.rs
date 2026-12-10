@@ -40,12 +40,12 @@ async fn fleet_window_reads_never_prepare_and_measure_first_and_steady_append_co
         );
         isolated_test(async {
             let before = f.reset_commands();
-            f.store.append_agent_log(&f.id, NOW.into(), AgentLogKind::WorkStepCompleted { step: AgentWorkStep::None }).await.unwrap();
+            f.store.append_agent_log(&f.id, NOW.into(), AgentLogKind::AvailableCommandsSet { commands: vec![] }).await.unwrap();
             let first_write = f.checkouts.load(Ordering::SeqCst) - before;
             assert_eq!(snapshot(ScanCaller::RecoveryProof, true)[0], 1);
             assert_eq!(snapshot(ScanCaller::Other, true)[0], 0);
             let before = f.reset_commands();
-            f.store.append_agent_log(&f.id, NOW.into(), AgentLogKind::WorkStepCompleted { step: AgentWorkStep::None }).await.unwrap();
+            f.store.append_agent_log(&f.id, NOW.into(), AgentLogKind::AvailableCommandsSet { commands: vec![] }).await.unwrap();
             let steady_write = f.checkouts.load(Ordering::SeqCst) - before;
             assert!(first_write > steady_write, "initial audit cost must be reported");
             assert_eq!(snapshot(ScanCaller::RecoveryProof, true)[0], 1);

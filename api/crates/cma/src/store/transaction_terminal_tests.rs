@@ -39,6 +39,683 @@ async fn a_stopped_read_only_terminal_command_joins_its_cleanup() {
     assert_eq!(worker.await.unwrap(), None);
 }
 
+#[tokio::test]
+async fn quarantined_session_emits_single_kill_releases_permit_and_withholds_lsid() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    // Accept and hold connections locally so `kill_session` stays genuinely in
+    // flight until `server_selection_timeout` expires.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let acceptor = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+
+    let uri = format!("mongodb://{addr}/?directConnection=true");
+    // Exercise both member-admitted (startup rollback) and unadmitted (access-tool) paths.
+    for with_permit in [true, false] {
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.server_selection_timeout = Some(Duration::from_millis(250));
+
+        let capacity = Arc::new(super::QuarantineCapacity::for_test_with_options(
+            2,
+            Duration::from_secs(10),
+            options,
+        ));
+        let cleanups = Arc::new(Mutex::new(Vec::new()));
+        let admission_gate = Arc::new(MemberAdmission::new("member-quarantine".into()));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let slot = capacity.try_reserve().expect("quarantine cleanup slot");
+        let epoch = capacity.checkout_client().unwrap();
+        let initial_epoch = epoch.epoch();
+        let raw_session = epoch.client().start_session().await.unwrap();
+        let timed_out_lsid = raw_session.id().clone();
+        let unrelated = epoch.client().start_session().await.unwrap();
+
+        let admission = if with_permit {
+            let permit = admission_gate
+                .admit_member("member-quarantine", deadline, "startup_purge_reserve")
+                .await
+                .unwrap();
+            Some(super::AdmittedTransaction::new(permit, &raw_session))
+        } else {
+            None
+        };
+        let permit_probe =
+            admission_gate.admit_member("member-quarantine", deadline, "start_agent");
+        tokio::pin!(permit_probe);
+        if with_permit {
+            assert!(
+                futures_util::poll!(&mut permit_probe).is_pending(),
+                "member permit must be held before timeout quarantine"
+            );
+        }
+
+        let (mut session, quarantine) =
+            super::QuarantinedSession::with_admission(raw_session, epoch, slot, admission);
+        let sibling_lsid = super::TERMINAL_CLEANUP
+            .scope(cleanups.clone(), async {
+                quarantine
+                    .run(async {
+                        session.arm();
+                        // Dropping an inner per-command guard (commit_guarded /
+                        // abort_guarded) inside QuarantineScope must not schedule a
+                        // duplicate kill for the quarantined session.
+                        let inner_guard = super::KillOnDrop::arm(session.as_mut());
+                        assert!(
+                            inner_guard.armed.is_none(),
+                            "inner KillOnDrop must defer to the owning QuarantineScope"
+                        );
+                        drop(inner_guard);
+                        assert_eq!(cleanups.lock().unwrap().len(), 0);
+
+                        // A distinct session in the same task remains guarded normally.
+                        let other_guard = super::KillOnDrop::arm(&unrelated);
+                        assert!(other_guard.armed.is_some());
+                        other_guard.disarm();
+
+                        // Timeout path: quarantine spawns one kill holding the owned
+                        // ClientSession and releases caller permits immediately.
+                        session.quarantine();
+                        assert_eq!(
+                            cleanups.lock().unwrap().len(),
+                            1,
+                            "timeout must schedule strictly one cleanup task"
+                        );
+                        if with_permit {
+                            let next =
+                                tokio::time::timeout(Duration::from_millis(50), &mut permit_probe)
+                                    .await
+                                    .expect(
+                                        "member permit must be released immediately on quarantine",
+                                    )
+                                    .expect("queued sibling acquires member permit");
+                            drop(next);
+                        }
+                        tokio::task::yield_now().await;
+                        // An immediate sibling operation cannot check out the
+                        // quarantined session's lsid while killSessions is in flight.
+                        let sibling_epoch = capacity.checkout_client().unwrap();
+                        let sibling = sibling_epoch.client().start_session().await.unwrap();
+                        let id = sibling.id().clone();
+                        assert_ne!(
+                            id, timed_out_lsid,
+                            "quarantined ClientSession must not return to the pool while killSessions is in flight"
+                        );
+                        id
+                    })
+                    .await
+            })
+            .await;
+        drop(session);
+        drop(unrelated);
+
+        let tasks = std::mem::take(&mut *cleanups.lock().unwrap());
+        assert_eq!(
+            tasks.len(),
+            1,
+            "dropping QuarantinedSession after quarantine must not schedule a second kill"
+        );
+        assert_ne!(sibling_lsid, timed_out_lsid);
+        for task in tasks {
+            task.await.unwrap();
+        }
+        // Unreachable local listener fails killSessions (ambiguous outcome), so
+        // the whole isolated client epoch is retired and replaced while capacity
+        // is reclaimed immediately without waiting on any TTL.
+        assert_eq!(capacity.active_cleanup_tasks(), 0);
+        assert_eq!(capacity.retained_sessions(), 0);
+        assert_eq!(capacity.available_slots(), 2);
+        assert_eq!(capacity.epoch_rotations(), 1);
+        assert_eq!(capacity.current_epoch(), Some(initial_epoch + 1));
+        assert_eq!(capacity.retired_clients(), 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let next_epoch = capacity.checkout_client().unwrap();
+        assert_eq!(next_epoch.epoch(), initial_epoch + 1);
+        let after = next_epoch.client().start_session().await.unwrap();
+        assert_ne!(after.id(), &timed_out_lsid);
+        drop(after);
+    }
+
+    acceptor.abort();
+}
+
+#[tokio::test]
+async fn quarantined_session_outer_cancellation_emits_single_kill_and_retains_permit() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let acceptor = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+
+    let uri = format!("mongodb://{addr}/?directConnection=true");
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.server_selection_timeout = Some(Duration::from_millis(250));
+
+    let capacity = Arc::new(super::QuarantineCapacity::for_test_with_options(
+        2,
+        Duration::from_secs(10),
+        options,
+    ));
+    let cleanups = Arc::new(Mutex::new(Vec::new()));
+    let admission_gate = Arc::new(MemberAdmission::new("member-cancel".into()));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let slot = capacity.try_reserve().expect("quarantine cleanup slot");
+    let epoch = capacity.checkout_client().unwrap();
+    let initial_epoch = epoch.epoch();
+    let raw_session = epoch.client().start_session().await.unwrap();
+    let cancelled_lsid = raw_session.id().clone();
+    let permit = admission_gate
+        .admit_member("member-cancel", deadline, "startup_publish_failed")
+        .await
+        .unwrap();
+    let admission = super::AdmittedTransaction::new(permit, &raw_session);
+
+    super::TERMINAL_CLEANUP
+        .scope(cleanups.clone(), async {
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+            let mut attempt = Box::pin(async move {
+                let (mut session, quarantine) = super::QuarantinedSession::with_admission(
+                    raw_session,
+                    epoch,
+                    slot,
+                    Some(admission),
+                );
+                quarantine
+                    .run(async {
+                        session.arm();
+                        // Simulate being cancelled mid-commit_guarded with an inner guard.
+                        let _inner = super::KillOnDrop::arm(session.as_mut());
+                        let _ = entered_tx.send(());
+                        std::future::pending::<()>().await;
+                    })
+                    .await;
+            });
+            assert!(futures_util::poll!(&mut attempt).is_pending());
+            entered_rx.await.unwrap();
+            drop(attempt);
+        })
+        .await;
+
+    let tasks = std::mem::take(&mut *cleanups.lock().unwrap());
+    assert_eq!(
+        tasks.len(),
+        1,
+        "outer cancellation must schedule strictly one cleanup task"
+    );
+    tokio::task::yield_now().await;
+    let sibling_epoch = capacity.checkout_client().unwrap();
+    let sibling = sibling_epoch.client().start_session().await.unwrap();
+    assert_ne!(
+        sibling.id(),
+        &cancelled_lsid,
+        "cancelled ClientSession must stay quarantined while killSessions is in flight"
+    );
+    let blocked_permit = admission_gate.admit_member("member-cancel", deadline, "start_agent");
+    tokio::pin!(blocked_permit);
+    assert!(
+        futures_util::poll!(&mut blocked_permit).is_pending(),
+        "outer cancellation must retain MemberPermit until killSessions settles"
+    );
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let acquired = tokio::time::timeout(Duration::from_millis(50), &mut blocked_permit)
+        .await
+        .expect("MemberPermit must be released once killSessions settles")
+        .expect("waiter acquires permit after cleanup");
+    drop(acquired);
+    // Sibling still held an Arc to `initial_epoch`; once it drops, the retired
+    // client enqueues for shutdown cleanly.
+    drop(sibling);
+    drop(sibling_epoch);
+    assert_eq!(capacity.active_cleanup_tasks(), 0);
+    assert_eq!(capacity.retained_sessions(), 0);
+    assert_eq!(capacity.available_slots(), 2);
+    assert_eq!(capacity.epoch_rotations(), 1);
+    assert_eq!(capacity.current_epoch(), Some(initial_epoch + 1));
+    assert_eq!(capacity.retired_clients(), 1);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let next_epoch = capacity.checkout_client().unwrap();
+    assert_eq!(next_epoch.epoch(), initial_epoch + 1);
+    let after = next_epoch.client().start_session().await.unwrap();
+    assert_ne!(after.id(), &cancelled_lsid);
+    drop(after);
+    acceptor.abort();
+}
+
+#[tokio::test]
+async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    };
+    use tokio::sync::Notify;
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+
+    // Control: a definitive safe killSessions outcome frees the slot without
+    // rotating the isolated client and returns the session to its pool.
+    let ok_capacity = Arc::new(
+        super::QuarantineCapacity::for_test_with_options(
+            2,
+            Duration::from_millis(200),
+            options.clone(),
+        )
+        .with_kill_hook_for_test(Arc::new(|_, _| Box::pin(async { Ok(()) }))),
+    );
+    let ok_slot = ok_capacity.try_reserve().unwrap();
+    let ok_epoch = ok_capacity.checkout_client().unwrap();
+    let ok_raw = ok_epoch.client().start_session().await.unwrap();
+    let ok_lsid = ok_raw.id().clone();
+    super::join_cleanup(async {
+        let (mut session, scope) = super::QuarantinedSession::new(ok_raw, ok_epoch, ok_slot);
+        scope
+            .run(async {
+                session.arm();
+                session.quarantine();
+            })
+            .await;
+    })
+    .await;
+    assert_eq!(ok_capacity.retained_sessions(), 0);
+    assert_eq!(ok_capacity.active_cleanup_tasks(), 0);
+    assert_eq!(ok_capacity.available_slots(), 2);
+    assert_eq!(ok_capacity.epoch_rotations(), 0);
+    assert_eq!(ok_capacity.current_epoch(), Some(1));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let reused_epoch = ok_capacity.checkout_client().unwrap();
+    assert_eq!(reused_epoch.epoch(), 1);
+    let reused = reused_epoch.client().start_session().await.unwrap();
+    assert_eq!(
+        reused.id(),
+        &ok_lsid,
+        "definitive safe killSessions must return the session to its isolated client pool"
+    );
+    drop(reused);
+
+    // Exercise BOTH explicit quarantine (e.g. terminal/body timeout) and armed
+    // drop-time quarantine when a sent killSessions outlives the cleanup
+    // timeout. Both must retire the whole isolated client epoch, reclaim
+    // capacity immediately, and route the next sibling to a brand-new client
+    // epoch whose lsid cannot be hit by the delayed kill. (In-progress server
+    // `start_transaction()` body timeouts are also verified live against a
+    // replica set in `publication_retry_tests`.)
+    for drop_armed in [false, true] {
+        let kill_calls = Arc::new(AtomicUsize::new(0));
+        let kill_started = Arc::new(Notify::new());
+        let allow_kill_finish = Arc::new(Notify::new());
+        let kill_finished = Arc::new(Notify::new());
+        let hook_calls = Arc::clone(&kill_calls);
+        let hook_started = Arc::clone(&kill_started);
+        let hook_allow = Arc::clone(&allow_kill_finish);
+        let hook_finished = Arc::clone(&kill_finished);
+        let delayed_hook: super::KillHook = Arc::new(move |_client, _lsid| {
+            let calls = Arc::clone(&hook_calls);
+            let started = Arc::clone(&hook_started);
+            let allow = Arc::clone(&hook_allow);
+            let finished = Arc::clone(&hook_finished);
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let server_kill = tokio::spawn(async move {
+                    started.notify_one();
+                    allow.notified().await;
+                    finished.notify_one();
+                });
+                let _ = server_kill.await;
+                Ok(())
+            })
+        });
+        let capacity = Arc::new(
+            super::QuarantineCapacity::for_test_with_options(
+                2,
+                Duration::from_millis(80),
+                options.clone(),
+            )
+            .with_kill_hook_for_test(delayed_hook),
+        );
+        let cleanups = Arc::new(Mutex::new(Vec::new()));
+        let slot = capacity.try_reserve().unwrap();
+        let epoch = capacity.checkout_client().unwrap();
+        let initial_epoch = epoch.epoch();
+        let raw_session = epoch.client().start_session().await.unwrap();
+        let timed_out_lsid = raw_session.id().clone();
+        super::TERMINAL_CLEANUP
+            .scope(cleanups.clone(), async {
+                let (mut session, scope) = super::QuarantinedSession::new(raw_session, epoch, slot);
+                scope
+                    .run(async {
+                        session.arm();
+                        if drop_armed {
+                            drop(session);
+                        } else {
+                            session.quarantine();
+                        }
+                    })
+                    .await;
+            })
+            .await;
+        kill_started.notified().await;
+        let tasks = std::mem::take(&mut *cleanups.lock().unwrap());
+        assert_eq!(tasks.len(), 1, "strictly one cleanup owner per session");
+        for task in tasks {
+            task.await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(kill_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(capacity.active_cleanup_tasks(), 0);
+        assert_eq!(capacity.retained_sessions(), 0);
+        assert_eq!(capacity.available_slots(), 2);
+        assert_eq!(capacity.epoch_rotations(), 1);
+        assert_eq!(capacity.current_epoch(), Some(initial_epoch + 1));
+        assert_eq!(capacity.retired_clients(), 1);
+
+        // Sibling checkout AFTER cleanup timeout and BEFORE the delayed kill
+        // finishes must receive the fresh client epoch with a disjoint lsid.
+        let sibling_slot = capacity
+            .try_reserve()
+            .expect("capacity must be reclaimed immediately after epoch retirement");
+        let sibling_epoch = capacity.checkout_client().unwrap();
+        assert_eq!(sibling_epoch.epoch(), initial_epoch + 1);
+        let sibling_raw = sibling_epoch.client().start_session().await.unwrap();
+        let sibling_lsid = sibling_raw.id().clone();
+        assert_ne!(
+            sibling_lsid, timed_out_lsid,
+            "sibling must receive a fresh lsid from the rotated client (drop_armed={drop_armed})"
+        );
+        let (mut sibling, sibling_scope) =
+            super::QuarantinedSession::new(sibling_raw, sibling_epoch, sibling_slot);
+        sibling_scope
+            .run(async {
+                sibling.arm();
+                allow_kill_finish.notify_one();
+                kill_finished.notified().await;
+                assert_ne!(sibling.as_mut().id(), &timed_out_lsid);
+                sibling.disarm();
+            })
+            .await;
+        drop(sibling);
+
+        // Even after the delayed kill finishes, follow-up checkouts use the new
+        // client epoch and can never see the retired lsid.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let follow_up_epoch = capacity.checkout_client().unwrap();
+        assert_eq!(follow_up_epoch.epoch(), initial_epoch + 1);
+        let follow_up = follow_up_epoch.client().start_session().await.unwrap();
+        assert_ne!(follow_up.id(), &timed_out_lsid);
+        assert_eq!(kill_calls.load(Ordering::SeqCst), 1);
+        drop(follow_up);
+    }
+
+    // Failed killSessions (ambiguous reply loss) with capacity=1 must rotate the
+    // isolated client and reclaim the single slot immediately without any TTL.
+    let err_capacity = Arc::new(
+        super::QuarantineCapacity::for_test_with_options(1, Duration::from_millis(200), options)
+            .with_kill_hook_for_test(Arc::new(|_, _| {
+                Box::pin(async { Err(mongodb::error::Error::custom("kill reply lost")) })
+            })),
+    );
+    let err_slot = err_capacity.try_reserve().unwrap();
+    let err_epoch = err_capacity.checkout_client().unwrap();
+    let err_raw = err_epoch.client().start_session().await.unwrap();
+    let err_lsid = err_raw.id().clone();
+    super::join_cleanup(async {
+        let (mut session, scope) = super::QuarantinedSession::new(err_raw, err_epoch, err_slot);
+        scope
+            .run(async {
+                session.arm();
+                session.quarantine();
+            })
+            .await;
+    })
+    .await;
+    assert_eq!(err_capacity.retained_sessions(), 0);
+    assert_eq!(err_capacity.available_slots(), 1);
+    assert_eq!(err_capacity.epoch_rotations(), 1);
+    assert_eq!(err_capacity.current_epoch(), Some(2));
+    let recovered = err_capacity
+        .try_reserve()
+        .expect("single slot must be reclaimed immediately after client isolation");
+    let err_sibling_epoch = err_capacity.checkout_client().unwrap();
+    assert_eq!(err_sibling_epoch.epoch(), 2);
+    let err_sibling = err_sibling_epoch.client().start_session().await.unwrap();
+    assert_ne!(err_sibling.id(), &err_lsid);
+    drop((err_sibling, err_sibling_epoch, recovered));
+}
+
+#[tokio::test]
+async fn sixty_four_ambiguous_kills_reclaim_all_slots_immediately_without_ttl() {
+    use std::sync::Arc;
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let capacity = Arc::new(
+        super::QuarantineCapacity::for_test_with_options(
+            super::DEFAULT_QUARANTINE_CAPACITY,
+            Duration::from_millis(50),
+            options,
+        )
+        .with_kill_hook_for_test(Arc::new(|_, _| {
+            Box::pin(async { Err(mongodb::error::Error::custom("ambiguous kill")) })
+        })),
+    );
+
+    let mut retired_lsids = Vec::with_capacity(super::DEFAULT_QUARANTINE_CAPACITY);
+    for index in 0..super::DEFAULT_QUARANTINE_CAPACITY {
+        let slot = capacity
+            .try_reserve()
+            .expect("slot must remain available across sequential ambiguous kills");
+        let epoch = capacity.checkout_client().unwrap();
+        assert_eq!(epoch.epoch(), u64::try_from(index + 1).unwrap());
+        let raw = epoch.client().start_session().await.unwrap();
+        retired_lsids.push(raw.id().clone());
+        super::join_cleanup(async {
+            let (mut session, scope) = super::QuarantinedSession::new(raw, epoch, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    if index % 2 == 1 {
+                        drop(session);
+                    } else {
+                        session.quarantine();
+                    }
+                })
+                .await;
+        })
+        .await;
+    }
+
+    assert_eq!(
+        capacity.available_slots(),
+        super::DEFAULT_QUARANTINE_CAPACITY
+    );
+    assert_eq!(capacity.retained_sessions(), 0);
+    assert_eq!(capacity.active_cleanup_tasks(), 0);
+    assert_eq!(
+        capacity.epoch_rotations(),
+        super::DEFAULT_QUARANTINE_CAPACITY
+    );
+    assert_eq!(
+        capacity.retired_clients(),
+        super::DEFAULT_QUARANTINE_CAPACITY
+    );
+    assert_eq!(
+        capacity.current_epoch(),
+        Some(u64::try_from(super::DEFAULT_QUARANTINE_CAPACITY + 1).unwrap())
+    );
+
+    // Immediate healthy sibling checkout succeeds before any TTL and gets a
+    // brand-new client epoch with a disjoint lsid.
+    let healthy_slot = capacity
+        .try_reserve()
+        .expect("healthy traffic must admit immediately after 64 ambiguous kills");
+    let healthy_epoch = capacity.checkout_client().unwrap();
+    assert_eq!(
+        healthy_epoch.epoch(),
+        u64::try_from(super::DEFAULT_QUARANTINE_CAPACITY + 1).unwrap()
+    );
+    let healthy_session = healthy_epoch.client().start_session().await.unwrap();
+    assert!(!retired_lsids.contains(healthy_session.id()));
+    drop((healthy_session, healthy_epoch, healthy_slot));
+}
+
+#[tokio::test]
+async fn quarantine_capacity_bounds_retained_sessions_cleanup_tasks_and_recovers() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use crate::store::agent_write_coordination::AgentWrites;
+    use layer2_core::SandboxId;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    };
+    use tokio::sync::{watch, Notify};
+
+    const CAPACITY: usize = 2;
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let started_kills = Arc::new(AtomicUsize::new(0));
+    let both_stalled = Arc::new(Notify::new());
+    let (release_tx, release_rx) = watch::channel(false);
+    let hook_started = Arc::clone(&started_kills);
+    let hook_both = Arc::clone(&both_stalled);
+    let stalled_hook: super::KillHook = Arc::new(move |_client, _lsid| {
+        let started = Arc::clone(&hook_started);
+        let both = Arc::clone(&hook_both);
+        let mut release = release_rx.clone();
+        Box::pin(async move {
+            let arrived = started.fetch_add(1, Ordering::SeqCst) + 1;
+            if arrived == CAPACITY {
+                both.notify_one();
+            }
+            let _ = release.wait_for(|&released| released).await;
+            Ok(())
+        })
+    });
+    let capacity = Arc::new(
+        super::QuarantineCapacity::for_test_with_options(
+            CAPACITY,
+            Duration::from_secs(10),
+            options,
+        )
+        .with_kill_hook_for_test(stalled_hook),
+    );
+    let admission = Arc::new(MemberAdmission::new("member-bounded".into()));
+    let writes = Arc::new(AgentWrites::default());
+    let sandbox_id = SandboxId("sbx_bounded_quarantine".into());
+    let cleanups = Arc::new(Mutex::new(Vec::new()));
+
+    // Quarantine 2 sessions so both cleanup slots are held by genuinely busy kills.
+    for _ in 0..CAPACITY {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let slot = capacity.try_reserve().unwrap();
+        let parent_lock = writes
+            .lock_sandbox_until(&sandbox_id, deadline)
+            .await
+            .unwrap();
+        let epoch = capacity.checkout_client().unwrap();
+        let raw_session = epoch.client().start_session().await.unwrap();
+        let permit = admission
+            .admit_member("member-bounded", deadline, "bounded_quarantine")
+            .await
+            .unwrap();
+        let admitted = super::AdmittedTransaction::new(permit, &raw_session);
+        super::TERMINAL_CLEANUP
+            .scope(cleanups.clone(), async {
+                let (mut session, scope) = super::QuarantinedSession::with_admission(
+                    raw_session,
+                    epoch,
+                    slot,
+                    Some(admitted),
+                );
+                scope
+                    .run(async {
+                        session.arm();
+                        session.quarantine();
+                    })
+                    .await;
+            })
+            .await;
+        drop(parent_lock);
+    }
+    if started_kills.load(Ordering::SeqCst) < CAPACITY {
+        both_stalled.notified().await;
+    }
+    assert_eq!(capacity.retained_sessions(), CAPACITY);
+    assert_eq!(capacity.active_cleanup_tasks(), CAPACITY);
+    assert_eq!(capacity.available_slots(), 0);
+
+    // 4 excess callers must fail IMMEDIATELY with QuarantineCapacityExhausted
+    // without waiting, starting transactions, or hoarding permits/parent locks.
+    let excess_started = Instant::now();
+    let outcomes: Vec<_> = (0..4).map(|_| capacity.try_reserve()).collect();
+    let excess_elapsed = excess_started.elapsed();
+    assert!(
+        outcomes
+            .iter()
+            .all(|result| matches!(result, Err(super::QuarantineCapacityExhausted))),
+        "excess callers must fail immediately with QuarantineCapacityExhausted"
+    );
+    assert!(
+        excess_elapsed < Duration::from_millis(50),
+        "excess callers must fail immediately: elapsed={excess_elapsed:?}"
+    );
+    assert_eq!(capacity.peak_retained_sessions(), CAPACITY);
+    assert_eq!(capacity.peak_cleanup_tasks(), CAPACITY);
+    assert_eq!(capacity.retained_sessions(), CAPACITY);
+    assert_eq!(capacity.active_cleanup_tasks(), CAPACITY);
+
+    // Caller permits and parent Sandbox locks remain promptly acquirable.
+    let permit = admission
+        .admit_member(
+            "member-bounded",
+            tokio::time::Instant::now() + Duration::from_millis(50),
+            "sibling",
+        )
+        .await
+        .expect("MemberPermit must be released promptly");
+    drop(permit);
+    let parent = writes
+        .lock_sandbox_until(
+            &sandbox_id,
+            tokio::time::Instant::now() + Duration::from_millis(50),
+        )
+        .await
+        .expect("parent Sandbox lock must be released promptly");
+    drop(parent);
+
+    // Release stalled kills and verify full cleanup capacity recovery.
+    let _ = release_tx.send(true);
+    let tasks = std::mem::take(&mut *cleanups.lock().unwrap());
+    assert_eq!(tasks.len(), CAPACITY);
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(capacity.retained_sessions(), 0);
+    assert_eq!(capacity.active_cleanup_tasks(), 0);
+    assert_eq!(capacity.available_slots(), CAPACITY);
+    assert_eq!(capacity.peak_retained_sessions(), CAPACITY);
+    assert_eq!(capacity.peak_cleanup_tasks(), CAPACITY);
+    assert_eq!(capacity.epoch_rotations(), 0);
+
+    let recovered_a = capacity
+        .try_reserve()
+        .expect("slot 1 recovers after cleanup");
+    let recovered_b = capacity
+        .try_reserve()
+        .expect("slot 2 recovers after cleanup");
+    drop((recovered_a, recovered_b));
+}
+
 struct Fixture {
     admin: Client,
     client: Client,

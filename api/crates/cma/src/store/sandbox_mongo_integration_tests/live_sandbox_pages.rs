@@ -12,7 +12,11 @@ async fn live_sandbox_pages_filter_retirement_and_owner_before_limit_and_lookahe
     let mut retiring = sandbox("sbx_03");
     retiring.name = retiring.id.to_string();
     retiring.status = SandboxStatus::Retiring;
-    retiring.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
+    retiring.hydrate_operation_lease(Some(super::common_fixtures::operation_lease(
+        retiring.id.as_str(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        NOW,
+    )));
     store.create_sandbox(retiring).await.unwrap();
     let mut other = sandbox("sbx_05");
     other.owner = SubjectId::new("another-owner");

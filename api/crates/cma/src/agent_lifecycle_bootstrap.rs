@@ -1,5 +1,6 @@
 //! Reserve the exact lifecycle hierarchy before runtime preparation completes.
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Agent, SandboxOrigin, WorkspaceOrigin, WorkspaceServiceError};
 use layer2_core::WorkspaceId;
 
@@ -11,6 +12,7 @@ impl InlineAgentLifecycle {
         sandbox_profile: &SandboxProfileRef,
         workspace_profile: &WorkspaceProfileRef,
         operation_id: &str,
+        lifecycle_token: Option<&str>,
     ) -> Result<WorkspaceId, AgentLifecycleProvisioningError> {
         let sandbox = self
             .sandbox
@@ -38,23 +40,46 @@ impl InlineAgentLifecycle {
                 "Sandbox provisioning failed".into(),
             ));
         }
-        if let Some(id) = self
-            .recorded_bootstrap_workspace(caller, sandbox_id, workspace_profile)
-            .await?
-        {
+        let cold_create = sandbox.status == SandboxStatus::Provisioning
+            && sandbox
+                .operation_lease()
+                .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox);
+        let existing = if cold_create {
+            None
+        } else {
+            self.recorded_bootstrap_workspace(caller, sandbox_id, workspace_profile)
+                .await?
+        };
+        if let Some(id) = existing {
             return Ok(id);
         }
-        // This uses the same profile index as the Sandbox provisioning worker.
-        // Its atomic admission returns the existing reservation on replay.
+        // Cold replay must check the persisted Bootstrap ID under the admission lock
+        // before this ID can reach Agent admission.
         let result = self
             .workspaces
-            .create_profile_workspace(&sandbox, workspace_profile, 0)
+            .create_profile_workspace_with_claim(
+                &sandbox,
+                workspace_profile,
+                0,
+                lifecycle_token.map(|token| (operation_id, token)),
+            )
             .await;
         match result {
             Ok(workspace) => Ok(workspace.id),
             Err(WorkspaceServiceError::SandboxNotReady) => {
                 // The provisioning worker may have admitted the same origin
                 // and activated its parent after our initial read.
+                if cold_create
+                    && self
+                        .sandbox
+                        .read(caller, sandbox_id)
+                        .await
+                        .map_err(sandbox_error)?
+                        .status
+                        != SandboxStatus::Active
+                {
+                    return Err(workspace_error(WorkspaceServiceError::SandboxNotReady));
+                }
                 self.recorded_bootstrap_workspace(caller, sandbox_id, workspace_profile)
                     .await?
                     .ok_or_else(|| {

@@ -54,7 +54,7 @@ async fn overlapping_organization_reads_share_verification_but_keep_memberships_
     tokio::time::timeout(Duration::from_secs(2), &mut requests)
         .await
         .unwrap();
-    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         fixture.control.introspection_calls.load(Ordering::SeqCst),
         1
@@ -67,7 +67,7 @@ async fn overlapping_organization_reads_share_verification_but_keep_memberships_
     fixture.control.reply.write().await.1 = json!({"your_role":"viewer"});
     let next = fixture.lookup("org-a").await.unwrap();
     assert_eq!(next.memberships[0].role, OrganizationRole::Viewer);
-    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         fixture.control.introspection_calls.load(Ordering::SeqCst),
         2
@@ -79,7 +79,7 @@ async fn overlapping_organization_reads_share_verification_but_keep_memberships_
         fixture.lookup("org-a").await,
         Err(MembershipError::Unavailable)
     );
-    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         fixture.control.introspection_calls.load(Ordering::SeqCst),
         3

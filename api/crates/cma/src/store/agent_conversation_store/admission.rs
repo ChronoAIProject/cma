@@ -141,3 +141,111 @@ pub(super) async fn validate_and_fence(
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     }
 }
+
+pub(super) async fn require_current_replay(
+    store: &MongoSandboxStore,
+    id: &layer2_core::ids::AgentId,
+    authority: Option<super::publication::ReplayAuthority<'_>>,
+    owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
+    next: &layer2_core::sandbox::store::AgentMessageCheckpoint,
+) -> Result<(), SandboxStoreError> {
+    use crate::store::agent_log_segments::{
+        conversation as scoped, transaction_scope::TransactionScope,
+    };
+    use crate::store::agent_ownership::{
+        admission::{store_deadline, AdmittedOpenError},
+        FenceError,
+    };
+    use crate::store::agents::read_agent;
+    use crate::store::sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS};
+    use crate::store::transaction_terminal::with_member_permit;
+
+    if authority.is_none() && store.agent_ownership.is_none() {
+        return Ok(());
+    }
+    let member = owner
+        .map(|owner| owner.instance_id.clone())
+        .or_else(|| store.admitted_owner_member(id));
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut last_transient = None;
+    for attempt in 0..TRANSACTION_ATTEMPTS {
+        super::contention::backoff(attempt).await;
+        let (mut session, admission) = match store
+            .open_admitted_session(
+                member.as_deref(),
+                store_deadline(),
+                "agent_checkpoint_replay",
+            )
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ));
+            }
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
+                last_transient = Some(error.to_string());
+                continue;
+            }
+            Err(AdmittedOpenError::Driver(error)) => return Err(unavailable(error)),
+        };
+        let outcome = with_member_permit(admission, async {
+            let mut scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    return Ok(false);
+                }
+                Err(error) => return Err(unavailable(error)),
+            };
+            let result = async {
+                match scoped::fence_checkpoint_writer(store, id, owner, &mut scope).await {
+                    Ok(()) => {}
+                    Err(FenceError::Driver(error)) if is_transient(&error) => {
+                        last_transient = Some(error.to_string());
+                        return Ok(false);
+                    }
+                    Err(error) => return Err(error.into_store()),
+                }
+                if let Some(authority) = authority {
+                    let row = match scope
+                        .find_one(&store.agents, doc! {"_id": id.as_str()})
+                        .await
+                    {
+                        Ok(Some(row)) => row,
+                        Ok(None) => return Err(SandboxStoreError::NotFound),
+                        Err(error) if is_transient(&error) => {
+                            last_transient = Some(error.to_string());
+                            return Ok(false);
+                        }
+                        Err(error) => return Err(unavailable(error)),
+                    };
+                    let actual = read_agent(&row)?;
+                    let saved =
+                        super::checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
+                    super::publication::require_checkpoint_replay(
+                        authority, &actual, &row, &saved, next,
+                    )?;
+                    super::publication::replay_at_anchor(
+                        Some(&saved),
+                        next,
+                        authority.repair_anchor,
+                    )?
+                    .ok_or(SandboxStoreError::Conflict)?;
+                }
+                Ok(true)
+            }
+            .await;
+            // This transaction only checks authority. Its fence writes need no publication.
+            let _ = scope.release().abort_guarded().await;
+            result
+        })
+        .await?;
+        if outcome {
+            return Ok(());
+        }
+    }
+    Err(super::contention::exhausted(last_transient))
+}

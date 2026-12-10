@@ -12,12 +12,12 @@ use mongodb::ClientSession;
 use super::super::{
     agent_log::read_entry,
     agents::read_agent,
+    resource_access::snapshot_lineage::SandboxReader,
     resource_access::{records, ReadError},
     sandbox_mongo::{
         MongoSandboxStore, AGENT_LOG, RESOURCE_POLICIES, RESOURCE_SHARES, SANDBOXES, WORKSPACES,
         WORKTREES,
     },
-    sandboxes::read_sandbox,
     workspaces::read_workspace,
     worktrees::read_worktree,
 };
@@ -110,6 +110,7 @@ pub(super) async fn read(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut ClientSession,
+    read_parent: SandboxReader,
 ) -> Result<Option<AgentProvenanceSnapshot>, ReadError> {
     let mut cursor = store
         .agents
@@ -120,12 +121,13 @@ pub(super) async fn read(
         return Err(ResourceAccessStoreError::NotFound.into());
     }
     let row = cursor.deserialize_current()?;
-    decode(id, &row).map_err(Into::into)
+    decode(id, &row, read_parent).map_err(Into::into)
 }
 
 fn decode(
     id: &AgentId,
     row: &Document,
+    read_parent: SandboxReader,
 ) -> Result<Option<AgentProvenanceSnapshot>, ResourceAccessStoreError> {
     let corrupt = || ResourceAccessStoreError::Corrupt;
     let agent = row.get_document("agent").map_err(|_| corrupt())?;
@@ -151,7 +153,7 @@ fn decode(
     let workspace =
         read_workspace(single(row, "workspace")?.ok_or_else(corrupt)?).map_err(|_| corrupt())?;
     let sandbox =
-        read_sandbox(single(row, "sandbox")?.ok_or_else(corrupt)?).map_err(|_| corrupt())?;
+        read_parent(single(row, "sandbox")?.ok_or_else(corrupt)?).map_err(|_| corrupt())?;
     let lineage = ResourceLineage {
         sandbox,
         workspace: Some(workspace),

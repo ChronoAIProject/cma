@@ -1,6 +1,8 @@
 use super::*;
 use axum::{extract::Request, http::HeaderValue, middleware::Next, response::Response};
 use futures_util::future::join_all;
+use layer2_core::agent_ownership::{MembershipUpdate, WorkScope};
+use layer2_core::operation_keys::SHARD_BUCKET_COUNT;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -94,6 +96,9 @@ pub(super) async fn measure_window(
     let before = meter.checkouts.load(Ordering::SeqCst);
     let cpu = cpu_seconds();
     let started = Instant::now();
+    // Both policies must inspect the same population to measure the cost of
+    // deferring foreign ownership. Each fixture manager scans every bucket.
+    let buckets: Vec<_> = (0..SHARD_BUCKET_COUNT).collect();
     let background = async {
         let mut sweep_windows = Vec::new();
         for index in 0..8 {
@@ -117,14 +122,29 @@ pub(super) async fn measure_window(
                         } else {
                             &manager.baseline
                         };
+                        let buckets = &buckets;
                         async move {
+                            let membership = manager.coordinator.subscribe_membership();
+                            let placement_revision = match &*membership.borrow() {
+                                MembershipUpdate::Confirmed(view) => view.routing_generation,
+                                MembershipUpdate::Unavailable { .. } => {
+                                    panic!("measurement requires confirmed membership")
+                                }
+                            };
+                            let scope = WorkScope {
+                                member_instance_id: &manager.coordinator.instance_id,
+                                protocol: PROTOCOL_VERSION,
+                                buckets,
+                                placement_revision,
+                            };
+                            let connections = worker.scoped_connections(manager.store.clone());
                             let mut sweep = ConnectionSweep::default();
                             let mut slices = 0;
                             loop {
                                 slices += 1;
                                 assert!(slices <= 50, "reconciliation must complete the cohort");
-                                if worker
-                                    .reconcile_connection_slice(SystemTime::now(), &mut sweep)
+                                if connections
+                                    .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
                                     .await
                                     .unwrap()
                                 {

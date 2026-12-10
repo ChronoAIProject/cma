@@ -30,18 +30,34 @@ mod adoption_routing;
 #[path = "backend_owner_reopen_tests.rs"]
 mod owner_reopen;
 
+#[path = "backend_native_keyless_tests.rs"]
+mod native_keyless;
+
 struct StatusTransport {
     state: Arc<Mutex<State>>,
     client: AgentSandboxClient,
     calls: AtomicUsize,
     replace_volume: AtomicBool,
     after_status: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    native_digests: Mutex<Vec<String>>,
 }
 #[async_trait::async_trait]
 impl HostedControlTransport for StatusTransport {
     async fn bind_runtime(&self, _: &RuntimeHandle, sandbox: &str) -> Result<()> {
         assert_eq!(sandbox, "sbx_one");
         Ok(())
+    }
+    async fn bind_native_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox: &str,
+        request_sha256: &str,
+    ) -> Result<()> {
+        self.native_digests
+            .lock()
+            .unwrap()
+            .push(request_sha256.into());
+        self.bind_runtime(handle, sandbox).await
     }
     async fn exchange(
         &self,
@@ -68,8 +84,6 @@ impl HostedControlTransport for StatusTransport {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: request.sandbox_id,
@@ -80,16 +94,14 @@ impl HostedControlTransport for StatusTransport {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 0,
+            owner_watermark: None,
         }))
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("status only")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
@@ -113,64 +125,13 @@ async fn inspection_fixture_with_home_authority(
 ) -> InspectionFixture {
     let bound = bound(explicit_policy).await;
     let home = adopted(&bound.fixture, &bound.claim).await;
-    let transport = Arc::new(StatusTransport {
-        state: bound.fixture.state.clone(),
-        client: client(&bound.fixture, false),
-        calls: AtomicUsize::new(0),
-        replace_volume: AtomicBool::new(false),
-        after_status: Mutex::new(None),
-    });
-    let backend = Arc::new(AgentSandboxBackend::new(
-        client(&bound.fixture, false),
-        transport.clone(),
-    ));
+    let (adapter, backend, transport, spec) =
+        native_keyless::status_stack(&bound.fixture, &home, authority);
     assert_eq!(
         backend.provision(bound.request.clone()).await.unwrap(),
         bound.runtime
     );
-    let config = super::super::super::tests::spec();
-    let adapter = CodexAdapter::new(
-        backend.clone(),
-        CodexSandboxSpec {
-            deployment: HostedDeployment {
-                image: config.image.clone(),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    )
-    .with_home_volumes(Arc::new(
-        crate::RoutedHomeVolumes::new(
-            None,
-            Some((
-                Arc::new(
-                    NativeHomeVolumes::new(
-                        bound.fixture.kubernetes.clone(),
-                        bound.fixture.client.config.clone(),
-                        authority,
-                    )
-                    .unwrap(),
-                ),
-                home.request.policy.clone(),
-            )),
-        )
-        .unwrap(),
-    ));
-    let adoption = RuntimeAdoptionRequest::new(
-        1,
-        bound.runtime.clone(),
-        SandboxSpec {
-            sandbox_id: home.request.sandbox_id.clone(),
-            runtime_image: Some(config.image.uri),
-            created_by: Some("cma-test".into()),
-            home_volume: Some(Box::new(home.clone())),
-            capacity: SandboxCapacity {
-                cpu_millis: config.cpu_millis,
-                memory_mib: config.memory_mib,
-            },
-            ..Default::default()
-        },
-    );
+    let adoption = RuntimeAdoptionRequest::new(1, bound.runtime.clone(), spec);
     bound.fixture.state.lock().unwrap().calls.clear();
     InspectionFixture {
         bound,
@@ -202,7 +163,7 @@ async fn native_proof_context_with_routed_home_accepts_only_configured_authority
     assert_eq!(inspected.observation.handle, fixture.bound.runtime);
     assert!(inspected.status.unwrap().credential_ready);
     assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(read_count(&fixture), 13);
+    assert_eq!(read_count(&fixture), 10);
 
     let foreign = inspection_fixture_with_home_authority(false, "different-cluster").await;
     assert!(matches!(
@@ -231,7 +192,7 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
     // rollback returns to the original pool image. The combined path shares that read.
     assert_eq!(
         read_count(&fixture),
-        30,
+        23,
         "adoption and status each repeat exact authority after their response"
     );
     fixture.bound.fixture.state.lock().unwrap().calls.clear();
@@ -245,8 +206,8 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
     assert!(inspected.status.unwrap().credential_ready);
     assert_eq!(
         read_count(&fixture),
-        13,
-        "4 authority + 2 dispatch + 4 post-status authority + 3 home reads"
+        10,
+        "4 authority + 2 dispatch + 4 post-status authority"
     );
     fixture.bound.fixture.state.lock().unwrap().calls.clear();
     fixture
@@ -257,7 +218,7 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
         .unwrap();
     assert_eq!(
         read_count(&fixture),
-        13,
+        10,
         "next operation must acquire all fresh evidence again"
     );
     assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 3);
@@ -439,13 +400,10 @@ async fn native_proof_reads_all_four_known_resources_in_one_round() {
     let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
         assert_eq!(request.method(), http::Method::GET);
         let path = request.uri().path().to_owned();
-        let body = if path == "/api/v1/namespaces/cma-test/pods" {
-            json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[rows[POD].clone()]})
-        } else {
-            rows.get(&path)
-                .expect("exact persisted resource name")
-                .clone()
-        };
+        let body = rows
+            .get(&path)
+            .expect("exact persisted resource name")
+            .clone();
         let gate = gate.clone();
         recorded.fetch_add(1, Ordering::SeqCst);
         async move {

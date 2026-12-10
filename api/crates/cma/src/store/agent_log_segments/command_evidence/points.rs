@@ -107,11 +107,7 @@ async fn read_audit_tail(
         AuditTail::Verified(rows) => {
             // The catalog is read outside the data snapshot. Keep checking
             // the index even when all selected rows came from the snapshot.
-            super::super::source_keys::require_index(
-                &store.client.database(&store.agent_log.namespace().db),
-                None,
-            )
-            .await?;
+            super::super::source_keys::require_index_cached(store, None).await?;
             for seq in requested.range((head.active_start_seq as u64)..) {
                 retain(rows.get(seq).ok_or_else(corrupt)?.clone())?;
             }

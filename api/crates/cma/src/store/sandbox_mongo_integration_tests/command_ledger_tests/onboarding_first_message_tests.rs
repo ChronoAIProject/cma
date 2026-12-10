@@ -1,9 +1,6 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
-use layer2_core::sandbox::{
-    AgentOperationService, AgentWorkAuthority, FirstMessageDelivery, FirstMessageDispatchOutcome,
-    FirstMessagePurpose, FirstMessageRecord,
-};
+use layer2_core::sandbox::{FirstMessageDelivery, FirstMessagePurpose, FirstMessageRecord};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, ConversationInputSender, PromptResponse, TurnStopReason};
 use std::time::{Duration, SystemTime};
@@ -18,7 +15,11 @@ mod legacy;
 mod lifecycle;
 #[path = "onboarding_first_message_tests/owner_lifecycle_stop.rs"]
 mod owner_lifecycle_stop;
-use fixture::{owner_context, Fixture};
+#[path = "onboarding_first_message_tests/replacement_stream.rs"]
+mod replacement_stream;
+#[path = "onboarding_first_message_tests/retained_setup.rs"]
+mod retained_setup;
+use fixture::Fixture;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -248,4 +249,21 @@ async fn onboarding_first_message_survives_slow_startup() {
     );
     assert_eq!(f.sends.load(Ordering::SeqCst), 1);
     f.close().await;
+}
+
+fn owner_context(subject: SubjectId) -> CallerContext {
+    CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(
+            subject.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        ),
+        credential: CredentialContext {
+            issuer: "https://identity.test".into(),
+            subject: subject.clone(),
+            credential_id: "fixture".into(),
+        },
+        actor: ResourceActor::Human { subject },
+        memberships: vec![],
+    }
 }

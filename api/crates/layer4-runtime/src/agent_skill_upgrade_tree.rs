@@ -1,13 +1,20 @@
 //! Compare paths, entry types and bytes; remount policy and umask are not content identity.
-use super::{conflict, io, MARKER};
-use crate::{agent_filesystem::io as fd, config::RuntimeConfig, failure::Result};
-use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use super::{
+    conflict, io,
+    preparation::{DirectoryIdentity, Stage},
+    MARKER,
+};
+use crate::{
+    agent_filesystem::io as fd, agent_skill_install::rename_new_at, config::RuntimeConfig,
+    failure::Result,
+};
+use layer3_adapter::{AgentSkill, AgentSkillInstallReceipt};
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::CString,
     fs::{File, OpenOptions},
-    io::Read as _,
+    io::{self as std_io, Read as _},
     os::{
         fd::AsRawFd as _,
         unix::fs::{MetadataExt as _, OpenOptionsExt as _},
@@ -15,7 +22,7 @@ use std::{
     path::Path,
 };
 
-pub(super) fn directory(path: &Path) -> Result<File> {
+pub(crate) fn directory(path: &Path) -> Result<File> {
     // Open every ancestor separately so even an intermediate symlink is refused.
     let mut current = OpenOptions::new()
         .read(true)
@@ -38,19 +45,46 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(current)
 }
 
+#[cfg(test)]
 pub(super) fn receipt_matches(path: &Path, expected: &AgentSkillInstallReceipt) -> Result<bool> {
     let directory = directory(path)?;
-    match fd::stat(&directory, MARKER) {
-        Ok(_) => {
-            let bytes = fd::read_regular(&directory, MARKER, 4096)
-                .map_err(|_| conflict("invalid installation receipt"))?;
-            Ok(serde_json::from_slice::<AgentSkillInstallReceipt>(&bytes)
-                .ok()
-                .as_ref()
-                == Some(expected))
-        }
-        Err(_) => Ok(false),
+    Ok(read_receipt(&directory)?.as_ref() == Some(expected))
+}
+
+pub(crate) fn read_receipt(directory: &File) -> Result<Option<AgentSkillInstallReceipt>> {
+    let file = match crate::agent_attachment::open_at(
+        directory,
+        MARKER,
+        libc::O_RDONLY | libc::O_NONBLOCK,
+        0,
+    ) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std_io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(conflict("invalid installation receipt")),
+    };
+    let metadata = file.metadata().map_err(io)?;
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 4096 {
+        return Err(conflict("invalid installation receipt"));
     }
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes).map_err(io)?;
+    if bytes.len() > 4096 {
+        return Err(conflict("invalid installation receipt"));
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| conflict("invalid installation receipt"))
+}
+
+pub(crate) fn require_directory(current: &File, expected: &File) -> Result<()> {
+    if DirectoryIdentity::from_file(current)? != DirectoryIdentity::from_file(expected)? {
+        return Err(conflict("skill directory custody changed"));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_child(parent: &File, name: &str, expected: &File) -> Result<()> {
+    require_directory(&child_directory(parent, name)?, expected)
 }
 pub(super) struct Tree {
     entries: BTreeMap<String, Option<String>>,
@@ -66,12 +100,12 @@ impl Tree {
     }
 }
 pub(super) fn prove_previous(
-    expected: &Path,
-    target: &Path,
+    expected: &File,
+    target: &File,
     receipt: Option<&AgentSkillInstallReceipt>,
-) -> Result<Tree> {
-    let expected = snapshot(expected, None)?;
-    let mut actual = snapshot(target, receipt)?;
+) -> Result<(Tree, String)> {
+    let expected = snapshot_open(expected, None)?;
+    let mut actual = snapshot_open(target, receipt)?;
     if expected
         .entries
         .iter()
@@ -85,22 +119,132 @@ pub(super) fn prove_previous(
     // Additional regular content (including runtime caches) is retained in the
     // exchanged old tree outside discovery, never deleted or copied into the new version.
     actual.has_extra = actual.entries.len() != expected.entries.len();
-    Ok(actual)
+    Ok((actual, expected.digest()))
 }
-pub(super) fn digest(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<String> {
-    Ok(snapshot(path, receipt)?.digest())
+
+pub(super) fn digest_open(
+    directory: &File,
+    receipt: Option<&AgentSkillInstallReceipt>,
+) -> Result<String> {
+    Ok(snapshot_open(directory, receipt)?.digest())
 }
-fn snapshot(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
-    let directory = directory(path)?;
+
+fn snapshot_open(directory: &File, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
     let mut tree = BTreeMap::new();
     let mut entries = 0usize;
     let mut bytes = 0u64;
-    walk(&directory, "", receipt, &mut tree, &mut entries, &mut bytes)?;
+    walk(directory, "", receipt, &mut tree, &mut entries, &mut bytes)?;
     Ok(Tree {
         entries: tree,
         bytes,
         has_extra: false,
     })
+}
+
+pub(crate) async fn install_staged_archive(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    skill: &AgentSkill,
+    reservation: &Stage,
+    entry: &str,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<File> {
+    let staged = reservation.open()?;
+    let private = directory(&config.state_root)?;
+    // The shared extractor uses paths. Receive the archive in private runtime
+    // state outside the Agent Home, then transfer it through held descriptors.
+    let scratch_name = reservation.extraction_name();
+    let scratch = reservation.create_private_entry(&private, &scratch_name, "extract")?;
+    let result = async {
+        let scratch_path = config.state_root.join(&scratch_name);
+        crate::skills::install_prepared(config, client, skill, &scratch_path.join("archive"))
+            .await?;
+        check()?;
+        reservation.require_current()?;
+        require_directory(&directory(&config.state_root)?, &private)?;
+        require_child(&private, &scratch_name, &scratch)?;
+        let archive = child_directory(&scratch, "archive")?;
+        reservation.remember_entry(entry, &archive)?;
+        let candidate = match rename_new_at(
+            scratch.as_raw_fd(),
+            Path::new("archive"),
+            staged.as_raw_fd(),
+            Path::new(entry),
+        ) {
+            Ok(()) => archive,
+            Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
+                reservation.forget_entry(entry)?;
+                let (private_home, copy_name) = reservation.copy_location(entry);
+                let destination =
+                    reservation.create_private_entry(private_home, &copy_name, entry)?;
+                copy_archive(&archive, &destination)?;
+                reservation.require_current()?;
+                require_child(private_home, &copy_name, &destination)?;
+                rename_new_at(
+                    private_home.as_raw_fd(),
+                    Path::new(&copy_name),
+                    staged.as_raw_fd(),
+                    Path::new(entry),
+                )
+                .map_err(io)?;
+                private_home.sync_all().map_err(io)?;
+                destination
+            }
+            Err(error) => return Err(io(error)),
+        };
+        staged.sync_all().map_err(io)?;
+        reservation.require_current()?;
+        require_child(&staged, entry, &candidate)?;
+        Ok(candidate)
+    }
+    .await;
+    if let Err(error) = reservation.clean_extraction() {
+        tracing::warn!(code = %error.code, "private skill extraction cleanup failed");
+    }
+    result
+}
+
+fn create_directory(parent: &File, name: &str) -> Result<File> {
+    let component = CString::new(name)
+        .map_err(std_io::Error::other)
+        .map_err(io)?;
+    // SAFETY: the pathname is a single component beneath the held parent.
+    if unsafe { libc::mkdirat(parent.as_raw_fd(), component.as_ptr(), 0o700) } != 0 {
+        return Err(io(std_io::Error::last_os_error()));
+    }
+    child_directory(parent, name)
+}
+
+fn copy_archive(source: &File, destination: &File) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for name in fd::names(source)? {
+        if let Some(subdirectory) = open_entry(source, &name)? {
+            copy_archive(&subdirectory, &create_directory(destination, &name)?)?;
+        } else {
+            let mut input = fd::open_at(source, &name, libc::O_RDONLY, 0)?;
+            let metadata = input.metadata().map_err(io)?;
+            if !metadata.is_file() || metadata.nlink() != 1 {
+                return Err(conflict(
+                    "private skill archive contains an unexpected entry",
+                ));
+            }
+            let mut output = fd::open_at(
+                destination,
+                &name,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                0o600,
+            )?;
+            std_io::copy(&mut input, &mut output).map_err(io)?;
+            output
+                .set_permissions(std::fs::Permissions::from_mode(metadata.mode() & 0o777))
+                .map_err(io)?;
+            output.sync_all().map_err(io)?;
+        }
+    }
+    destination
+        .set_permissions(source.metadata().map_err(io)?.permissions())
+        .map_err(io)?;
+    destination.sync_all().map_err(io)
 }
 fn walk(
     directory: &File,
@@ -207,33 +351,50 @@ fn walk(
     Ok(())
 }
 
+pub(super) fn child_directory(parent: &File, name: &str) -> Result<File> {
+    fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)
+}
+
 pub(super) fn exchange(
-    config: &RuntimeConfig,
-    request: &AgentSkillInstallRequest,
-    stage: &Path,
+    parent: &File,
+    staged: &File,
+    target: &str,
+    installed: &File,
+    candidate: &File,
 ) -> Result<()> {
-    let parent = directory(&crate::agent_skill_install::root(config, request)?)?;
-    let staged = directory(stage)?;
-    let source = CString::new("new").expect("literal");
-    let target =
-        CString::new(request.skill.id.as_str()).map_err(|_| conflict("invalid skill id"))?;
+    require_child(staged, "new", candidate)?;
+    require_child(parent, target, installed)?;
+    let name = CString::new(target).map_err(|_| conflict("invalid skill id"))?;
+    exchange_entries(staged, c"new", parent, &name).map_err(io)?;
+    require_child(staged, "new", installed)?;
+    require_child(parent, target, candidate)
+}
+
+pub(crate) fn exchange_entries(
+    source_parent: &File,
+    source: &std::ffi::CStr,
+    target_parent: &File,
+    target: &std::ffi::CStr,
+) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_EXCHANGE,
         )
     };
     #[cfg(target_os = "macos")]
+    // SAFETY: the caller supplies two live directory descriptors and names.
     let result = unsafe {
         libc::renameatx_np(
-            staged.as_raw_fd(),
+            source_parent.as_raw_fd(),
             source.as_ptr(),
-            parent.as_raw_fd(),
+            target_parent.as_raw_fd(),
             target.as_ptr(),
             libc::RENAME_SWAP,
         )
@@ -241,7 +402,18 @@ pub(super) fn exchange(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
     if result != 0 {
-        return Err(io(std::io::Error::last_os_error()));
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+pub(super) fn open_entry(parent: &File, name: &str) -> Result<Option<File>> {
+    match fd::stat(parent, name) {
+        Ok(stat) if stat.st_mode & libc::S_IFMT == libc::S_IFDIR => {
+            fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(Some)
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.code == "file_not_found" => Ok(None),
+        Err(error) => Err(error),
+    }
 }

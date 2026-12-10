@@ -171,7 +171,7 @@ impl AgentSandboxPools {
         origin: &NativePoolHomeOrigin,
     ) -> Result<Option<HomeVolumeAttachment>> {
         let original = &origin.claim;
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = model::claim_for_receipt(&self.config, original)?;
         let name = original
             .sandbox_name
             .as_deref()

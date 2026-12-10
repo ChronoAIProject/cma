@@ -20,7 +20,7 @@ pub(super) fn authoring_router(
     Ok(rest::profile_authoring_router(service, public_origin))
 }
 
-pub(super) async fn seed_profiles(
+pub(super) async fn verify_profiles(
     stores: &MongoStores,
     config: &Config,
     policy: &layer1_public::rest::ProfileRoutePolicy,
@@ -42,7 +42,7 @@ pub(super) async fn seed_profiles(
     }
     stores
         .sandbox_profiles
-        .seed_default_profiles(
+        .verify_seeded_profiles(
             &DefaultProfileSpec {
                 cpu_millis: config.default_profiles.cpu_millis,
                 memory_mib: config.default_profiles.memory_mib,

@@ -2,7 +2,7 @@
 use crate::store::agent_log_integrity::{parse_integrity, INTEGRITY_FIELD};
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer2_core::sandbox::Agent;
 use mongodb::bson::Document;
 
 #[derive(Clone, Copy)]
@@ -82,9 +82,9 @@ pub(in super::super) fn read(
     if let Some(retry) = close_retry {
         retry.verification(decision);
     }
-    if let ScanCaller::CapacitySettlement(step) = caller {
+    if matches!(caller, ScanCaller::CapacitySettlement(_)) {
         metrics::counter!("cma_agent_capacity_settlement_reads_total",
-            "worker_step" => step.operation_name(), "decision" => decision.label())
+            "worker_step" => caller.worker_step(), "decision" => decision.label())
         .increment(1);
     }
 }
@@ -95,20 +95,24 @@ pub(in super::super) enum Verification {
     SkippedConflictReuse,
 }
 
-pub(in super::super) fn record(step: AgentWorkStep, verification: Verification) {
+pub(in super::super) fn record(caller: ScanCaller, verification: Verification) {
     let outcome = match verification {
         Verification::CompletedFull => "completed_full",
         Verification::SkippedProof => "skipped_proof",
         Verification::SkippedConflictReuse => "skipped_conflict_reuse",
     };
     metrics::counter!("cma_agent_retry_audits_total",
-        "worker_step" => step.operation_name(), "outcome" => outcome)
+        "worker_step" => caller.worker_step(), "outcome" => outcome)
     .increment(1);
 }
 
 /// Called only after the authoritative trusted-summary check chose a fallback.
 /// Reuse its parser for classification; telemetry never grants bounded access.
-pub(in super::super) fn fallback(agent: &Agent, row: &Document) -> Result<(), SandboxStoreError> {
+pub(in super::super) fn fallback(
+    caller: ScanCaller,
+    agent: &Agent,
+    row: &Document,
+) -> Result<(), SandboxStoreError> {
     let reason = match parse_integrity(row)? {
         None if row.contains_key(INTEGRITY_FIELD) => "unsupported",
         None => "missing",
@@ -121,7 +125,7 @@ pub(in super::super) fn fallback(agent: &Agent, row: &Document) -> Result<(), Sa
         Some(_) => "untrusted",
     };
     metrics::counter!("cma_agent_retry_audit_fallbacks_total",
-        "worker_step" => agent.work.step.operation_name(), "reason" => reason)
+        "worker_step" => caller.worker_step(), "reason" => reason)
     .increment(1);
     Ok(())
 }
@@ -129,6 +133,7 @@ pub(in super::super) fn fallback(agent: &Agent, row: &Document) -> Result<(), Sa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
 
     #[test]
     fn close_retry_exports_empty_exposure_and_separate_verification_decisions() {
@@ -137,7 +142,7 @@ mod tests {
         let _observation = metrics::set_default_local_recorder(&recorder);
         CloseRetry::initialize(false);
         CloseRetry::initialize(true);
-        let caller = ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess);
+        let caller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
         let off = CloseRetry::observe(false, true);
         read(caller, Some(off), ReadDecision::FlagDisabled);
         let on = CloseRetry::observe(true, true);
@@ -194,7 +199,7 @@ mod tests {
             (ReadDecision::ConflictReuse, "conflict_reuse"),
         ] {
             read(
-                ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
+                ScanCaller::CapacitySettlement(MajorOpKind::StopAgent),
                 None,
                 decision,
             );
@@ -206,12 +211,12 @@ mod tests {
                         && line.contains(&format!("decision=\"{label}\""))
                 })
                 .unwrap();
-            assert!(line.contains("worker_step=\"close_process\""), "{line}");
+            assert!(line.contains("worker_step=\"stop_agent\""), "{line}");
             assert!(line.ends_with(" 1"), "{line}");
         }
         let before = metrics.render();
         read(
-            ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess),
+            ScanCaller::WorkerPublication(MajorOpKind::StopAgent),
             None,
             ReadDecision::Proof,
         );

@@ -1,10 +1,10 @@
 use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use std::sync::Arc;
 
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::{SandboxStore, SandboxStoreError};
 use super::{
-    Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase,
-    SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
+    Sandbox, SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
 };
 use crate::{released_runtime::ReleasedLane, Caller, Capability, SandboxId, SubjectId};
 
@@ -26,7 +26,6 @@ pub struct SandboxRuntimeUpdateService {
     store: Arc<dyn SandboxStore>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     recovery: Option<Arc<dyn SandboxUnpublishedRecoveryVerifier>>,
-    automatic_policy: Option<Arc<dyn super::SandboxPolicySource>>,
 }
 
 impl SandboxRuntimeUpdateService {
@@ -50,7 +49,6 @@ impl SandboxRuntimeUpdateService {
             store,
             released,
             recovery: None,
-            automatic_policy: None,
         }
     }
 
@@ -62,43 +60,9 @@ impl SandboxRuntimeUpdateService {
         self
     }
 
-    pub fn with_automatic_policy(mut self, policy: Arc<dyn super::SandboxPolicySource>) -> Self {
-        self.automatic_policy = Some(policy);
-        self
-    }
-
     pub fn machine_scope_blocks(&self, sandbox: &Sandbox) -> bool {
         sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine)
             && !self.store.machine_runtime_update_scope_allows(&sandbox.id)
-    }
-
-    pub async fn automatic_eligibility(
-        &self,
-        sandbox: &Sandbox,
-        target: &str,
-    ) -> Option<Result<(), &'static str>> {
-        let policy = self.automatic_policy.as_ref()?;
-        let reason = if !sandbox.has_managed_runtime_image() {
-            "Automatic updates require a confirmed managed image origin."
-        } else if self.machine_scope_blocks(sandbox) {
-            "Managed Machine runtime updates are disabled for this Sandbox."
-        } else if let Some(reason) = sandbox.daily_runtime_update_blocked_reason() {
-            reason
-        } else if !self.target_is_qualified(sandbox, target) {
-            "An eligible runtime release is unavailable."
-        } else {
-            match policy
-                .automatic_pause_allowed(&crate::rfc3339_at(std::time::SystemTime::now()))
-                .await
-            {
-                Ok(true) => return Some(Ok(())),
-                Ok(false) => {
-                    "Daily runtime updates are disabled or in their enablement grace period."
-                }
-                Err(_) => return None,
-            }
-        };
-        Some(Err(reason))
     }
 
     pub fn latest_version(&self) -> String {
@@ -136,8 +100,7 @@ impl SandboxRuntimeUpdateService {
         }
         if sandbox.unpublished_recovery_candidate() {
             let pinned = sandbox
-                .runtime_update_request()
-                .filter(|request| request.completed_at.is_none())
+                .open_runtime_update_request()
                 .map(|request| request.target_version.as_str());
             return self.recovery.is_some()
                 && self
@@ -149,10 +112,7 @@ impl SandboxRuntimeUpdateService {
         if !sandbox.supports_retained_runtime_update() && !parked_rotation {
             return false;
         }
-        if let Some(request) = sandbox
-            .runtime_update_request()
-            .filter(|r| r.completed_at.is_none())
-        {
+        if let Some(request) = sandbox.open_runtime_update_request() {
             return request.retained_transition.is_none()
                 && request.failure.is_some()
                 && sandbox.work.lease.is_none()
@@ -174,9 +134,7 @@ impl SandboxRuntimeUpdateService {
         if !self.can_update_to(sandbox, latest) {
             return None;
         }
-        let pending = sandbox
-            .runtime_update_request()
-            .filter(|request| request.completed_at.is_none());
+        let pending = sandbox.open_runtime_update_request();
         if sandbox.unpublished_recovery_candidate() {
             let pinned = pending.map(|request| request.target_version.as_str());
             return self.explicit_recovery_target(sandbox, pinned, latest);
@@ -336,11 +294,12 @@ impl SandboxRuntimeUpdateService {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
             let latest = lane.version_in(&released).unwrap_or_default();
-            let pinned = sandbox.runtime_update_request().is_some_and(|request| {
-                request.retained_transition.is_none()
-                    && request.completed_at.is_none()
-                    && request.target_version == target_version
-            });
+            let pinned = sandbox
+                .open_runtime_update_request()
+                .is_some_and(|request| {
+                    request.retained_transition.is_none()
+                        && request.target_version == target_version
+                });
             if !pinned && latest.is_empty() {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
@@ -385,6 +344,16 @@ impl SandboxRuntimeUpdateService {
                 .request_runtime_update(target_version.into(), false, crate::now_rfc3339())
                 .map_err(|_| SandboxRuntimeUpdateError::NotAvailable)?
             {
+                if sandbox
+                    .open_runtime_update_request()
+                    .is_some_and(|request| {
+                        !request.automatic
+                            && request.started_at.is_none()
+                            && request.failure.is_none()
+                    })
+                {
+                    self.store.notify_runtime_update_request(&sandbox);
+                }
                 return Ok(sandbox);
             }
             if self.released.require_current(&released).is_err() {
@@ -399,7 +368,10 @@ impl SandboxRuntimeUpdateService {
                     .await
             };
             match saved {
-                Ok(()) => return Ok(sandbox),
+                Ok(()) => {
+                    self.store.notify_runtime_update_request(&sandbox);
+                    return Ok(sandbox);
+                }
                 Err(SandboxStoreError::Conflict) => {
                     self.released.refresh_after_stale().await;
                     tokio::task::yield_now().await;
@@ -424,16 +396,26 @@ async fn superseded_release(released: &layer3_adapter::ReleasedRuntime) {
 impl Sandbox {
     fn managed_reopen(&self) -> bool {
         self.managed_runtime_lane().is_some()
-            && matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: SandboxImageRotationPhase::ConversationReopen,
-                    ..
-                }) | Some(SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::ConversationReopen,
-                    ..
-                })
-            )
+            && self.in_flight_operation().is_some_and(|lease| {
+                (matches!(
+                    lease.op_kind,
+                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                ) && lease.phase == OpExecPhase::Executing)
+                    || (lease.op_kind == MajorOpKind::UpdateSandboxImage
+                        && lease.phase == OpExecPhase::FencingRollback
+                        && self.open_runtime_update_request().is_some_and(|request| {
+                            request.started_at.is_some() && request.failure.is_some()
+                        }))
+            })
+            && self.runtime.as_ref().is_some_and(|binding| {
+                binding.boot_id.is_some()
+                    && binding.provision_generation
+                        == Some(self.lifecycle.runtime_generation_high_water)
+                    && self.retained_home_recovery().is_some_and(|home| {
+                        self.lifecycle.runtime_generation_high_water > home.source_generation
+                            && home.validate_for(self).is_ok()
+                    })
+            })
     }
 }
 
@@ -441,8 +423,8 @@ fn scoped_explicit_retry(sandbox: &Sandbox) -> bool {
     sandbox.lifecycle.runtime_migration_admission.is_some()
         && (sandbox.unpublished_recovery_candidate()
             || sandbox
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none() && request.failure.is_some()))
+                .open_runtime_update_request()
+                .is_some_and(|request| request.failure.is_some()))
 }
 
 fn store_error(error: SandboxStoreError) -> SandboxRuntimeUpdateError {

@@ -72,3 +72,70 @@ async fn periodic_cleanup_progresses_while_heartbeat_is_unavailable() {
     coordinator.stop_admission();
     running.await.unwrap().unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn membership_refresh_and_peer_expiry_publish_between_heartbeats() {
+    let store = DelayedStore::new(Duration::ZERO);
+    let peer = |id: &str| Member {
+        instance_id: id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "http://fixture.invalid:8080".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+    };
+    store.register(peer("expiring")).await.unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let coordinator = coordinator(store.clone()).await;
+    let mut updates = coordinator.subscribe_membership();
+    let MembershipUpdate::Confirmed(initial) = updates.borrow().clone() else {
+        panic!("registration did not publish a confirmed view");
+    };
+    let running = tokio::spawn(run(coordinator.clone(), |_| std::future::pending()));
+    store.register(peer("new")).await.unwrap();
+    coordinator.request_membership_refresh();
+    coordinator.request_membership_refresh();
+    let requested = tokio::time::timeout(
+        Duration::from_millis(100),
+        updates.wait_for(|update| {
+            matches!(update, MembershipUpdate::Confirmed(view)
+            if view.membership.members.iter().any(|member| member.instance_id == "new"))
+        }),
+    )
+    .await
+    .expect("request waits less than one heartbeat")
+    .unwrap()
+    .clone();
+    let MembershipUpdate::Confirmed(requested) = requested else {
+        panic!("expected refreshed membership");
+    };
+    assert_eq!(requested.sequence, initial.sequence + 1);
+    assert_eq!(requested.valid_until, initial.valid_until);
+    assert!(!store.calls.lock().unwrap().contains_key("membership"));
+
+    let fresh = tokio::time::timeout_at(
+        initial.valid_until + Duration::from_millis(100),
+        updates.wait_for(|update| {
+            matches!(update, MembershipUpdate::Confirmed(view)
+            if view.valid_until > initial.valid_until
+                && !view.membership.members.iter().any(|member| {
+                    member.instance_id == "expiring" && member.is_live(view.membership.now_ms)
+                }))
+        }),
+    )
+    .await
+    .expect("expiry refresh cannot wait for the next heartbeat")
+    .unwrap()
+    .clone();
+    let MembershipUpdate::Confirmed(fresh) = fresh else {
+        panic!("expected a replacement view");
+    };
+    assert!(fresh.routing_generation >= requested.routing_generation + 2);
+    coordinator.stop_admission();
+    running.await.unwrap().unwrap();
+    assert!(matches!(
+        *updates.borrow(),
+        MembershipUpdate::Unavailable { .. }
+    ));
+}

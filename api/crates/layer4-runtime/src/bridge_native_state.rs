@@ -10,6 +10,7 @@ pub(in crate::bridge) struct NativeObservation {
     pub conversation_id: Option<String>,
     pub native_state: Option<ConfirmedAgentState>,
     pending_open: Option<(Value, Option<String>)>,
+    pending_close: Option<Value>,
     uncertain: bool,
     approval: Option<(Value, Vec<String>)>,
 }
@@ -25,6 +26,7 @@ impl NativeObservation {
         self.conversation_id = None;
         self.native_state = None;
         self.pending_open = None;
+        self.pending_close = None;
         self.approval = None;
     }
 
@@ -35,11 +37,12 @@ impl NativeObservation {
             return;
         };
         match value.get("method").and_then(Value::as_str) {
-            Some("session/load" | "session/new") => {
+            Some(method @ ("session/load" | "session/resume" | "session/new")) => {
                 // Loading does not prove that an existing or uncertain prompt
                 // stopped. Once correlation is lost, a later load cannot erase it.
                 if self.uncertain
                     || self.pending_open.is_some()
+                    || self.pending_close.is_some()
                     || matches!(
                         self.native_state,
                         Some(
@@ -56,7 +59,7 @@ impl NativeObservation {
                     self.invalidate();
                     return;
                 };
-                let session = if value["method"] == "session/load" {
+                let session = if method != "session/new" {
                     let Some(session) = session(&value) else {
                         self.invalidate();
                         return;
@@ -88,7 +91,22 @@ impl NativeObservation {
                     self.invalidate();
                 }
             }
-            Some("session/close" | "session/cancel") => self.invalidate(),
+            Some("session/close") => {
+                if !self.uncertain
+                    && self.pending_open.is_none()
+                    && self.pending_close.is_none()
+                    && self.native_state == Some(ConfirmedAgentState::Idle)
+                    && session(&value) == self.conversation_id.as_deref()
+                {
+                    if let Some(id) = value.get("id").filter(|id| valid_call(id)) {
+                        self.clear();
+                        self.pending_close = Some(id.clone());
+                        return;
+                    }
+                }
+                self.invalidate();
+            }
+            Some("session/cancel") => self.invalidate(),
             None => self.answer_permission(&value),
             _ => {}
         }
@@ -133,6 +151,19 @@ impl NativeObservation {
                 self.native_state = Some(ConfirmedAgentState::Idle);
                 self.conversation_id = Some(confirmed);
             } else {
+                self.invalidate();
+            }
+            return;
+        }
+        if self
+            .pending_close
+            .as_ref()
+            .is_some_and(|id| value.get("id") == Some(id))
+        {
+            self.pending_close = None;
+            if value.get("error").is_some()
+                || value.get("result").is_none_or(|result| !result.is_object())
+            {
                 self.invalidate();
             }
             return;
@@ -247,7 +278,11 @@ fn session(value: &Value) -> Option<&str> {
     value
         .pointer("/params/sessionId")
         .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+        .filter(|id| valid_conversation_id(id))
+}
+
+pub(super) fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 1_024 && !id.chars().any(char::is_control)
 }
 
 #[cfg(test)]

@@ -284,7 +284,7 @@ async fn real_unfinished_retirement_stays_unassessed_and_byte_identical() {
     ));
     let journal = Record::started(&fixture.config, &operation)
         .unwrap()
-        .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
+        .completed(&crate::mutation_journal::HistoricalAgentRemoval {
             operation_id: operation.operation_id.clone(),
             request_sha256: operation.request_sha256.clone(),
             agent_id: layer3_adapter::AgentSlot::new("retired"),

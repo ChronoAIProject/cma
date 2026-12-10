@@ -3,8 +3,10 @@
 //! These records are deliberately separate from the public Agent aggregate.
 //! A token identifies an authority; possession alone is never proof it is live.
 
-mod placement;
-pub use placement::candidates;
+pub mod placement;
+pub use placement::{
+    AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
+};
 mod heartbeat_retry;
 mod lease_operation;
 mod policy;
@@ -19,7 +21,10 @@ mod receiver_binding;
 pub mod receiver_diagnostics;
 mod transport;
 pub use coordinator::ForeignReconciliationOwners;
-pub use coordinator::{bounded, OwnershipCoordinator};
+pub use coordinator::{
+    bounded, ConfirmedMembership, LifecycleLeaseClaim, LifecycleResource, MembershipUpdate,
+    OwnershipCoordinator, TrackedLifecycleLease,
+};
 #[cfg(feature = "qualification-hooks")]
 pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
@@ -31,9 +36,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 // The receiver starts its shorter monotonic deadline before this lease is
 // renewed at Mongo. Takeover still requires actual expiry or proved revocation.
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
-pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
+/// Bounded membership liveness TTL for `cma_agent_manager_members`, keeping
+/// hard-kill failover under the 5 s takeover budget even during kubelet backoff.
+pub const MEMBER_LEASE_MS: u64 = 3_600;
+pub const HEARTBEAT_INTERVAL_MS: u64 = 1_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
-pub const MAX_RENEWAL_BATCH: usize = 8;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -120,6 +127,24 @@ pub enum OwnershipError {
     Unavailable(String),
 }
 
+/// Failure of a serving heartbeat with a caller-supplied cutoff.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HeartbeatError {
+    #[error("ownership operation exceeded its deadline")]
+    Deadline,
+    #[error(transparent)]
+    Store(#[from] OwnershipError),
+}
+
+impl HeartbeatError {
+    pub fn into_ownership_error(self) -> OwnershipError {
+        match self {
+            Self::Deadline => OwnershipError::Unavailable(self.to_string()),
+            Self::Store(error) => error,
+        }
+    }
+}
+
 /// The production adapter uses majority writes and transaction fences. A released
 /// owner row retains its epoch forever; acquisition must never reset that counter.
 #[async_trait::async_trait]
@@ -137,14 +162,19 @@ pub trait OwnershipStore: Send + Sync {
         draining: bool,
     ) -> Result<Membership, OwnershipError>;
     /// Use the caller's cutoff for admission, the serving write and its readback.
+    /// Report expiry of that budget as a deadline even when the store observes it first.
     async fn heartbeat_until(
         &self,
         instance_id: &str,
-        _until: tokio::time::Instant,
-    ) -> Result<Membership, OwnershipError> {
-        self.heartbeat(instance_id, false).await
-    }
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError>;
     async fn membership(&self) -> Result<Membership, OwnershipError>;
+    /// Confirm that the exact single-use member ID has expired or is absent.
+    async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {
+        Err(OwnershipError::Unavailable(
+            "member expiry proof is unsupported".into(),
+        ))
+    }
     async fn owner(&self, agent_id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError>;
     /// A page of observations may defer background work. Missing observations
     /// always fall back to ordinary acquisition.
@@ -166,6 +196,25 @@ pub trait OwnershipStore: Send + Sync {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError>;
+    /// Resolve persisted lineage for callers that have only an Agent ID.
+    /// Stores without persisted parents can keep using the ID entry point.
+    async fn placement_target(
+        &self,
+        _agent_id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        Ok(None)
+    }
+    /// Acquire authority for the exact persisted Agent and its parent.
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.acquire(&target.agent_id, instance_id).await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        None
+    }
     /// Order a read of exact acquisition custody after any in-flight write
     /// from a completed or cancelled acquisition task. Return this member's
     /// token even when its lease has expired.
@@ -190,6 +239,27 @@ pub trait OwnershipStore: Send + Sync {
             "batch renewal is unsupported".into(),
         ))
     }
+    /// Observe the surviving exact tokens after a positively aborted renewal.
+    async fn observe_renewal_batch(
+        &self,
+        _tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        Err(OwnershipError::Unavailable(
+            "exact bulk renewal readback is unsupported".into(),
+        ))
+    }
+    /// Refresh an exact set of already-claimed lifecycle operations. An
+    /// uncertain outcome must not authorize extending any local lease.
+    async fn renew_lifecycle_leases(
+        &self,
+        _member: &str,
+        _claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        Err(OwnershipError::Unavailable(
+            "lifecycle lease renewal is unsupported".into(),
+        ))
+    }
+
     /// Call only after revoking local and receiving-runtime authority.
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;

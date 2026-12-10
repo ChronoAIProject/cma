@@ -5,7 +5,11 @@ use axum::{http::HeaderMap, Extension};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-async fn modeled_ingress(service: DesktopService, fixture: &Services, proof: bool) -> Ingress {
+pub(super) async fn modeled_ingress(
+    service: DesktopService,
+    fixture: &Services,
+    proof: bool,
+) -> Ingress {
     let mut app = layer1_public::rest::desktop_router(Arc::new(service), ORIGIN.into())
         .layer(Extension(layer1_public::AuthenticatedSubject(
             fixture.caller.subject.clone(),

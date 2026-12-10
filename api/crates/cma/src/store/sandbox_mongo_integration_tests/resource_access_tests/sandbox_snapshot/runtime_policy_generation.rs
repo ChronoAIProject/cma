@@ -3,9 +3,17 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable loopback replica set"]
 async fn mongo_membership_expiry_rebuilds_the_am_generation_with_the_original_policy_cell() {
+    tokio::task::LocalSet::new()
+        .run_until(exercise_generation_recovery())
+        .await;
+}
+
+async fn exercise_generation_recovery() {
     use layer2_core::runtime_switches::{ChangeCommand, ReasonCode, RuntimeSwitchService};
     let (client, name) = database("runtime_switch_generation").await;
     let db = client.database(&name);
+    let test_uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
+    crate::startup::prepare_generation_schema(&db, &test_uri, false, false).await;
     while schema::apply_next(&db).await.unwrap() {}
     let store = Arc::new(MongoRuntimeSwitchStore::connect(db.clone()).await.unwrap());
     let epoch = Uuid::new_v4();
@@ -66,7 +74,7 @@ async fn mongo_membership_expiry_rebuilds_the_am_generation_with_the_original_po
     .unwrap();
     let cell = config.runtime_policy();
     let server_config = config.clone();
-    let task = tokio::spawn(async move {
+    let task = tokio::task::spawn_local(async move {
         let result = crate::composition::LEGACY_KUBE_FIXTURE
             .scope(
                 kube,

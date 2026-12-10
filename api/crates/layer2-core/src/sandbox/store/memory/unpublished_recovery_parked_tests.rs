@@ -1,19 +1,24 @@
 use super::*;
-use crate::sandbox::{
-    SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRotationIdentity,
-    SandboxRuntimeImageOrigin,
-};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::runtime_update_lifecycle_tests::{provision, successor};
+use crate::sandbox::SandboxRuntimeImageOrigin;
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn parked(origin: Option<SandboxRuntimeImageOrigin>) -> (Arc<InMemorySandboxStore>, SandboxId) {
+    parked_update(origin, true)
+}
+
+fn parked_update(
+    origin: Option<SandboxRuntimeImageOrigin>,
+    successor_bound: bool,
+) -> (Arc<InMemorySandboxStore>, SandboxId) {
     let (mut store, id) = fixture();
     if origin == Some(SandboxRuntimeImageOrigin::ManagedMachine) {
         store.managed_machine_runtime_version = Some("image-v3".into());
     }
     {
         let mut state = store.lock();
-        let agents = state.agents.values().cloned().collect::<Vec<_>>();
         let row = state.sandboxes.get_mut(&id).unwrap();
         if let Some(origin) = origin {
             row.origin = SandboxOrigin::Lifecycle {
@@ -27,30 +32,28 @@ fn parked(origin: Option<SandboxRuntimeImageOrigin>) -> (Arc<InMemorySandboxStor
         row.failure = None;
         row.request_runtime_update("image-v2".into(), false, NOW.into())
             .unwrap();
-        let identity = SandboxRotationIdentity::capture(row, &agents).unwrap();
-        row.begin_image_rotation("image-v2".into(), identity, NOW.into())
+        let lease = successor(row, MajorOpKind::UpdateSandboxImage);
+        row.begin_image_rotation("image-v2".into(), NOW.into(), lease.clone())
             .unwrap();
-        let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
-            &mut row.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxImageRotationPhase::ConversationReopen;
+        if successor_bound {
+            provision(row);
+        }
         row.lifecycle.unpublished_recovery_attempted = true;
-        let fence = row
-            .work
-            .claim("fixture".into(), NOW, "2026-09-05T01:00:00Z".into())
-            .unwrap();
         row.park_failed_runtime_update(
             TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "fixture terminal rejection".into(),
             },
-            "fixture",
-            fence,
+            &lease,
             NOW.into(),
         )
         .unwrap();
+        let rollback = row.in_flight_operation().unwrap();
+        assert_eq!(rollback.op_id, lease.op_id);
+        assert_eq!(rollback.op_fence, lease.op_fence);
+        assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+        assert!(row.work.lease.is_none());
+        assert_eq!(row.unpublished_recovery_candidate(), successor_bound);
         row.validate().unwrap();
     }
     (Arc::new(store), id)
@@ -359,37 +362,33 @@ async fn retrying_a_parked_reopen_requires_the_confirmed_release() {
 }
 
 #[tokio::test]
-async fn retrying_a_parked_update_before_reopen_keeps_its_pinned_target() {
-    // Only a stalled reopen moves off a superseded target; other parked phases retry as pinned.
-    let (store, id) = parked(None);
-    {
-        let mut state = store.lock();
-        let row = state.sandboxes.get_mut(&id).unwrap();
-        let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
-            &mut row.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxImageRotationPhase::HomeRestore;
-        row.validate().unwrap();
-    }
+async fn a_parked_update_without_a_bound_successor_keeps_rollback_custody() {
+    let (store, id) = parked_update(None, false);
     let before = store.get_sandbox(&id).await.unwrap().unwrap();
+    let rollback = before.in_flight_operation().unwrap();
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
     assert!(!before.unpublished_recovery_candidate());
+    assert_eq!(before.admitted_runtime_update_target(), Some("image-v2"));
+    assert_eq!(
+        before.runtime_update_request().unwrap().target_version,
+        "image-v2"
+    );
     let service = SandboxRuntimeUpdateService::new(store.clone(), "image-v3".into())
         .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
     let caller = crate::Caller {
         subject: before.owner.clone(),
         authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
     };
-    assert_eq!(service.retry_target(&before, "image-v3"), Some("image-v2"));
-    let after = service.request(&caller, &id, "image-v2").await.unwrap();
-    assert_eq!(after.admitted_runtime_update_target(), Some("image-v2"));
-    assert_eq!(
-        after.runtime_update_request().unwrap().target_version,
-        "image-v2"
-    );
-    assert!(after.runtime_update_request().unwrap().failure.is_none());
-    assert!(after.lifecycle.unpublished_recovery.is_none());
+    for target in ["image-v2", "image-v3"] {
+        assert!(service.request(&caller, &id, target).await.is_err());
+        assert_eq!(
+            store.get_sandbox(&id).await.unwrap().as_ref(),
+            Some(&before)
+        );
+        assert!(!store.lock().sandbox_events.contains_key(&id));
+    }
+    assert!(before.runtime_update_request().unwrap().failure.is_some());
+    assert!(before.lifecycle.unpublished_recovery.is_none());
 }
 
 #[tokio::test]

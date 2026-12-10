@@ -219,7 +219,7 @@ pub(super) async fn idle_workspaces(
         if workspace.sandbox_id != sandbox.id || workspace.owner != sandbox.owner {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
-        if workspace.work.step.is_pending() || workspace.work.lease.is_some() {
+        if !workspace.work_is_settled() {
             return Ok(None);
         }
         workspaces.push(workspace);
