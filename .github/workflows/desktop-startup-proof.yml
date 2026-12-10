@@ -1,0 +1,37 @@
+name: Desktop startup proof
+on:
+  push:
+    branches: [diag/desktop-startup-proof]
+permissions:
+  contents: read
+jobs:
+  first-generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: api
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUST_MIN_STACK: '33554432'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Observe the initial failure with and without the exception
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=crates/layer4-runtime/src/desktop_process/supervision.rs
+          test=desktop_process::supervision::tests::reaped_initial_failure_can_be_replaced_by_an_authenticated_display
+          git restore --source=HEAD~2 -- "$source"
+          if cargo test --locked -p layer4-runtime "$test" -- --exact > "$RUNNER_TEMP/desktop-before.log" 2>&1; then
+            cat "$RUNNER_TEMP/desktop-before.log"
+            exit 1
+          fi
+          tail -40 "$RUNNER_TEMP/desktop-before.log"
+          grep -F 'a proved initial exit must enter recovery' "$RUNNER_TEMP/desktop-before.log"
+          git restore --source=HEAD -- "$source"
+          cargo test --locked -p layer4-runtime desktop_process::supervision::tests:: -- --test-threads=1 | tee "$RUNNER_TEMP/desktop-after.log"
+          grep -F "test $test ... ok" "$RUNNER_TEMP/desktop-after.log"
