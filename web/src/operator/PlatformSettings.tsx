@@ -33,7 +33,11 @@ import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
 import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
-import { clearSpendSectionErrors, SettingsSectionAlerts } from './settingsSectionAlerts';
+import {
+  clearSpendSectionErrors,
+  SettingsSectionAlerts,
+  UnsavedSectionsNotice,
+} from './settingsSectionAlerts';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
 import { SettingsDraftGuard } from './SettingsDraftGuard';
@@ -459,6 +463,7 @@ function SettingsEditor({
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}
         </Button>
+        <UnsavedSectionsNotice section={section} base={base} draft={draft} />
         <Presence>
           {saved ? <p role="status">Settings saved at revision {revision}.</p> : null}
         </Presence>

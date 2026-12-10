@@ -1,7 +1,8 @@
+import type { PlatformSettings } from '@cma/client';
 import type { CancelableSpendSection } from './SpendControls';
-import type { SpendBudget } from './spendBudget';
+import { budgetChanged, type SpendBudget } from './spendBudget';
 import { validateSpendBudget, type SpendErrors } from './spendValidation';
-import { SETTING_FIELD_PATHS } from './settingsDraft';
+import { SETTING_FIELD_PATHS, revertSettingDraft } from './settingsDraft';
 import { settingsSections, storedSettingSection, type SettingsSection } from './settingsSections';
 
 export function clearSpendSectionErrors(
@@ -62,4 +63,28 @@ export function SettingsSectionAlerts({
       ) : null}
     </>
   );
+}
+
+// Save writes the whole draft, including edits in sections that are not visible.
+export function UnsavedSectionsNotice({
+  section,
+  base,
+  draft,
+}: {
+  readonly section?: SettingsSection;
+  readonly base: PlatformSettings;
+  readonly draft: PlatformSettings;
+}) {
+  if (!section) return null;
+  const current = JSON.stringify(draft);
+  const changed = Object.keys(SETTING_FIELD_PATHS).filter(
+    (id) => JSON.stringify(revertSettingDraft(base, draft, id)) !== current,
+  );
+  if (budgetChanged(base.model_budget, draft.model_budget)) changed.push('spend_controls');
+  const unsavedSections = settingsSections.filter(
+    (item) => item.id !== section && changed.some((id) => storedSettingSection(id) === item.id),
+  );
+  if (unsavedSections.length === 0) return null;
+  const labels = unsavedSections.map((item) => item.label).join(', ');
+  return <p className="operator-notice">Unsaved changes in {labels} will also be saved.</p>;
 }
