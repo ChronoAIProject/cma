@@ -569,4 +569,8 @@ impl Drop for RecoveryFixture {
 
 #[cfg(target_os = "linux")]
 #[path = "workspace_incomplete_checkout_tests.rs"]
-pub(super) mod incomplete_checkout;
+pub(crate) mod incomplete_checkout;
+
+#[cfg(target_os = "linux")]
+#[path = "workspace_isolation_restart_tests.rs"]
+mod isolation_restart;

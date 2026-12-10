@@ -329,15 +329,17 @@ mod workspace_setup {
             settled.send_replace(Some(finality));
             result
         }));
-        let result = worker.await.map_err(|_| command_join_error())?;
+        let result = worker.await.unwrap_or_else(|_| Err(command_join_error()));
         drop(caller);
-        if !result
-            .as_ref()
-            .is_err_and(|error| error.code == "command_writer_unconfirmed")
-        {
-            setups()?.remove(&cwd);
+        match result {
+            Err(error) if error.code == "command_writer_unconfirmed" => Err(
+                RuntimeError::unavailable("workspace_cleanup_unconfirmed", error.detail),
+            ),
+            result => {
+                setups()?.remove(&cwd);
+                result
+            }
         }
-        result
     }
 
     #[cfg(test)]
@@ -429,6 +431,8 @@ mod workspace_setup {
         let active = setups()?.get(cwd).cloned();
         if let Some(mut active) = active {
             active.cancel.send_replace(true);
+            #[cfg(all(test, target_os = "linux"))]
+            crate::workspace_source::tests::incomplete_checkout::joining_writer(cwd);
             let outcome = active
                 .joined
                 .wait_for(Option::is_some)
@@ -436,9 +440,15 @@ mod workspace_setup {
                 .map_err(|_| command_join_error())?
                 .clone()
                 .ok_or_else(command_join_error)?;
-            outcome?;
-            if active.has_commands {
+            // A settled source task may have lost its session proof (for example,
+            // a process-table read failed). PID 1 can independently prove absence.
+            if outcome.is_err() && !active.has_commands && std::process::id() == 1 {
                 verify_siblings(siblings).await?;
+            } else {
+                outcome?;
+                if active.has_commands {
+                    verify_siblings(siblings).await?;
+                }
             }
             setups()?.remove(cwd);
             return Ok(());

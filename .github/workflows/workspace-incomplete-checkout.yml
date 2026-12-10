@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          fetch-depth: 5
+          fetch-depth: 12
       - name: Prepare compiler capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
@@ -33,13 +33,21 @@ jobs:
           set -o pipefail
           cargo test --locked -p layer4-runtime --bin layer4-runtime incomplete_checkout_ -- --nocapture | tee "$RUNNER_TEMP/workspace-source.log"
           grep -E '[1-9][0-9]* passed; 0 failed' "$RUNNER_TEMP/workspace-source.log"
+      - name: Retained Home restart as PID 1
+        working-directory: api
+        shell: bash
+        run: |
+          bin=$(cargo test --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "layer4-runtime" and .profile.test) | .executable' | tail -1)
+          test -x "$bin"
+          sudo unshare --fork --pid --mount-proc sh -ec 'test "$$" = 1 && exec "$1" incomplete_checkout_restart_between_isolation_and_materialization --nocapture' sh "$bin" | tee "$RUNNER_TEMP/pid1.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/pid1.log"
       - name: Exercise Workspace staging and snapshots
         working-directory: api
         run: cargo test --locked -p layer4-runtime --bin layer4-runtime workspace_source::tests
       - name: Require the unchanged receiver to refuse the same successor
         shell: bash
         run: |
-          git switch --detach 85e235b9d14a8391fd80af012a009a97cee5968b
+          git switch --detach 503af532d5cb2c143be85160cba1449f4e3d1a2f
           cd api
           set +e
           cargo test --locked -p layer4-runtime --bin layer4-runtime incomplete_checkout_recovers_under_successor_after_materializer_joins -- --nocapture > "$RUNNER_TEMP/workspace-negative.log" 2>&1

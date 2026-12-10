@@ -266,7 +266,10 @@ the sandbox user `cma`, with home `/home/cma`, and supervises:
 - One-time Sandbox software installation as `cma`, before any credential is
   delivered or the credential-bearing proxy starts.
 - Credential activation after install; workspace clone or git initialization
-  and workspace setup after credential availability.
+  and workspace setup after credential availability. To recover an interrupted
+  Workspace preparation, the supervisor joins the previous source writer and
+  moves any private checkout without a first checkpoint to trash before
+  materializing it again. A checkpointed checkout resumes from its saved stage.
 - Distinct Worktrees and Agent homes, with per-Agent skills and configuration
   supplied by Layer 3. Agents never execute in the main checkout.
 - Conversation bridges, fenced operation receipts, batch conversation reopen
