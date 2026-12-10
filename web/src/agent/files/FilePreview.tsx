@@ -62,7 +62,6 @@ export function FilePreview({
   onRename,
   renameForm,
   selectedNameRef,
-  hideHeader = false,
 }: {
   readonly file?: AgentFileEntry;
   readonly content?: AgentFileContent;
@@ -82,12 +81,11 @@ export function FilePreview({
   readonly onRename?: MouseEventHandler<HTMLButtonElement>;
   readonly renameForm?: ComponentProps<typeof FileCreateForm>;
   readonly selectedNameRef?: Ref<HTMLElement>;
-  readonly hideHeader?: boolean;
 }) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
-  const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected && !hideHeader;
+  const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected;
   const exiting = usePresenceExiting();
   const inactive = hiddenForDeliverable || exiting;
   const html = !!file && original !== undefined && htmlPreviewEnabled(file.name);
@@ -140,51 +138,49 @@ export function FilePreview({
         <p className="agent-files__empty">Select a file to preview it.</p>
       ) : (
         <>
-          {!hideHeader ? (
-            <header className="agent-files__file-header">
-              <code
-                ref={selectedNameRef}
-                tabIndex={selectedNameRef ? -1 : undefined}
-                title={`/home/${file.path}`}
-              >
-                {file.name}
-              </code>
-              {dirty ? <span aria-label="Unsaved changes">Unsaved</span> : null}
-              <div className="agent-files__actions">
-                {html && !loading ? null : (
-                  <Button
-                    size="sm"
-                    icon={<IconDownloadOutline16 />}
-                    aria-label="Download file"
-                    title="Download file"
-                    disabled={busy}
-                    onClick={onDownload}
-                  />
-                )}
-                {!readOnly && onRename && file.kind === 'file' ? (
-                  <Button
-                    size="sm"
-                    icon={<IconEditOutline16 />}
-                    aria-label="Rename file"
-                    title={dirty ? 'Save or reload your changes before renaming' : 'Rename file'}
-                    disabled={busy || dirty || !!renameForm}
-                    onClick={onRename}
-                  />
-                ) : null}
-                {!readOnly ? (
-                  <Button
-                    size="sm"
-                    icon={<IconTrashOutline16 />}
-                    aria-label="Delete file"
-                    title="Delete file"
-                    disabled={busy}
-                    onClick={onDelete}
-                  />
-                ) : null}
-              </div>
-            </header>
-          ) : null}
-          {!hideHeader ? <SelectedFilePath key={`path:${file.path}`} path={file.path} /> : null}
+          <header className="agent-files__file-header">
+            <code
+              ref={selectedNameRef}
+              tabIndex={selectedNameRef ? -1 : undefined}
+              title={`/home/${file.path}`}
+            >
+              {file.name}
+            </code>
+            {dirty ? <span aria-label="Unsaved changes">Unsaved</span> : null}
+            <div className="agent-files__actions">
+              {html && !loading ? null : (
+                <Button
+                  size="sm"
+                  icon={<IconDownloadOutline16 />}
+                  aria-label="Download file"
+                  title="Download file"
+                  disabled={busy}
+                  onClick={onDownload}
+                />
+              )}
+              {!readOnly && onRename && file.kind === 'file' ? (
+                <Button
+                  size="sm"
+                  icon={<IconEditOutline16 />}
+                  aria-label="Rename file"
+                  title={dirty ? 'Save or reload your changes before renaming' : 'Rename file'}
+                  disabled={busy || dirty || !!renameForm}
+                  onClick={onRename}
+                />
+              ) : null}
+              {!readOnly ? (
+                <Button
+                  size="sm"
+                  icon={<IconTrashOutline16 />}
+                  aria-label="Delete file"
+                  title="Delete file"
+                  disabled={busy}
+                  onClick={onDelete}
+                />
+              ) : null}
+            </div>
+          </header>
+          <SelectedFilePath key={`path:${file.path}`} path={file.path} />
           {renameForm && !readOnly && onRename ? <FileCreateForm {...renameForm} /> : null}
           {loading ? (
             <AsyncStatus kind="loading" message="Opening file…" />

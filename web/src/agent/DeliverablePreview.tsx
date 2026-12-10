@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusTarget } from '../ui/focus';
 import { Modal } from '../ui/Modal';
-import { FilePreview, imageType, textContent } from './files/FilePreview';
+import { imageType, textContent } from './files/FilePreview';
 import { ImagePreview } from './files/ImagePreview';
 import { MessageContent } from './MessageContent';
 import type { DeliverableSelection } from './previewSelection';
@@ -81,6 +81,18 @@ export function DeliverablePreview({
   const imageMime = format === 'file' ? imageType(item.reference.name) : undefined;
   const text = content && !imageMime ? textContent(content) : undefined;
   const html = format === 'file' && htmlPreviewEnabled(item.reference.name);
+  const source = text !== undefined && (
+    <textarea
+      className="agent-files__editor"
+      aria-label={`Contents of ${item.reference.name}`}
+      value={text}
+      readOnly
+      spellCheck={html ? undefined : false}
+      onKeyDown={(event) => {
+        if (!html && (event.metaKey || event.ctrlKey) && event.key === 's') event.preventDefault();
+      }}
+    />
+  );
   let placeholder: string | undefined;
   if (reading.state.status === 'error' || value?.status === 'error')
     placeholder = html ? 'Preview couldn’t load.' : 'Preview failed; retry.';
@@ -132,14 +144,7 @@ export function DeliverablePreview({
             name={item.reference.name}
             sourceLabel={sourceLabel}
             source={text}
-            editor={
-              <textarea
-                className="agent-files__editor"
-                aria-label={`Contents of ${item.reference.name}`}
-                value={text ?? ''}
-                readOnly
-              />
-            }
+            editor={source}
             fallback={
               !value && !loadFailed ? (
                 <AsyncStatus as="p" live="polite" className="html-preview__loading">
@@ -203,27 +208,20 @@ export function DeliverablePreview({
                 <MessageContent content={text} inertResources />
               </div>
             ) : content ? (
-              <FilePreview
-                file={{
-                  path: item.reference.name,
-                  name: item.reference.name,
-                  kind: 'file',
-                  size_bytes: item.reference.size_bytes,
-                  hidden: false,
-                }}
-                content={content}
-                draft={text}
-                loading={false}
-                busy={downloading}
-                readOnly
-                hideHeader
-                onDraft={() => {}}
-                onSave={() => {}}
-                onReload={() => {}}
-                onClose={onClose}
-                onDownload={() => void download()}
-                onDelete={() => {}}
-              />
+              <section
+                className="agent-files__preview"
+                data-file-selected
+                aria-label="File preview"
+                aria-busy={false}
+              >
+                {source || (
+                  <AsyncStatus
+                    kind="empty"
+                    className="agent-files__empty"
+                    message="Preview unavailable. Download this file to view its contents."
+                  />
+                )}
+              </section>
             ) : null}
           </div>
         </>
