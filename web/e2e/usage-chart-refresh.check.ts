@@ -9,8 +9,8 @@ test.use({ timezoneId: 'Asia/Singapore' });
 
 for (const width of [390, 1440]) {
   for (const theme of ['light', 'dark']) {
-    for (const expanded of [true, false]) {
-      test(`LOCAL fixed historical Usage keeps Agent disclosure focused during refresh (${width}px, ${theme}, expanded=${expanded})`, async ({
+    for (const start of ['expanded', 'collapsed', 'option'] as const) {
+      test(`LOCAL fixed historical Usage keeps Agent disclosure focused during refresh (${width}px, ${theme}, ${start})`, async ({
         page,
         baseURL,
       }) => {
@@ -56,7 +56,8 @@ for (const width of [390, 1440]) {
           '/usage?range=custom&from=2026-11-25T00%3A00&to=2026-12-01T00%3A00&sandbox=sbx-1',
         );
         const dialog = page.getByRole('dialog', { name: 'Your usage' });
-        const toggle = dialog.getByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+        const toggle = dialog.getByRole('button', { name: /^Agent:/ });
+        const expanded = start !== 'collapsed';
         await toggle.focus();
         if (expanded) await toggle.press('Enter');
         const picker = dialog.getByRole('button', { name: 'Usage Agent', exact: true });
@@ -64,13 +65,24 @@ for (const width of [390, 1440]) {
         await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
         await expect(toggle).toBeFocused();
         const original = await toggle.elementHandle();
+        const option = page.getByRole('option', { name: /Research Agent/ });
+        if (start === 'option') {
+          await picker.press('Enter');
+          await option.focus();
+          await expect(option).toBeFocused();
+        }
         expect(reads).toBe(1);
 
         await page.clock.fastForward(60_001);
         await expect.poll(() => reads).toBe(2);
         await expect(toggle).toBeVisible();
         await expect(toggle).toBeEnabled();
-        await expect(toggle).toBeFocused();
+        if (start === 'option') {
+          await expect(option).toBeFocused();
+          await option.press('Enter');
+          await expect(picker).toBeFocused();
+          await toggle.focus();
+        } else await expect(toggle).toBeFocused();
         await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
         expect(await original!.evaluate((element) => element.isConnected)).toBe(true);
         if (expanded) await expect(picker).toBeVisible();

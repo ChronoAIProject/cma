@@ -17,17 +17,30 @@ interface AgentPickerProps {
   readonly value: string;
   readonly active: boolean;
   readonly authorized?: boolean;
+  readonly reportScope?: string;
   readonly onChange: (agent: string) => void;
 }
 
 export function UsageAgentPicker(props: AgentPickerProps) {
   return props.sandbox ? (
-    <AgentChoices
-      key={JSON.stringify([props.sandbox, resourceScopeId(props.client.agents)])}
+    <AuthorizedAgentChoices
+      key={JSON.stringify([props.reportScope, props.sandbox, resourceScopeId(props.client.agents)])}
       {...props}
     />
   ) : (
     <p>Select one of your Sandboxes to optionally choose an Agent.</p>
+  );
+}
+
+function AuthorizedAgentChoices(props: AgentPickerProps) {
+  const authorized = props.authorized !== false;
+  const [settled, setSettled] = useState(authorized);
+  if (authorized && !settled) setSettled(true);
+  // A cached report for a newly entered scope cannot retain a prior disclosure.
+  return authorized || settled ? (
+    <AgentChoices {...props} />
+  ) : (
+    <p>Choose a Sandbox and apply filters to select an Agent.</p>
   );
 }
 
@@ -37,13 +50,14 @@ function AgentChoices({
   value,
   active,
   authorized = true,
+  reportScope,
   onChange,
 }: AgentPickerProps) {
   const [open, setOpen] = useState(false);
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
   const visible = useUsageVisible(active && authorized && open);
-  const page = useUsageAgentPage(client.agents, sandbox, cursor, visible);
+  const page = useUsageAgentPage(client.agents, sandbox, cursor, visible, reportScope);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
       const agent = await client.agents.read(value, { signal });
@@ -54,11 +68,15 @@ function AgentChoices({
     [client, sandbox, value],
   );
   const selected = useSelectedResourceLabel({
-    key: resourceLabelKey('agent', value, sandbox),
+    key: JSON.stringify([
+      resourceScopeId(client.agents),
+      resourceLabelKey('agent', value, sandbox),
+    ]),
     load: resolve,
     active: active && authorized && !!value,
     scope: client.agents,
   });
+  const data = authorized || !selected.error ? page.data : undefined;
   const name = !value
     ? 'All Agents in this Sandbox'
     : selected.error
@@ -94,7 +112,7 @@ function AgentChoices({
         <>
           <p>Shared Sandbox usage. Selecting an Agent reports its Sandbox's shared resources.</p>
           <MetricsNotice failure={page.error} onRetry={page.retry} />
-          {!authorized && !page.data ? (
+          {!authorized && !data ? (
             <AsyncStatus as="p" live="polite">
               Refreshing usage report…
             </AsyncStatus>
@@ -103,44 +121,47 @@ function AgentChoices({
               Loading owned Sandbox Agents…
             </AsyncStatus>
           ) : null}
-          {page.data && (
+          {data && (
             <>
               <Picker
                 label="Usage Agent"
                 value={value}
                 options={[
                   { value: '', label: 'All Agents in this Sandbox' },
-                  ...page.data.items.map((agent) => ({
+                  ...data.items.map((agent) => ({
                     value: agent.id,
                     label: `${agent.name.trim() || 'Untitled Agent'} (${agent.id})`,
                   })),
-                  ...(value && !page.data.items.some((agent) => agent.id === value)
+                  ...(value && !data.items.some((agent) => agent.id === value)
                     ? [{ value, label: name }]
                     : []),
                 ]}
                 onChange={(agent) => {
-                  const choice = page.data?.items.find((item) => item.id === agent);
+                  const choice = data.items.find((item) => item.id === agent);
                   if (choice)
                     selected.remember(
-                      resourceLabelKey('agent', agent, sandbox),
+                      JSON.stringify([
+                        resourceScopeId(client.agents),
+                        resourceLabelKey('agent', agent, sandbox),
+                      ]),
                       choice.name.trim() || 'Untitled Agent',
                     );
                   onChange(agent);
                 }}
               />
-              {page.data.items.length === 0 && <p>No Agents in this Sandbox.</p>}
+              {data.items.length === 0 && <p>No Agents in this Sandbox.</p>}
               <Button
                 size="sm"
-                disabled={cursors.length === 1}
+                disabled={!authorized || cursors.length === 1}
                 onClick={() => setCursors((previous) => previous.slice(0, -1))}
               >
                 Previous Agents
               </Button>
               <Button
                 size="sm"
-                disabled={!page.data.next}
+                disabled={!authorized || !data.next}
                 onClick={() => {
-                  const next = page.data?.next;
+                  const next = data.next;
                   if (next && !cursors.includes(next))
                     setCursors((previous) => [...previous, next]);
                 }}
