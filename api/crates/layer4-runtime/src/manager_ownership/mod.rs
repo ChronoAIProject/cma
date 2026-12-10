@@ -1,5 +1,4 @@
-//! Receiver-side Sandbox and Agent authority. Challenge time precedes the manager's Mongo
-//! renewal, so this monotonic lease expires first without shared wall clocks.
+//! Sandbox epochs are installed on this receiver. Agent ownership additionally has a lease.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -8,7 +7,7 @@ use std::time::Duration;
 use layer3_adapter::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
-    OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_RECEIVER_LEASE_MS,
+    OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_OWNER_CHALLENGE_TTL_MS,
 };
 use tokio::sync::{watch, OwnedRwLockReadGuard};
 use tokio::time::Instant;
@@ -17,6 +16,7 @@ use crate::failure::{Result, RuntimeError};
 
 mod persistence;
 mod session;
+use session::Confirmation;
 pub(crate) use session::OwnerSession;
 
 const MAX_GATES: usize = 4_096;
@@ -37,10 +37,10 @@ impl Owner {
         }
     }
 
-    fn lease_ms(&self) -> u64 {
+    fn nonce_ttl_ms(&self) -> u64 {
         match self {
             Self::Agent(_) => RECEIVER_LEASE_MS,
-            Self::Sandbox(_) => SANDBOX_RECEIVER_LEASE_MS,
+            Self::Sandbox(_) => SANDBOX_OWNER_CHALLENGE_TTL_MS,
         }
     }
 }
@@ -82,7 +82,7 @@ struct Challenge {
 
 struct GateState {
     record: Record,
-    deadline: Option<Instant>,
+    confirmation: Confirmation,
     challenges: BTreeMap<String, Challenge>,
 }
 
@@ -174,7 +174,8 @@ impl ManagerOwnership {
             gates.retain(|_, gate| {
                 Arc::strong_count(gate) > 1
                     || gate.state.try_lock().map_or(true, |state| {
-                        state.deadline.is_some_and(|until| until > Instant::now())
+                        matches!(state.record.owner, Some(Owner::Sandbox(_)))
+                            || state.confirmation.is_live()
                             || state
                                 .challenges
                                 .values()
@@ -193,7 +194,7 @@ impl ManagerOwnership {
         let gate = Arc::new(Gate {
             state: Arc::new(tokio::sync::Mutex::new(GateState {
                 record,
-                deadline: None,
+                confirmation: Confirmation::Closed,
                 challenges: BTreeMap::new(),
             })),
             effects: Arc::new(tokio::sync::RwLock::new(())),
@@ -256,7 +257,7 @@ impl ManagerOwnership {
         Ok(SandboxOwnerChallenge {
             owner,
             nonce,
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: SANDBOX_OWNER_CHALLENGE_TTL_MS,
         })
     }
 
@@ -273,7 +274,7 @@ impl ManagerOwnership {
         state.challenges.insert(
             nonce.clone(),
             Challenge {
-                deadline: Instant::now() + Duration::from_millis(owner.lease_ms()),
+                deadline: Instant::now() + Duration::from_millis(owner.nonce_ttl_ms()),
                 owner,
             },
         );
@@ -306,22 +307,23 @@ impl ManagerOwnership {
     }
 
     async fn confirm_owner(gate: &Gate, owner: Owner, nonce: &str) -> Result<()> {
-        let refresh = {
-            let state = gate.state.lock().await;
+        let (refresh, challenge) = {
+            let mut state = gate.state.lock().await;
+            let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
+            if challenge.owner != owner || challenge.deadline <= Instant::now() {
+                return Err(refused());
+            }
+            admissible(&state.record, &owner)?;
+            let challenge = state.challenges.remove(nonce).ok_or_else(refused)?;
             let refresh = state.record.owner.as_ref() == Some(&owner)
                 && state.record.required
                 && !state.record.retired
-                && state.deadline.is_some();
+                && !matches!(state.confirmation, Confirmation::Closed);
             if !refresh {
-                let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
-                if challenge.owner != owner || challenge.deadline <= Instant::now() {
-                    return Err(refused());
-                }
-                admissible(&state.record, &owner)?;
                 gate.supersession
                     .send_if_modified(|current| current.advance(owner.clone(), false));
             }
-            refresh
+            (refresh, challenge)
         };
         // Renewals may proceed during an already-authorized long control call.
         // A different epoch waits for prior effects to finish; signaling
@@ -332,8 +334,9 @@ impl ManagerOwnership {
             Some(gate.effects.clone().write_owned().await)
         };
         let mut state = gate.state.lock().await;
-        let challenge = state.challenges.remove(nonce).ok_or_else(refused)?;
-        if challenge.owner != owner || challenge.deadline <= Instant::now() {
+        // An Agent lease starts at issue. A Sandbox nonce was consumed before
+        // taking the write lock and does not bound the drain of prior effects.
+        if matches!(owner, Owner::Agent(_)) && challenge.deadline <= Instant::now() {
             return Err(refused());
         }
         admissible(&state.record, &owner)?;
@@ -348,13 +351,16 @@ impl ManagerOwnership {
             publish(gate, &mut state, &next)?;
         }
         state.record = next;
-        state.deadline = Some(if refresh {
-            state
-                .deadline
-                .map_or(challenge.deadline, |until| until.max(challenge.deadline))
-        } else {
-            challenge.deadline
-        });
+        state.confirmation = match owner {
+            Owner::Sandbox(_) => Confirmation::Sandbox,
+            Owner::Agent(_) => Confirmation::AgentUntil(
+                state
+                    .confirmation
+                    .agent_deadline()
+                    .filter(|_| refresh)
+                    .map_or(challenge.deadline, |until| until.max(challenge.deadline)),
+            ),
+        };
         gate.changed.send_replace(());
         Ok(())
     }
@@ -400,7 +406,7 @@ impl ManagerOwnership {
         next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
         publish(gate, &mut state, &next)?;
         state.record = next;
-        state.deadline = None;
+        state.confirmation = Confirmation::Closed;
         state.challenges.clear();
         gate.changed.send_replace(());
         Ok(())
@@ -449,7 +455,7 @@ fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
         // Keep the conservative watermark and require a durable confirmation
         // before this epoch can serve again.
         state.record = next.clone();
-        state.deadline = None;
+        state.confirmation = Confirmation::Closed;
         state.challenges.clear();
         gate.changed.send_replace(());
         return Err(error);
