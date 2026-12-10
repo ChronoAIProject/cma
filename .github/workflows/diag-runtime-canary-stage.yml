@@ -69,3 +69,101 @@ jobs:
             echo "DIAG evidence file absent"
           fi
           exit "$status"
+
+  # Second pass: the proposed CD fix (branch fix/cd-canary-failure-named, pinned
+  # below) on the same runner image CD uses. Its script tests run on Linux, and
+  # the same manual images go through the real publication canary path. That
+  # path must refuse them as a smoke failure that names the campaign's stage.
+  fix-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 898755d7f414fbf644369866e3a6c21065cbe2b2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - name: Run the changed CD script tests
+        run: |
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests/bin/python" -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
+          # Test fixtures must not write rows into this job's summary.
+          unset GITHUB_STEP_SUMMARY
+          status=0
+          for module in staging_cd_canary_process_tests staging_cd_canary_timeout_tests \
+              staging_cd_runtime_smoke_tests staging_cd_runtime_diagnostics_tests \
+              staging_cd_publication_diagnostics_tests staging_cd_outcome_tests; do
+            echo "DIAG test module $module"
+            "$RUNNER_TEMP/tests/bin/python" -B -m unittest discover -s .github/scripts -p "$module.py" || status=1
+          done
+          exit "$status"
+
+  fix-path:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cma-runtime
+            component: runtime
+          - name: cma-runtime-omarchy
+            component: runtime-omarchy
+    env:
+      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
+      COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 898755d7f414fbf644369866e3a6c21065cbe2b2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - name: Export the manual image as the OCI archive CD would publish
+        run: |
+          skopeo --version
+          skopeo copy --quiet "docker://$IMAGE" "oci-archive:$RUNNER_TEMP/image.oci.tar"
+      - name: Qualify the archive through the publication canary path
+        run: |
+          archive="oci-archive:$RUNNER_TEMP/image.oci.tar"
+          REVISION="$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "$archive")"
+          DIGEST="$(skopeo inspect --format '{{.Digest}}' "$archive")"
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          export REVISION DIGEST
+          mkdir "$RUNNER_TEMP/qualification"
+          started="$(date +%s)"
+          status=0
+          python3 -B - > "$RUNNER_TEMP/publication.log" <<'PY' || status=$?
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path(".github/scripts").resolve()))
+          from staging_cd_build import command
+          from staging_cd_publication_diagnostics import run_publication
+          from staging_cd_runtime_smoke import qualify
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          identity = {"component": os.environ["COMPONENT"], "source": os.environ["REVISION"]}
+
+
+          def operation(_masker, diagnostics):
+              diagnostics.mark("runtime_smoke")
+              qualify(temp / "image.oci.tar", identity, os.environ["DIGEST"], "0" * 64, temp / "qualification",
+                      command, source=Path.cwd())
+              return True
+
+
+          raise SystemExit(run_publication(operation, component=os.environ["COMPONENT"]))
+          PY
+          cat "$RUNNER_TEMP/publication.log"
+          echo "DIAG publication exit=$status seconds=$(( $(date +%s) - started ))"
+          echo "DIAG leftover containers=$(docker ps --all --quiet --filter label=dev.chrono.cma.evidence | wc -l)" \
+            "volumes=$(docker volume ls --quiet --filter label=dev.chrono.cma.evidence | wc -l)" \
+            "local tags=$(docker image ls --quiet cma-runtime-qualification | wc -l)"
+          [[ "$status" == 1 ]]
+          grep -Eq '^FAIL publication stage=runtime_smoke reason=runtime_smoke_failed component=[a-z-]+ at=staging_cd_runtime_smoke\.py:[0-9]+ canary=[a-z0-9:-]+ cause=change$' "$RUNNER_TEMP/publication.log"
