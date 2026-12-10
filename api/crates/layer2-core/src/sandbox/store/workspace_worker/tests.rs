@@ -124,6 +124,19 @@ async fn paused_workspace_removal_records_one_incarnation() {
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
     parent.revision = 1;
+    // A settled Pause keeps its lease; it fences offline settlement to the stopped home.
+    let paused_at = crate::seconds_from_rfc3339(NOW).unwrap();
+    let paused_at_ms = i64::try_from(paused_at).unwrap() * 1_000;
+    let pause = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        paused_at_ms,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(pause.clone()));
+    assert_eq!(parent.workspace_offline_pause_fence(), Some(pause.op_fence));
     let original = workspace(
         &parent,
         WorkspaceProfileRef {
