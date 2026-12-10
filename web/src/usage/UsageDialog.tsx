@@ -1,3 +1,7 @@
+import { useCallback, useContext, useState } from 'react';
+import { SandboxFundingContext } from '../data/sandboxStanding';
+import { SandboxFundingNotice } from './SandboxFundingNotice';
+import { FundingReturn } from './FundingReturn';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { UsageClient } from './client';
 import { Modal } from '../ui/Modal';
@@ -14,17 +18,43 @@ export function UsageDialog({
   onClose,
   principal = anonymousReportOwner,
   appearanceNotice = false,
+  billingReturn = false,
+  consumeBillingReturn,
 }: {
   readonly client?: UsageClient;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly principal?: UsageReportOwner;
   readonly appearanceNotice?: boolean;
+  readonly billingReturn?: boolean;
+  readonly consumeBillingReturn?: () => void;
 }) {
+  const funding = useContext(SandboxFundingContext);
+  const [returned, setReturned] = useState(false);
+  if (!open && returned) setReturned(false);
+  const consume = useCallback(() => {
+    setReturned(true);
+    consumeBillingReturn?.();
+  }, [consumeBillingReturn]);
   const measured = useMeasuredUsage(client?.readMeasuredUsage, open);
   const [selection, onSelection] = useUsageSelection(false, principal.principal);
   return (
     <Modal keepMounted open={open} title="Your usage" onClose={onClose} placement="usage-dialog">
+      {funding && (
+        <FundingReturn
+          requested={open && billingReturn && funding.visible}
+          consume={consume}
+          recheck={funding.recheck}
+        />
+      )}
+      {open && (
+        <SandboxFundingNotice
+          usage
+          funding={funding}
+          returned={returned}
+          returning={billingReturn}
+        />
+      )}
       {client?.accountQuotas ? (
         <AccountLimits key={principal.cacheKey} api={client.accountQuotas} active={open} />
       ) : (

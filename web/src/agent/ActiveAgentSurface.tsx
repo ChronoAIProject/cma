@@ -1,19 +1,20 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
-import { ToolCallLine } from './ToolCallRows';
-import { toolOutcome } from './toolStatus';
+import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
@@ -46,10 +47,9 @@ import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
-import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import { ownerAgentLoadIssues } from './controllerError';
 import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
-const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface({
   lifecycleFeedback,
   computerObservation,
@@ -75,6 +75,7 @@ export function ActiveAgentSurface({
   actionsBusy = false,
   onAgentAction,
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
+  const funding = useContext(SandboxFundingContext);
   const [steeringMode, setSteeringMode] = useState<SteeringMode>('queue');
   const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
@@ -88,6 +89,8 @@ export function ActiveAgentSurface({
   const originLabel = useOwnerCreationLabel(provenance, owner, state.status === 'ready');
   const ownerMismatch = viewerId !== undefined && owner !== undefined && viewerId !== owner;
   const readOnly = accessUncertain || ownerMismatch;
+  const ownerFunding =
+    viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
   const cursor = state.status === 'ready' ? state.conversation.cursor : undefined;
   const feedbackReady = !readOnly && cursor !== undefined;
   const feedback = useMessageFeedback(agentId, viewerId, !ownerMismatch, cursor, feedbackReady);
@@ -197,17 +200,8 @@ export function ActiveAgentSurface({
     !controlReady ||
     !controller.inputAvailability.allowed ||
     controller.controlsUnavailable === true;
-  const historyIssue = agentHistoryIssue(state);
-  const streamIssue = status === 'failed' ? undefined : controller.streamError;
-  const recoveryNotice =
-    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = state.workspaceUnavailable
-    ? WORKSPACE_READ_RECONNECTING
-    : (streamIssue ??
-      historyIssue ??
-      connectionError ??
-      connections.error ??
-      controller.actionError);
+  const loadIssues = ownerAgentLoadIssues(state, controller, connectionError ?? connections.error);
+  const { issue, recoveryNotice } = loadIssues;
   const observed = controller.progressObservation;
   const setupRoute = setupEnvironmentRoute(
     status,
@@ -282,7 +276,9 @@ export function ActiveAgentSurface({
           }}
           menu={[
             ...agentOriginEntries(source, provenance, originLabel),
-            ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
+            ...(signInAgain
+              ? [{ id: SIGN_IN_AGAIN, label: 'Sign in to your ChatGPT subscription again' }]
+              : []),
           ]}
           onMenuSelect={(id) => {
             if (id === SIGN_IN_AGAIN) reconnectAgentSubscription(connections, agentId, controller);
@@ -348,14 +344,9 @@ export function ActiveAgentSurface({
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
           >
-            {currentHistory &&
-              conversation.toolCalls.map(
-                (tool) =>
-                  tool.kind === 'execute' &&
-                  toolOutcome(tool, activeRunId) === 'running' && (
-                    <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />
-                  ),
-              )}
+            {currentHistory && (
+              <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
+            )}
             <AgentCommandNotices
               key={JSON.stringify([agentId, viewerId])}
               controller={controller}
@@ -373,6 +364,7 @@ export function ActiveAgentSurface({
                 suggestions={suggestions}
                 controller={controller}
                 disabled={
+                  ownerFunding?.blocked ||
                   !editing.admissionAllowed ||
                   connections.pending ||
                   !controller.inputAvailability.allowed ||
@@ -385,13 +377,17 @@ export function ActiveAgentSurface({
               />
             )}
             <AgentSandboxStatus
-              observation={controller.progressObservation}
+              observation={observed}
               onNavigate={onNavigate}
               onReviewEnvironment={reviewEnvironment}
             />
           </OwnerMessageStream>
         </div>
         <div className="agent-surface__input">
+          <SandboxFundingNotice
+            funding={ownerFunding}
+            paused={observed?.stale === false && currentSandbox?.status === 'paused'}
+          />
           <AgentInputQueue
             controller={controller}
             queue={messageQueue}
@@ -406,7 +402,12 @@ export function ActiveAgentSurface({
             user={user}
           />
           <Composer
-            onRestart={readOnly || !detail.restartAvailable ? undefined : controller.restart}
+            fundingBlocked={ownerFunding?.blocked}
+            onRestart={
+              readOnly || ownerFunding?.blocked || !detail.restartAvailable
+                ? undefined
+                : controller.restart
+            }
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={

@@ -41,6 +41,7 @@ const PublicJourney = lazyRoute(() =>
 import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
+import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
@@ -94,7 +95,23 @@ function AppContent({
   );
   const { navigate } = browserRouter;
   const client = useCmaClient();
-  const usageOpen = browserRouter.route.kind === 'usage';
+  const route = browserRouter.route.kind;
+  const usageOpen = route === 'usage';
+  const funding = useSandboxStanding(
+    client.usageViews?.sandboxStanding,
+    identity.status === 'authenticated' &&
+      (usageOpen ||
+        route === 'agent' ||
+        route === 'sandbox' ||
+        route === 'workspace' ||
+        route === 'agent_manager' ||
+        (browserRouter.route.kind === 'inventory' &&
+          !browserRouter.route.shared &&
+          !browserRouter.route.organization)),
+  );
+  const consumeBillingReturn = useCallback(() => {
+    navigate({ kind: 'usage' }, { replace: true });
+  }, [navigate]);
   const [visitedUsage, setVisitedUsage] = useState(usageOpen);
   if (usageOpen && !visitedUsage) setVisitedUsage(true);
   const usageDialog =
@@ -106,6 +123,8 @@ function AppContent({
           principal={usageOwner}
           open={usageOpen}
           appearanceNotice={browserRouter.usageAppearanceNotice}
+          billingReturn={browserRouter.billingReturn}
+          consumeBillingReturn={consumeBillingReturn}
           onClose={() => browserRouter.closeUsage?.()}
         />
       </RouteBoundary>
@@ -287,7 +306,11 @@ function AppContent({
       ) : null}
     </div>
   );
-  return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
+  return (
+    <SandboxFundingContext value={funding}>
+      <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>
+    </SandboxFundingContext>
+  );
 }
 function HomeLanding() {
   const { state, signIn } = useAuth();

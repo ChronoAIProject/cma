@@ -1,6 +1,6 @@
 import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
-import { ApiError } from '@cma/client';
+import { ApiError, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
 import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
@@ -45,14 +45,36 @@ export function agentReadFailure(
   };
 }
 
-export function agentHistoryIssue(
+function agentHistoryIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
 ): string | undefined {
   if (state.historyLoading) return 'Loading conversation activity.';
   if (state.historyUnavailable) return 'Earlier activity could not be loaded. Retrying…';
 }
 
+export function ownerAgentLoadIssues(
+  state: Extract<AgentResourceState, { status: 'ready' }>,
+  controller: { readonly streamError?: string; readonly actionError?: string },
+  connectionError?: string,
+) {
+  const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
+  return {
+    issue: state.workspaceUnavailable
+      ? WORKSPACE_READ_RECONNECTING
+      : (streamIssue ?? agentHistoryIssue(state) ?? connectionError ?? controller.actionError),
+    recoveryNotice:
+      state.historyLoading === true ||
+      state.historyUnavailable === true ||
+      state.workspaceUnavailable ||
+      streamIssue !== undefined,
+  };
+}
+
 export function errorMessage(error: unknown): string {
+  if (error instanceof SandboxFundingError)
+    return error.status === 402
+      ? 'Your account is restricted. Recheck billing status before sending again.'
+      : 'Billing status is temporarily unavailable. Your message was kept.';
   const approval = approvalBaselineMessage(error);
   if (approval !== undefined) return approval;
   if (isIdentityChanged(error)) return new IdentityChangedError().message;
@@ -69,7 +91,8 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
     ((error.status === 422 &&
       ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
       (error.status === 409 && error.code === 'agent_not_ready') ||
-      isModelBudgetRefusal(error))
+      isModelBudgetRefusal(error) ||
+      error instanceof SandboxFundingError)
   );
 }
 
@@ -90,7 +113,8 @@ export function isV2InputRefusal(error: unknown, interrupting: boolean): boolean
           'response_interrupt_not_admitted',
           'agent_command_not_admissible',
         ].includes(error.code ?? '')) ||
-      isModelBudgetRefusal(error))
+      isModelBudgetRefusal(error) ||
+      error instanceof SandboxFundingError)
   );
 }
 

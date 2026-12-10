@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { SandboxFundingContext } from '../data/sandboxStanding';
 import type { AgentActionOptions } from './actionOptions';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
@@ -39,6 +40,7 @@ export function useAgentActions({
   onIdentityChange,
   options,
 }: AgentActionOptions) {
+  const reportFundingRefusal = useContext(SandboxFundingContext)?.reportRefusal;
   const reportFailure = useActionFailureReporter({
     v2,
     onIdentityChange,
@@ -274,6 +276,8 @@ export function useAgentActions({
           },
         );
       } catch (error: unknown) {
+        if (!controller.signal.aborted && !accepted && currentContext.current === context)
+          reportFundingRefusal?.(error);
         if (
           !controller.signal.aborted &&
           currentContext.current === context &&
@@ -350,6 +354,7 @@ export function useAgentActions({
       actionKindRef,
       errorMessage,
       onIdentityChange,
+      reportFundingRefusal,
       options.viewerId,
       replayAbortRef,
       setActionError,
@@ -358,7 +363,6 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const command = useCallback(
     async (
       name: Exclude<AgentCommand, 'send' | 'approval'>,
@@ -441,7 +445,6 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-
   const recoverPending = async () => {
     if (currentContext.current !== context) return;
     const legacy =
@@ -493,6 +496,5 @@ export function useAgentActions({
       }
     }
   };
-
   return { run, command, recoverPending, initialSend };
 }
