@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } = require('node:fs');
+const { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -78,7 +78,7 @@ test('candidate runtime pins repository ref and native first task reads that che
           response.setHeader('content-type', 'application/zip');
           response.end(unsafeArchive);
         } else if (url.pathname.endsWith('/zipball/' + sourceCommit)) {
-          if (sourceBehavior === 'partial') { partialArchiveRequested = true; return; }
+          if (sourceBehavior === 'partial' && !partialArchiveRequested) { partialArchiveRequested = true; return; }
           archives += 1;
           response.setHeader('content-type', 'application/zip');
           response.end(archive);
@@ -159,14 +159,14 @@ test('candidate runtime pins repository ref and native first task reads that che
     assert.equal(resolutions, 1);
     assert.equal(archives, 1);
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
-    const unpublished = async (request, originFence) => {
-      // The supervisor is a child of the image test runner. Without a completed
-      // checkout or setup writer record it cannot attest PID-namespace finality.
-      const failure = await initialize(request, originFence, 503);
-      assert.equal(failure.t, 'failure');
-      assert.equal(failure.code, 'command_writer_unconfirmed', JSON.stringify(failure));
-      assert.equal(failure.retryable, true);
-      return failure;
+    const discarded = async (request, originFence, cause) => {
+      // No setup starts before its checkpoint, so a source refused before the
+      // checkpoint is discarded at once; no writer has to be joined first.
+      const refusal = await initialize(request, originFence, 422);
+      assert.equal(refusal.code, 'workspace_initialize_discarded', JSON.stringify(refusal));
+      assert.equal(refusal.rt_op_id, request.rt_op_id);
+      assert.equal(refusal.reason.split(':')[0], cause, JSON.stringify(refusal));
+      return refusal;
     };
     const conflict = await initialize(prepareRequest('wks_other', 'repository'), 2, 503);
     assert.equal(conflict.code, 'workspace_cleanup_unconfirmed');
@@ -213,23 +213,23 @@ test('candidate runtime pins repository ref and native first task reads that che
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
     assert.equal(modelRound, 2);
     console.log(JSON.stringify({ sourceCommit, checkoutCommit, movedCommit, resolutions, archives, firstTaskExecuted: true }));
-    for (const [behavior, calls] of [
-      ['inaccessible', ['']], ['missing-ref', ['', '/commits']], ['unsafe', ['', '/commits', '/zipball/' + unsafeCommit]],
+    for (const [behavior, cause, calls] of [
+      ['inaccessible', 'repository_unavailable', ['']],
+      ['missing-ref', 'repository_ref_not_found', ['', '/commits']],
+      ['unsafe', 'repository_source_invalid', ['', '/commits', '/zipball/' + unsafeCommit]],
     ]) {
       sourceBehavior = behavior;
       const identity = 'wks_' + behavior.replaceAll('-', '_');
       const rejectedRequest = prepareRequest(identity, identity);
       const before = sourceRequests.length;
-      await unpublished(rejectedRequest, 2);
+      const refusal = await discarded(rejectedRequest, 2, cause);
       assert.deepEqual(sourceRequests.slice(before), calls);
       assert.equal(existsSync(join(home, identity)), false);
-      const staging = join(home, '.cma/staging', rejectedRequest.rt_op_id, 'checkout', identity);
-      if (behavior === 'unsafe') {
-        assert.equal(readFileSync(join(staging, '.cma-source-pin'), 'utf8'), unsafeCommit);
-        assert.equal(lstatSync(join(staging, 'escape'), { throwIfNoEntry: false }), undefined);
-      } else {
-        assert.equal(existsSync(staging), false);
-      }
+      // A partly extracted unsafe archive is set aside with the rest: nothing stays staged.
+      assert.equal(existsSync(join(home, '.cma/staging', rejectedRequest.rt_op_id, 'checkout', identity)), false);
+      // The discard is final: the same request gets the same refusal without another source read.
+      assert.deepEqual(await initialize(rejectedRequest, 2, 422), refusal);
+      assert.deepEqual(sourceRequests.slice(before), calls);
       assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
       assert.equal(readFileSync(join(cwd, 'proof.txt'), 'utf8'), 'FIXED_SOURCE_04\n');
       assert.equal((await initialize(request, 1)).receipt.workspace.resolved_commit, checkoutCommit);
@@ -246,14 +246,19 @@ test('candidate runtime pins repository ref and native first task reads that che
     await stop(runtime);
     await interrupted;
     await start();
-    const recovery = await unpublished(partial, 2);
-    assert.equal(existsSync(join(home, 'partial')), false);
-    assert.equal(readFileSync(join(home, '.cma/staging', partial.rt_op_id, 'checkout/partial/.cma-source-pin'), 'utf8'), sourceCommit);
-    assert.equal(resolutions, resolutionsBeforeRestart);
-    assert.equal(sourceRequests.length, readsBeforeRestart);
+    // Nothing was recorded before the interruption, so the same request is
+    // prepared again from the source instead of adopting the unrecorded checkout.
+    const { receipt: redone } = await initialize(partial, 2);
+    assert.equal(redone.rt_op_id, partial.rt_op_id);
+    assert.equal(redone.workspace.source_commit, sourceCommit);
+    assert.equal(resolutions, resolutionsBeforeRestart + 1);
+    assert.deepEqual(sourceRequests.slice(readsBeforeRestart), ['', '/commits', '/zipball/' + sourceCommit]);
+    assert.equal(readFileSync(join(home, 'partial/proof.txt'), 'utf8'), 'FIXED_SOURCE_04\n');
+    assert.deepEqual((await initialize(partial, 2)).receipt, redone);
+    assert.equal(sourceRequests.length, readsBeforeRestart + 3);
     assert.deepEqual((await initialize(request, 1)).receipt, prepared);
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
-    console.log(JSON.stringify({ interruptedPreparation: recovery.code, reResolvedAfterRestart: false }));
+    console.log(JSON.stringify({ interruptedPreparation: 'prepared_again', sourceCommit: redone.workspace.source_commit }));
   } finally {
     await bridge?.close();
     await stop(runtime);
