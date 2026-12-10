@@ -43,6 +43,7 @@ async fn command(arguments: &[String]) -> Result<serde_json::Value, &'static str
     }
     let config = crate::config::UsageCaptureConfig {
         completeness_enabled: false,
+        live_checkpoint_seconds: 120,
         namespace: lookup("CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE")?,
         owner_issuer: lookup("CHRONO_SANDBOX_USAGE_OWNER_ISSUER")?,
     };

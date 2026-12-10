@@ -155,6 +155,7 @@ pub(super) mod shadow_cases;
 fn config() -> UsageCaptureConfig {
     UsageCaptureConfig {
         completeness_enabled: false,
+        live_checkpoint_seconds: 120,
         namespace: "cma-fixture".into(),
         owner_issuer: "https://identity.example".into(),
     }

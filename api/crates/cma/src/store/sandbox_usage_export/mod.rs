@@ -65,6 +65,10 @@ impl CaptureStore {
         self
     }
 
+    pub(in crate::store) fn live_checkpoint_seconds(&self) -> u64 {
+        self.config.live_checkpoint_seconds
+    }
+
     pub(crate) fn namespace(&self) -> &str {
         &self.config.namespace
     }

@@ -22,6 +22,9 @@ pub(super) const EVENTS: &str = "sandbox_usage_events";
 mod batch;
 pub(crate) mod billing;
 pub(in crate::store) mod checkpoint;
+mod checkpoint_finalization;
+pub(in crate::store) mod checkpoint_lease;
+pub(in crate::store) mod checkpoint_schema;
 pub(in crate::store) mod interval_index;
 pub(in crate::store) mod raw_event;
 mod reads;
@@ -66,12 +69,16 @@ pub(super) async fn ensure_indexes(
 }
 
 pub(super) fn state_document(state: &SandboxUsage) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
+    let mut document = doc! {
         "_id": state.sandbox_id.as_str(), "owner": state.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "revision": signed(state.revision, "usage revision").map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(state).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    if state.status == "retired" && state.allocation.disk_gib > 0 {
+        document.insert("usage_finalization_pending", true);
+    }
+    Ok(document)
 }
 
 pub(super) fn event_document(event: &UsageEvent) -> Result<Document, SandboxStoreError> {

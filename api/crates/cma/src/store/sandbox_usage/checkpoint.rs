@@ -1,4 +1,5 @@
 //! Bound live billing intervals and initialize pre-metering Sandboxes safely.
+use super::checkpoint_lease::CheckpointLease;
 use super::*;
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, unsigned, CommitOutcome,
@@ -8,17 +9,29 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     side_write_with_generation, GuardedWriteError, TransitionOutcome,
 };
-use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use mongodb::bson::Bson;
-use std::sync::Arc;
+
+mod worker;
+
+const LIVE_STATUSES: &[SandboxStatus] = &[
+    SandboxStatus::Provisioning,
+    SandboxStatus::Active,
+    SandboxStatus::Pausing,
+    SandboxStatus::Reviving,
+    SandboxStatus::Rotating,
+    SandboxStatus::Retiring,
+];
+const RETAINED_STATUSES: &[SandboxStatus] = &[SandboxStatus::Paused, SandboxStatus::Failed];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageCheckpointAuthority {
-    sandbox_id: String,
+    pub(super) sandbox_id: String,
     owner: String,
     created_at: String,
-    retired: bool,
+    pub(super) status: String,
+    pub(super) revision: i64,
+    pub(super) source_seq: i64,
     generation: Option<u64>,
     operation: Option<(String, u64)>,
 }
@@ -31,10 +44,11 @@ pub(crate) enum UsageCheckpointOutcome {
 }
 
 impl UsageCheckpointAuthority {
-    fn projection() -> Document {
+    pub(super) fn projection() -> Document {
         doc! {
             "_id": 1, "owner": 1, "record.created_at": 1,
             "runtime_generation": 1, "op_lease": 1, "status": 1,
+            "revision": 1, "last_seq": 1,
         }
     }
 
@@ -71,7 +85,9 @@ impl UsageCheckpointAuthority {
                 .and_then(|record| record.get_str("created_at"))
                 .map_err(invalid)?
                 .into(),
-            retired: row.get_str("status").map_err(invalid)? == SandboxStatus::Retired.as_str(),
+            status: row.get_str("status").map_err(invalid)?.into(),
+            revision: row.get_i64("revision").map_err(invalid)?,
+            source_seq: row.get_i64("last_seq").map_err(invalid)?,
             generation,
             operation,
         })
@@ -79,60 +95,6 @@ impl UsageCheckpointAuthority {
 }
 
 impl MongoSandboxStore {
-    pub(crate) fn spawn_usage_meter(
-        self: Arc<Self>,
-        mut stop: tokio::sync::watch::Receiver<bool>,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = stop.changed() => break,
-                    _ = interval.tick() => {
-                        // Cancellation drops an uncommitted transaction; no provider
-                        // operation is performed by this worker.
-                        tokio::select! {
-                            _ = stop.changed() => break,
-                            result = self.checkpoint_usage() => {
-                                if let Err(error) = result {
-                                    tracing::error!(error = %error, "sandbox usage checkpoint failed");
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        })
-    }
-
-    async fn checkpoint_usage(&self) -> Result<(), SandboxStoreError> {
-        let mut after = String::new();
-        loop {
-            let mut cursor = self
-                .sandboxes
-                .find(doc! { "_id": { "$gt": &after } })
-                .projection(UsageCheckpointAuthority::projection())
-                .sort(doc! { "_id": 1 })
-                .limit(100)
-                .await
-                .map_err(unavailable)?;
-            let mut count = 0;
-            while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
-                let at = layer2_core::now_rfc3339();
-                let authority = UsageCheckpointAuthority::read(&document)?;
-                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, &authority)
-                    .await?;
-                after = authority.sandbox_id;
-                count += 1;
-            }
-            if count < 100 {
-                return Ok(());
-            }
-            tokio::task::yield_now().await;
-        }
-    }
-
     #[cfg(test)]
     pub(crate) async fn checkpoint_usage_one(
         &self,
@@ -172,31 +134,65 @@ impl MongoSandboxStore {
         funded: bool,
         authority: &UsageCheckpointAuthority,
     ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
+        self.checkpoint_attempt(id, at, funded, authority, None)
+            .await
+    }
+
+    async fn checkpoint_attempt(
+        &self,
+        id: &str,
+        at: &str,
+        funded: bool,
+        authority: &UsageCheckpointAuthority,
+        lease: Option<(&CheckpointLease, u64)>,
+    ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
-            let outcome =
-                match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
-                    Ok(
-                        outcome @ (UsageCheckpointOutcome::Unchanged
-                        | UsageCheckpointOutcome::Superseded),
-                    ) => {
-                        let _ = session.abort_guarded().await;
-                        return Ok(outcome);
+            let result = async {
+                if let Some((lease, _)) = lease {
+                    lease.require_current(self, &mut session).await?;
+                }
+                let outcome = checkpoint_in(
+                    self,
+                    &mut session,
+                    id,
+                    at,
+                    funded,
+                    Some(authority),
+                    lease.is_some(),
+                )
+                .await?;
+                if !matches!(outcome, UsageCheckpointOutcome::Superseded) {
+                    if let Some((lease, cadence)) = lease {
+                        lease.finish(self, &mut session, cadence).await?;
                     }
-                    Ok(outcome) => outcome,
-                    Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
-                        continue;
-                    }
-                    Err(error) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(match error {
-                            TransactionEventError::Driver(error) => unavailable(error),
-                            TransactionEventError::Domain(error) => error,
-                        });
-                    }
-                };
+                }
+                Ok(outcome)
+            }
+            .await;
+            let outcome = match result {
+                Ok(outcome)
+                    if matches!(outcome, UsageCheckpointOutcome::Superseded)
+                        || (lease.is_none()
+                            && matches!(outcome, UsageCheckpointOutcome::Unchanged)) =>
+                {
+                    let _ = session.abort_guarded().await;
+                    return Ok(outcome);
+                }
+                Ok(outcome) => outcome,
+                Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    continue;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(match error {
+                        TransactionEventError::Driver(error) => unavailable(error),
+                        TransactionEventError::Domain(error) => error,
+                    });
+                }
+            };
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(_) => continue,
@@ -218,7 +214,7 @@ pub(in crate::store) async fn checkpoint(
     at: &str,
     funded: bool,
 ) -> Result<(), TransactionEventError> {
-    match checkpoint_in(store, session, id, at, funded, None).await? {
+    match checkpoint_in(store, session, id, at, funded, None, false).await? {
         UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
         UsageCheckpointOutcome::Superseded => {
             Err(TransactionEventError::Domain(SandboxStoreError::Conflict))
@@ -233,6 +229,7 @@ async fn checkpoint_in(
     at: &str,
     funded: bool,
     captured: Option<&UsageCheckpointAuthority>,
+    leased_recovery: bool,
 ) -> Result<UsageCheckpointOutcome, TransactionEventError> {
     use TransactionEventError::{Domain, Driver};
     let Some(document) = store
@@ -248,6 +245,13 @@ async fn checkpoint_in(
             UsageCheckpointOutcome::Unchanged
         });
     };
+    // Erasure owns the parent once its durable claim is present. The
+    // subsequent parent write also conflicts with a concurrent claim.
+    if leased_recovery
+        && document.contains_key(crate::store::account_erasure::sandbox_claims::FIELD)
+    {
+        return Ok(UsageCheckpointOutcome::Superseded);
+    }
     let current = UsageCheckpointAuthority::read(&document).map_err(Domain)?;
     if captured.is_some_and(|captured| captured != &current) {
         tracing::debug!(
@@ -256,11 +260,37 @@ async fn checkpoint_in(
         );
         return Ok(UsageCheckpointOutcome::Superseded);
     }
-    let sandbox = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
+    let sandbox = if leased_recovery && current.status == SandboxStatus::Retired.as_str() {
+        let (sandbox, legacy) =
+            super::checkpoint_finalization::read_terminal(&document).map_err(Domain)?;
+        super::checkpoint_finalization::retain_unresolved(store, session, &current, legacy).await?;
+        sandbox
+    } else {
+        crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?
+    };
     // An observation made after retirement can still meter retained home
     // storage. The captured retirement state rejects callbacks from before it.
-    if let Some(generation) = current.generation.filter(|_| !current.retired) {
+    if let Some(generation) = current
+        .generation
+        .filter(|_| current.status != SandboxStatus::Retired.as_str())
+    {
         if !fence_runtime_usage(&store.sandboxes, session, id, generation).await? {
+            return Ok(UsageCheckpointOutcome::Superseded);
+        }
+    } else if leased_recovery {
+        // With no active generation, the exact parent revision still needs
+        // a write fence against a concurrent release or lifecycle commit.
+        let updated = store
+            .sandboxes
+            .update_one(
+                doc! {"_id":id,"owner":&current.owner,"revision":current.revision,
+                "last_seq":current.source_seq,"status":&current.status},
+                doc! {"$inc":{"runtime_usage_write_guard":1_i64}},
+            )
+            .session(&mut *session)
+            .await
+            .map_err(Driver)?;
+        if updated.matched_count != 1 {
             return Ok(UsageCheckpointOutcome::Superseded);
         }
     }
@@ -314,4 +344,32 @@ pub(in crate::store) async fn fence_runtime_usage(
 }
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+#[test]
+fn meter_lanes_cover_all_nonretired_states_once() {
+    use SandboxStatus::*;
+    for status in [
+        Provisioning,
+        Active,
+        Pausing,
+        Paused,
+        Reviving,
+        Rotating,
+        Retiring,
+        Failed,
+        Retired,
+    ] {
+        let count = LIVE_STATUSES
+            .iter()
+            .chain(RETAINED_STATUSES)
+            .filter(|entry| **entry == status)
+            .count();
+        assert_eq!(count, usize::from(status != Retired));
+    }
+    assert_eq!(RETAINED_STATUSES, &[Paused, Failed]);
 }

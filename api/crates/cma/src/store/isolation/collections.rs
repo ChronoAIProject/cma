@@ -171,6 +171,8 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "sandbox_events",
     sandbox_usage::STATES,
     sandbox_usage::EVENTS,
+    sandbox_usage::checkpoint_lease::COLLECTION,
+    sandbox_usage::checkpoint_schema::AUDIT,
     sandbox_usage_export::CAPTURES,
     sandbox_usage_export::EVIDENCE,
     sandbox_usage_export::OUTBOX,
