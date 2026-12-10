@@ -63,6 +63,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(row).toBeVisible();
       await page.addScriptTag({ content: axe.source });
       const channels = await scan(page);
+      expect.soft(channels.incomplete.filter(({ id }) => id === 'color-contrast')).toEqual([]);
 
       await fixture.setPhase('selecting channel');
       await row.click();
@@ -117,15 +118,10 @@ for (const theme of ['light', 'dark'] as const) {
       for (const [surface, result] of Object.entries(results)) {
         const violations = result.violations.flatMap(({ id, nodes }) =>
           nodes
-            // The shared shell's mobile title and desktop splitter need landmark work.
-            // Keep them in the audit attachment while gating on all other nodes.
+            // Keep the shared shell's mobile title finding in the audit attachment.
             .filter(
               ({ target }) =>
-                !(
-                  id === 'region' &&
-                  target.length === 1 &&
-                  (target[0] === '.frame__title' || target[0] === '.frame__handle')
-                ),
+                !(id === 'region' && target.length === 1 && target[0] === '.frame__title'),
             )
             .map(({ target, failureSummary }) => ({ id, target, failureSummary })),
         );

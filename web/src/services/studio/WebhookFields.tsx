@@ -2,9 +2,9 @@ import { attachmentPathError, validateAttachmentOrigin } from './contracts/field
 import { AdvancedFields } from './StudioFields';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
-import { Choice, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, Section, StringList, TextField, Toggle } from './FieldControls';
 import { object, strings, text, type Fields } from '../channelForm/model';
-import { useValidationPath } from '../channelForm/ValidationPath';
+import { useValidationPath } from './FieldIssues';
 import { useHmacReferenceError } from './CredentialFields';
 
 export function CustomSourceFields({

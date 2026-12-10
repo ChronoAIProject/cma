@@ -313,7 +313,7 @@ pub(super) fn retained_runtime_transitions(
         &config.runtime,
         config.deployment_id.clone(),
         stores.sandbox_model.clone(),
-        stores.agent_lifecycle.canary_database(),
+        stores.agent_lifecycle.database(),
         adapter,
     )?;
     Ok(layer1_public::rest::retained_runtime_transition::router(

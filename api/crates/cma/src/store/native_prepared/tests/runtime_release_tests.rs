@@ -127,7 +127,15 @@ async fn insert_only_refill_rechecks_the_released_lane_before_inserting() {
             plan()
         };
         let image = format!("registry.example/replacement@sha256:{}", "d".repeat(64));
-        let next = previous.for_runtime(&image).unwrap();
+        let next = previous
+            .for_runtime(
+                &image,
+                layer3_adapter::SandboxCapacity {
+                    cpu_millis: previous.warm.profile.content.cpu_millis,
+                    memory_mib: previous.warm.profile.content.memory_mib,
+                },
+            )
+            .unwrap();
         let database = client.database(&name);
         let lanes = MongoReleasedRuntimes::open(&database, "prepared-fixture");
         lanes.initialize().await.unwrap();

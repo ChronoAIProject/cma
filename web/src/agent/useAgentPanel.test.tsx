@@ -34,8 +34,8 @@ it('retains explicit choices within one conversation, including closing after a 
   resize(false);
   expect(result.current.panel).toBe('browser');
   expect(result.current.setPanel).toBe(select);
-  act(() => result.current.setDetailsOpen(true));
-  expect(result.current.detailsOpen).toBe(true);
+  act(() => result.current.setPanel('files'));
+  expect(result.current.panel).toBe('files');
   act(() => result.current.setPanel('activity'));
   expect(result.current.panel).toBe('activity');
   act(() => result.current.setPanel(undefined));

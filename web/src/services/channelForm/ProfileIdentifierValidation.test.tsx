@@ -2,7 +2,9 @@ import { enterChannelField, enterStudioAgent, nextStudioStep } from './fields.te
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { fixtureProfile } from './model.fixtures';
 import {
   maxModelIdentifierBytes,
@@ -169,7 +171,7 @@ describe('profile identifier validators', () => {
   });
 });
 
-describe('Profile identifier validation in ChannelEditor', () => {
+describe('Profile identifier validation in ChannelStudio', () => {
   it('blocks whitespace-only, padded, and overlong Agent configuration names and saves valid names', async () => {
     const channel = channelFixture();
     const fetcher = vi.fn().mockImplementation(async (_url, init) => {
@@ -183,7 +185,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -239,7 +241,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channelFixture()}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -297,7 +299,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -366,7 +368,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
 
   it('keeps free-form Description and System prompt permitting whitespace without disabling Save', () => {
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channelFixture()}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -390,7 +392,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
   it('blocks the Agent step for invalid profile identifiers and keeps unrelated saves unblocked', async () => {
     const channel = channelFixture();
     const view = (section: EditorSection) => (
-      <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
     );
     const { rerender, unmount } = render(view({ kind: 'consumer', id: 'default' }));
 
@@ -404,7 +406,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
     unmount();
 
-    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    render(<ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
     enterStudioAgent();
     enterChannelField('Model', 'gpt-fixture');
     enterChannelField('Provider agent key', 'fixture-provider');
@@ -433,7 +435,7 @@ describe('Profile identifier validation in ChannelEditor', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channelFixture()}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}

@@ -5,7 +5,6 @@ import type { SandboxDetail } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import { agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
-import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { SandboxPage } from './SandboxPage';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 
@@ -44,13 +43,13 @@ function page(
 it('opens the tab the URL names and keeps the selection in the query', async () => {
   window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=access');
   page();
-  expect(await screen.findByRole('tab', { name: 'Access' })).toHaveAttribute(
+  expect(await screen.findByRole('tab', { name: 'Tools & Skills' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  expect(screen.getByRole('heading', { name: 'Service access' })).toBeVisible();
-  fireEvent.click(screen.getByRole('tab', { name: 'Workspaces' }));
-  expect(window.location.search).toBe('?tab=workspaces');
+  expect(screen.getByRole('heading', { name: 'Authorized tools' })).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+  expect(window.location.search).toBe('?tab=machine');
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(window.location.pathname).toBe('/sandboxes/sbx_1');
   expect(window.location.search).toBe('');
@@ -63,10 +62,10 @@ it('opens Overview for an unknown tab and for a settled Sandbox without one', as
     'aria-selected',
     'true',
   );
-  expect(screen.getByRole('heading', { name: 'Environment' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Tasks' })).toBeVisible();
 });
 
-it('shows the environment status poster across all four tabs', async () => {
+it('shows the environment status poster across all three tabs', async () => {
   const { container } = page();
   const tab = await screen.findByRole('tab', { name: 'Overview' });
   const artwork = container.querySelector('[data-sandbox-alerts] .agent-mascot__artwork');
@@ -75,7 +74,7 @@ it('shows the environment status poster across all four tabs', async () => {
     agentMascotAssets.ready.light.posters[48],
   );
   expect(artwork).toHaveAttribute('aria-hidden', 'true');
-  for (const name of ['Workspaces', 'Access', 'Activity']) {
+  for (const name of ['Tools & Skills', 'Machine']) {
     fireEvent.click(screen.getByRole('tab', { name }));
     expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
     expect(container.querySelector('[data-sandbox-alerts] .agent-mascot__artwork')).toBe(artwork);
@@ -84,13 +83,13 @@ it('shows the environment status poster across all four tabs', async () => {
   expect(tab).toHaveAttribute('aria-selected', 'true');
 });
 
-it('opens a Sandbox that is still being prepared on its Activity', async () => {
+it('opens a Sandbox that is still being prepared on Overview with progress', async () => {
   page(async () => ({ ...sandboxFixture('provisioning'), workspaces: [] }));
-  expect(await screen.findByRole('tab', { name: 'Activity' })).toHaveAttribute(
+  expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  expect(screen.queryByRole('button', { name: 'View progress' })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Sandbox progress' })).toBeVisible();
 });
 
 it('offers the recorded progress of a state from its alert', async () => {
@@ -99,10 +98,10 @@ it('offers the recorded progress of a state from its alert', async () => {
   const progress = screen.getByRole('button', { name: 'View progress' });
   progress.focus();
   fireEvent.click(progress);
-  expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
+  expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Paused', { selector: '#progress' })).toHaveFocus();
   expect(alert).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'View progress' })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Sandbox progress' })).toBeVisible();
 });
 
 it('reports a failure once, as an error with the recorded remediation', async () => {
@@ -116,26 +115,28 @@ it('reports a failure once, as an error with the recorded remediation', async ()
   expect(screen.queryByText(/Review the recorded failure/)).not.toBeInTheDocument();
 });
 
-it('lists each Workspace with its path, Agents and a creation action of its own', async () => {
+it('lists each Workspace with its path, source and a creation action of its own', async () => {
   page();
-  fireEvent.click(await screen.findByRole('tab', { name: 'Workspaces' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   const table = await screen.findByRole('table');
   const [header, row] = within(table).getAllByRole('row');
   expect(
     within(header!)
       .getAllByRole('columnheader')
       .map((cell) => cell.textContent),
-  ).toEqual(['Workspace', 'Path', 'Agents', 'Actions']);
+  ).toEqual(['Workspace', 'Path', 'Source', 'Actions']);
   expect(within(row!).getByRole('link', { name: 'chrono-bot' })).toHaveAttribute(
     'href',
     '/workspaces/wsp_1',
   );
   expect(within(row!).getByText('/workspaces/chrono-bot')).toBeInTheDocument();
-  expect(within(row!).getByRole('link', { name: 'Agent one' })).toHaveAttribute(
+  expect(within(row!).getByText('https://example.test/chrono-bot.git')).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+  expect(await screen.findByRole('link', { name: 'Agent one' })).toHaveAttribute(
     'href',
     '/agents/agt_1',
   );
-  expect(await within(row!).findByText('gpt-5')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
   expect(within(row!).getByRole('button', { name: 'New agent in chrono-bot' })).toBeEnabled();
 });
 
@@ -147,70 +148,38 @@ it('holds New agent here for a Workspace that is not ready', async () => {
     }),
     { readWorkspace: async () => ({ ...workspaceFixture(), status: 'preparing' }) },
   );
-  fireEvent.click(await screen.findByRole('tab', { name: 'Workspaces' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
   const button = await screen.findByRole('button', { name: 'New agent in chrono-bot' });
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription('The Workspace is not ready.');
 });
 
-it('reveals the selected Activity tab on ?tab=activity deep link and View progress at narrow widths', async () => {
-  const layout = stubHorizontalStripLayout({
-    containerSelector: '.sandbox-tabs__list',
-    left: 16,
-    clientWidth: 333,
-    itemWidths: {
-      Overview: 95,
-      Workspaces: 112,
-      Access: 80,
-      Activity: 85,
-    },
-  });
-  try {
-    window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=activity');
-    const first = page(async () => sandboxFixture('paused'));
-    const deepLinkedActivity = await screen.findByRole('tab', { name: 'Activity' });
-    const deepLinkedList = screen.getByRole('tablist', { name: 'Sandbox sections' });
-    expect(deepLinkedActivity).toHaveAttribute('aria-selected', 'true');
-    expect(deepLinkedList.scrollLeft).toBe(39);
-    expect(deepLinkedActivity.getBoundingClientRect().right).toBeLessThanOrEqual(
-      deepLinkedList.getBoundingClientRect().right,
-    );
-    first.unmount();
+it('normalizes legacy Activity and Workspaces links and focuses their destination', async () => {
+  window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=activity');
+  const first = page();
+  const summary = await screen.findByText('Progress and history');
+  expect(summary).toHaveFocus();
+  expect(summary.parentElement).toHaveAttribute('open');
+  expect(window.location.hash).toBe('#progress');
+  expect(window.location.search).toBe('');
+  first.unmount();
 
-    // Start on Overview of a paused Sandbox, click View progress, return, and repeat.
-    window.history.replaceState(null, '', '/sandboxes/sbx_1');
-    page(async () => sandboxFixture('paused'));
-    const overview = await screen.findByRole('tab', { name: 'Overview' });
-    const list = screen.getByRole('tablist', { name: 'Sandbox sections' });
-    const activity = screen.getByRole('tab', { name: 'Activity' });
-    expect(list.scrollLeft).toBe(0);
-
-    fireEvent.click(screen.getByRole('button', { name: 'View progress' }));
-    expect(window.location.search).toBe('?tab=activity');
-    expect(activity).toHaveAttribute('aria-selected', 'true');
-    expect(list.scrollLeft).toBe(39);
-    expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
-      list.getBoundingClientRect().right,
-    );
-
-    fireEvent.click(overview);
-    expect(list.scrollLeft).toBe(0);
-
-    fireEvent.click(screen.getByRole('button', { name: 'View progress' }));
-    expect(list.scrollLeft).toBe(39);
-    expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
-      list.getBoundingClientRect().right,
-    );
-  } finally {
-    layout.restore();
-  }
+  window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=workspaces');
+  page();
+  expect(await screen.findByRole('tab', { name: 'Machine' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('heading', { name: 'Workspaces' })).toHaveFocus();
+  expect(window.location.search).toBe('?tab=machine');
+  expect(window.location.hash).toBe('#workspaces');
 });
 
 it('uses the Sandbox name in the document title across sections', async () => {
   page();
   await screen.findByRole('heading', { level: 1, name: 'Atlas' });
   expect(document.title).toBe('Atlas · CMA');
-  fireEvent.click(screen.getByRole('tab', { name: 'Access' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Tools & Skills' }));
   expect(document.title).toBe('Atlas · CMA');
 });
 
@@ -223,7 +192,7 @@ it.each([true, false])(
       .mockResolvedValue(sandboxFixture());
     page(readSandbox);
     const progress = await screen.findByRole('button', { name: 'View progress' });
-    const workspaces = screen.getByRole('tab', { name: 'Workspaces' });
+    const workspaces = screen.getByRole('tab', { name: 'Machine' });
     (focused ? progress : workspaces).focus();
 
     await act(async () => fireEvent(document, new Event('visibilitychange')));

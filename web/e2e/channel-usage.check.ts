@@ -176,8 +176,7 @@ test('LOCAL channel history retains manual origin and drafts while current autho
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Keep this draft while checking channel history');
   const node = await composer.elementHandle();
-  await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details', exact: true });
+  const details = page.getByRole('region', { name: 'Shared Agent access', exact: true });
   await expect(details.getByText('Linked to a channel', { exact: true })).toBeVisible();
   await details.getByRole('button', { name: 'Channel history', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Channel history' });

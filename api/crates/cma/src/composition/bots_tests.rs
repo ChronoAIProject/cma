@@ -29,6 +29,7 @@ fn resolver(
     image_resolver: Arc<dyn ImageResolver>,
 ) -> Arc<InlineBotProfileResolver> {
     Arc::new(InlineBotProfileResolver {
+        database: None,
         profiles: PrivateProfileCreationService::new(
             store,
             ProfileCapacityBounds {

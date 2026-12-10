@@ -54,7 +54,7 @@ const importBoundaries = [
 const formOwners = [
   'src/ui/forms/**/*.{ts,tsx}',
   'src/trigger-publisher/**/*.{ts,tsx}',
-  'src/services/{ChannelEditor.tsx,channelForm/**/*.{ts,tsx}}',
+  'src/services/{studio/session.ts,channelForm/**/*.{ts,tsx}}',
   'src/connections/{ConnectionWizard*,RepositoryConnectionRepair*,GithubScopeAssessment*}.{ts,tsx}',
   'src/bots/{BotCreate*,BotPolicy*}.{ts,tsx}',
   'src/profiles/{AgentProfileEditor*,EditorActions*,Field*,ChoiceGroup*,validation*,pickers/**/*,event-workers/Editor*}.{ts,tsx}',
@@ -309,7 +309,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/services/channelForm/Fields.tsx'],
+    files: ['src/services/studio/FieldControls.tsx'],
     rules: {
       'no-restricted-syntax': [
         'error',

@@ -13,6 +13,27 @@ pub(super) fn agent_status_ready(status: layer2_core::sandbox::AgentStatus) -> b
 }
 
 impl InlineAgentLifecycle {
+    pub(super) async fn selected_pool(
+        &self,
+        request: &AgentLifecycleCreateRequest,
+    ) -> Result<
+        Option<crate::store::warm_pools_v2::selection::SelectedPool>,
+        AgentLifecycleProvisioningError,
+    > {
+        use layer2_core::warm_pool::WarmPoolLane;
+        if request.workspace_id.is_some() || request.sandbox_id.is_some() {
+            return Ok(None);
+        }
+        let lane = if request.machine_included {
+            WarmPoolLane::Machine
+        } else {
+            WarmPoolLane::Agent
+        };
+        crate::store::warm_pools_v2::selection::read(&self.operations.database(), lane)
+            .await
+            .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+    }
+
     pub(super) async fn read_desktop_capability(
         &self,
         caller: &Caller,
@@ -41,7 +62,15 @@ impl InlineAgentLifecycle {
             profile: None,
         };
         validate_request(&request)?;
-        self.inspect_desktop(caller, context, &request, None).await
+        let selected = self.selected_pool(&request).await?;
+        self.inspect_desktop(
+            caller,
+            context,
+            &request,
+            selected.as_ref().map(|p| p.image.as_str()),
+            selected.as_ref().map_or(self.capacity, |p| p.capacity),
+        )
+        .await
     }
 
     pub(super) async fn resolve_desktop_image(
@@ -50,12 +79,19 @@ impl InlineAgentLifecycle {
         context: Option<&CallerContext>,
         request: &AgentLifecycleCreateRequest,
         resolved_image: Option<String>,
+        capacity: layer3_adapter::SandboxCapacity,
     ) -> Result<Option<String>, AgentLifecycleProvisioningError> {
         if !request.desktop {
             return Ok(resolved_image);
         }
         let capability = self
-            .inspect_desktop(caller, context, request, resolved_image.as_deref())
+            .inspect_desktop(
+                caller,
+                context,
+                request,
+                resolved_image.as_deref(),
+                capacity,
+            )
             .await?;
         if !capability.available() {
             if capability.state == DesktopAvailability::TemporarilyUnavailable {
@@ -78,6 +114,7 @@ impl InlineAgentLifecycle {
         context: Option<&CallerContext>,
         request: &AgentLifecycleCreateRequest,
         image: Option<&str>,
+        capacity: layer3_adapter::SandboxCapacity,
     ) -> Result<DesktopCapability, AgentLifecycleProvisioningError> {
         let parent = if request.workspace_id.is_some() {
             Some(
@@ -94,9 +131,7 @@ impl InlineAgentLifecycle {
             None
         };
         match &self.desktop {
-            Some(service) => Ok(service
-                .capability(image, self.capacity, parent.as_ref())
-                .await),
+            Some(service) => Ok(service.capability(image, capacity, parent.as_ref()).await),
             None => Ok(DesktopCapability::unavailable(
                 "This deployment has no verified desktop runtime.",
             )),

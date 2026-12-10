@@ -114,17 +114,18 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
   const transport = harness();
   const { client } = transport;
+  let activeController: ReturnType<typeof useAgentController> | undefined;
 
   function Agent() {
     const controller = useAgentController(client, agent, { viewerId: 'alice' });
+    activeController = controller;
     return (
       <CmaClientProvider client={client}>
         <AgentSurface
           agentId={agent}
           viewerId="alice"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => undefined}
+
           onNavigate={() => undefined}
         />
       </CmaClientProvider>
@@ -143,10 +144,16 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
 
   const view = render(<Agent />);
   await waitFor(() => expect(transport.streaming).toBe(true));
+  const initialReads = [
+    transport.snapshot.mock.calls.length,
+    transport.head.mock.calls.length,
+    vi.mocked(client.readAgentTranscript).mock.calls.length,
+  ];
   await act(async () => {
     for (const event of history.slice(0, beforeReply))
       transport.durable(event.sequence, event.kind, event.response_binding);
     transport.live('reasoning_summary_delta', 'Checking the file', beforeReply);
+    transport.live('text_delta', 'Visible partial reply', beforeReply);
   });
   assertActive();
   fireEvent.click(screen.getByRole('button', { name: /Read 1 file/ }));
@@ -159,23 +166,82 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
     new URL(String(subscriptions()[1]![0]), 'https://cma.example').searchParams.get('after_cursor'),
   ).toBe(cursor(beforeReply));
   await act(async () => transport.gap('reconnected', 1));
-  const recoveryMessage = 'Refreshing live updates…';
+  const recoveryMessage = 'Live reply may be incomplete. Waiting for recorded output.';
   await screen.findByText(recoveryMessage, {
     selector: '[data-live-announcer] [aria-live="polite"] > div',
   });
   expect(within(view.container).getByText(recoveryMessage)).toBeVisible();
-  assertActive(true);
+  const gapSlot = view.container.querySelector<HTMLElement>('.message-stream__live-recovery-slot')!;
+  const partial = within(view.container)
+    .getByText('Visible partial reply')
+    .closest('[data-message-key]');
+  const assertUnresolved = (sequence: number) => {
+    assertActive(true);
+    expect(within(gapSlot).getAllByText(recoveryMessage)).toHaveLength(1);
+    expect(gapSlot).not.toHaveTextContent('Refreshing live updates…');
+    expect(
+      within(view.container).getByText('Visible partial reply').closest('[data-message-key]'),
+    ).toBe(partial);
+    expect(view.container).not.toHaveTextContent('Unproven suffix');
+    expect(activeController?.actionError).toBeUndefined();
+    const state = activeController?.state;
+    if (state?.status !== 'ready') throw new Error('Agent did not load');
+    expect(state.conversation).toMatchObject({
+      activeRunId: '1',
+      cursor: sequence,
+      agentCursor: cursor(sequence),
+      liveGapRuns: new Set(['1']),
+    });
+    expect(state.conversation.turnOutcomes?.['1']).toBeUndefined();
+    expect(state.conversation.messages.some((message) => message.finalAnswer)).toBe(false);
+  };
+  assertUnresolved(beforeReply);
+
+  const advanced = beforeReply + 1;
+  await act(async () => {
+    transport.durable(advanced, { type: 'status_changed', from: 'ready', to: 'working' });
+    transport.live('text_delta', 'Unproven suffix', advanced);
+  });
+  assertUnresolved(advanced);
 
   vi.useFakeTimers();
   vi.setSystemTime(new Date(history[0]!.appended_at));
-  act(() => vi.advanceTimersByTime(60_000));
-  assertActive(true);
+  await act(async () => vi.advanceTimersByTimeAsync(41_000));
+  assertUnresolved(advanced);
+  await act(async () => vi.advanceTimersByTimeAsync(19_000));
+  assertUnresolved(advanced);
+  await act(async () => {
+    transport.end();
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+  expect(subscriptions()).toHaveLength(3);
+  expect(
+    new URL(String(subscriptions()[2]![0]), 'https://cma.example').searchParams.get('after_cursor'),
+  ).toBe(cursor(advanced));
+  await act(async () => {
+    transport.gap('reconnected', 1);
+    transport.durable(advanced + 1, { type: 'status_changed', from: 'working', to: 'ready' });
+    await vi.advanceTimersByTimeAsync(239_000);
+  });
+  assertUnresolved(advanced + 1);
+  expect([
+    transport.snapshot.mock.calls.length,
+    transport.head.mock.calls.length,
+    vi.mocked(client.readAgentTranscript).mock.calls.length,
+  ]).toEqual(initialReads);
+  expect(transport.post).not.toHaveBeenCalled();
+  expect(transport.control).not.toHaveBeenCalled();
+  expect(transport.interrupt).not.toHaveBeenCalled();
+  expect(transport.client.runAgent).not.toHaveBeenCalled();
+  await act(async () => view.unmount());
+  expect(transport.cancel).toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(10_000));
+  expect(subscriptions()).toHaveLength(3);
   vi.useRealTimers();
 
   transport.snapshot.mockResolvedValueOnce(json(page(history.slice(0, beforeReply), beforeReply)));
-  view.unmount();
   const restored = render(<Agent />);
-  await waitFor(() => expect(subscriptions()).toHaveLength(3));
+  await waitFor(() => expect(subscriptions()).toHaveLength(4));
   assertActive();
   const [message, terminal] = history.slice(beforeReply);
   await act(async () => transport.durable(message!.sequence, message!.kind));
@@ -192,7 +258,7 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   transport.snapshot.mockResolvedValueOnce(json(page(history, terminalSequence)));
   restored.unmount();
   render(<Agent />);
-  await waitFor(() => expect(subscriptions()).toHaveLength(4));
+  await waitFor(() => expect(subscriptions()).toHaveLength(5));
   expect(screen.getAllByText(reply)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   expect(transport.post).not.toHaveBeenCalled();

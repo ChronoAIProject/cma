@@ -1,7 +1,8 @@
 import { fixtureProfile } from './model.fixtures';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -31,7 +32,7 @@ it.each([
     .fn()
     .mockResolvedValue(new Response(JSON.stringify({ code: 'conflict', detail }), { status: 409 }));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
   const name = screen.getByLabelText('Channel name');
   fireEvent.change(name, { target: { value: 'Retained draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
@@ -56,7 +57,7 @@ it('retains the original request after uncertainty even if a retry reports pendi
       new Response(JSON.stringify({ code: 'conflict', detail }), { status: 409 }),
     );
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await screen.findByText('Unconfirmed transport');
   fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));

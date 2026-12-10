@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { ChannelEndpoints } from '../ChannelEndpoints';
 import {
   RelayCapabilitiesContext,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
+import { SourceRowWithFacts } from './studio.test-support';
 import { nodeCredentials } from '../studio/contracts/credentials';
 import { SourceFields } from '../studio/ConnectionPanel';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
@@ -165,7 +166,7 @@ it('uses dedicated account fields and private chat admission without relay or gr
 it('places masked Meta credentials with their producer and omits unrelated platform credentials', () => {
   render(
     <RelayCapabilitiesContext value={available}>
-      <NodeFields
+      <SourceRowWithFacts
         value={{ sources: [source] }}
         onChange={vi.fn()}
         credentials={{ value: {}, onChange: vi.fn() }}
@@ -191,7 +192,7 @@ it('sends an atomic rotation once and clears all private fields after confirmed 
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

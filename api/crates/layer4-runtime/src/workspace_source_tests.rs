@@ -160,6 +160,74 @@ pub(crate) fn stage_request() -> layer3_adapter::wire::v4::InitializeWorkspacePa
 }
 
 #[tokio::test]
+async fn retained_directory_identity_rejects_disagreeing_discard_names() {
+    use crate::workspace_removal_paths::{trash_destination, trash_root};
+    use serde_json::{json, Value};
+    for held in [false, true] {
+        let home = root("discard-name-witness");
+        let config = crate::config::RuntimeConfig::for_test(home.clone());
+        let request = stage_request();
+        drop(
+            staging::prepare_checkpoint(&config, &request)
+                .await
+                .unwrap(),
+        );
+        let stage = home.join(".cma/staging").join(&request.rt_op_id);
+        let checkout = stage.join("checkout/notes");
+        std::fs::write(checkout.join("original"), b"retained").unwrap();
+        let stat = std::fs::metadata(&checkout).unwrap();
+        let saved = (stat.dev() ^ 1, stat.ino());
+        let checkpoint_path = stage.join("stage.json");
+        let mut checkpoint: Value =
+            serde_json::from_slice(&std::fs::read(&checkpoint_path).unwrap()).unwrap();
+        checkpoint["device"] = saved.0.into();
+        let checkpoint_bytes = serde_json::to_vec(&checkpoint).unwrap();
+        std::fs::write(&checkpoint_path, &checkpoint_bytes).unwrap();
+        let intent: Value =
+            serde_json::from_slice(&std::fs::read(stage.join("intent.json")).unwrap()).unwrap();
+        let discard_path = stage.join("discarded.json");
+        let mut discard = json!({"intent":intent, "source_name":"notes", "checkout":{
+            "state":"Pending","identity":[saved.0 ^ 2, saved.1]}});
+        let discard_bytes = serde_json::to_vec(&discard).unwrap();
+        std::fs::write(&discard_path, &discard_bytes).unwrap();
+        let root = trash_root(&home).unwrap();
+        let relative = checkout.strip_prefix(&home).unwrap();
+        let isolated =
+            trash_destination(&root, relative, saved, &request.rt_op_id, None, true).unwrap();
+        if held {
+            std::fs::rename(&checkout, &isolated).unwrap();
+        }
+        let before = if held { &isolated } else { &checkout };
+        let error = staging::discard(&config, &request).unwrap_err();
+        assert_eq!(error.code, "workspace_cleanup_unconfirmed");
+        assert_eq!(
+            error.detail,
+            "discard does not match the checkpoint identity"
+        );
+        assert_eq!(std::fs::read(before.join("original")).unwrap(), b"retained");
+        assert_eq!(std::fs::read(&checkpoint_path).unwrap(), checkpoint_bytes);
+        assert_eq!(std::fs::read(&discard_path).unwrap(), discard_bytes);
+        assert_eq!(checkout.exists(), !held);
+        assert_eq!(isolated.exists(), held);
+        discard["checkout"]["identity"] = json!(saved);
+        std::fs::write(&discard_path, serde_json::to_vec(&discard).unwrap()).unwrap();
+        staging::discard(&config, &request).unwrap();
+        assert!(!checkout.exists() && !isolated.exists());
+        let ready = trash_destination(
+            &root,
+            relative,
+            saved,
+            &request.rt_op_id,
+            Some(&request.workspace.workspace_id),
+            false,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(ready.join("original")).unwrap(), b"retained");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn v4_workspace_clone_checkpoint_skips_second_clone() {
     let home = root("v4-clone-replay");
     let source = fixture(&home);

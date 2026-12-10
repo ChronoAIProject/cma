@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCmaClient } from '../api/context';
@@ -78,10 +79,14 @@ export function Resources({
   agentId,
   sandboxId,
   availability,
+  extraReading,
+  layout,
 }: {
-  readonly agentId: string;
+  readonly agentId?: string;
   readonly sandboxId: string;
   readonly availability: SandboxResourceAvailability;
+  readonly extraReading?: ReactNode;
+  readonly layout?: 'tiles';
 }) {
   const client = useCmaClient();
   const runtimeVersion = availability.state === 'live' ? availability.runtimeVersion : undefined;
@@ -107,7 +112,10 @@ export function Resources({
   );
   return (
     <section className="sandbox-instruments" aria-label="Sandbox resources">
-      <div className="resources" aria-label="Resources">
+      <div
+        className={layout === 'tiles' ? 'resources resources--tiles' : 'resources'}
+        aria-label="Resources"
+      >
         <BoundedReading
           label="RAM"
           value={reading?.memory_bytes_used}
@@ -153,6 +161,7 @@ export function Resources({
               : ` · ↑ ${formatBytes(reading.sent_bytes)}`}
           </span>
         </div>
+        {extraReading}
       </div>
       <Presence>
         {notice === undefined ? null : (

@@ -397,9 +397,14 @@
               "allowed": false,
               "reason": "not_paused"
             },
+            "operation": {
+              "op_id": "create:$sandbox_id",
+              "op_kind": "provision_sandbox",
+              "phase": "executing"
+            },
             "result": {
               "state": "in_progress",
-              "operation_id": "$sandbox_id:create:$sandbox_created",
+              "operation_id": "create:$sandbox_id",
               "started_at": "2026-09-05T00:00:00Z",
               "result_due_at": "2026-09-05T00:01:30Z",
               "continuing": true,

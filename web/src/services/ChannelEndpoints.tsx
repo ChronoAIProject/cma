@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16 } from '../ui/icons';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 type Endpoint = keyof Channel['endpoints'];
 

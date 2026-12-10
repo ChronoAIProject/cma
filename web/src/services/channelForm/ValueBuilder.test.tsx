@@ -2,16 +2,16 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { useChannelForm } from './formState';
+import { useStudioForm } from '../studio/session';
 import { newChannelDraft, object } from './model';
-import { ValueBuilder } from './ValueBuilder';
+import { ProfileEnvironment } from '../studio/ProfileEnvironment';
 
 function setup(initial: unknown) {
   const changed = vi.fn();
   function Editor() {
     const [value, setValue] = useState(initial);
     return (
-      <ValueBuilder
+      <ProfileEnvironment
         label="Environment values"
         value={value}
         onChange={(next) => {
@@ -117,10 +117,10 @@ it('preserves the surviving object’s pending field through a channel form edit
     privateFields: false,
   };
   function Editor() {
-    const { draft, edit } = useChannelForm(undefined, 'fixture-owner', restored);
+    const { draft, edit } = useStudioForm(undefined, 'fixture-owner', restored);
     const profile = object(draft.profile);
     return (
-      <ValueBuilder
+      <ProfileEnvironment
         label="Environment values"
         value={profile.environment}
         onChange={(environment) =>

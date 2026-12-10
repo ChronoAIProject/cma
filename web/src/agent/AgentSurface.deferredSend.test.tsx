@@ -60,8 +60,7 @@ async function setup(prior: 'accepted' | 'empty' | 'sent' = 'accepted') {
           lifecycleClient={h.client}
           controller={controller}
           accessUncertain={readOnly}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

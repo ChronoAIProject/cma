@@ -274,12 +274,12 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
 
   poolsGate.release();
   await expect(warmPools.getByRole('status')).toHaveText(
-    'Warm pools updated (3 active, 5 previous).',
+    'Warm pools updated (2 active, 6 previous).',
   );
   await expect(refreshPools).toBeFocused();
   if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain(
-      'Warm pools updated (3 active, 5 previous).',
+      'Warm pools updated (2 active, 6 previous).',
     );
   }
 

@@ -49,6 +49,12 @@
   color: var(--dsw-alias-label-secondary);
   font-weight: 500;
 }
+a.agent-toolbar__pill {
+  text-decoration: none;
+}
+a.agent-toolbar__pill:hover {
+  text-decoration: underline;
+}
 .agent-toolbar__pill[data-tone='active'] {
   color: var(--dsw-alias-brand-text);
   background: var(--dsw-alias-state-business-tertiary);
@@ -97,40 +103,15 @@
   line-height: 20px;
 }
 .agent-toolbar__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-weight: 600;
-  text-align: start;
-  cursor: pointer;
-  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-.agent-toolbar__title > span {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  font-weight: 600;
 }
-.agent-toolbar__title svg,
 .agent-toolbar__repository svg {
   flex: none;
-}
-.agent-toolbar__title:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-.agent-toolbar__title:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 @container agent-conversation (max-width: 40rem) {
   .agent-toolbar__tool-label {
@@ -141,8 +122,7 @@
     gap: var(--space-2);
   }
   .agent-toolbar__identity > button,
-  .agent-toolbar__actions button,
-  .agent-toolbar__title {
+  .agent-toolbar__actions button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -162,7 +142,7 @@
     padding-inline-start: 32px;
   }
   .agent-toolbar__identity > button,
-  .agent-toolbar__pill[data-sandbox-status='active'] {
+  span.agent-toolbar__pill[data-sandbox-status='active'] {
     display: none;
   }
   .agent-toolbar__identity > span {
@@ -180,11 +160,6 @@
 @container agent-conversation (max-width: 16rem) {
   .agent-toolbar {
     padding-inline: 8px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-toolbar__title {
-    transition: none;
   }
 }
 

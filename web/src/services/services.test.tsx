@@ -8,7 +8,7 @@ import { ServicePage } from './ServicePage';
 import { consoleLinks } from '../ConsoleLinks';
 import { Sidebar } from '../shell/Sidebar';
 import { teamChannel } from '../../build/fixtures/eventGateway';
-import { ChannelEditor } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
 import { parseRoute, routePath } from '../routing/routes';
 afterEach(() => {
   cleanup();
@@ -50,7 +50,7 @@ describe('independent CMA service navigation', () => {
     const done = vi.fn();
     render(
       <ServicePage service="event-gateway">
-        {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={done} />}
+        {(_, denied) => <ChannelStudio channel={teamChannel} denied={denied} onDone={done} />}
       </ServicePage>,
     );
     const input = await screen.findByLabelText('Channel name');
@@ -103,7 +103,7 @@ describe('independent CMA service navigation', () => {
       vi.stubGlobal('fetch', fetcher);
       render(
         <ServicePage service="event-gateway">
-          {(_, denied) => <ChannelEditor channel={teamChannel} denied={denied} onDone={vi.fn()} />}
+          {(_, denied) => <ChannelStudio channel={teamChannel} denied={denied} onDone={vi.fn()} />}
         </ServicePage>,
       );
       const submit = await screen.findByRole('button', { name: 'Save configuration' });

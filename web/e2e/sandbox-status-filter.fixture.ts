@@ -61,9 +61,6 @@ export class LocalSandboxFilters {
     await page.route(/\/api\/v1\/agents\/agt_mode_\d+(\/(channel-usage|provenance))?$/, (route) =>
       route.fulfill({ status: 404, json: { code: 'not_found' } }),
     );
-    await page.route(/\/api\/v1\/sandboxes\/sbx_filter_0\/events(\?|$)/, (route) =>
-      route.fulfill({ json: [] }),
-    );
   }
 
   expectNoEffects() {
@@ -75,6 +72,9 @@ export class LocalSandboxFilters {
 
   async route(page: Page, baseURL: string) {
     await this.boundary.route(page, baseURL);
+    await page.route(/\/api\/v1\/sandboxes\/sbx_filter_\d+\/events(\?|$)/, (route) =>
+      route.fulfill({ json: [] }),
+    );
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());

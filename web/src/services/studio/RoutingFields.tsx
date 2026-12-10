@@ -3,9 +3,9 @@ import { Button } from '../../ui/Button';
 import { useEditableList } from '../../ui/focus/useEditableList';
 import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { usePresenceExiting } from '../../ui/Presence';
-import { Choice, NumberField, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, NumberField, Section, StringList, TextField, Toggle } from './FieldControls';
 import { object, records, strings, text } from '../channelForm/model';
-import { useServerFieldError } from '../channelForm/ValidationPath';
+import { useServerFieldError } from './FieldIssues';
 import {
   activityKinds,
   channelConsumers,

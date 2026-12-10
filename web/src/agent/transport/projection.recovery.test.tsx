@@ -66,6 +66,12 @@ const terminal = (type: (typeof terminals)[number]): V2AgentEventItem['kind'] =>
   type === 'turn_failed'
     ? { type, turn_sequence: 1, failure: { class: 'runtime', detail: 'Synthetic failure' } }
     : { type, turn_sequence: 1 };
+const outcomes = {
+  turn_failed: 'failed',
+  turn_completed: 'completed',
+  turn_cancelled: 'interrupted',
+};
+const activeNotice = 'Live reply may be incomplete. Waiting for recorded output.';
 
 it('clears a failed turn refresh and never appends another on later idle gaps', () => {
   let state = gap(start(), 1);
@@ -81,15 +87,23 @@ it('clears a failed turn refresh and never appends another on later idle gaps', 
   ]);
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
-  expect(view.queryByText('Refreshing live updates…')).not.toBeInTheDocument();
+  expect(view.queryByText(activeNotice)).not.toBeInTheDocument();
   expect(view.queryByText('Thinking')).not.toBeInTheDocument();
 });
 
 it.each(terminals)('retains partial output and finite diagnostics after %s', (type) => {
-  let state = gap(partial(start()), 1);
+  let state = gap(gap(partial(start()), 1), 1, 'reconnected');
   state = event(state, 2, { type: 'history_gap', frames: 1 });
+  expect(state.recovery.filter((notice) => notice.clearsOn)).toEqual([
+    expect.objectContaining({ runId: '1', title: activeNotice }),
+  ]);
+  expect(state.liveGapRuns).toEqual(new Set(['1']));
   state = event(state, 3, terminal(type));
+  expect(event(state, 3, terminal(type))).toBe(state);
   for (let pass = 0; pass < 3; pass += 1) state = gap(gap(state), 1, 'reconnected');
+  expect(state.activeRunId).toBeUndefined();
+  expect(state.turnOutcomes?.['1']).toBe(type === 'turn_completed' ? 'failed' : outcomes[type]);
+  expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
   expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
@@ -102,6 +116,7 @@ it.each(terminals)('retains partial output and finite diagnostics after %s', (ty
   expect(view.getByText('Visible partial reply')).toBeVisible();
   expect(view.getByText('Incomplete live output')).toBeVisible();
   expect(view.container.querySelector('[data-streaming]')).toBeNull();
+  expect(view.container.querySelector('[data-streaming-caret]')).toBeNull();
   expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
 });
 
@@ -116,29 +131,39 @@ it.each(terminals)('keeps a newer turn and its notice when an older %s arrives',
     responseBinding: { turnSequence: 3 },
   });
   expect(state.recovery.filter((notice) => notice.clearsOn)).toEqual([
-    expect.objectContaining({ runId: '3', title: 'Refreshing live updates…' }),
+    expect.objectContaining({ runId: '3', title: activeNotice }),
   ]);
   expect(gap(state, 1)).toBe(state);
 });
 
 it.each(terminals)('reconciles terminal %s snapshots without losing partial output', (type) => {
-  let state = gap(partial(start()), 1);
-  const snapshot = event(start(), 2, terminal(type));
+  let state = gap(partial(start()), 1, 'reconnected');
+  const advance = { type: 'status_changed', from: 'ready', to: 'working' } as const;
+  state = event(state, 2, advance);
+  expect(state.recovery).toContainEqual(expect.objectContaining({ title: activeNotice }));
+  const snapshot = event(event(start(), 2, advance), 3, terminal(type));
   state = mergeTranscriptSnapshot(state, snapshot);
   state = mergeTranscriptSnapshot(state, snapshot);
   state = gap(state);
   expect(state.activeRunId).toBeUndefined();
+  expect(state.turnOutcomes?.['1']).toBe(outcomes[type]);
+  expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
   expect(state.recovery.filter((notice) => notice.title === 'Incomplete live output')).toHaveLength(
     1,
   );
+  const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
+  expect(view.getByText('Visible partial reply')).toBeVisible();
+  expect(view.getByText('Incomplete live output')).toBeVisible();
+  expect(view.container.querySelector('[data-streaming], [data-streaming-caret]')).toBeNull();
+  expect(view.container.querySelector('.message-stream__live-recovery-slot')).toBeEmptyDOMElement();
   const reloaded = gap(snapshot);
   expect(reloaded.recovery.some((notice) => notice.clearsOn)).toBe(false);
-  state = event(state, 3, { type: 'turn_started', turn_sequence: 3 });
-  state = gap(state, 3);
+  state = event(state, 4, { type: 'turn_started', turn_sequence: 4 });
+  state = gap(state, 4);
   expect(state.recovery.filter((notice) => notice.clearsOn)).toEqual([
-    expect.objectContaining({ runId: '3', title: 'Refreshing live updates…' }),
+    expect.objectContaining({ runId: '4', title: activeNotice }),
   ]);
 });
 

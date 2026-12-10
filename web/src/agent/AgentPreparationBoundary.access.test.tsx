@@ -64,8 +64,7 @@ function fixture(retained = false) {
       lifecycleClient: client,
       accessAuthorized: true,
       controller: model,
-      detailsOpen: false,
-      onDetailsOpenChange: vi.fn(),
+
       onNavigate: vi.fn(),
       ...overrides,
     };

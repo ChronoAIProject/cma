@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import type { Channel } from './channelTypes';
+import { SendPanel } from './studio/SendPanel';
 import { outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 const channel = {
@@ -31,7 +31,7 @@ const discovery = (media?: boolean, outbound = true) =>
 function content(media?: boolean, outbound = true) {
   return (
     <RelayCapabilitiesContext value={discovery(media, outbound)}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner="alice"
         channel={channel}
         selection={{ kind: 'producer', index: 0 }}

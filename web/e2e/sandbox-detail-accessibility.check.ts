@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 
@@ -20,14 +20,6 @@ function event(seq: number) {
     appended_at: localTime,
     kind: { type: 'created' },
   };
-}
-
-async function openTechnicalDetails(page: Page) {
-  await page.getByRole('button', { name: 'More actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Technical details' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Technical details' });
-  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
-  return dialog;
 }
 
 test('Sandbox Activity announces sync and recovery without moving focus or reading each event', async ({
@@ -63,7 +55,7 @@ test('Sandbox Activity announces sync and recovery without moving focus or readi
   const status = activity.getByRole('status');
   const history = activity.getByRole('region', { name: 'Recorded activity' });
   await expect(status).toHaveText('Syncing recorded activity.');
-  await expect(page.getByRole('tab', { name: 'Activity' })).toBeFocused();
+  await expect(page.locator('#progress')).toBeFocused();
   await expect(status).toHaveAttribute('aria-live', 'polite');
   await expect(status).toHaveAttribute('aria-atomic', 'true');
   await expect(history).toHaveAttribute('aria-live', 'off');
@@ -91,7 +83,7 @@ test('Sandbox Activity announces sync and recovery without moving focus or readi
   expect(boundary.writes).toEqual([]);
 });
 
-test('Technical details announces paged results, errors, retry and an empty reopening', async ({
+test('Progress history announces paged results, reconnects and can reopen empty', async ({
   page,
   baseURL,
 }) => {
@@ -114,58 +106,49 @@ test('Technical details announces paged results, errors, retry and an empty reop
       await errorPage.wait;
       return route.fulfill({ status: 503, json: { detail: 'Events unavailable.' } });
     }
-    if (mode === 'retry' && cursor === '0') {
+    if (mode === 'retry' && cursor === '1') {
       await retry.wait;
-      return route.fulfill({ json: [event(1), event(2)] });
+      return route.fulfill({ json: [event(2)] });
     }
     if (mode === 'reopen') await reopen.wait;
     return route.fulfill({ json: [] });
   });
 
   await page.goto(sandboxPath);
-  const dialog = await openTechnicalDetails(page);
-  const close = dialog.getByRole('button', { name: 'Close' });
-  const events = dialog.getByRole('region', { name: 'Events' });
+  const disclosure = page.getByText('Progress and history', { exact: true });
+  await disclosure.click();
+  const events = page.getByRole('region', { name: 'Live activity' });
   const status = events.getByRole('status');
-  await expect(status).toHaveText('Loading events');
+  await expect(status).toHaveText('Syncing recorded activity.');
   const original = await status.elementHandle();
   firstPage.release();
   await expect.poll(() => cursors).toEqual(['0', '1']);
-  await expect(status).toHaveText('Loading events');
-  await expect(close).toBeFocused();
+  await expect(disclosure).toBeFocused();
   errorPage.release();
-  const alert = events.getByRole('alert');
-  await expect(alert).toHaveCount(1);
-  await expect(status).toBeEmpty();
-  await expect(close).toBeFocused();
+  await expect(status).toHaveText('Activity updates interrupted. Reconnecting.');
+  await expect(disclosure).toBeFocused();
 
   mode = 'retry';
-  const tryAgain = alert.getByRole('button', { name: 'Try again' });
-  await tryAgain.focus();
-  await tryAgain.press('Enter');
-  await expect(status).toHaveText('Loading events');
-  await expect(close).toBeFocused();
-  await expect(alert).toHaveCount(0);
   retry.release();
-  await expect(status).toHaveText('2 events loaded.');
-  await expect(events.getByRole('listitem')).toHaveCount(2);
-  await expect(close).toBeFocused();
+  await expect(events.getByRole('listitem')).toHaveCount(2, { timeout: 10_000 });
+  await expect(disclosure).toBeFocused();
   expect(await status.evaluate((node, old) => node === old, original)).toBe(true);
-  await close.press('Enter');
-  await expect(dialog).toHaveCount(0);
+  await disclosure.press('Enter');
+  await expect(events).toHaveCount(0);
   mode = 'reopen';
-  await openTechnicalDetails(page);
-  await expect(status).toHaveText('Loading events');
+  await disclosure.press('Enter');
+  await expect(status).toHaveText('Syncing recorded activity.');
   reopen.release();
-  await expect(status).toHaveText('No events');
-  await expect(close).toBeFocused();
-  expect(cursors).toEqual(['0', '1', '0', '2', '0']);
+  await expect(status).toHaveText('Recorded activity is up to date.');
+  await expect(events.getByRole('listitem')).toHaveCount(0);
+  await expect(disclosure).toBeFocused();
+  expect(cursors).toEqual(['0', '1', '1', '2', '0']);
   expect(boundary.errors).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.writes).toEqual([]);
 });
 
-test('View progress focuses the selected Activity tab and Sandbox titles follow browser navigation', async ({
+test('View progress focuses Overview progress and Sandbox titles follow browser navigation', async ({
   page,
   baseURL,
 }) => {
@@ -176,6 +159,7 @@ test('View progress focuses the selected Activity tab and Sandbox titles follow 
   await page.route('**/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/sandboxes/sbx_other') return route.fulfill({ json: second });
+    if (path === '/api/v1/sandboxes/sbx_other/events') return route.fulfill({ json: [] });
     if (path === '/api/v1/sandboxes/sbx_other/workspaces') {
       return route.fulfill({ json: { items: [] } });
     }
@@ -192,28 +176,28 @@ test('View progress focuses the selected Activity tab and Sandbox titles follow 
     return route.fallback();
   });
   await page.goto(`${sandboxPath}?tab=workspaces`);
-  const workspaces = page.getByRole('tab', { name: 'Workspaces' });
+  const workspaces = page.getByRole('tab', { name: 'Machine' });
   const progress = page.getByRole('button', { name: 'View progress' });
-  const activity = page.getByRole('tab', { name: 'Activity' });
+  const overview = page.getByRole('tab', { name: 'Overview' });
+  const activity = page.locator('#progress');
   await expect(page).toHaveTitle('Atlas · CMA');
   await expect(workspaces).toHaveAttribute('aria-selected', 'true');
   await progress.focus();
   await progress.press('Enter');
   await expect(activity).toBeFocused();
-  await expect(activity).toHaveAttribute('aria-selected', 'true');
-  await expect(page).toHaveURL(/\?tab=activity$/);
+  await expect(overview).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/#progress$/);
 
   await workspaces.click();
   await progress.click();
   await expect(activity).toBeFocused();
-  await expect(progress).toHaveCount(0);
   await expect(page).toHaveTitle('Atlas · CMA');
 
   await page.getByRole('link', { name: 'Agent Manager', exact: true }).last().click();
   await expect(page).not.toHaveTitle('Atlas · CMA');
   await page.goBack();
-  await expect(page).toHaveURL(/\?tab=activity$/);
-  await expect(activity).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/#progress$/);
+  await expect(overview).toHaveAttribute('aria-selected', 'true');
   await expect(activity).toBeFocused();
   await expect(page).toHaveTitle('Atlas · CMA');
 

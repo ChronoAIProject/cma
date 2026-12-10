@@ -75,12 +75,11 @@ it('opens a narrow shared deep link without private ancestry, runtime or persona
     test.readAgentResources,
   ])
     expect(read).not.toHaveBeenCalled();
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Show Agent details' }));
-  expect(
-    await within(screen.getByRole('complementary', { name: 'Agent details' })).findByText(
-      'Created manually',
-    ),
-  ).toBeInTheDocument();
+  const access = screen.getByRole('region', { name: 'Shared Agent access' });
+  expect(await within(access).findByText('Created manually')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /^Sandbox ·/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Show Agent files' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Agent details/i })).not.toBeInTheDocument();
 });
 
 it('allows a writable shared Agent to change settings and checks current access before each update', async () => {
@@ -126,7 +125,6 @@ it('allows current admin interaction through the public SDK and removes it on do
   );
   expect(test.fetch.mock.calls.filter(([url]) => String(url).endsWith('/input'))).toHaveLength(1);
   test.state.capabilities = ['view_details', 'view_history'];
-  await user.click(screen.getByRole('button', { name: 'Show Agent details' }));
   await user.click(await screen.findByRole('button', { name: 'Refresh access' }));
   expect(
     await screen.findByText(/Your current access does not allow interaction/),
@@ -146,8 +144,6 @@ it('clears a revoked shared page and aborts its open stream without signing out'
   await screen.findByText(/Your current access does not allow interaction/);
   await waitFor(() => expect(streams.length).toBe(1));
   test.state.revoked = true;
-  await userEvent.setup().click(screen.getByRole('button', { name: 'More Agent actions' }));
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Show Agent details' }));
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
   expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
   expect(screen.queryByText(detail.title)).not.toBeInTheDocument();

@@ -26,6 +26,11 @@ for (const [theme, width] of [
     ]);
     let settings = recorded<StoredPlatformSettings>('admin.json', 'admin-settings-read');
     let pools = recorded<WarmPoolList>('native-warm-pools.json', 'native-pools-list-operator');
+    pools = {
+      ...pools,
+      default_selectable_pool_id: pools.items[0]!.id,
+      machine_selectable_pool_id: pools.items[1]!.id,
+    };
     const writes: string[] = [];
     await page.route('**/api/v1/admin/settings', async (route) => {
       if (route.request().method() === 'PUT') {
@@ -46,7 +51,11 @@ for (const [theme, width] of [
       expect(body).toEqual({ expected_revision: pool.revision, target_replicas: 0 });
       writes.push('disable');
       const updated = { ...pool, target_replicas: 0, revision: pool.revision + 1 };
-      pools = { ...pools, items: [updated] };
+      pools = {
+        ...pools,
+        default_selectable_pool_id: null,
+        items: pools.items.map((item) => (item.id === updated.id ? updated : item)),
+      };
       await route.fulfill({ status: 202, json: updated });
     });
     await page.setViewportSize({ width, height: 1000 });
@@ -60,42 +69,31 @@ for (const [theme, width] of [
     if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
     else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
     await page.getByRole('tab', { name: 'Platform settings' }).click();
-    for (const label of [
-      'Agent log retention (days)',
-      'Sandboxes per user',
-      'Visitor Sandboxes',
-      'Visitor launches per day',
-    ]) {
+    for (const [card, label, max] of [
+      ['Agent log retention', 'Agent log retention (days)', 4294967295],
+      ['Sandboxes per user', 'Sandboxes per user', 65535],
+      ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
+      ['Visitor launches per day', 'Visitor launches per day', 4294967295],
+    ] as const) {
+      await page.getByRole('button', { name: `Edit ${card}`, exact: true }).click();
       const input = page.getByRole('spinbutton', { name: label, exact: true });
       const original = await input.inputValue();
       await input.fill('-1');
       await expect(input).toHaveAttribute('aria-invalid', 'true');
-      const error = await input.evaluate((element: HTMLInputElement) => element.validationMessage);
-      await expect(input).toHaveAccessibleDescription(error);
-      await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+      await expect(input).toHaveAccessibleDescription(`Enter a whole number from 0 to ${max}.`);
+      const save = page.getByRole('button', { name: 'Save settings', exact: true });
+      await expect(save).toBeDisabled();
+      await save.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit());
       expect(writes).toEqual([]);
       await input.fill(original);
       await expect(input).toHaveAttribute('aria-invalid', 'false');
+      await input.press('Escape');
     }
     await page.getByRole('button', { name: 'Refresh settings availability' }).click();
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled();
     await expect(page.getByText(/Your draft is retained/)).toHaveCount(0);
     await page.getByRole('tab', { name: 'Warm pools' }).click();
-    await page.getByText('Configure a warm pool', { exact: true }).click();
-    const create = page.locator('.warm-pool-create');
-    for (const label of ['CPU (millicores)', 'Memory (MiB)', 'Ready Sandbox target']) {
-      const input = create.getByRole('spinbutton', { name: label, exact: true });
-      const original = await input.inputValue();
-      await input.fill('-1');
-      await expect(input).toHaveAttribute('aria-invalid', 'true');
-      await expect(create.getByRole('button', { name: 'Save pool target' })).toBeDisabled();
-      await expect(input).toHaveAccessibleDescription(
-        await input.evaluate((element: HTMLInputElement) => element.validationMessage),
-      );
-      if (label === 'CPU (millicores)')
-        await page.screenshot({ path: info.outputPath('numeric-validation.png'), fullPage: true });
-      await input.fill(original);
-    }
+    await expect(page.getByText('Configure a warm pool', { exact: true })).toBeVisible();
     const poolRow = page
       .getByRole('table', { name: 'Current runtime pools' })
       .getByRole('row', { name: 'Warm pool 1000 millicores / 1024 MiB', exact: true });
@@ -112,7 +110,24 @@ for (const [theme, width] of [
     expect(writes).toEqual([]);
     await poolRow.getByRole('button', { name: /^Disable pool/ }).click();
     await page.getByRole('button', { name: 'Confirm disable' }).click();
-    await expect(page.getByText('Target saved.', { exact: true })).toBeVisible();
+    await expect(page.getByText('No active pool.', { exact: true })).toBeVisible();
+    await page.getByText('Configure a warm pool', { exact: true }).click();
+    const create = page
+      .locator('form')
+      .filter({ has: page.getByRole('button', { name: 'Save pool target' }) });
+    for (const label of ['CPU (millicores)', 'Memory (MiB)', 'Ready Sandbox target']) {
+      const input = create.getByRole('spinbutton', { name: label, exact: true });
+      const original = await input.inputValue();
+      await input.fill('-1');
+      await expect(input).toHaveAttribute('aria-invalid', 'true');
+      await expect(create.getByRole('button', { name: 'Save pool target' })).toBeDisabled();
+      await expect(input).toHaveAccessibleDescription(
+        await input.evaluate((element: HTMLInputElement) => element.validationMessage),
+      );
+      if (label === 'CPU (millicores)')
+        await page.screenshot({ path: info.outputPath('numeric-validation.png'), fullPage: true });
+      await input.fill(original);
+    }
     expect(writes).toEqual(['disable']);
     await page.getByRole('tab', { name: 'Sandboxes & usage' }).click();
     await page.getByRole('button', { name: 'Retire Research Sandbox', exact: true }).click();

@@ -96,6 +96,7 @@ pub struct AgentCommandWorker {
     execution: Arc<dyn AgentCommandExecution>,
     ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
     holder: String,
+    ownership_wait_logs: moka::sync::Cache<(AgentCommandId, &'static str), ()>,
     pub(super) model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
 }
 
@@ -125,6 +126,10 @@ impl AgentCommandWorker {
             store,
             execution,
             ownership: None,
+            ownership_wait_logs: moka::sync::Cache::builder()
+                .max_capacity(4096)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
             holder,
             dispatched_recheck_delay,
             model_funding: None,

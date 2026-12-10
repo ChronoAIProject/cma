@@ -32,9 +32,13 @@ export const samples = [
   ],
 ] as const;
 
-export async function previewBoundary(page: Page, baseURL: string) {
+export async function previewBoundary(
+  page: Page,
+  baseURL: string,
+  deliveries: readonly (readonly [string, Buffer])[] = samples,
+) {
   const boundary = new LocalStartup();
-  const items: AnswerDeliverable[] = samples.map(([name, body], index) => ({
+  const items: AnswerDeliverable[] = deliveries.map(([name, body], index) => ({
     id: `delivery_${String(index + 1).repeat(64)}`,
     reference: {
       agent_id: 'agt_contract',
@@ -91,7 +95,7 @@ export async function previewBoundary(page: Page, baseURL: string) {
     if (path.endsWith('/download'))
       return route.fulfill({
         contentType: 'application/octet-stream',
-        body: samples.find(([name]) => name === item.reference.name)![1],
+        body: deliveries.find(([name]) => name === item.reference.name)![1],
       });
     return route.fulfill({
       json: { ...identity, item: control.revoked ? { ...item, status: 'denied' } : item },

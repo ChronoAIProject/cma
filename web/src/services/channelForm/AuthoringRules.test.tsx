@@ -7,7 +7,8 @@ import {
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import {
   fitPartition,
   partitionIssue,
@@ -106,7 +107,7 @@ it('explains why a retained synchronous reply does not serve Telegram', () => {
   expect(
     screen.getAllByText(/Synchronous response requires a Custom event producer/).length,
   ).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 1 type', { selector: 'button' }));
   expect(screen.getByRole('option', { name: /Synchronous response/ })).toHaveAttribute(
     'aria-disabled',
     'true',
@@ -118,7 +119,7 @@ function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   return fetcher;
@@ -282,10 +283,10 @@ it('offers each single-use reply destination once', () => {
   newChannel();
   connectCustom();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  expect(screen.getByRole('button', { name: 'Destination 2 type' })).toHaveTextContent(
+  expect(screen.getByLabelText('Destination 2 type', { selector: 'button' })).toHaveTextContent(
     'Synchronous response',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 2 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 2 type', { selector: 'button' }));
   const original = screen.getByRole('option', { name: /Original conversation/ });
   expect(original).toHaveAttribute('aria-disabled', 'true');
   expect(original).toHaveTextContent('Already used by destination 1.');
@@ -399,7 +400,7 @@ it('refuses a retained Custom schema until it is removed', async () => {
     .mockResolvedValue(new Response(JSON.stringify({ ...channel, version: 4 }), { status: 200 }));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}
@@ -460,7 +461,7 @@ it('requires an explicit destination again after removing the default chat reply
   ).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  expect(screen.getByRole('button', { name: 'Destination 1 type' })).toHaveTextContent(
+  expect(screen.getByLabelText('Destination 1 type', { selector: 'button' })).toHaveTextContent(
     'Original conversation',
   );
   nextStudioStep();

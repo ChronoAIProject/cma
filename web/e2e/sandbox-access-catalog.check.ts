@@ -24,7 +24,15 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
             detail: '<html>private-catalog-diagnostic</html>',
           },
         })
-      : route.fulfill({ json: [{ id: 'api-github', name: 'GitHub' }] });
+      : route.fulfill({
+          json: [
+            {
+              id: 'api-github',
+              name: 'GitHub',
+              detail_url: 'https://catalog.example.test/services/catalog-github',
+            },
+          ],
+        });
   });
   const writes: { path: string; key?: string; body: unknown }[] = [];
   let status: 'pending' | 'succeeded' = 'pending';
@@ -48,7 +56,8 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
     route.fulfill({ json: { items: writes.length ? [receipt()] : [] } }),
   );
   await page.goto('/sandboxes/sbx_route?tab=access');
-  const access = page.getByRole('region', { name: 'Service access' });
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   await expect(
     access.getByText('The catalog is temporarily unavailable. Try again.'),
   ).toBeVisible();
@@ -64,6 +73,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   expect(catalogReads).toBeGreaterThanOrEqual(2);
   expect(writes).toEqual([]);
   await page.reload();
+  await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(access.getByText('Search to find services.')).toBeVisible();
   await expect(github).toHaveCount(0);
   await search.fill('GitHub');
@@ -88,6 +98,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   boundary.sandbox = { ...boundary.sandbox, nyxid_services: expanded };
   await expect(access.getByText('Agent key updated. Your Agent has been notified.')).toBeVisible();
   await page.reload();
+  await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(github).toBeChecked();
   for (const service of baseline) {
     await expect(access.getByRole('checkbox', { name: `${service} Required` })).toBeChecked();
@@ -106,19 +117,17 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
       },
     }),
   );
+  boundary.otherAgents = [boundary.agent];
   boundary.agent = {
     ...boundary.agent,
     id: 'agt_second',
     worktree: { ...boundary.agent.worktree, id: 'wkt_second' },
   };
   await page.goto('/agents/agt_second');
-  await page.getByRole('button', { name: 'Show Agent details' }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details' });
-  await expect(details.getByRole('list', { name: 'Services' })).toContainText('GitHub');
-  await expect(details.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
-    'href',
-    '/sandboxes/sbx_route?tab=access',
-  );
+  await page.getByRole('link', { name: /^Sandbox ·/ }).click();
+  await page.getByRole('tab', { name: 'Tools & Skills' }).click();
+  const tools = page.getByRole('region', { name: 'Authorized tools' });
+  await expect(tools.getByRole('link', { name: 'GitHub' })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

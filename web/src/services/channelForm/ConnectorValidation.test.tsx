@@ -1,7 +1,7 @@
 import { chooseStudioSource, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import {
   available,
@@ -36,7 +36,7 @@ it.each([
     definition: { ...channel.definition, sources: [defaultSource(type)] },
   };
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={saved}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}
@@ -77,7 +77,7 @@ it('returns focus to the Direct Lark webhook confirmation before sending a reque
   };
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={saved}
         section={{ kind: 'producer', index: 1 }}
         onDone={vi.fn()}
@@ -113,7 +113,7 @@ it('requires an allowed sender in a new direct Lark channel, including after rem
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   enter('Channel name', 'Lark channel');

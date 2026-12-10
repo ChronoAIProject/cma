@@ -30,6 +30,14 @@ fn blocked() -> RuntimeError {
 }
 
 impl Stage {
+    fn entry_volume(&self, entry: &str) -> &Path {
+        if entry == "extract" {
+            self.evidence.parent().expect("state root")
+        } else {
+            &self.home
+        }
+    }
+
     fn entry_record(&self, entry: &str) -> PathBuf {
         self.evidence
             .with_file_name(format!("{}.json", self.cleanup_name(entry)))
@@ -40,7 +48,7 @@ impl Stage {
         entry: &str,
         directory: &File,
     ) -> Result<()> {
-        let identity = DirectoryIdentity::from_file(directory)?;
+        let identity = DirectoryIdentity::on_volume(self.entry_volume(entry), directory)?;
         publish_record(
             &self.entry_record(entry),
             &serde_json::to_vec(&identity).expect("serializable directory identity"),
@@ -74,14 +82,13 @@ impl Stage {
     fn allocation(&self, entry: &str, parent: &File, name: &str) -> Result<bool> {
         let path = self.allocation_path(entry);
         let state = tree::directory(path.parent().expect("evidence parent"))?;
-        let expected = Allocation {
-            parent: DirectoryIdentity::from_file(parent)?,
-            name: name.to_owned(),
-        };
         match fd::read_regular(&state, path_name(&path)?, 512) {
             Ok(bytes)
-                if serde_json::from_slice::<Allocation>(&bytes).ok().as_ref()
-                    == Some(&expected) =>
+                if {
+                    let saved: Allocation =
+                        serde_json::from_slice(&bytes).map_err(|_| blocked())?;
+                    saved.name == name && saved.parent.matches(self.entry_volume(entry), parent)?
+                } =>
             {
                 Ok(true)
             }
@@ -104,7 +111,7 @@ impl Stage {
                 Err(error) => return Err(error),
             }
             let record = Allocation {
-                parent: DirectoryIdentity::from_file(parent)?,
+                parent: DirectoryIdentity::on_volume(self.entry_volume(entry), parent)?,
                 name: name.to_owned(),
             };
             publish_record(
@@ -138,7 +145,7 @@ impl Stage {
         }
         if let Some(directory) = open_entry(parent, name)? {
             if let Some(identity) = self.recorded_entry(entry)? {
-                if DirectoryIdentity::from_file(&directory)? != identity {
+                if !identity.matches(self.entry_volume(entry), &directory)? {
                     return Err(blocked());
                 }
             } else {
@@ -170,7 +177,7 @@ impl Stage {
         let operation = self.cleanup_operation()?;
         let queue = |name: &str| -> Result<bool> {
             if let Some(directory) = open_entry(&state, name)? {
-                if DirectoryIdentity::from_file(&directory)? == identity {
+                if identity.matches(state_root, &directory)? {
                     queue_tree(state_root, state_root, &state, name, &directory, operation)?;
                     return Ok(true);
                 }
@@ -181,7 +188,9 @@ impl Stage {
             queue(name)?;
         }
         for source in [&scratch, &legacy] {
-            if isolate(&state, source, &state, &isolated, identity)? && !queue(&isolated)? {
+            if isolate(state_root, &state, source, &state, &isolated, identity)?
+                && !queue(&isolated)?
+            {
                 return Err(blocked());
             }
         }
@@ -212,13 +221,18 @@ impl Stage {
             }
         }
         for (parent, candidate) in [(&self.parent, name), (private, pending)] {
-            remove_empty(private, &cleanup, expected)?;
-            remove_empty(private, &self.legacy_cleanup_name("stage"), expected)?;
+            remove_empty(&self.home, private, &cleanup, expected)?;
+            remove_empty(
+                &self.home,
+                private,
+                &self.legacy_cleanup_name("stage"),
+                expected,
+            )?;
             if let Some(directory) = open_entry(parent, candidate)? {
-                if DirectoryIdentity::from_file(&directory)? == expected {
+                if expected.matches(&self.home, &directory)? {
                     if fd::names(&directory)?.is_empty() {
-                        if isolate(parent, candidate, private, &cleanup, expected)? {
-                            remove_empty(private, &cleanup, expected)?;
+                        if isolate(&self.home, parent, candidate, private, &cleanup, expected)? {
+                            remove_empty(&self.home, private, &cleanup, expected)?;
                         }
                     } else {
                         let retained = self.entry_record("retained");
@@ -272,8 +286,7 @@ impl Stage {
             let Some(directory) = open_entry(parent, name)? else {
                 return Ok(None);
             };
-            if DirectoryIdentity::from_file(&directory)? == expected && matches_content(&directory)
-            {
+            if expected.matches(&self.home, &directory)? && matches_content(&directory) {
                 Ok(Some(directory))
             } else {
                 Ok(None)
@@ -303,9 +316,9 @@ impl Stage {
             )?;
         }
         if let Some(stage) = open_entry(&self.parent, path_name(&self.path)?)? {
-            if self.identity.matches(&stage.metadata().map_err(io_error)?)
+            if self.identity.matches(&self.home, &stage)?
                 && observed(&stage, entry)?.is_some()
-                && isolate(&stage, entry, private, &isolated_name, expected)?
+                && isolate(&self.home, &stage, entry, private, &isolated_name, expected)?
             {
                 let isolated = observed(private, &isolated_name)?.ok_or_else(blocked)?;
                 queue_tree(
@@ -329,6 +342,7 @@ impl Stage {
             .is_ok_and(|directory| fd::names(&directory).is_ok_and(|entries| entries.is_empty()))
         {
             let _ = isolate(
+                &self.home,
                 &self.parent,
                 path_name(&self.path)?,
                 &self.private,
@@ -340,7 +354,7 @@ impl Stage {
         let mut settled = false;
         for name in [&cleanup, &legacy] {
             if let Some(directory) = open_entry(&self.private, name)? {
-                if DirectoryIdentity::from_file(&directory)? == expected {
+                if expected.matches(&self.home, &directory)? {
                     unlink(&self.private, name, libc::AT_REMOVEDIR)?;
                     settled = true;
                 }
@@ -358,11 +372,9 @@ impl Stage {
     }
 }
 
-fn remove_empty(parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
+fn remove_empty(home: &Path, parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
     if let Some(directory) = open_entry(parent, name)? {
-        if DirectoryIdentity::from_file(&directory)? == expected
-            && fd::names(&directory)?.is_empty()
-        {
+        if expected.matches(home, &directory)? && fd::names(&directory)?.is_empty() {
             unlink(parent, name, libc::AT_REMOVEDIR)?;
             parent.sync_all().map_err(io_error)?;
         }
@@ -405,6 +417,37 @@ mod tests {
                 .is_err()
         );
         assert!(stage.path.is_dir() && evidence.is_file());
+        cleanup(&config);
+    }
+
+    #[test]
+    fn retained_directory_identity_resumes_legacy_skill_allocation() {
+        use std::os::unix::fs::MetadataExt;
+        let (config, request) = fixture();
+        let parent = root(&config, &request).unwrap();
+        let evidence = Stage::evidence(&config, &request);
+        let prefix = format!(".cma-skill-{}", request.request_sha256);
+        let original = Stage::reserve(&config, &evidence, &parent, &prefix).unwrap();
+        let metadata = original.private.metadata().unwrap();
+        let old_device = metadata.dev() ^ 1;
+        std::fs::write(
+            evidence.with_extension("allocate"),
+            format!("{old_device}:{}", metadata.ino()),
+        )
+        .unwrap();
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&evidence).unwrap()).unwrap();
+        record["device"] = old_device.into();
+        std::fs::write(&evidence, serde_json::to_vec(&record).unwrap()).unwrap();
+        let stage_path = original.path.clone();
+        drop(original);
+        let reopened = Stage::read(&config, &evidence, &parent, &prefix)
+            .unwrap()
+            .unwrap();
+        reopened.require_current().unwrap();
+        reopened.clean_empty(&evidence).unwrap();
+        assert!(!stage_path.exists());
+        assert!(!evidence.exists());
         cleanup(&config);
     }
 

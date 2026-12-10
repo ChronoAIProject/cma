@@ -111,7 +111,7 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
         .filter((name) =>
           /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
         );
-      expect(axRowActionButtons).toHaveLength(10);
+      expect(axRowActionButtons).toHaveLength(9);
       expect(axRowActionButtons).toEqual(
         expect.arrayContaining([
           `Update target for ${currentPool}`,
@@ -129,7 +129,7 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
         .filter((node) => node.role?.value === 'spinbutton')
         .map((node) => String(node.name?.value ?? '').trim())
         .filter((name) => name.startsWith('Ready Sandbox target'));
-      expect(axTargetInputs).toHaveLength(3);
+      expect(axTargetInputs).toHaveLength(2);
       expect(axTargetInputs).toContain(`Ready Sandbox target for ${currentPool}`);
       expect(new Set(axTargetInputs).size).toBe(axTargetInputs.length);
     }

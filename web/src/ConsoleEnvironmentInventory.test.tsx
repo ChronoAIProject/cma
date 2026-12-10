@@ -103,11 +103,11 @@ it.each(['personal', 'shared'] as const)(
     await user.keyboard('{Escape}');
 
     await user.click(screen.getByRole('button', { name: 'Environments' }));
-    const liveGroup = await screen.findByRole('tree', { name: 'Live sandboxes' });
+    const liveGroup = await screen.findByRole('tree', { name: 'Needs attention sandboxes' });
     const liveLink = within(liveGroup).getByRole('link', { name: /^Atlas/ });
     expect(liveLink).toHaveAttribute('href', `/sandboxes/${live.id}`);
     expect(
-      within(screen.getByRole('tree', { name: 'Changing sandboxes' })).getByRole('link', {
+      within(screen.getByRole('tree', { name: 'Active sandboxes' })).getByRole('link', {
         name: /^Updating Sandbox/,
       }),
     ).toHaveAttribute('href', `/sandboxes/${changing.id}`);
@@ -118,7 +118,7 @@ it.each(['personal', 'shared'] as const)(
     expect(onNavigate).toHaveBeenLastCalledWith(taskRoute);
     await user.click(screen.getByRole('button', { name: 'Environments' }));
     expect(
-      within(screen.getByRole('tree', { name: 'Live sandboxes' })).getByRole('link', {
+      within(screen.getByRole('tree', { name: 'Needs attention sandboxes' })).getByRole('link', {
         name: /^Atlas/,
       }),
     ).toBeVisible();

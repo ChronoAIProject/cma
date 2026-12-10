@@ -3,7 +3,8 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-import { ChannelEditor, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
 
 // Render the real graph without React's deferred Suspense reveal in jsdom.
 vi.mock('./DeliveryFlow', async () => ({
@@ -108,7 +109,7 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
     const fetcher = vi.fn().mockResolvedValue(Response.json(saved));
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
-    render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);
+    render(<ChannelStudio channel={channel} denied={vi.fn()} onDone={done} />);
     const input = screen.getByLabelText('Channel name');
     fireEvent.change(input, { target: { value: 'Renamed channel' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save configuration' }));

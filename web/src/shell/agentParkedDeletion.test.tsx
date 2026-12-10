@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
 import { parkedRuntimeResultFixture, workspaceFixture } from '../test/hierarchy';
@@ -30,6 +30,7 @@ function environment(id: string, status: 'active' | 'paused') {
   const sandbox = {
     ...base,
     id,
+    name: `Environment ${id}`,
     owner: 'owner',
     lifecycle: {
       ...base.lifecycle!,
@@ -68,8 +69,9 @@ it.each(['agent', 'sandbox'] as const)(
       />,
     );
     for (const { sandbox } of items) {
-      const row = document.querySelector(`[data-node-id="agent:agent-${sandbox.id}"]`)!;
-      fireEvent.click(within(row as HTMLElement).getByRole('button', { name: /^Options for/ }));
+      if (view === 'sandbox')
+        fireEvent.click(screen.getByRole('button', { name: `Expand ${sandbox.name}` }));
+      fireEvent.click(screen.getByRole('button', { name: `Options for Task ${sandbox.id}` }));
       const remove = screen.getByRole('menuitem', { name: /^Delete environment…/ });
       expect(remove).not.toHaveAttribute('aria-disabled', 'true');
       const agentRemove = screen.getByRole('menuitem', { name: /^Delete (?!environment)/ });
@@ -101,6 +103,8 @@ it.each(['agent', 'sandbox'] as const)(
       onAction: vi.fn(),
     };
     const drawn = render(<Tree {...props} items={[item]} />);
+    if (view === 'sandbox')
+      fireEvent.click(screen.getByRole('button', { name: `Expand ${item.sandbox.name}` }));
     const menu = screen.getByRole('button', { name: 'Options for Task parent-one' });
     fireEvent.click(menu);
     expect(screen.getByRole('menuitem', { name: /^Delete environment…/ })).toBeVisible();
@@ -153,8 +157,7 @@ it('dispatches header deletion using the observed current parent and rejects a l
         undefined,
         { progressObservation: { sandbox: observed, stale: false } },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={permissions}
       onAgentAction={onAction}

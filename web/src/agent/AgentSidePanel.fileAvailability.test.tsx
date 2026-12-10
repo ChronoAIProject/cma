@@ -4,7 +4,6 @@ import { ApiError, type AgentEnvironment } from '@cma/client';
 import type { ReadOptions } from '../api/client';
 import { CmaClientProvider } from '../api/context';
 import type { AgentFilesClient } from '../api/agentFiles';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
@@ -248,7 +247,6 @@ it('review 4221 cancels the old Runtime listing with stable props on an incarnat
   const client = agentClient({ files: fileClient });
   const onClose = vi.fn();
   const onAccessChanged = vi.fn();
-  const publicationScope = new ArtifactPublicationScope();
   const observation = new AgentComputerObservation({
     client,
     subject: 'owner-a',
@@ -267,7 +265,6 @@ it('review 4221 cancels the old Runtime listing with stable props on an incarnat
         resourceAvailability={{ state: 'live', runtimeVersion }}
         onClose={onClose}
         onAccessChanged={onAccessChanged}
-        publicationScope={publicationScope}
       />
     </CmaClientProvider>
   );

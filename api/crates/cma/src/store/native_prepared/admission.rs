@@ -383,15 +383,39 @@ pub(in crate::store) async fn claim_ready(
     ) {
         return Ok(ClaimOutcome::Miss("miss_profile_mismatch"));
     }
+    let lane = if machine {
+        layer2_core::warm_pool::WarmPoolLane::Machine
+    } else {
+        layer2_core::warm_pool::WarmPoolLane::Agent
+    };
+    let selected =
+        crate::store::warm_pools_v2::selection::read_in(&database, lane, Some(&mut *session))
+            .await
+            .map_err(|error| domain(SandboxStoreError::Unavailable(error.to_string())))?;
+    if selected
+        .as_ref()
+        .is_some_and(|pool| pool.replicas == 0 || pool.image != desired.warm.runtime_version)
+    {
+        return Ok(ClaimOutcome::Miss("miss_target_disabled"));
+    }
     let ReadyCandidate {
         mut record,
         row: candidate,
         warm_token,
         warm_receiver_fence,
-    } = match ready_candidate(store, &desired, at, session).await? {
+    } = match ready_candidate(store, &desired, at, selected.as_ref(), session).await? {
         Candidate::Ready(candidate) => *candidate,
         Candidate::Unavailable(outcome) => return Ok(outcome),
     };
+    if let Some(pool) = &selected {
+        if !pool
+            .fence_prepared_in(&database, session)
+            .await
+            .map_err(AdmissionError::Driver)?
+        {
+            return Ok(ClaimOutcome::Miss("miss_target_disabled"));
+        }
+    }
     // Serialize with target changes/retirement. A stale selected pool cannot be consumed.
     store
         .native_prepared

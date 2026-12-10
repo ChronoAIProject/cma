@@ -224,11 +224,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
-  .studio-wizard__body > .channel-form-section {
-    border: 0;
-    padding: 0;
-    margin: 0;
-  }
   .studio-platforms label {
     gap: 6px;
     padding: 7px;
@@ -256,21 +251,6 @@
     content: '↓';
     inset: -22px auto auto 12px;
   }
-}
-.channel-workspace:has(.studio-drawer:not([hidden])) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 448px;
-}
-.studio-drawer {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-  max-height: calc(100dvh - 120px);
-  overflow: auto;
-  border-inline-start: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  padding: 16px;
-  overflow-wrap: anywhere;
 }
 .studio-drawer__heading {
   justify-content: space-between;
@@ -307,57 +287,18 @@
   border-radius: 12px;
   padding: 16px;
 }
-.studio-map-stack,
-.studio-map-stack > section {
-  display: grid;
-  gap: 10px;
-}
 .studio-map-stack__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: start;
   gap: 8px;
 }
-@media (min-width: 901px) and (max-width: 1180px) {
-  .channel-workspace:has(.studio-drawer:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr) 410px;
-  }
-}
-.studio-drawer pre {
-  white-space: pre-wrap;
-}
-.studio-drawer [data-studio-editor='connection'] [data-studio-scope='routing'],
-.studio-drawer [data-studio-editor='connection'][data-studio-selection='consumer'],
-.studio-drawer [data-studio-editor='agent'][data-studio-selection='producer'],
-.studio-drawer
-  [data-studio-editor='agent'][data-studio-selection='channel']
-  [data-studio-scope='definition'] {
-  display: none;
-}
 @media (max-width: 900px) {
-  .channel-workspace:has(.studio-drawer:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .studio-drawer {
-    max-height: none;
-    overflow: visible;
-    padding: 14px;
-  }
   .studio-drawer__full-label {
     display: none;
   }
   .studio-drawer__short-label {
     display: inline;
-  }
-  .channel-map:has(.studio-map-stack) {
-    min-height: 0;
-    height: auto;
-  }
-  .studio-map-stack {
-    padding: 0 14px 16px;
-  }
-  .channel-map:has(.studio-map-stack) .channel-map__legend {
-    display: none;
   }
 }
 @media (max-width: 21em) {

@@ -307,6 +307,12 @@ pub(super) fn decode_lane_release(raw: &Document) -> Result<LaneReleaseDoc, Warm
     })
 }
 
+pub(super) fn next_revision(revision: u64) -> Result<i64, WarmPoolV2StoreError> {
+    signed_u64(revision, "revision")?
+        .checked_add(1)
+        .ok_or(WarmPoolV2StoreError::Invalid("revision"))
+}
+
 pub(crate) fn encode_target(row: &WarmPoolTargetDoc) -> Result<Document, WarmPoolV2StoreError> {
     row.target
         .validate()
@@ -423,7 +429,7 @@ pub(super) fn encode_serde<T: Serialize>(
     mongodb::bson::serialize_to_document(value).map_err(|_| WarmPoolV2StoreError::Invalid(field))
 }
 
-fn decode_opt_serde<T: serde::de::DeserializeOwned>(
+pub(super) fn decode_opt_serde<T: serde::de::DeserializeOwned>(
     raw: &Document,
     field: &'static str,
 ) -> Result<Option<T>, WarmPoolV2StoreError> {

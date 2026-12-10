@@ -24,6 +24,8 @@ pub(crate) mod store_bridge;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::test_pool_configuration;
 
 use std::pin::Pin;
 

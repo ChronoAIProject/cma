@@ -23,7 +23,7 @@ export function workspaceAgentButton(page: Page, workspace: LifecycleWorkspace) 
 
 /** Workspace rows live in the Sandbox page's Workspaces tab. */
 export async function openWorkspacesTab(page: Page) {
-  await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+  await page.getByRole('tab', { name: 'Machine', exact: true }).click();
 }
 
 async function taskForm(page: Page, workspace: LifecycleWorkspace, message: string) {

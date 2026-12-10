@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { StringList } from './Fields';
+import { StringList } from '../studio/FieldControls';
 
 it('preserves copied controlled rows and starts a new focus scope for a replacement draft', async () => {
   const user = userEvent.setup();

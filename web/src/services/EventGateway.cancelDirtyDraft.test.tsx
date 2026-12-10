@@ -3,7 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import { afterEach, expect, it, vi } from 'vitest';
 import { channelDraftStorageKey } from '../state/channels';
 import { EventGateway } from './EventGateway';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { chooseStudioSource } from './channelForm/fields.test-support';
 import { newChannelDraft } from './channelForm/model';

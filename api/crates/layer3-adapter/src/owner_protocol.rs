@@ -49,7 +49,7 @@ pub trait ReceiverRevocation: Send + Sync {
 
 #[derive(Default)]
 pub struct CommittedReceiverStop {
-    pub paused: bool,
+    pub paused_generation: Option<u64>,
     pub replacement: Option<ReceiverReplacement>,
     pub retired: bool,
 }
@@ -78,16 +78,18 @@ pub trait ReceiverPauseLookup: Send + Sync {
         runtime: &crate::RuntimeHandle,
         generation: u64,
     ) -> Result<CommittedReceiverStop, ReceiverSettlementFailure> {
-        let paused =
-            self.committed_pause_generation(sandbox_id, runtime).await? == Some(generation);
-        let replacement = if paused {
+        let paused_generation = self
+            .committed_pause_generation(sandbox_id, runtime)
+            .await?
+            .filter(|stopped| generation > 0 && generation <= *stopped);
+        let replacement = if paused_generation.is_some() {
             None
         } else {
             self.committed_receiver_replacement(sandbox_id, runtime, generation)
                 .await?
         };
         Ok(CommittedReceiverStop {
-            paused,
+            paused_generation,
             replacement,
             retired: false,
         })

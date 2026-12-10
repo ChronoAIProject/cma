@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { fixtureProfile } from './model.fixtures';
 import {
   consumerIdErrorMessage,
@@ -83,7 +85,7 @@ describe('Default consumer IDs validation', () => {
     const fetcher = mockSaveFetcher(channel);
     vi.stubGlobal('fetch', fetcher);
 
-    render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+    render(<ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
     const user = userEvent.setup();
     const save = screen.getByRole('button', { name: 'Save routing' });
     const group = screen.getByRole('group', { name: 'Default consumer IDs' });
@@ -193,7 +195,7 @@ describe('Default consumer IDs validation', () => {
       const fetcher = mockSaveFetcher(channel);
       vi.stubGlobal('fetch', fetcher);
 
-      render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+      render(<ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
       const user = userEvent.setup();
       const save = screen.getByRole('button', { name: 'Save routing' });
       const offending = screen.getByRole('button', {
@@ -238,7 +240,7 @@ describe('Default consumer IDs validation', () => {
     vi.stubGlobal('fetch', fetcher);
 
     const { unmount } = render(
-      <ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />,
+      <ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />,
     );
     const user = userEvent.setup();
     const save = screen.getByRole('button', { name: 'Save routing' });
@@ -268,7 +270,7 @@ describe('Default consumer IDs validation', () => {
       default_targets: ['default', ...sevenReady.map((c) => c.id), 'default'],
       max_targets: 9,
     });
-    render(<ChannelEditor channel={overGlobal} onDone={vi.fn()} denied={vi.fn()} />);
+    render(<ChannelStudio channel={overGlobal} onDone={vi.fn()} denied={vi.fn()} />);
     const ninth = screen.getByRole('button', { name: 'Default consumer IDs 9' });
     expect(screen.getByText(maxTargetsOverflowMessage(8))).toBeVisible();
     expect(ninth).toHaveAttribute('aria-invalid', 'true');
@@ -328,7 +330,7 @@ describe('Default consumer IDs validation', () => {
         });
       vi.stubGlobal('fetch', fetcher);
 
-      render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+      render(<ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Save routing' }));
 
@@ -360,7 +362,7 @@ describe('Default consumer IDs validation', () => {
   it('keeps consumer policy saves unblocked by an unsaved invalid default_targets draft', async () => {
     const channel = channelFixture();
     const view = (section: EditorSection) => (
-      <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
     );
     const { rerender } = render(view({ kind: 'channel' }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove Default consumer IDs 1' }));

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
 import type { CreationClient, CreationProfile, ProfileChoice } from '../../create/client';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   channelInput,
   enterStudioAgent,
@@ -67,7 +67,7 @@ function client(value = profile(model)) {
 function view(creation: CreationClient, owner = 'owner', restored = readNewChannelDraft(owner)) {
   return (
     <CmaClientProvider client={unavailableClient} creation={creation}>
-      <ChannelEditor
+      <ChannelStudio
         ownerSubject={owner}
         initialDraft={restored}
         recoverDraft
@@ -199,7 +199,7 @@ it('distinguishes failed reads, missing models and retry, without allowing a mod
   const denied = vi.fn();
   render(
     <CmaClientProvider client={unavailableClient} creation={creation}>
-      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={denied} />
+      <ChannelStudio ownerSubject="owner" onDone={vi.fn()} denied={denied} />
     </CmaClientProvider>,
   );
   enterStudioAgent();

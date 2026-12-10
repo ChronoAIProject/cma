@@ -1,4 +1,4 @@
-import type { ChannelListItem } from './ChannelEditor';
+import type { ChannelListItem } from './channelTypes';
 
 export function duplicateChannelLabels(channels: readonly ChannelListItem[]) {
   const idsByName = new Map<string, Set<string>>();

@@ -1,11 +1,13 @@
 import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
 import { useDeleteChannel } from '../data/services/channels/delete';
 import { can, type Denied, type ServiceSession } from './client';
-import { ChannelEditor, DeleteChannel, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import { DeleteChannel } from './DeleteChannel';
+import type { Channel } from './channelTypes';
 import { ChannelMap } from './ChannelMap';
-import { NodeInspector } from './NodeInspector';
+import { Inspector } from './studio/Inspector';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import {
   channelNodes,
   currentSelection,
@@ -20,6 +22,13 @@ import { ProfileRevisionPanel } from './ProfileRevisionPanel';
 import { ChannelPartitionRecovery } from './ChannelPartitionRecovery';
 import { recoveryConsumers } from './partitionRecovery';
 import type { DraftPreview } from './studio/configurationPreview';
+type StudioNode = Exclude<ChannelSelection, { kind: 'toolsets' }>;
+type StudioLocation = {
+  node: StudioNode;
+  pane: 'overview' | 'activity' | 'send' | 'toolsets';
+  open: boolean;
+};
+
 export function AddressedChannel({
   channel,
   active,
@@ -43,16 +52,15 @@ export function AddressedChannel({
 }) {
   const inspectorId = useId();
   const deletion = useDeleteChannel(session);
-  const startingNode = startAtSource ? channelNodes(channel).producers[0]?.selection : undefined;
-  const [inspecting, setInspecting] = useState(Boolean(startingNode));
+  const [location, setLocation] = useState<StudioLocation>(() => {
+    const first = startAtSource && channelNodes(channel).producers[0]?.selection;
+    return {
+      node: first && first.kind !== 'toolsets' ? first : { kind: 'channel' },
+      pane: 'overview',
+      open: Boolean(first),
+    };
+  });
   const [sendAvailable, setSendAvailable] = useState(false);
-  const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity' | 'send'>(
-    'overview',
-  );
-  const [selection, setSelection] = useState<ChannelSelection>(startingNode ?? { kind: 'channel' });
-  const [editorSelection, setEditorSelection] = useState<
-    Exclude<ChannelSelection, { kind: 'toolsets' }>
-  >(startingNode?.kind === 'producer' ? startingNode : { kind: 'channel' });
   const [recovery, setRecovery] = useState<{ consumer: string; request: number }>();
   const [editorLayout, setEditorLayout] = useState({ channel, generation: 0 });
   if (editorLayout.channel !== channel) {
@@ -61,37 +69,33 @@ export function AddressedChannel({
     const changed = producerLayoutChanged(editorLayout.channel, channel);
     setEditorLayout({ channel, generation: editorLayout.generation + Number(changed) });
   }
-  const current = channel;
-  const activity = useChannelActivity(current.channel_id, session.subject, active);
-  const nodes = useMemo(() => channelNodes(current), [current]);
+  const activity = useChannelActivity(channel.channel_id, session.subject, active);
+  const nodes = useMemo(() => channelNodes(channel), [channel]);
   const editable = can(session, 'channels:update');
-  const candidate = currentSelection(current, selection);
+  const candidate = currentSelection(channel, location.node);
   const newProducer =
     editable && candidate.kind === 'producer' && candidate.index === nodes.producers.length;
-  const exists =
+  const editorNode =
     candidate.kind === 'channel' ||
-    candidate.kind === 'toolsets' ||
     newProducer ||
-    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(candidate));
-  const selected: ChannelSelection = exists ? candidate : { kind: 'channel' };
-  const retainedEditorSelection = currentSelection(current, editorSelection);
-  const canRead = can(session, 'channels:read');
-  const consumers = canRead ? recoveryConsumers(current) : [];
+    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(candidate))
+      ? candidate
+      : ({ kind: 'channel' } as const);
+  const selected = location.pane === 'toolsets' ? ({ kind: 'toolsets' } as const) : editorNode;
+  const inspectorSection = location.pane === 'toolsets' ? 'overview' : location.pane;
+  const consumers = can(session, 'channels:read') ? recoveryConsumers(channel) : [];
   const selectNode = useCallback(
-    (next: ChannelSelection, section: 'overview' | 'send' = 'overview') => {
-      setInspectorSection(section);
-      setSelection(next);
-      if (next.kind !== 'toolsets') setEditorSelection(next);
-      setInspecting(true);
+    (next: ChannelSelection, pane: 'overview' | 'send' = 'overview') => {
+      setLocation((previous) =>
+        next.kind === 'toolsets'
+          ? { ...previous, pane: 'toolsets', open: true }
+          : { node: next, pane, open: true },
+      );
     },
     [],
   );
-  const openActivity = () => {
-    setSelection({ kind: 'channel' });
-    setEditorSelection({ kind: 'channel' });
-    setInspectorSection('activity');
-    setInspecting(true);
-  };
+  const openActivity = () =>
+    setLocation({ node: { kind: 'channel' }, pane: 'activity', open: true });
   const inspectPartition = (consumer: string) => {
     setRecovery((previous) => ({ consumer, request: (previous?.request ?? 0) + 1 }));
     openActivity();
@@ -99,43 +103,46 @@ export function AddressedChannel({
   const recoveryFor = (consumer: string) =>
     consumers.some((item) => item.id === consumer) ? () => inspectPartition(consumer) : undefined;
   const renderInspector = (fields: ReactNode, preview?: () => DraftPreview) => (
-    <NodeInspector
-      channel={current}
+    <Inspector
+      channel={channel}
       selection={selected}
       id={inspectorId}
       previewDraft={selected.kind === 'toolsets' ? undefined : preview}
-      open={active && inspecting}
+      open={active && location.open}
       initialSection={inspectorSection}
       onSelect={selectNode}
       sendAvailable={sendAvailable}
       testsAvailable={!newProducer}
       onClose={() => {
         setRecovery(undefined);
-        setInspecting(false);
+        setLocation((previous) => ({ ...previous, open: false }));
       }}
-      send={
-        editable ? (
-          <ChannelOutboundMessage
-            writable={writable}
-            owner={session.subject}
-            onAvailability={setSendAvailable}
-            channel={current}
-            selection={selected}
-            denied={denied}
-            onOpenProducer={(index) => {
-              const producer = nodes.producers[index];
-              if (producer) selectNode(producer.selection, 'send');
-            }}
-          />
-        ) : undefined
+      renderSend={
+        editable
+          ? (onConfigureRoutes) => (
+              <SendPanel
+                onConfigureRoutes={onConfigureRoutes}
+                writable={writable}
+                owner={session.subject}
+                onAvailability={setSendAvailable}
+                channel={channel}
+                selection={selected}
+                denied={denied}
+                onOpenProducer={(index) => {
+                  const producer = nodes.producers[index];
+                  if (producer) selectNode(producer.selection, 'send');
+                }}
+              />
+            )
+          : undefined
       }
       tests={
         can(session, 'channels:test') ? (
           <div hidden={newProducer}>
             <ChannelNodeTests
               writable={writable}
-              channelId={current.channel_id}
-              channelVersion={current.version}
+              channelId={channel.channel_id}
+              channelVersion={channel.version}
               selection={selected}
               denied={denied}
             />
@@ -152,14 +159,14 @@ export function AddressedChannel({
                 <ChannelPartitionRecovery
                   key={JSON.stringify([
                     session.subject,
-                    current.record_id,
-                    current.channel_id,
-                    current.version,
+                    channel.record_id,
+                    channel.channel_id,
+                    channel.version,
                     recovery?.request,
                   ])}
-                  channel={current}
+                  channel={channel}
                   session={session}
-                  active={active && inspecting}
+                  active={active && location.open}
                   writable={writable}
                   consumers={consumers}
                   requested={recovery}
@@ -174,7 +181,7 @@ export function AddressedChannel({
         selected.kind === 'channel' && can(session, 'channels:delete') ? (
           <DeleteChannel
             allowed={deletable}
-            channel={current}
+            channel={channel}
             deletion={deletion}
             denied={denied}
             onDone={onDeleted}
@@ -183,12 +190,12 @@ export function AddressedChannel({
       }
     >
       {fields}
-    </NodeInspector>
+    </Inspector>
   );
   return (
     <div className="channel-workspace">
       <ChannelMap
-        channel={current}
+        channel={channel}
         toolsets={nodes.toolsets}
         selection={selected}
         activityPreview={<ChannelActivityPreview feed={activity} />}
@@ -198,13 +205,13 @@ export function AddressedChannel({
         canAddProducer={editable && writable}
       />
       {editable ? (
-        <ChannelEditor
+        <ChannelStudio
           key={editorLayout.generation}
-          active={active && inspecting}
+          active={active && location.open}
           resumeDraftOnOpen={inspectorSection !== 'activity' && selected.kind !== 'toolsets'}
           writable={writable}
-          channel={current}
-          section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}
+          channel={channel}
+          section={editorNode}
           denied={denied}
           onDone={onChanged}
           renderEditor={renderInspector}
@@ -216,8 +223,8 @@ export function AddressedChannel({
       )}
       {active ? (
         <ProfileRevisionPanel
-          channel={current}
-          key={current.channel_id}
+          channel={channel}
+          key={channel.channel_id}
           subject={session.subject}
           writable={editable && writable}
           denied={denied}

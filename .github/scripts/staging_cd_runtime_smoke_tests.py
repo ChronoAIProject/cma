@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from staging_cd_common import Refusal
 from staging_cd_contract_tests import fixture_source
 from staging_cd_canary_process import CanaryProcessFailure
+from staging_cd_publication_diagnostics import run_publication
 from staging_cd_publish import main, publish
 from staging_cd_publish_tests import PublicationTests
 from staging_cd_receipts import validate_receipt
@@ -234,6 +235,162 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual((receipt["smoke"], receipt["failed_step"], receipt["failure"]),
                          ("interrupted", "unknown", "error"))
         self.assertNotIn("private-daemon-value", json.dumps(receipt))
+
+    def exited(self, directory, stderr, *, broken_inventory=False):
+        """A qualification whose canary ran to its own non-zero exit and left no helper."""
+        root, archive, calls, run = self.fixture(directory)
+        def runner(args, **kwargs):
+            if args[0] == "node":
+                raise CanaryProcessFailure("abnormal_exit", True, stderr)
+            if broken_inventory and args[:2] == ["docker", "ps"]:
+                raise RuntimeError("private-daemon-value")
+            return run(args, **kwargs)
+        return calls, lambda: qualify(archive, fixture_identity(component="runtime"), "sha256:" + "d" * 64,
+                                      "e" * 64, root, runner)
+
+    def refused(self, directory, stderr, **kwargs):
+        calls, qualification = self.exited(directory, stderr, **kwargs)
+        with self.assertRaises(Refusal) as raised:
+            qualification()
+        return raised.exception, calls
+
+    def test_canary_that_exits_by_itself_fails_the_smoke_and_names_its_stage(self):
+        stderr = (b"private-helper-output\n"
+                  b"Runtime image campaign failed at probe:runtime-ready; raw diagnostics withheld\n"
+                  b"Runtime image campaign failed at cleanup; raw diagnostics withheld\n"
+                  b"Runtime image evidence is not passing; raw diagnostics withheld\n")
+        with tempfile.TemporaryDirectory() as directory:
+            failure, calls = self.refused(directory, stderr)
+        # The image failed its contract; nothing was interrupted and nothing is left to clean.
+        self.assertNotIsInstance(failure, CleanupIncomplete)
+        self.assertEqual(str(failure), "Runtime canary refused the image")
+        # The first stage line is the failure; a later cleanup line only follows from it.
+        self.assertEqual(failure.canary_stage, "probe:runtime-ready")
+        self.assertNotIn("private", repr(vars(failure)))
+        # Reconciliation still ran to its end, exactly as after a passed canary.
+        reconciliation = [args for args, _ in calls[3:]]
+        self.assertEqual([args[:3] for args in reconciliation],
+                         [["docker", "ps", "--all"], ["docker", "volume", "ls"], ["docker", "ps", "--all"],
+                          ["docker", "volume", "ls"], ["docker", "image", "rm"]])
+        self.assertEqual(reconciliation[-1][-1], calls[0][0][-1].removeprefix("docker-daemon:"))
+
+    def test_canary_that_names_no_stage_fails_the_smoke_as_unknown(self):
+        for stderr in (None, b"", b"private-helper-output\n",
+                       b"Runtime image evidence is not passing; raw diagnostics withheld\n"):
+            with self.subTest(stderr=stderr), tempfile.TemporaryDirectory() as directory:
+                failure, calls = self.refused(directory, stderr)
+                self.assertNotIsInstance(failure, CleanupIncomplete)
+                self.assertEqual(failure.canary_stage, "unknown")
+                self.assertEqual(calls[-1][0][:3], ["docker", "image", "rm"])
+
+    def test_lines_that_almost_match_the_stage_line_expose_nothing(self):
+        line = b"Runtime image campaign failed at %s; raw diagnostics withheld"
+        almost = (b"private-prefix " + line % b"probe", line % b"probe" + b" private-suffix",
+                  line % b"Probe", line % b"private_stage", line % b"private stage", line % b"",
+                  line % (b"a" * 65), line % b"probe" + b"\r", b"\t" + line % b"probe",
+                  (line % b"probe").replace(b"Runtime", b"runtime"), (line % b"probe").replace(b"; raw", b";raw"),
+                  (line % b"probe")[:-1], b"private\xff " + line % b"probe")
+        for stderr in almost:
+            with self.subTest(stderr=stderr), tempfile.TemporaryDirectory() as directory:
+                failure, _ = self.refused(directory, b"private-first-line\n" + stderr + b"\nprivate-last-line\n")
+                self.assertNotIsInstance(failure, CleanupIncomplete)
+                self.assertEqual(failure.canary_stage, "unknown")
+                self.assertEqual(str(failure), "Runtime canary refused the image")
+                self.assertNotIn("private", repr(vars(failure)))
+        # The bound itself is accepted: a whole line naming a token of 64 characters.
+        with tempfile.TemporaryDirectory() as directory:
+            failure, _ = self.refused(directory, line % (b"a" * 64) + b"\n")
+        self.assertEqual(failure.canary_stage, "a" * 64)
+
+    def test_interrupted_canaries_still_cannot_prove_cleanup(self):
+        cases = ((CanaryProcessFailure("timeout", True), True, "interrupted", "interrupted"),
+                 (CanaryProcessFailure("cancelled", True), True, "interrupted", "interrupted"),
+                 (CanaryProcessFailure("surviving_helper", True), True, "interrupted", "interrupted"),
+                 (CanaryProcessFailure("terminated_by_signal", True), True, "interrupted", "interrupted"),
+                 (CanaryProcessFailure("interrupted_or_failed", True), True, "interrupted", "interrupted"),
+                 (CanaryProcessFailure("abnormal_exit", False), False, "quiesce", "helpers_unquiesced"),
+                 (KeyboardInterrupt(), False, "quiesce", "helpers_unquiesced"))
+        for error, settled, step, kind in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                root, archive, calls, run = self.fixture(directory)
+                def interrupted(args, **kwargs):
+                    if args[0] == "node":
+                        raise error
+                    return run(args, **kwargs)
+                with self.assertRaises(CleanupIncomplete) as raised:
+                    qualify(archive, fixture_identity(component="runtime"), "sha256:" + "d" * 64,
+                            "e" * 64, root, interrupted)
+                receipt = raised.exception.receipt
+                self.assertEqual((receipt["smoke"], receipt["failed_step"], receipt["failure"]),
+                                 ("interrupted", step, kind))
+                self.assertEqual((receipt["helpers_quiesced"], receipt["inventory_reconciled"]), (settled, settled))
+                self.assertEqual(any(args[:2] == ["docker", "ps"] for args, _ in calls), settled)
+
+    def test_an_exit_whose_helpers_are_not_proven_gone_names_no_stage(self):
+        stderr = b"Runtime image campaign failed at probe; raw diagnostics withheld\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root, archive, calls, run = self.fixture(directory)
+            def unproven(args, **kwargs):
+                if args[0] == "node":
+                    raise CanaryProcessFailure("abnormal_exit", False, stderr)
+                return run(args, **kwargs)
+            with self.assertRaises(CleanupIncomplete) as raised:
+                qualify(archive, fixture_identity(component="runtime"), "sha256:" + "d" * 64,
+                        "e" * 64, root, unproven)
+        receipt = raised.exception.receipt
+        self.assertEqual((receipt["smoke"], receipt["failed_step"], receipt["failure"]),
+                         ("interrupted", "quiesce", "helpers_unquiesced"))
+        self.assertIsNone(raised.exception.canary_stage)
+        self.assertFalse(any(args[:2] == ["docker", "ps"] for args, _ in calls))
+
+    def test_failed_canary_whose_cleanup_also_fails_keeps_both_facts(self):
+        stderr = b"Runtime image campaign failed at bootstrap-probe; raw diagnostics withheld\n"
+        with tempfile.TemporaryDirectory() as directory, patch("staging_cd_runtime_smoke.time.sleep"):
+            failure, _ = self.refused(directory, stderr, broken_inventory=True)
+        self.assertIsInstance(failure, CleanupIncomplete)
+        receipt = failure.receipt
+        self.assertEqual((receipt["smoke"], receipt["failed_step"], receipt["failure"], receipt["attempts"]),
+                         ("failed", "unknown", "error", 2))
+        self.assertTrue(receipt["helpers_quiesced"])
+        self.assertFalse(receipt["inventory_reconciled"])
+        self.assertEqual(failure.canary_stage, "bootstrap-probe")
+        self.assertNotIn("private-daemon-value", json.dumps(receipt) + repr(vars(failure)))
+
+    def published(self, stderr, **kwargs):
+        """The public log of a publication whose canary exited by itself with this stderr."""
+        with tempfile.TemporaryDirectory() as directory, patch("staging_cd_runtime_smoke.time.sleep"):
+            _, qualification = self.exited(directory, stderr, **kwargs)
+            def operation(_masker, diagnostics):
+                diagnostics.mark("runtime_smoke")
+                qualification()
+            public = io.StringIO()
+            with redirect_stdout(public):
+                self.assertEqual(run_publication(operation, component="runtime"), 1)
+        self.assertNotIn("private", public.getvalue())
+        return public.getvalue().splitlines()
+
+    def test_failed_canary_is_reported_as_a_smoke_failure_naming_its_stage(self):
+        stderr = (b"private-helper-output\n"
+                  b"Runtime image campaign failed at probe:runtime-ready; raw diagnostics withheld\n")
+        first, line, annotation = self.published(stderr)
+        self.assertEqual(first, "FAIL publication")
+        self.assertRegex(line, r"\AFAIL publication stage=runtime_smoke reason=runtime_smoke_failed component=runtime"
+                               r" at=staging_cd_runtime_smoke\.py:[0-9]+ canary=probe:runtime-ready cause=change\Z")
+        self.assertIn("Canary stage: probe:runtime-ready", annotation)
+        self.assertIn("Stage runtime_smoke: starts the runtime image in a canary", annotation)
+        self.assertEqual(legacy("\n".join((first, line, annotation)) + "\n"),
+                         "FAIL publication\nFAIL publication stage=runtime_smoke reason=runtime_smoke_failed\n")
+        _, line, annotation = self.published(b"private-helper-output\n")
+        self.assertRegex(line, r" reason=runtime_smoke_failed component=runtime at=\S+ canary=unknown cause=change\Z")
+        self.assertIn("Canary stage: unknown", annotation)
+
+    def test_failed_canary_with_incomplete_cleanup_still_names_its_stage(self):
+        stderr = b"Runtime image campaign failed at container-start; raw diagnostics withheld\n"
+        _, line, annotation = self.published(stderr, broken_inventory=True)
+        self.assertRegex(line, r"\AFAIL publication stage=runtime_smoke reason=runtime_cleanup_incomplete"
+                               r" component=runtime at=staging_cd_runtime_smoke\.py:[0-9]+ canary=container-start"
+                               r" cause=transient\Z")
+        self.assertIn("Canary stage: container-start", annotation)
 
     def test_cleanup_receipt_survives_publisher_temporary_directory(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

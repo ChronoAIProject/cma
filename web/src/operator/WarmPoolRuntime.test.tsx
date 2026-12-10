@@ -11,7 +11,7 @@ const previousDesktopImage = `registry.example/cma-runtime-omarchy@sha256:${'c'.
 
 function renderPools(available: boolean, target: number, observed = true, claimable = true) {
   const client = operatorClient();
-  const standard = { ...warmPool, id: 'standard', current_runtime: true };
+  const standard = { ...warmPool, cpu_millis: 2000, id: 'standard', current_runtime: true };
   const desktop = {
     ...standard,
     id: 'desktop',
@@ -25,17 +25,13 @@ function renderPools(available: boolean, target: number, observed = true, claima
   client.admin.listWarmPools.mockResolvedValue({
     items: [
       standard,
-      {
-        ...standard,
-        id: 'large',
-        cpu_millis: 2000,
-        config_sha256: 'e'.repeat(64),
-      },
       { ...standard, id: 'old-standard', current_runtime: false, config_sha256: 'd'.repeat(64) },
       desktop,
       { ...desktop, id: 'old-desktop', current_runtime: false, image: previousDesktopImage },
     ],
-    default_cpu_millis: standard.cpu_millis,
+    default_selectable_pool_id: standard.id,
+    machine_selectable_pool_id: target > 0 ? desktop.id : null,
+    default_cpu_millis: 1000,
     default_memory_mib: standard.memory_mib,
     default_image: standard.image,
     default_config_sha256: standard.config_sha256,
@@ -68,9 +64,9 @@ describe('warm pool runtime sections', () => {
     await user.click(desktop.getByText('cma-runtime-omarchy · 2.3.4'));
     expect(desktop.getByText(desktopImage)).toBeVisible();
 
-    expect(standard.getAllByText('Used for new default-size Agents')).toHaveLength(1);
-    expect(desktop.getAllByText('Used for new default-size Agents')).toHaveLength(1);
-    expect(standard.getByText('For matching size')).toBeVisible();
+    expect(standard.getAllByText('Default pool for new Agents')).toHaveLength(1);
+    expect(desktop.getAllByText('Default pool for new Agents')).toHaveLength(1);
+    expect(standard.getByText('New Agents use 2000 millicores / 4096 MiB.')).toBeVisible();
     expect(standard.queryByText('No ready spare')).toBeNull();
     expect(desktop.getByText('No ready spare')).toBeVisible();
 
@@ -98,9 +94,8 @@ describe('warm pool runtime sections', () => {
     });
     render(<WarmPools client={client} />);
     const standard = within(await screen.findByRole('region', { name: 'Standard runtime' }));
-    expect(standard.getByText('Default configuration')).toBeVisible();
-    expect(standard.getByText('Ready capacity unknown for new default-size Agents.')).toBeVisible();
-    expect(standard.queryByText('Used for new default-size Agents')).toBeNull();
+    expect(standard.getByText('Active pool unknown.')).toBeVisible();
+    expect(standard.queryByText('Default pool for new Agents')).toBeNull();
     expect(standard.queryByText('No ready spare')).toBeNull();
   });
 
@@ -108,13 +103,13 @@ describe('warm pool runtime sections', () => {
     renderPools(true, 3, true, false);
     const desktop = within(await screen.findByRole('region', { name: 'Shared desktop runtime' }));
     expect(desktop.getByText('No ready spare')).toBeVisible();
-    expect(desktop.queryByText('Used for new default-size Agents')).toBeNull();
+    expect(desktop.getByText('Default pool for new Agents')).toBeVisible();
   });
 
   it.each([
-    [true, 0, true, 'Spare capacity disabled'],
+    [true, 0, true, 'No active pool'],
     [true, 3, false, 'Ready capacity unknown'],
-    [false, 3, true, 'Ready capacity unknown'],
+    [false, 3, true, 'Active pool unknown'],
   ])(
     'distinguishes disabled and unknown capacity (%s, %s, %s)',
     async (available, target, observed, text) => {
@@ -222,6 +217,8 @@ describe('warm pool runtime sections', () => {
       default_memory_mib: warmPool.memory_mib,
       default_image: warmPool.image,
       default_config_sha256: warmPool.config_sha256,
+      default_selectable_pool_id: 'standard',
+      machine_selectable_pool_id: 'desktop',
       machine_image: desktopImage,
       machine_config_sha256: 'b'.repeat(64),
       available: true,
@@ -261,12 +258,8 @@ describe('warm pool runtime sections', () => {
         title="Custom runtime"
         currentLabel="Custom runtime pools"
         image={warmPool.image}
-        configSha={warmPool.config_sha256}
-        claimPoolId={null}
-        capacityPoolId={null}
-        available
+        selected={null}
         pools={[{ ...warmPool, id: 'old-custom', current_runtime: false }]}
-        empty="No custom runtime pools."
         versions={undefined}
         client={client}
         onChanged={() => {}}

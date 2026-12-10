@@ -76,6 +76,7 @@ function shortIdentifiers(ids: readonly string[]): ReadonlyMap<string, string> {
  */
 export function duplicateActionTargetLabels(
   targets: readonly ActionLabelTarget[],
+  includeIds = true,
 ): ReadonlyMap<string, string> {
   const groups = new Map<string, Map<string, ActionLabelTarget>>();
   for (const target of targets) {
@@ -91,7 +92,8 @@ export function duplicateActionTargetLabels(
   for (const group of groups.values()) {
     if (group.size < 2) continue;
     const entries = [...group.values()];
-    const shortIds = shortIdentifiers(entries.map((entry) => entry.id));
+    const shortIds = includeIds ? shortIdentifiers(entries.map((entry) => entry.id)) : undefined;
+    const descriptions = new Map<string, number>();
     for (const entry of entries) {
       const seen = new Set<string>([normalizeLabelKey(entry.label)]);
       const parts: string[] = [entry.label];
@@ -103,11 +105,15 @@ export function duplicateActionTargetLabels(
         seen.add(normalized);
         parts.push(value);
       }
-      const shortId = shortIds.get(entry.id);
+      const shortId = shortIds?.get(entry.id);
       if (shortId) {
         parts.push(`ID ${shortId}`);
       }
-      labels.set(entry.id, parts.join(', '));
+      const description = parts.join(', ');
+      const key = normalizeLabelKey(description);
+      const occurrence = (descriptions.get(key) ?? 0) + 1;
+      descriptions.set(key, occurrence);
+      labels.set(entry.id, occurrence > 1 ? `${description}, item ${occurrence}` : description);
     }
   }
   return labels;
@@ -150,14 +156,14 @@ export function sandboxTreeActionLabels(
       sandboxTargets.push({
         id: sandbox.id,
         label: sandbox.name,
-        context: [presentation.label],
+        context: [presentation.label, creationTime(sandbox.createdAt)],
       });
       for (const workspace of workspaces) {
         if (workspace.status === 'removed') continue;
         workspaceTargets.push({
           id: workspace.id,
           label: workspace.path || workspace.name,
-          context: [sandbox.name],
+          context: [sandbox.name, creationTime(workspace.createdAt)],
         });
         for (const agent of workspace.agents) {
           if (agent.status === 'deleted') continue;
@@ -168,7 +174,7 @@ export function sandboxTreeActionLabels(
           agentTargets.push({
             id: agent.id,
             label: agentDisplayTitle(agent),
-            context: [task?.label ?? statusLabel(effectiveStatus), sandbox.name],
+            context: [task?.label ?? statusLabel(effectiveStatus), workspace.name, sandbox.name],
           });
         }
       }
@@ -176,8 +182,13 @@ export function sandboxTreeActionLabels(
   }
 
   return {
-    sandboxes: duplicateActionTargetLabels(sandboxTargets),
-    workspaces: duplicateActionTargetLabels(workspaceTargets),
-    agents: duplicateActionTargetLabels(agentTargets),
+    sandboxes: duplicateActionTargetLabels(sandboxTargets, false),
+    workspaces: duplicateActionTargetLabels(workspaceTargets, false),
+    agents: duplicateActionTargetLabels(agentTargets, false),
   };
+}
+
+function creationTime(value: string): string | undefined {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? `Created ${date.toLocaleString()}` : undefined;
 }

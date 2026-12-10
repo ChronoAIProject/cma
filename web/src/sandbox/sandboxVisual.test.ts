@@ -47,7 +47,7 @@ it.each(['active', 'paused'] as const)(
         },
         false,
       ),
-    ).toEqual({ action: 'failed', label: 'Runtime update needs attention' });
+    ).toEqual({ action: 'failed', label: 'Update needs attention' });
   },
 );
 

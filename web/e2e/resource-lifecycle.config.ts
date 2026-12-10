@@ -29,6 +29,7 @@ export default defineConfig({
     'resource-cpu-label.check.ts',
     'resource-lifecycle-history.check.ts',
     'resource-lifecycle-deletion.check.ts',
+    'environment-tree-controls.check.ts',
     'agent-stop-deletion.check.ts',
     'paused-agent-delete-guidance.check.ts',
     'parked-runtime-status.check.ts',

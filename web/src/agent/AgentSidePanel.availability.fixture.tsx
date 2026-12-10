@@ -5,7 +5,6 @@ import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
 import { CmaClientProvider } from '../api/context';
 import type { ReadOptions } from '../api/client';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentComputerObservation } from './environment/observation';
 
 export const unavailable = {
@@ -38,7 +37,7 @@ export function files(read: (agentId: string, options?: ReadOptions) => Promise<
 }
 export function panel(
   client: ReturnType<typeof agentClient>,
-  tab: AgentPanel = 'files',
+  tab: AgentPanel | null = 'files',
   shared = false,
   { viewerId = 'owner-a', agentId = 'agt_1', runtimeVersion = 'runtime-a' } = {},
 ) {
@@ -64,12 +63,11 @@ export function panel(
         shared={shared}
         viewerId={viewerId}
         observation={observation}
-        panel={tab}
+        panel={tab ?? undefined}
         detail={{ ...AGENT_DETAIL, id: agentId, desktop: false }}
         resourceAvailability={{ state: 'live', runtimeVersion }}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}
-        publicationScope={new ArtifactPublicationScope()}
       />
     </CmaClientProvider>
   );

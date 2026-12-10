@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { teamChannel } from '../../../build/fixtures/eventGateway';
 import { needsNavigationConfirmation, requestNavigation } from '../../routing/navigationGuard';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 
 const destination = { url: '/agents', state: null };
 function reloadBlocked() {
@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('protects existing edits, retains hidden drafts and lets the user confirm navigation', async () => {
   const done = vi.fn();
   const view = (active: boolean) => (
-    <ChannelEditor channel={teamChannel} active={active} onDone={done} denied={vi.fn()} />
+    <ChannelStudio channel={teamChannel} active={active} onDone={done} denied={vi.fn()} />
   );
   const { rerender } = render(view(true));
   const name = screen.getByLabelText('Channel name');
@@ -55,7 +55,7 @@ it('protects an uncertain request until its original save is confirmed', async (
     .mockRejectedValueOnce(new Error('Response lost'))
     .mockResolvedValueOnce(Response.json(saved));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Changed name' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
   await screen.findByText('Response lost');
@@ -76,7 +76,7 @@ it('retains dirty channel fields when only the routing request is confirmed', as
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(saved));
   vi.stubGlobal('fetch', fetcher);
   const done = vi.fn();
-  render(<ChannelEditor channel={teamChannel} onDone={done} denied={vi.fn()} />);
+  render(<ChannelStudio channel={teamChannel} onDone={done} denied={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Still unsaved' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save routing' }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());

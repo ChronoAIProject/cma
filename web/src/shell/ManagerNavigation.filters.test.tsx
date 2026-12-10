@@ -138,9 +138,12 @@ it.each([
   },
 );
 
-it.each(['Provisioning', 'Pausing'])(
+it.each([
+  ['Provisioning', 'Starting'],
+  ['Pausing', 'Pausing'],
+])(
   'aligns %s rows, count and empty state without changing deletion progress',
-  async (label) => {
+  async (label, rowStatus) => {
     const callbacks = { onAction: vi.fn(), onNavigate: vi.fn() };
     const view = render(<ManagerNavigation {...props} {...callbacks} />);
     const user = userEvent.setup();
@@ -152,10 +155,10 @@ it.each(['Provisioning', 'Pausing'])(
     expect(within(group).getAllByRole('treeitem')).toHaveLength(1);
     expect(within(group).getByRole('treeitem')).toHaveTextContent(`${label.toLowerCase()} fixture`);
     expect(within(group).getByRole('treeitem').querySelector('.tree-row__state')).toHaveTextContent(
-      label,
+      rowStatus,
     );
     const tree = within(group.closest<HTMLElement>('.manager-navigation')!);
-    const footer = tree.getByText('Cleaning up 1 sandboxes');
+    const footer = tree.getByText('Cleaning up 1 sandbox');
     expect(footer.closest('.manager-navigation__list')).toBeNull();
     await user.click(footer);
     expect(tree.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
@@ -170,8 +173,7 @@ it.each(['Provisioning', 'Pausing'])(
         }}
       />,
     );
-    expect(within(group).queryByRole('treeitem')).not.toBeInTheDocument();
-    expect(group.querySelector('.resource-tree__count')).toHaveTextContent('0');
+    expect(screen.queryByRole('region', { name: `${label} sandboxes` })).not.toBeInTheDocument();
     expect(screen.getByText(`No Sandboxes match ${label}.`)).toBeVisible();
     expect(screen.queryByText('No Sandboxes')).not.toBeInTheDocument();
     expect(callbacks.onAction).not.toHaveBeenCalled();

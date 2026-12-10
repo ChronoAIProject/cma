@@ -7,12 +7,10 @@ export type NavigationView = 'agent' | 'sandbox';
 const sandboxFilters = [
   'active',
   'provisioning',
-
   'pausing',
   'paused',
   'reviving',
   'rotating',
-
   'failed',
 ] as const;
 
@@ -48,10 +46,10 @@ function sandboxNavigationGroups(status: string) {
   return selected && selected.value !== 'all'
     ? [{ id: status, label: selected.label }]
     : [
-        { id: 'live', label: 'Live' },
-        { id: 'changing', label: 'Changing' },
-        { id: 'paused', label: 'Paused' },
         { id: 'needs_attention', label: 'Needs attention' },
+        { id: 'active', label: 'Active' },
+        { id: 'idle', label: 'Idle · No tasks' },
+        { id: 'paused', label: 'Paused' },
       ];
 }
 
@@ -61,6 +59,7 @@ export function sandboxNavigation<T>(
   sandboxOf: (item: T) => SandboxStatusObservation & { readonly id: string },
   filter: string,
   deletionRequested?: ReadonlySet<string>,
+  childrenOf?: (item: T) => { readonly empty: boolean; readonly failed: boolean },
 ) {
   const groups = sandboxNavigationGroups(filter).map((group) => ({
     ...group,
@@ -79,18 +78,45 @@ export function sandboxNavigation<T>(
       deleting.push(item);
       continue;
     }
+    const children = childrenOf?.(item);
+    const attention = group === 'needs_attention' || children?.failed === true;
     if (
       group === 'hidden' ||
-      (filter !== 'all' && (group === 'needs_attention' ? filter !== 'failed' : status !== filter))
+      (filter !== 'all' && (attention ? filter !== 'failed' : status !== filter))
     )
       continue;
-    byId.get(filter === 'all' ? group : filter)?.items.push(item);
+    const destination = attention
+      ? 'needs_attention'
+      : group === 'paused'
+        ? 'paused'
+        : status === 'active' && children?.empty
+          ? 'idle'
+          : 'active';
+    byId.get(filter === 'all' ? destination : filter)?.items.push(item);
     visible.push(item);
   }
-  return { groups, visible, deleting };
+  return { groups: groups.filter(({ items }) => items.length > 0), visible, deleting };
 }
 
 export function sandboxFilterEmpty(status: string, onPage = false) {
   const label = navigationStatuses('sandbox').find((option) => option.value === status)?.label;
   return `No Sandboxes match ${label ?? 'this status'}${onPage ? ' on this page' : ''}.`;
+}
+
+export function environmentGroupKey(id: string, filter: string): string {
+  return filter === 'all' ? `group:${id}` : `filter:${id}`;
+}
+
+export function environmentGroupExpanded(id: string, filter: string): boolean {
+  return filter !== 'all' || (id !== 'idle' && id !== 'paused');
+}
+
+export function groupEnvironmentDirectories(
+  workspaces: readonly { readonly path?: string }[],
+): boolean {
+  if (workspaces.length <= 1) return false;
+  return (
+    workspaces.some(({ path }) => path === undefined) ||
+    workspaces.filter(({ path }) => path !== '/home/cma/workspace').length >= 2
+  );
 }

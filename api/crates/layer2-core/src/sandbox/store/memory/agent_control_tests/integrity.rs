@@ -5,7 +5,7 @@ async fn agent_control_requests_validate_exact_identity_lineage_status_and_revis
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("control-cas")).await.unwrap());
     let agent = creation.agent;
-    let original = agent.clone();
+    let original = store.get_agent(&agent.id).await.unwrap().unwrap();
 
     let mut missing = stop_request(&agent, AgentStopReason::Owner);
     missing.target.agent_id = AgentId("agt_missing".into());

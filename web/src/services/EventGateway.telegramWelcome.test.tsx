@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import './DeliveryFlowCanvas';
 import { chooseStudioSource, nextStudioStep } from './channelForm/fields.test-support';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 afterEach(() => {
   sessionStorage.clear();

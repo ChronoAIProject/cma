@@ -2,7 +2,7 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { createClient } from '@cma/client';
 import { expect, it } from 'vitest';
 import { useChannelFacts } from '../resources/useChannelFacts';
-import { ChannelSummary } from './treeChannel';
+import { ChannelBadge } from './treeChannel';
 
 const active = { active: true, has_history: true, first_used_at: null, last_used_at: null };
 const historical = { ...active, active: false };
@@ -47,15 +47,18 @@ it('bounds optional reads, drops private binding refs and clears the prior viewe
   expect(result.current.size).toBe(0);
 });
 
-it('keeps siblings separate and suppresses derived counts when any child fact is unavailable', () => {
+it('shows the authorized channel fact for each task without a parent count', () => {
   const facts = new Map([
     ['agt_active', active],
     ['agt_past', historical],
   ]);
-  const view = render(
-    <ChannelSummary ids={['agt_active', 'agt_past', 'agt_unknown']} facts={facts} />,
+  render(
+    <>
+      <ChannelBadge id="agt_active" facts={facts} />
+      <ChannelBadge id="agt_past" facts={facts} />
+      <ChannelBadge id="agt_unknown" facts={facts} />
+    </>,
   );
-  expect(screen.queryByText(/channel linked/)).not.toBeInTheDocument();
-  view.rerender(<ChannelSummary ids={['agt_active', 'agt_past']} facts={facts} />);
-  expect(screen.getByText('1 channel linked, 2 with channel history')).toBeInTheDocument();
+  expect(screen.getByText('Channel linked')).toBeVisible();
+  expect(screen.getByText('Channel history')).toBeVisible();
 });

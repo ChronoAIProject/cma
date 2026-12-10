@@ -134,6 +134,6 @@ it('cancels an inactive changed-file lookup and ignores its late result', async 
   rerender(<ChangedFiles {...props} active />);
   await act(async () => fireEvent.click(open()));
   await act(async () => finish([file]));
-  expect(onSelect).toHaveBeenCalledExactlyOnceWith(file);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(file, open());
   expect(onError).not.toHaveBeenCalled();
 });

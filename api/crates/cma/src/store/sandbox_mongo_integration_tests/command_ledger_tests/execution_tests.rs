@@ -517,3 +517,36 @@ mod platform_period_tests;
 
 #[path = "platform_unbudgeted_tests.rs"]
 mod platform_unbudgeted_tests;
+
+impl MongoSandboxStore {
+    pub(crate) async fn prepare_receiver_command_bindings(&self) {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        crate::store::migrations::prepare_bindings_for_test(&database).await;
+    }
+
+    pub(crate) async fn receiver_fixture_message(
+        &self,
+        agent: &Agent,
+        parent: &Sandbox,
+        key: &str,
+    ) -> AdmittedAgentCommand {
+        record(
+            self.reserve_command(live_request(agent, parent, key))
+                .await
+                .unwrap(),
+        )
+    }
+
+    pub(crate) fn receiver_fixture_worker(
+        self: &Arc<Self>,
+        agent: &Agent,
+        coordinator: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+    ) -> (Arc<AgentCommandWorker>, Arc<AtomicUsize>) {
+        let (execution, sends) = fixture_command_execution(self, agent);
+        let worker =
+            AgentCommandWorker::new(self.clone(), execution, "receiver-command-worker".into())
+                .unwrap()
+                .with_ownership(Some(coordinator));
+        (worker, sends)
+    }
+}

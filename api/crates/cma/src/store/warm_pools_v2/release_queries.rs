@@ -252,7 +252,13 @@ impl MongoWarmPoolV2Store {
                 else {
                     return Ok(false);
                 };
-                let _ = decode_lane_release(&raw_lane)?;
+                let release = decode_lane_release(&raw_lane)?.release;
+                if release
+                    .active_operator_replicas
+                    .is_some_and(|replicas| replicas != target_replicas)
+                {
+                    return Ok(false);
+                }
                 let updated = self
                     .targets
                     .update_one(
@@ -317,87 +323,65 @@ impl MongoWarmPoolV2Store {
         lane: WarmPoolLane,
         plan: &NativePoolConfiguration,
     ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
-        let active_default_id = self
+        let lane_release = self
             .get_lane_release_impl(lane)
             .await?
-            .and_then(|doc| doc.release.active_default_pool_id);
+            .map(|doc| doc.release);
+        let selected_id = lane_release
+            .as_ref()
+            .and_then(|r| r.active_default_pool_id.as_deref());
         let mut cursor = self
             .targets
             .find(doc! { "image": &plan.spec.image.uri })
             .await?;
-        let mut best_active: Option<(u8, u64, String)> = None;
-        let mut best_preparing: Option<(u8, u64, String)> = None;
+        let mut cold = None;
         let mut has_transitioning = false;
         let mut max_occupied_or_retired_gen: Option<u64> = None;
-
         while let Some(raw) = cursor.try_next().await? {
-            let doc = decode_target(&raw)?;
-            let Some(cfg) = doc.configuration.as_ref() else {
+            let row = decode_target(&raw)?;
+            let Some((spec, policy)) = row
+                .configuration
+                .as_ref()
+                .map(|c| (&c.spec, &c.pod_policy))
+                .or_else(|| row.binding.as_ref().map(|b| (&b.spec, &b.pod_policy)))
+            else {
                 continue;
             };
-            if !cfg.spec.same_logical_shape(&plan.spec) || cfg.pod_policy != plan.pod_policy {
+            if !spec.same_logical_shape(&plan.spec) || policy != &plan.pod_policy {
                 continue;
             }
-            let generation = cfg.spec.generation;
-            // Physical pool IDs omit the lane (pod_policy.rs:42), so count retired generations
-            // and other-lane LaneDefault rows across BOTH lanes before filtering live candidates.
-            if doc.target.status == WarmPoolStatus::Retired {
-                max_occupied_or_retired_gen =
-                    Some(max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)));
+            // The physical generation namespace is shared even by rows we cannot claim.
+            let generation = spec.generation;
+            max_occupied_or_retired_gen =
+                Some(max_occupied_or_retired_gen.map_or(generation, |g| g.max(generation)));
+            if row.target.lane() != lane {
                 continue;
             }
-            if doc.target.mode == WarmPoolMode::LaneDefault
-                && doc.target.lane_machine != lane.is_machine()
+            let active = row.target.status == WarmPoolStatus::Active;
+            let live = active || row.target.status == WarmPoolStatus::Preparing;
+            if live
+                && row.target.mode == WarmPoolMode::LaneDefault
+                && row.target.target_replicas > 0
+                && selected_id == Some(row.target.pool_id.as_str())
             {
-                max_occupied_or_retired_gen =
-                    Some(max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)));
-                continue;
+                return Ok(WritablePoolShape::Live {
+                    pool_id: row.target.pool_id,
+                    active,
+                });
             }
-            let rank = if active_default_id.as_deref() == Some(doc.target.pool_id.as_str()) {
-                3_u8
-            } else {
-                match doc.target.mode {
-                    WarmPoolMode::LaneDefault => 2,
-                    WarmPoolMode::OperatorCustom => 1,
-                    WarmPoolMode::OnDemandCold => 0,
-                }
-            };
-            match doc.target.status {
-                WarmPoolStatus::Active => {
-                    let cand = (rank, generation, doc.target.pool_id);
-                    if best_active
-                        .as_ref()
-                        .is_none_or(|b| (cand.0, cand.1) > (b.0, b.1))
-                    {
-                        best_active = Some(cand);
+            if row.target.mode == WarmPoolMode::OnDemandCold {
+                if live {
+                    let candidate = (active, generation, row.target.pool_id);
+                    if cold.as_ref().is_none_or(|previous| &candidate > previous) {
+                        cold = Some(candidate);
                     }
-                }
-                WarmPoolStatus::Preparing => {
-                    let cand = (rank, generation, doc.target.pool_id);
-                    if best_preparing
-                        .as_ref()
-                        .is_none_or(|b| (cand.0, cand.1) > (b.0, b.1))
-                    {
-                        best_preparing = Some(cand);
-                    }
-                }
-                WarmPoolStatus::Draining | WarmPoolStatus::Removing => {
+                } else if row.target.status != WarmPoolStatus::Retired {
                     has_transitioning = true;
                 }
-                WarmPoolStatus::Retired => unreachable!("handled above"),
             }
         }
-        if let Some((_, _, pool_id)) = best_active {
-            return Ok(WritablePoolShape::Live {
-                pool_id,
-                active: true,
-            });
-        }
-        if let Some((_, _, pool_id)) = best_preparing {
-            return Ok(WritablePoolShape::Live {
-                pool_id,
-                active: false,
-            });
+        if let Some((active, _, pool_id)) = cold {
+            return Ok(WritablePoolShape::Live { pool_id, active });
         }
         if has_transitioning {
             return Ok(WritablePoolShape::Transitioning);

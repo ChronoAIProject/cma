@@ -276,8 +276,11 @@ impl Supervisor {
                             )?;
                             created.home_adoption = Some(super::agent::receipts::HomeAdoption {
                                 operation: home_plan.operation_id,
-                                replacement: DirectoryIdentity::inspect(&home_stage.staging)?
-                                    .ok_or_else(invalid_slot_record)?,
+                                replacement: DirectoryIdentity::inspect(
+                                    &config.home,
+                                    &home_stage.staging,
+                                )?
+                                .ok_or_else(invalid_slot_record)?,
                                 plan_digest: home_plan.request_sha256,
                                 populated: false,
                                 stage_attempt,
@@ -371,27 +374,32 @@ impl Supervisor {
             (binding, fresh_home_stage, home_populated)
         };
         if binding.home_identity.is_none() {
-            let home_ready = if home_populated {
-                let stage = fresh_home_stage.ok_or_else(invalid_slot_record)?;
-                let adoption = binding
-                    .home_adoption
-                    .as_mut()
-                    .ok_or_else(invalid_slot_record)?;
-                adoption.replacement.require(&stage.staging)?;
-                adoption.populated = true;
-                true
-            } else {
-                match binding.home_adoption.as_mut() {
-                    Some(adoption) if adoption.populated => true,
-                    Some(adoption)
-                        if DirectoryIdentity::inspect(&home)? == Some(adoption.replacement) =>
-                    {
-                        adoption.populated = true;
-                        true
+            let home_ready =
+                if home_populated {
+                    let stage = fresh_home_stage.ok_or_else(invalid_slot_record)?;
+                    let adoption = binding
+                        .home_adoption
+                        .as_mut()
+                        .ok_or_else(invalid_slot_record)?;
+                    adoption
+                        .replacement
+                        .require(&self.config.home, &stage.staging)?;
+                    adoption.populated = true;
+                    true
+                } else {
+                    match binding.home_adoption.as_mut() {
+                        Some(adoption) if adoption.populated => true,
+                        Some(adoption)
+                            if adoption.replacement.matches_observed(
+                                DirectoryIdentity::inspect(&self.config.home, &home)?,
+                            ) =>
+                        {
+                            adoption.populated = true;
+                            true
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                }
-            };
+                };
             if !home_ready {
                 let (mut claimed, stage) = match self
                     .reserve_slot_home_stage(permit, binding, &plan, false)
@@ -406,7 +414,9 @@ impl Supervisor {
                     .home_adoption
                     .as_mut()
                     .ok_or_else(invalid_slot_record)?;
-                adoption.replacement.require(&stage.staging)?;
+                adoption
+                    .replacement
+                    .require(&self.config.home, &stage.staging)?;
                 adoption.populated = true;
                 binding = claimed;
             }
@@ -430,7 +440,7 @@ impl Supervisor {
                 Err(refusal) => return Ok(Err(refusal)),
             };
         } else if let Some(expected) = binding.home_identity {
-            if DirectoryIdentity::inspect(&home)?.is_none() {
+            if DirectoryIdentity::inspect(&self.config.home, &home)?.is_none() {
                 let staged = crate::agent_home::StagedHome {
                     staging: crate::agent_home::staging_path(
                         &self.config,
@@ -439,11 +449,12 @@ impl Supervisor {
                     ),
                     target: home,
                 };
+                let root = self.config.home.clone();
                 if let Err(refusal) = self
                     .mutations
                     .mutation_ledger()?
                     .publish_mutation(permit, move || {
-                        expected.require(&staged.staging)?;
+                        expected.require(&root, &staged.staging)?;
                         staged.publish().map(|_| ())
                     })
                     .await?
@@ -451,7 +462,7 @@ impl Supervisor {
                     return Ok(Err(refusal));
                 }
             } else {
-                expected.require(&home)?;
+                expected.require(&self.config.home, &home)?;
             }
         }
         Ok(Ok(PreparedSlot::Ready {

@@ -1,8 +1,10 @@
 import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
-import { NodeInspector } from '../NodeInspector';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
+import { Inspector } from '../studio/Inspector';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { fixtureProfile } from './model.fixtures';
 
@@ -46,7 +48,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('gives Producer and Agent provider credential fieldsets unique accessible group names in New channel (#4674)', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response('{}'));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();
 
@@ -97,7 +99,7 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
   );
   render(
     <RelayCapabilitiesContext value={{ status: 'ready', managedTelegramSetup: true }}>
-      <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
 
@@ -107,7 +109,7 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
   fireEvent.click(screen.getByRole('option', { name: 'Fixture bot' }));
   enterChannelField('Channel name', 'Managed webhook');
   nextStudioStep();
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 1 type', { selector: 'button' }));
   fireEvent.click(screen.getByRole('option', { name: 'Result webhook' }));
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();
@@ -123,7 +125,7 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
 });
 
 it('keeps credential group names unique when combining direct and HMAC producers in New channel (#4674)', () => {
-  render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
 
   chooseStudioSource('Telegram');
   const producer = screen.getByRole('group', { name: 'Producer credentials' });
@@ -153,9 +155,9 @@ it.each([
   async (section, groupName, controlLabel) => {
     const channel = savedChannel();
     render(
-      <NodeInspector channel={channel} id="credentials-test" selection={section}>
-        <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
-      </NodeInspector>,
+      <Inspector channel={channel} id="credentials-test" selection={section}>
+        <ChannelStudio channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      </Inspector>,
     );
 
     expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();

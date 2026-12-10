@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Channel } from '../ChannelEditor';
+import type { Channel } from '../channelTypes';
 import { fieldError } from '../studio/fieldRegistry';
 import { channelRequest, type Fields } from './model';
 import {

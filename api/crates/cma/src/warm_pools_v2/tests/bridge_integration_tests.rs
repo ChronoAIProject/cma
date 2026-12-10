@@ -98,7 +98,7 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
             pool_id: pool_id.clone(),
             shard_id: pool_shard_id(&pool_id),
             lane_machine: false,
-            mode: WarmPoolMode::OperatorCustom,
+            mode: WarmPoolMode::LaneDefault,
             status: WarmPoolStatus::Preparing,
             isolation_profile_sha256: isolation(),
             target_replicas: 2,
@@ -114,13 +114,16 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
     ));
 
     // Initial reconcile creates the pool at fence 1, then activates Preparing -> Active.
+    let mut lane = layer2_core::warm_pool::LaneRelease::bootstrap(WarmPoolLane::Agent);
+    lane.active_default_pool_id = Some(pool_id.clone());
+    lane.active_image = Some(cfg.spec.image.uri.clone());
     let step1 = reconciler
         .reconcile(&store.target(&pool_id), &[], MEMBER, NOW)
         .await
         .unwrap();
     assert_eq!(step1, PoolStep::Converged);
     let step2 = reconciler
-        .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 10)
+        .reconcile(&store.target(&pool_id), &[lane], MEMBER, NOW + 10)
         .await
         .unwrap();
     assert_eq!(step2, PoolStep::Activated);

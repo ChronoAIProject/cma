@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from './ChannelEditor';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { NodeInspector } from './NodeInspector';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
+import { SendPanel } from './studio/SendPanel';
+import { Inspector } from './studio/Inspector';
 import { outboundRecoveryKey, outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 const channel = {
@@ -40,7 +41,7 @@ afterEach(() => {
 function view(owner = 'alice', current = channel, denied = vi.fn(), discovery = capabilities) {
   return render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner={owner}
         channel={current}
         selection={{ kind: 'producer', index: 0 }}
@@ -90,21 +91,22 @@ it.each([{ routeIds: undefined }, { routeIds: ['', '  '] }])(
     const selection = { kind: 'producer', index: 0 } as const;
     render(
       <RelayCapabilitiesContext value={capabilities}>
-        <NodeInspector
+        <Inspector
           channel={current}
           id="relay-inspector"
           selection={selection}
-          send={
-            <ChannelOutboundMessage
+          renderSend={(onConfigureRoutes) => (
+            <SendPanel
+              onConfigureRoutes={onConfigureRoutes}
               owner="alice"
               channel={current}
               selection={selection}
               denied={vi.fn()}
             />
-          }
+          )}
         >
-          <ChannelEditor channel={current} section={selection} onDone={vi.fn()} denied={vi.fn()} />
-        </NodeInspector>
+          <ChannelStudio channel={current} section={selection} onDone={vi.fn()} denied={vi.fn()} />
+        </Inspector>
       </RelayCapabilitiesContext>,
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Send Message' }));
@@ -338,7 +340,7 @@ it('retains ambiguous commits and offers status checks without a resend action',
 });
 it('does not offer initiated sends without capability confirmation', () => {
   render(
-    <ChannelOutboundMessage
+    <SendPanel
       owner="alice"
       channel={channel}
       selection={{ kind: 'producer', index: 0 }}

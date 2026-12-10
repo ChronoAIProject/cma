@@ -6,7 +6,8 @@ import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
 import { navigationFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
-import { CreationSummary, useTreeCreation } from './treeCreation';
+import { expandTreeFixtures } from './Tree.test-support';
+import { useTreeCreation } from './treeCreation';
 import { TreeCreationScope } from './treeCreationScope';
 
 function fixture(count = 6) {
@@ -154,19 +155,6 @@ it('does not replay pending reads or re-fetch when only Agent activity changes',
   expect(readAgentProvenance).toHaveBeenCalledOnce();
 });
 
-it('hides an incomplete child summary', () => {
-  const categories = new Map<string, AgentCreationCategory | 'unavailable'>([
-    ['agt_0', 'manual'],
-    ['agt_1', 'trigger'],
-    ['agt_2', 'legacy_unknown'],
-    ['agt_3', 'unavailable'],
-  ]);
-  const { rerender } = render(<CreationSummary ids={['agt_0', 'agt_3']} facts={categories} />);
-  expect(screen.queryByTitle(/Agent creation/)).not.toBeInTheDocument();
-  rerender(<CreationSummary ids={['agt_0', 'agt_1']} facts={categories} />);
-  expect(screen.getByTitle('Agent creation origins: 1 manual, 1 trigger')).toBeVisible();
-});
-
 it('shares immutable origins between retained trees and reads only newly appearing Agents', async () => {
   vi.useFakeTimers();
   const readAgentProvenance = vi.fn(async (id: string) => facts(id));
@@ -198,7 +186,7 @@ it('shares immutable origins between retained trees and reads only newly appeari
   expect(result.current.tasks.size).toBe(3);
 });
 
-it('shows distinct sibling badges and preserves whole-parent summaries without tree filters', async () => {
+it('keeps verified Trigger provenance and removes repeated Manual badges', async () => {
   const readAgentProvenance = vi.fn((id: string) =>
     Promise.resolve(facts(id, id === 'agt_0' ? 'manual' : 'trigger')),
   );
@@ -213,6 +201,10 @@ it('shows distinct sibling badges and preserves whole-parent summaries without t
     deleteAgent: false,
     exportHistory: false,
   };
+  expandTreeFixtures(
+    'origins-test',
+    fixture(2).map(({ sandbox }) => `sandbox:${sandbox.id}`),
+  );
   render(
     <CmaClientProvider client={client}>
       <Tree
@@ -225,13 +217,15 @@ it('shows distinct sibling badges and preserves whole-parent summaries without t
       />
     </CmaClientProvider>,
   );
-  expect(await screen.findByTitle('Created manually')).toBeVisible();
-  expect(screen.getByTitle('Created by Trigger')).toBeVisible();
+  expect(await screen.findByTitle('Created by Trigger')).toBeVisible();
+  expect(screen.queryByTitle('Created manually')).not.toBeInTheDocument();
   const manualRow = screen.getByRole('treeitem', { name: /Agent 0/ });
   expect(within(manualRow).queryByTitle('Created by Trigger')).not.toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   expect(screen.getByText('Agent 0')).toBeVisible();
   expect(screen.getByText('Agent 1')).toBeVisible();
-  expect(screen.getAllByTitle('Agent creation origins: 1 manual, 1 trigger')).toHaveLength(2);
+  expect(
+    screen.queryByTitle('Agent creation origins: 1 manual, 1 trigger'),
+  ).not.toBeInTheDocument();
   expect(screen.queryByText('private-subject')).not.toBeInTheDocument();
 });

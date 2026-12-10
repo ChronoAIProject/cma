@@ -111,7 +111,9 @@ export function DeletionProgressList({
           ? sandboxes.length === 1
             ? '1 deletion needs checking'
             : `${sandboxes.length} deletions need checking`
-          : `Cleaning up ${sandboxes.length} sandboxes`}
+          : sandboxes.length === 1
+            ? 'Cleaning up 1 sandbox'
+            : `Cleaning up ${sandboxes.length} sandboxes`}
       </summary>
       <ul className="deletion-progress__list" aria-label="Sandbox deletion progress">
         {sandboxes.map((sandbox) => (

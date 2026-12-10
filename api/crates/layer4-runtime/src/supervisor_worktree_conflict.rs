@@ -95,17 +95,20 @@ fn cleanup_conflicting_worktree_stage(
     {
         return Ok(None);
     }
-    let observed_target = DirectoryIdentity::inspect(target)?;
-    if binding.worktree_identity.is_some() && observed_target == binding.worktree_identity {
+    let observed_target = DirectoryIdentity::inspect(&config.home, target)?;
+    if binding
+        .worktree_identity
+        .is_some_and(|saved| saved.matches_observed(observed_target))
+    {
         return Ok(None);
     }
     if !binding.worktree_conflict_cleanup && observed_target.is_none() {
         return Ok(None);
     }
     let stage = binding.worktree_stage(&config.home)?;
-    let observed_stage = DirectoryIdentity::inspect(&stage)?;
+    let observed_stage = DirectoryIdentity::inspect(&config.home, &stage)?;
     let owned_stage = match (binding.worktree_identity, observed_stage) {
-        (Some(identity), Some(observed)) if observed == identity => {
+        (Some(identity), Some(observed)) if identity.matches_observed(Some(observed)) => {
             Some(OwnedPath::capture(&config.home, &stage)?)
         }
         (_, None) => None,
@@ -113,8 +116,8 @@ fn cleanup_conflicting_worktree_stage(
     };
     let operation = binding.worktree_operation()?;
     let registration = match &binding.registration {
-        Some((metadata, registered)) => match DirectoryIdentity::inspect(metadata)? {
-            Some(observed) if observed == *registered => {
+        Some((metadata, registered)) => match DirectoryIdentity::inspect(&config.home, metadata)? {
+            Some(observed) if registered.matches_observed(Some(observed)) => {
                 let valid = if owned_stage.is_some() {
                     slot_registration(&config.home, &binding.worktree, &stage, operation)?.as_ref()
                         == Some(metadata)
@@ -149,8 +152,8 @@ fn cleanup_conflicting_worktree_stage(
         None => interrupted_git_registration(config, &binding.worktree, &stage, operation)?,
     };
     let owned_home_stage = match unpopulated_home_stage(config, binding) {
-        Some((path, replacement)) => match DirectoryIdentity::inspect(&path)? {
-            Some(observed) if observed == replacement => {
+        Some((path, replacement)) => match DirectoryIdentity::inspect(&config.home, &path)? {
+            Some(observed) if replacement.matches_observed(Some(observed)) => {
                 Some(OwnedPath::capture(&config.home, &path)?)
             }
             None => None,
@@ -192,7 +195,7 @@ fn verified_detached_registration(
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(metadata)
         .map_err(slot_record_io)?;
-    registered.require_directory(&directory)?;
+    registered.require_directory(&config.home, &directory)?;
     let Some(reverse) = registration_record(&directory, "gitdir")? else {
         return Ok(false);
     };
@@ -259,18 +262,20 @@ fn finalize_conflicting_worktree_binding(
         &current.worktree.workspace,
         &current.worktree.name,
     );
-    if current.worktree_identity.is_some()
-        && DirectoryIdentity::inspect(&target)? == current.worktree_identity
+    let observed = DirectoryIdentity::inspect(&config.home, &target)?;
+    if current
+        .worktree_identity
+        .is_some_and(|saved| saved.matches_observed(observed))
     {
         return Err(invalid_slot_record());
     }
     let stage = current.worktree_stage(&config.home)?;
-    if DirectoryIdentity::inspect(&stage)?.is_some() {
+    if DirectoryIdentity::inspect(&config.home, &stage)?.is_some() {
         return Err(invalid_slot_record());
     }
     match &current.registration {
         Some((metadata, registered)) => {
-            if DirectoryIdentity::inspect(metadata)? == Some(*registered) {
+            if registered.matches_observed(DirectoryIdentity::inspect(&config.home, metadata)?) {
                 return Err(invalid_slot_record());
             }
         }
@@ -299,7 +304,7 @@ fn finalize_conflicting_worktree_binding(
     }
     let unpopulated_home = unpopulated_home_stage(config, &current);
     if let Some((home_stage, replacement)) = &unpopulated_home {
-        if DirectoryIdentity::inspect(home_stage)? == Some(*replacement) {
+        if replacement.matches_observed(DirectoryIdentity::inspect(&config.home, home_stage)?) {
             return Err(invalid_slot_record());
         }
     }

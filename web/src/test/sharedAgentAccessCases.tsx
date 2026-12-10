@@ -245,35 +245,19 @@ export function registerSharedAgentAccessCases() {
     );
     await screen.findByText(/Your current access does not allow interaction/);
     vi.spyOn(sdk.agents, 'readAccessible').mockImplementation(() => new Promise(() => {}));
-    await userEvent.setup().click(screen.getByRole('button', { name: 'More Agent actions' }));
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Show Agent details' }));
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();
   });
 
-  it('uses the personal details drawer without private reads and clears details after revocation', async () => {
+  it('exposes shared access without private reads and clears it after revocation', async () => {
     const test = fixture();
     test.show();
-    const user = userEvent.setup();
-    const toggle = await screen.findByRole('button', { name: 'Show Agent details' });
+    const access = await screen.findByRole('region', { name: 'Shared Agent access' });
+    expect(within(access).getByText('Provider default', { exact: false })).toBeVisible();
+    expect(await within(access).findByText('No channel activity recorded')).toBeVisible();
+    expect(within(access).queryByRole('button', { name: 'Artifacts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'Agent details' })).not.toBeInTheDocument();
-    expect(test.fetch.mock.calls.some(([url]) => String(url).endsWith('/channel-usage'))).toBe(
-      false,
-    );
-    await user.click(toggle);
-    const panel = await screen.findByRole('complementary', { name: 'Agent details' });
-    expect(await within(panel).findByText(detail.title)).toBeInTheDocument();
-    expect(await within(panel).findByText('No channel activity recorded')).toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: 'Artifacts' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Close Agent details' }));
-    expect(toggle).toHaveFocus();
-    await user.click(toggle);
-    expect(
-      await within(screen.getByRole('complementary', { name: 'Agent details' })).findByText(
-        detail.title,
-      ),
-    ).toBeInTheDocument();
     test.state.revoked = true;
     act(() => window.dispatchEvent(new Event('focus')));
     expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();

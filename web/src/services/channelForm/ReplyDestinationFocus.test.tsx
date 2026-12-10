@@ -28,8 +28,8 @@ it.each(['keyboard', 'pointer'] as const)(
       'Result webhook',
     ].entries()) {
       expect(
-        screen.getByRole('button', { name: `Destination ${index + 1} type` }),
-      ).toHaveTextContent(type);
+        screen.getByLabelText(`Destination ${index + 1} type`, { selector: 'button' }),
+      ).toHaveAccessibleName(`${type} Destination ${index + 1} type`);
     }
 
     for (const index of [3, 2, 1]) {

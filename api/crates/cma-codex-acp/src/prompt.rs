@@ -318,14 +318,9 @@ pub async fn handle_prompt(
                 )
                 .await?
         } else {
-            let skills = if prompt_text.contains('$') {
-                extract_skill_inputs(
-                    &prompt_text,
-                    &fetch_enabled_skills(&codex, &cwd, true).await,
-                )
-            } else {
-                Vec::new()
-            };
+            // A live skill upgrade can precede its filesystem notification.
+            let catalog = fetch_enabled_skills(&codex, &cwd, true).await?;
+            let skills = extract_skill_inputs(&prompt_text, &catalog);
             let mut turn_params = json!({
                 "threadId": session_id, "input": convert_prompt_blocks(&effective_blocks, skills),
                 "cwd": cwd, "approvalPolicy": mode.approval_policy(),

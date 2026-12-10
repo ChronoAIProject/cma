@@ -16,7 +16,10 @@ use utoipa::OpenApi;
     components(schemas(
         warm_pools::WarmPoolList,
         warm_pools::WarmPoolView,
+        warm_pools::ConfiguredWarmPool,
+        warm_pools::DisabledWarmPool,
         warm_pools::ConfigureWarmPoolBody,
+        warm_pools::WarmPoolRuntime,
         warm_pools::ResizeWarmPoolBody,
         warm_pools::ReconcileWarmPoolBody,
     ))

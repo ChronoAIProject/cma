@@ -1,5 +1,4 @@
-import { NodeFields } from './NodeFields';
-import { useConnectionFacts } from '../studio/ConnectionPanel';
+import { ConnectionPanel, useConnectionFacts } from '../studio/ConnectionPanel';
 import type { Denied } from '../client';
 import { AdmissionFields, SourceAdmissionFields } from '../studio/AdmissionFields';
 import { ChannelIdentity } from '../studio/ConnectionPanel';
@@ -7,7 +6,7 @@ import { GroupingFields } from '../studio/AgentPanel';
 import { ReplyFields } from '../studio/ReplyFields';
 import type { EditorFields } from '../studio/StudioFields';
 import { records } from './model';
-import { ValidationScope } from './ValidationPath';
+import { ValidationScope } from '../studio/FieldIssues';
 
 export function ChannelPolicyFields(
   props: EditorFields & { part?: 'identity' | 'policy'; retainedAckDelay?: unknown },
@@ -57,10 +56,23 @@ export function SetupPolicy(props: EditorFields) {
   );
 }
 
-export function NodeFieldsWithFacts({
+export function SourceRowWithFacts({
   denied,
+  section,
+  sourceCount,
   ...props
-}: Omit<Parameters<typeof NodeFields>[0], 'facts'> & { denied: Denied }) {
+}: Omit<Parameters<typeof ConnectionPanel>[0], 'facts' | 'index' | 'saved'> & {
+  denied: Denied;
+  section: { kind: 'producer'; index: number };
+  sourceCount: number;
+}) {
   const facts = useConnectionFacts(props.value, true, denied, false);
-  return <NodeFields {...props} facts={facts} />;
+  return (
+    <ConnectionPanel
+      {...props}
+      index={section.index}
+      saved={section.index < sourceCount}
+      facts={facts}
+    />
+  );
 }

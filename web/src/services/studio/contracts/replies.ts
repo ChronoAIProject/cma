@@ -8,6 +8,12 @@ export const synchronousReplyUnavailable = 'Synchronous response requires a Cust
 export const maxAckDelay = 60_000;
 export const ackDelayHint =
   'Use 0 to disable acknowledgements, or a whole number from 1 to 60,000 ms (60 seconds).';
+
+export function authoredAckDelay(value: unknown): number {
+  if (value === undefined) return 0;
+  return typeof value === 'number' ? value : NaN;
+}
+
 export function ackDelayMessage(value: unknown, retained?: unknown) {
   if (value === retained && retained !== undefined) return undefined;
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maxAckDelay
@@ -38,7 +44,7 @@ export function replyFieldIssues(next: Fields, previous?: Fields) {
       canonical(next.sources) !== canonical(previous?.sources))
   )
     addIssue(issues, `/reply/sinks/${sync}`, synchronousReplyUnavailable);
-  const message = ackDelayMessage(reply.ack_after_ms ?? 0, old.ack_after_ms);
+  const message = ackDelayMessage(authoredAckDelay(reply.ack_after_ms), old.ack_after_ms);
   addIssue(issues, '/reply/ack_after_ms', message);
   if (
     reply.thread_contract != null &&

@@ -1,7 +1,8 @@
 import { chooseStudioSource, enterChannelField, nextStudioStep } from './fields.test-support';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { defaultSource } from './model';
 
@@ -30,7 +31,7 @@ function mixedChannel(mode: 'new' | 'saved') {
   };
   render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelEditor
+      <ChannelStudio
         channel={mode === 'saved' ? channel : undefined}
         ownerSubject="owner"
         onDone={vi.fn()}
@@ -152,7 +153,7 @@ it.each(['conversation_and_sender', 'thread'])(
     vi.stubGlobal('fetch', fetcher);
     render(
       <RelayCapabilitiesContext value={discovery}>
-        <ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />
+        <ChannelStudio channel={channel} onDone={vi.fn()} denied={vi.fn()} />
       </RelayCapabilitiesContext>,
     );
     fireEvent.click(choiceButton('Group custom events by'));

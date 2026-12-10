@@ -79,8 +79,7 @@ function compose() {
       lifecycleClient={client}
       accessAuthorized
       firstSendContext={{ authEpoch: 1, visible: true }}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       {...overrides}
     />
