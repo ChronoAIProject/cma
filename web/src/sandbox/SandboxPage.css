@@ -179,11 +179,6 @@
   align-items: center;
   gap: 8px;
 }
-.sandbox-table__quiet {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-}
 .sandbox-page__references {
   display: flex;
   flex-wrap: wrap;
@@ -267,9 +262,6 @@
 }
 .sandbox-overview__summary .sandbox-page__toolbar {
   margin: 0;
-}
-.sandbox-overview__summary .sandbox-page__references {
-  margin-bottom: 0;
 }
 
 .sandbox-machine__readings .resources {

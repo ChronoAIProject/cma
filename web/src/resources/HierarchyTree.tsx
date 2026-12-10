@@ -97,13 +97,10 @@ export function SandboxBranch({
       expanded={open}
       controlsId={childrenId}
       reviving={status === 'reviving'}
-      meta={stateMeta(
-        status,
-        <>
-          <ResourceAccessSummary compact value={accessSummary} />
-        </>,
-        { label, tone },
-      )}
+      meta={stateMeta(status, <ResourceAccessSummary compact value={accessSummary} />, {
+        label,
+        tone,
+      })}
       onNavigate={onNavigate}
       onToggle={() => expansion.toggle(node, false)}
       branchNotice={hierarchyNotice(current.state, 'Workspaces', workspaces?.length)}

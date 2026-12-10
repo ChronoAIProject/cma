@@ -311,13 +311,11 @@ export function Tree({
                           controlsId={childrenAvailable ? sandboxChildrenId : undefined}
                           reviving={presentation.status === 'reviving'}
                           meta={
-                            <>
-                              <span className="tree-row__state" data-tone={presentation.tone}>
-                                {/* A stale status draws no dot: it may no longer be true. */}
-                                {refreshError === undefined ? toneDot(presentation.tone) : null}
-                                {presentation.label}
-                              </span>
-                            </>
+                            <span className="tree-row__state" data-tone={presentation.tone}>
+                              {/* A stale status draws no dot: it may no longer be true. */}
+                              {refreshError === undefined ? toneDot(presentation.tone) : null}
+                              {presentation.label}
+                            </span>
                           }
                           actions={sandboxActions(
                             sandbox,

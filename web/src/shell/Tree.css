@@ -211,13 +211,6 @@ body:not([data-ds-dark-theme])
   color: var(--dsw-alias-state-error-primary);
 }
 
-.tree-row__paused {
-  display: inline-flex;
-  width: 14px;
-  height: 14px;
-  color: var(--dsw-alias-state-warn-primary);
-}
-
 .tree-row[data-reviving] .tree-row__icon {
   animation: tree-reviving var(--ds-transition-duration-slow) var(--ds-ease-in-out) infinite
     alternate;
