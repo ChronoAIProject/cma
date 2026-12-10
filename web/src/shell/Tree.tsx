@@ -111,11 +111,7 @@ export function Tree({
     active && refreshError === undefined,
     viewerId,
   );
-  const creation = useTreeCreation(
-    viewerId,
-    visibleItems,
-    active && view === 'sandbox' && !refreshError,
-  );
+  const creation = useTreeCreation(viewerId, visibleItems, active && !refreshError);
   const groupId = useId();
   const focus = useTreeFocus(active, focusFallbackRef);
   const { isExpanded, toggle } = useTreeCollapse(viewerId);

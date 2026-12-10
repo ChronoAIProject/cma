@@ -81,10 +81,10 @@ export function SandboxBranch({
   const grouped = groupEnvironmentDirectories(directories?.map(() => ({})) ?? []);
   useEffect(() => {
     const keys = workspaces?.flatMap(({ id, status }) =>
-      status !== 'removed' && (grouped || status !== 'ready') ? [`workspace:${id}`] : [],
+      status === 'removed' ? [] : [`workspace:${id}`],
     );
     if (keys?.length) return registerWorkspaces(sandbox.id, keys);
-  }, [registerWorkspaces, sandbox.id, workspaces, grouped]);
+  }, [registerWorkspaces, sandbox.id, workspaces]);
 
   return (
     <TreeRow
@@ -142,7 +142,8 @@ function WorkspaceTreeBranch({
   const { id, name, status } = workspace;
   const childrenId = useId();
   const node = `workspace:${id}`;
-  const open = !grouped || expansion.isExpanded(node);
+  const open = expansion.isExpanded(node);
+  const hasDisclosure = grouped || !open;
   const collapse = expansion.collapse;
   const accessChanged = useCallback(() => {
     collapse(node);
@@ -185,7 +186,7 @@ function WorkspaceTreeBranch({
       />
     ));
   const notice = hierarchyNotice(current.state, 'Agents', agents?.length);
-  if (!grouped && notice === null) return rows;
+  if (!grouped && open && notice === null) return rows;
   return (
     <TreeRow
       nodeId={node}
@@ -195,18 +196,18 @@ function WorkspaceTreeBranch({
       icon={<IconFolderOpenOutline16 />}
       route={{ kind: 'workspace', workspaceId: id }}
       selected={route.kind === 'workspace' && route.workspaceId === id}
-      expanded={grouped ? open : undefined}
-      controlsId={grouped ? childrenId : undefined}
+      expanded={hasDisclosure ? open : undefined}
+      controlsId={hasDisclosure ? childrenId : undefined}
       meta={
         status === 'ready'
           ? undefined
           : stateMeta(sandboxChildStatus(accessibleSandboxObservation(sandbox), status))
       }
       onNavigate={onNavigate}
-      onToggle={grouped ? () => expansion.toggle(node) : undefined}
+      onToggle={hasDisclosure ? () => expansion.toggle(node) : undefined}
       branchNotice={notice}
     >
-      {grouped ? rows : undefined}
+      {hasDisclosure ? (rows ?? []) : undefined}
     </TreeRow>
   );
 }
