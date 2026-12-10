@@ -2,10 +2,11 @@ name: Diagnose runtime canary stage
 
 # Throwaway diagnosis of Staging CD's runtime canary. Earlier passes (kept in
 # this branch's history) named the failing stage, found the probe's import
-# cycle and found why the default image's container stopped. This pass checks
-# the proposed fix (branch fix/cd-runtime-canary-probe, pinned below): its
-# script tests on Linux, and the full contract campaign against the manual
-# images built from this branch's base.
+# cycle and found why the supervisor stopped without a transfer root. This pass
+# runs the full contract campaign from the proposed fix (branch
+# fix/cd-runtime-canary-probe, pinned below) against the manual images built
+# from this branch's base, and when a probe fails it prints that probe's own
+# failure detail and the running container's last stderr lines, both masked.
 on:
   push:
     branches: [diag/runtime-canary-stage-1210]
@@ -48,34 +49,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "both" is the fix branch's head. "cycle-only" is its first commit: the
-        # import cycle removed, the canary's arguments unchanged. It shows what
-        # each image's supervisor does without a transfer root once the probe
-        # can run and wait for it.
         include:
           - name: cma-runtime
             profile: default
-            fix: both
-            ref: 3595e9bd116cd4f695518688aa68d730aa9d04c5
           - name: cma-runtime-omarchy
             profile: omarchy
-            fix: both
-            ref: 3595e9bd116cd4f695518688aa68d730aa9d04c5
-          - name: cma-runtime
-            profile: default
-            fix: cycle-only
-            ref: 7a65665a59b25abb97bb14a47633201c0541df72
-          - name: cma-runtime-omarchy
-            profile: omarchy
-            fix: cycle-only
-            ref: 7a65665a59b25abb97bb14a47633201c0541df72
     env:
       IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
       PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ${{ matrix.ref }}
+          ref: ${{ env.FIX }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -98,12 +83,17 @@ jobs:
           if [[ "$PROFILE" == omarchy ]]; then
             export CMA_RUNTIME_EVIDENCE_PROFILE=omarchy
           fi
-          # A pass-through docker client records, around each probe, the
-          # container's state and the client's exit status. When the container
-          # has exited it also prints the last 30 lines of the container's
-          # stderr. This canary has no network and only synthetic random
-          # values; any run of 32 or more hex or base64url characters is masked
-          # all the same, and nothing else from the container is printed.
+          # A pass-through docker client runs each probe through a wrapper
+          # that calls the probe's exported function exactly as its entry
+          # block does, and on failure also writes the thrown error's name,
+          # message and probe frames. Around each probe it records the
+          # container's state and the client's exit status. When a probe
+          # fails it prints that failure detail and the last stderr lines of
+          # the container (40 while it runs, 30 once it has exited). This
+          # canary has no network and only synthetic random values; any run of
+          # 32 or more hex or base64url characters is masked all the same, and
+          # nothing else from the container is printed.
+          docker version --format 'DIAG docker server={{.Server.Version}} client={{.Client.Version}}'
           DIAG_REAL_DOCKER="$(command -v docker)"
           export DIAG_REAL_DOCKER DIAG_PROBE_LOG="$RUNNER_TEMP/probe-diag.log"
           mkdir "$RUNNER_TEMP/shim"
@@ -111,36 +101,67 @@ jobs:
           #!/usr/bin/env bash
           set -u
           real=$DIAG_REAL_DOCKER
-          if [[ "${1:-}" != exec || ! "${!#}" =~ ^/opt/runtime-(image|bootstrap)-probe\.mjs$ ]]; then
+          if [[ "${1:-}" != exec || $# != 4 || "$3" != node || ! "$4" =~ ^/opt/runtime-(image|bootstrap)-probe\.mjs$ ]]; then
             exec "$real" "$@"
           fi
           state() {
             "$real" inspect --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$1" 2>/dev/null \
               || echo 'status=unreadable'
           }
-          probe=${!#}
-          probe=${probe#/opt/runtime-}
+          mask() {
+            sed -E -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/[A-Za-z0-9_-]{32,}/<masked>/g' \
+              | LC_ALL=C tr -cd '\11\12\40-\176' | cut -c1-400
+          }
+          probe=${4#/opt/runtime-}
           probe=${probe%-probe.mjs}
+          IFS= read -r -d '' wrapper <<'JS'
+          const mask = (text) => String(text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/[A-Za-z0-9_-]{32,}/g, '<masked>').replace(/[^\x20-\x7e]/g, '');
+          const [entry, first] = { image: ['probe', 'runtime-ready'], bootstrap: ['bootstrapProbe', 'bootstrap-native-initialization'] }['__PROBE__'];
+          let stage = first, lastHttp = '';
+          const request = globalThis.fetch;
+          globalThis.fetch = async (...args) => {
+            const response = await request(...args);
+            lastHttp = `${new URL(response.url).pathname} HTTP ${response.status}`;
+            if (!response.ok) {
+              const body = await response.clone().json().catch(() => null);
+              const code = body?.error?.code ?? body?.code ?? body?.error;
+              if (typeof code === 'string' && /^[a-z0-9_]+$/.test(code)) lastHttp += ' ' + code;
+            }
+            return response;
+          };
+          try {
+            const module = await import('/opt/runtime-__PROBE__-probe.mjs');
+            process.stdout.write(`${JSON.stringify(await module[entry]((value) => { stage = value; }))}\n`);
+          } catch (error) {
+            process.stderr.write(`runtime __PROBE__ probe failed at ${stage}; raw runtime data withheld\n`);
+            const frames = String(error?.stack ?? '').split('\n').filter((line) => /^\s+at .*runtime-[a-z]+-probe\.mjs/.test(line)).slice(0, 6);
+            const detail = [lastHttp, `name=${error?.name} code=${error?.code}`, ...String(error?.message ?? '').split('\n').slice(0, 24), ...frames];
+            for (const line of detail) process.stderr.write(`DIAG detail | ${mask(line).slice(0, 300)}\n`);
+            process.exitCode = 1;
+          }
+          JS
           out=$(mktemp)
           err=$(mktemp)
           before=$(state "$2")
           started=$(date +%s)
-          "$real" "$@" >"$out" 2>"$err"
+          "$real" exec "$2" node --input-type=module -e "${wrapper//__PROBE__/$probe}" >"$out" 2>"$err"
           status=$?
           after=$(state "$2")
           {
             echo "DIAG $probe probe: container before: $before"
             echo "DIAG $probe probe: container after: $after"
             echo "DIAG $probe probe: exec status=$status seconds=$(( $(date +%s) - started )) stdout_bytes=$(wc -c <"$out" | tr -d ' ') stderr_lines=$(wc -l <"$err" | tr -d ' ')"
-            if [[ "$after" == status=exited* ]]; then
-              echo "DIAG exited container stderr, last 30 lines, long tokens masked:"
-              "$real" logs "$2" 2>&1 >/dev/null | tail -n 30 \
-                | sed -E -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/[A-Za-z0-9_-]{32,}/<masked>/g' \
-                | LC_ALL=C tr -cd '\11\12\40-\176' | cut -c1-400 | sed 's/^/DIAG stderr | /'
+            if [[ "$status" != 0 ]]; then
+              echo "DIAG $probe probe failure detail, long tokens masked:"
+              grep '^DIAG detail | ' "$err" | head -n 40 | mask
+              lines=40
+              if [[ "$after" == status=exited* ]]; then lines=30; fi
+              echo "DIAG container stderr, last $lines lines, long tokens masked:"
+              "$real" logs "$2" 2>&1 >/dev/null | tail -n "$lines" | mask | sed 's/^/DIAG stderr | /'
             fi
           } >>"$DIAG_PROBE_LOG"
           cat "$out"
-          cat "$err" >&2
+          grep -v '^DIAG detail | ' "$err" >&2
           rm -f "$out" "$err"
           exit "$status"
           SHIM
