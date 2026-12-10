@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 import { outboundStorageKey } from './outboundJournal';
 import type { Channel } from './channelTypes';
@@ -69,7 +69,7 @@ it('rejects an already captured test callback when channel readiness changes or 
 function composer(writable: boolean) {
   return (
     <RelayCapabilitiesContext value={capabilities}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner="owner"
         channel={channel}
         selection={{ kind: 'producer', index: 0 }}

@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './channelTypes';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { Inspector } from './studio/Inspector';
-import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
-import type { OutboundReceipt } from './outboundStatus';
+import type { Channel } from '../channelTypes';
+import { SendPanel } from './SendPanel';
+import { Inspector } from './Inspector';
+import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
+import type { OutboundReceipt } from '../outboundStatus';
 
 const channel: Channel = {
   channel_id: 'focus-channel',
@@ -70,7 +70,7 @@ async function reviewMessage() {
         id="outbound-focus"
         selection={selection}
         renderSend={(onConfigureRoutes) => (
-          <ChannelOutboundMessage
+          <SendPanel
             onConfigureRoutes={onConfigureRoutes}
             owner="synthetic-owner"
             channel={channel}

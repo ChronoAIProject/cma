@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from '../ui/Alert';
-import { AsyncStatus } from '../ui/AsyncStatus';
-import { Button } from '../ui/Button';
-import { OutboundMediaReview } from './OutboundMediaFields';
-import type { OutboundIntent } from './outboundJournal';
-import { outboundStatus } from './outboundStatus';
-import { requestOutboundReceipt } from '../data/services/outbound';
-import { ServiceError, type Denied } from './client';
+import { Alert } from '../../ui/Alert';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { Button } from '../../ui/Button';
+import { MediaReview } from './MediaFields';
+import type { OutboundDraft, OutboundIntent } from '../outboundJournal';
+import { outboundStatus } from '../outboundStatus';
+import { requestOutboundReceipt } from '../../data/services/outbound';
+import { ServiceError, type Denied } from '../client';
 
-export function PreviousOutboundDelivery({
+export function DeliveryReceipt({ draft }: { readonly draft: OutboundDraft }) {
+  const { route_id, message } = draft.body;
+  return (
+    <div>
+      <p className="channel-field-hint">Destination: {route_id}</p>
+      <p className="studio-send__preview">{message.text}</p>
+      <MediaReview items={message.native_attachments ?? []} />
+    </div>
+  );
+}
+
+export function PreviousDeliveryReceipt({
   base,
   intent,
   retain,
@@ -54,13 +65,11 @@ export function PreviousOutboundDelivery({
   return (
     <section className="channel-form-section" aria-label="Previous unconfirmed delivery">
       <h4>Previous unconfirmed delivery</h4>
-      <p className="channel-field-hint">Destination: {receipt.route_id}</p>
-      <p>{intent.draft.body.message.text}</p>
-      <OutboundMediaReview items={intent.draft.body.message.native_attachments ?? []} />
+      <DeliveryReceipt draft={intent.draft} />
       <AsyncStatus as="p" live="polite">
         {status.message}
       </AsyncStatus>
-      <p className="channel-field-hint">Delivery reference: {receipt.delivery_id}</p>
+      <DeliveryReference id={receipt.delivery_id} />
       {error ? <Alert tone="warning">{error}</Alert> : null}
       {status.check ? (
         <Button disabled={pending} onClick={() => void check()}>
@@ -74,4 +83,8 @@ export function PreviousOutboundDelivery({
       ) : null}
     </section>
   );
+}
+
+export function DeliveryReference({ id }: { readonly id: string }) {
+  return <p className="channel-field-hint studio-send__reference">Delivery reference: {id}</p>;
 }

@@ -222,14 +222,6 @@
     "reason": "The Channel editor selects the first invalid control from the submitted form."
   },
   {
-    "path": "services/ChannelOutboundMessage.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( statusElement . current )",
-    "owner": "caller",
-    "reason": "Outbound message recovery moves focus to the result status. An explicit send or cancel selects the operation status.",
-    "count": 2
-  },
-  {
     "path": "services/ChannelPartitionRecovery.tsx",
     "metric": "focus",
     "anchor": "focusTarget ( summary . current )",
