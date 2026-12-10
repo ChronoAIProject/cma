@@ -431,7 +431,7 @@ function SkillsSettingsForm({
             open={active && drawerOpen}
             onClose={() => setDrawerOpen(false)}
             title={`Add skill to ${catalogDrawerFor}`}
-            placement="sandbox-skill-drawer"
+            placement="modal--drawer"
           >
             {catalogContent}
           </Modal>

@@ -39,6 +39,21 @@
   border-radius: inherit;
   transition: width var(--ds-transition-duration) var(--ds-ease-in-out);
 }
+.resources--tiles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  margin-bottom: var(--space-4);
+}
+.resources--tiles .resources__row {
+  align-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+.resources--tiles .resources__figure {
+  text-align: start;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .resources__fill {
     transition: none;

@@ -77,10 +77,11 @@ export function SandboxMachine({
           {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
         </section>
       )}
-      <section className="sandbox-page__band sandbox-machine__readings">
+      <section className="sandbox-page__band">
         <h2>Machine resources</h2>
         {visible ? (
           <Resources
+            layout="tiles"
             agentId={resourceAgent?.id}
             sandboxId={sandbox.id}
             availability={
