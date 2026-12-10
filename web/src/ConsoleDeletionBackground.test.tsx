@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
@@ -6,6 +6,7 @@ import type { User } from './auth/types';
 import { Console } from './Console';
 import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
+import { renderWithQueryClient as render } from './test/query';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
 
 it('keeps accepted cleanup optional across navigation and allows deleting another Sandbox', async () => {

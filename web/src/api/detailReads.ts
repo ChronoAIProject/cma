@@ -12,6 +12,7 @@ export function detailReadSource(client: CmaWebClient): CmaWebClient {
 export function coalesceDetailReads(
   client: CmaWebClient,
   currentAuthority?: () => object | undefined,
+  source = client,
 ) {
   const controllers = new Set<AbortController>();
   const wrap = <T>(read: (id: string, options?: ReadOptions) => Promise<T>) => {
@@ -77,7 +78,7 @@ export function coalesceDetailReads(
     readAgentSource: wrap(client.readAgentSource.bind(client)),
     readAgentProvenance: wrap(client.readAgentProvenance.bind(client)),
   };
-  sources.set(wrapped, detailReadSource(client));
+  sources.set(wrapped, detailReadSource(source));
   return {
     client: wrapped,
     dispose() {

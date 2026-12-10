@@ -203,7 +203,7 @@ function observeAcceptedDeletions(
     readAgent: observeAgent(source.readAgent.bind(source), (value) => value, true),
   };
 
-  const reads = coalesceDetailReads(client, () => authority);
+  const reads = coalesceDetailReads(client, () => authority, source);
   completedRequests.set(reads.client, completed);
   completedRequests.set(client, completed);
   return {

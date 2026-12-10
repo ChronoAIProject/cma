@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { ApiError, TransportError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as auth from '../auth/context';
@@ -8,6 +8,7 @@ import type { DeletionRequest } from '../deletion';
 import { forgetDeletion, persistDeletion, restoreDeletions } from '../deletionRecovery';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { renderHookWithQueryClient } from '../test/query';
 import { useDeletionNoticeReconciliation } from '../useDeletionNoticeReconciliation';
 import { useAcceptedDeletionChecks } from './acceptedDeletionChecks';
 import { deferred } from './testing/deferred.test-support';
@@ -28,7 +29,7 @@ function setup(
   const readSandbox = vi.fn().mockResolvedValue(sandboxFixture('retiring'));
   const source = agentClient({ readSandbox, ...overrides });
   const props = { viewerId: 'owner', authEpoch: 1, authorized, requests, source };
-  const hook = renderHook(
+  const hook = renderHookWithQueryClient(
     ({ viewerId, authEpoch, authorized, requests, source }) => {
       const observed = useDeletionNoticeReconciliation(source, viewerId, authEpoch, authorized);
       useAcceptedDeletionChecks(
