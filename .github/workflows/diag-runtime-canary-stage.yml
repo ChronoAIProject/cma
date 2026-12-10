@@ -1,10 +1,11 @@
 name: Diagnose runtime canary stage
 
-# Throwaway diagnosis of Staging CD's runtime canary. It runs the same contract
-# campaign against the manual images built from this branch's base. Earlier
-# passes (kept in this branch's history) named the stage, verified the canary
-# reporting fix and found the probe's import cycle. This pass finds why the
-# default image's container stops before the probe starts.
+# Throwaway diagnosis of Staging CD's runtime canary. Earlier passes (kept in
+# this branch's history) named the failing stage, found the probe's import
+# cycle and found why the default image's container stopped. This pass checks
+# the proposed fix (branch fix/cd-runtime-canary-probe, pinned below): its
+# script tests on Linux, and the full contract campaign against the manual
+# images built from this branch's base.
 on:
   push:
     branches: [diag/runtime-canary-stage-1210]
@@ -16,7 +17,31 @@ defaults:
   run:
     shell: bash
 
+env:
+  FIX: 3595e9bd116cd4f695518688aa68d730aa9d04c5
+
 jobs:
+  script-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.FIX }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - name: Run the Node tests that load the changed probe modules
+        run: |
+          node --test .github/scripts/runtime-image-evidence.test.mjs .github/scripts/runtime-ledger-downgrade.test.mjs \
+            .github/scripts/runtime-ledger-evidence.test.mjs .github/scripts/release-runtime-input.test.mjs
+      - name: Run the Python tests that drive the real campaign script
+        run: |
+          for module in staging_cd_canary_timeout_tests staging_cd_runtime_smoke_tests; do
+            python3 -B -m unittest discover -s .github/scripts -p "$module.py"
+          done
+
   canary:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,6 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: ${{ env.FIX }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -56,12 +82,12 @@ jobs:
           if [[ "$PROFILE" == omarchy ]]; then
             export CMA_RUNTIME_EVIDENCE_PROFILE=omarchy
           fi
-          # A pass-through docker client records, around the image probe alone,
-          # the container's state and the client's exit status. When the
-          # container has already exited it also prints the last 30 lines of the
-          # container's stderr. This canary has no network and only synthetic
-          # random values; any run of 32 or more hex or base64url characters is
-          # masked all the same, and nothing else from the container is printed.
+          # A pass-through docker client records, around each probe, the
+          # container's state and the client's exit status. When the container
+          # has exited it also prints the last 30 lines of the container's
+          # stderr. This canary has no network and only synthetic random
+          # values; any run of 32 or more hex or base64url characters is masked
+          # all the same, and nothing else from the container is printed.
           DIAG_REAL_DOCKER="$(command -v docker)"
           export DIAG_REAL_DOCKER DIAG_PROBE_LOG="$RUNNER_TEMP/probe-diag.log"
           mkdir "$RUNNER_TEMP/shim"
@@ -69,23 +95,27 @@ jobs:
           #!/usr/bin/env bash
           set -u
           real=$DIAG_REAL_DOCKER
-          if [[ "${1:-}" != exec || "${!#}" != /opt/runtime-image-probe.mjs ]]; then
+          if [[ "${1:-}" != exec || ! "${!#}" =~ ^/opt/runtime-(image|bootstrap)-probe\.mjs$ ]]; then
             exec "$real" "$@"
           fi
           state() {
             "$real" inspect --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$1" 2>/dev/null \
               || echo 'status=unreadable'
           }
+          probe=${!#}
+          probe=${probe#/opt/runtime-}
+          probe=${probe%-probe.mjs}
           out=$(mktemp)
           err=$(mktemp)
           before=$(state "$2")
+          started=$(date +%s)
           "$real" "$@" >"$out" 2>"$err"
           status=$?
           after=$(state "$2")
           {
-            echo "DIAG probe container before exec: $before"
-            echo "DIAG probe container after exec: $after"
-            echo "DIAG probe exec status=$status stdout_bytes=$(wc -c <"$out" | tr -d ' ') stderr_lines=$(wc -l <"$err" | tr -d ' ')"
+            echo "DIAG $probe probe: container before: $before"
+            echo "DIAG $probe probe: container after: $after"
+            echo "DIAG $probe probe: exec status=$status seconds=$(( $(date +%s) - started )) stdout_bytes=$(wc -c <"$out" | tr -d ' ') stderr_lines=$(wc -l <"$err" | tr -d ' ')"
             if [[ "$after" == status=exited* ]]; then
               echo "DIAG exited container stderr, last 30 lines, long tokens masked:"
               "$real" logs "$2" 2>&1 >/dev/null | tail -n 30 \
@@ -102,16 +132,19 @@ jobs:
           evidence="$RUNNER_TEMP/evidence.json"
           started="$(date +%s)"
           status=0
-          PATH="$RUNNER_TEMP/shim:$PATH" node .github/scripts/runtime-image-evidence.mjs run "$reference" "$revision" "$evidence" || status=$?
+          PATH="$RUNNER_TEMP/shim:$PATH" node .github/scripts/runtime-image-evidence.mjs run "$reference" "$revision" "$evidence" \
+            | tee "$RUNNER_TEMP/campaign.out" || status=$?
           echo "DIAG campaign exit=$status seconds=$(( $(date +%s) - started ))"
           if [[ -f "$DIAG_PROBE_LOG" ]]; then
             cat "$DIAG_PROBE_LOG"
           else
-            echo "DIAG probe exec was never reached"
+            echo "DIAG no probe was reached"
           fi
           if [[ -f "$evidence" ]]; then
-            jq -c '{result, cleanup}' "$evidence"
+            jq -c '{result, cleanup, checks: (.proof.checks // [] | length)}' "$evidence"
           else
             echo "DIAG evidence file absent"
           fi
-          exit "$status"
+          [[ "$status" == 0 ]]
+          grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
+          node .github/scripts/runtime-image-evidence.mjs verify "$reference" "$revision" "$evidence"
