@@ -157,7 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
+          ref: e190f1af794520b2bb36621bdceff44f39582b64
       - name: Add compiler swap
         run: |
           sudo fallocate -l 8G /b5.swap
@@ -209,7 +209,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
+          ref: e190f1af794520b2bb36621bdceff44f39582b64
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: "1.96.1"
@@ -223,7 +223,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:api)" = 2650de0c690abf07dd5ff2fe4c9308a98ddea18b
+          test "$(git rev-parse HEAD:api)" = ab41e15473343e10c4d22c06e87e9ca8153dcb91
           cd "$RUNNER_TEMP"
           gh api "repos/ChronoAIProject/cma/actions/artifacts/$INPUT_ID/zip" > tests.zip
           printf '%s  tests.zip\n' "${INPUT_DIGEST#sha256:}" | sha256sum --check
