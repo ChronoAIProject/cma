@@ -61,6 +61,24 @@ fn admit_deletion(agent: &mut Agent) {
     ));
 }
 
+/// Store the Agent's admitted operation lease where the store keeps it: the
+/// row's top-level op_lease. The Agent record itself never serializes it.
+async fn store_operation_lease(store: &MongoSandboxStore, agent: &Agent) {
+    let Some(lease) = agent.operation_lease() else {
+        return;
+    };
+    let lease = crate::store::sandbox_mongo::record_bson(lease).unwrap();
+    let stored = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease": lease}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored.matched_count, 1);
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
@@ -99,6 +117,7 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
             }
         }
         insert_agent(&store, &agent, IDLE_AT).await;
+        store_operation_lease(&store, &agent).await;
         store.create_workspace(workspace.clone()).await.unwrap();
         if scenario == "unreadable_ceilings" {
             store.budget_settings.insert_one(doc! {
@@ -186,6 +205,7 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                 )
                 .await
                 .unwrap();
+            store_operation_lease(&store, &pending).await;
             assert!(store
                 .claim_agent_work(
                     &agent.id,
