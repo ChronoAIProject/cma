@@ -143,13 +143,73 @@ env:
     test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
     | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
 jobs:
+  build:
+    name: Compile the 126-contract binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      BASH_ENV: ${{ github.workspace }}/.github/scripts/backend-resource-env.sh
+    outputs:
+      archive_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
+      - name: Add compiler swap
+        run: |
+          sudo fallocate -l 8G /b5.swap
+          sudo chmod 600 /b5.swap
+          sudo mkswap /b5.swap
+          sudo swapon /b5.swap
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.96.1"
+      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
+        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: b5-numbered-workspace-deps-v1
+          fail-on-cache-miss: true
+          path: |
+            api/target/debug
+            ~/.cargo/registry
+            ~/.cargo/git
+      - name: Install pinned nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: cargo-nextest@0.9.151
+          fallback: none
+      - name: Limit compiler memory per codegen unit for the monolithic test binary
+        run: |
+          cat >> "$CARGO_HOME/config.toml" <<'TOML'
+          [profile.test.package.cma]
+          codegen-units = 256
+          TOML
+      - name: Archive the immutable test binary
+        working-directory: api
+        run: /usr/bin/time -v cargo nextest archive --locked -p cma --bin cma --archive-file "$RUNNER_TEMP/b5.tar.zst"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: b5-test-binary
+          path: ${{ runner.temp }}/b5.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
   trace:
+    needs: build
+    env:
+      INPUT_ID: ${{ needs.build.outputs.archive_id }}
+      INPUT_DIGEST: ${{ needs.build.outputs.archive_digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 6bd268a4880375344132b90f372c09ef90b13932
+          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: "1.96.1"
@@ -158,18 +218,18 @@ jobs:
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Restore original compiled tests and verify their identity
+      - name: Restore corrected compiled tests and verify their identity
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:api)" = bd3474ab6957de5af4071d2452c7c9ea941e07e2
+          test "$(git rev-parse HEAD:api)" = 2650de0c690abf07dd5ff2fe4c9308a98ddea18b
           cd "$RUNNER_TEMP"
-          gh api repos/ChronoAIProject/cma/actions/artifacts/16385092858/zip > tests.zip
-          echo 'd832feceb06a56f227bf5ead27d7fe3df4f1668e33553f9491c5dfeaf25e6b56  tests.zip' | sha256sum --check
-          unzip -q tests.zip backend-tests.tar.zst
+          gh api "repos/ChronoAIProject/cma/actions/artifacts/$INPUT_ID/zip" > tests.zip
+          printf '%s  tests.zip\n' "${INPUT_DIGEST#sha256:}" | sha256sum --check
+          unzip -q tests.zip b5.tar.zst
           cd "$GITHUB_WORKSPACE/api"
-          cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only > "$RUNNER_TEMP/binaries.txt"
+          cargo nextest list --archive-file "$RUNNER_TEMP/b5.tar.zst" --extract-to "$PWD" --list-type binaries-only > "$RUNNER_TEMP/binaries.txt"
       - name: Run all 126 against the disposable replica set
         shell: bash
         run: |
@@ -194,7 +254,7 @@ jobs:
           gcc -Wall -Wextra -shared -fPIC -o "$RUNNER_TEMP/b5-realtime.so" "$RUNNER_TEMP/b5-realtime.c" -ldl
           printf '%s\n' "$B5_FILTER" > "$B5_OUT/b5.filter"
           git rev-parse HEAD 'HEAD^{tree}' HEAD:api > "$B5_OUT/source-and-tree.txt"
-          echo '16385092858 sha256:d832feceb06a56f227bf5ead27d7fe3df4f1668e33553f9491c5dfeaf25e6b56' > "$B5_OUT/input-archive.txt"
+          printf '%s sha256:%s\n' "$INPUT_ID" "${INPUT_DIGEST#sha256:}" > "$B5_OUT/input-archive.txt"
           runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
           # Keep the file beside the original so BASH_SOURCE resolves the fixture's helpers.
           awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' \
