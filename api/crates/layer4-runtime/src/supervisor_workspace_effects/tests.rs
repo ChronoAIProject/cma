@@ -182,3 +182,81 @@ async fn supervisor_reclaims_isolated_runtime_state_scratch() {
     drop(supervisor);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_setup_attributes_the_current_desktop_session() {
+    use crate::desktop_process::{
+        legacy::LegacyDesktop, tests::child_with_open_output, DesktopSession,
+    };
+    use crate::supervisor::indexed_tests::fixture::retained_config;
+    use crate::writer_fence::SupervisorBoundary;
+
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-setup-desktop-{}", uuid::Uuid::new_v4()));
+    let config = retained_config(&root);
+    let boundary = SupervisorBoundary::default();
+    let mut supervisor = Supervisor::prepare_supervisor(config.clone(), boundary)
+        .await
+        .unwrap();
+    let (desktop, _output) = child_with_open_output().await;
+    let desktop = DesktopSession::Legacy(Box::new(LegacyDesktop::new(desktop)));
+    let identity = desktop.live_process_identity().unwrap();
+    Arc::get_mut(&mut supervisor).unwrap().desktop_process = Some(desktop);
+    assert_eq!(
+        supervisor.workspace_setup_siblings("project").await,
+        [identity]
+    );
+
+    // The restart path and a deterministic process census need the test to
+    // own its PID namespace.
+    if std::process::id() == 1 {
+        let operation = "6".repeat(64);
+        let checkout = config
+            .home
+            .join(".cma/staging")
+            .join(&operation)
+            .join("checkout/project");
+        fs::create_dir_all(&checkout).unwrap();
+        let plan = layer3_adapter::wire::v4::CommandPlan {
+            commands: vec!["touch setup-ran".into()],
+            timeout_seconds: 5,
+            total_timeout_seconds: 5,
+            output_limit_bytes: 1024,
+        };
+        let receipts = crate::install::run_workspace_setup_with_writers(
+            &config,
+            &operation,
+            &checkout,
+            &plan,
+            supervisor.workspace_setup_siblings("project"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(receipts.len(), 1);
+        // The setup's record is gone, as after a restart, so only the
+        // registered identity attributes the desktop session.
+        crate::install::join_workspace_setup_with_writers(
+            &config,
+            &operation,
+            &checkout,
+            supervisor.workspace_setup_siblings("project"),
+        )
+        .await
+        .unwrap();
+        let (unregistered, _unregistered_output) = child_with_open_output().await;
+        let refused = crate::install::join_workspace_setup_with_writers(
+            &config,
+            &operation,
+            &checkout,
+            supervisor.workspace_setup_siblings("project"),
+        )
+        .await;
+        drop(unregistered);
+        assert_eq!(refused.unwrap_err().code, "command_writer_unconfirmed");
+    }
+    drop(supervisor);
+    fs::remove_dir_all(root).unwrap();
+}
