@@ -2,8 +2,112 @@ import { expect, test } from '@playwright/test';
 import type { UsageMetricQuery } from '@cma/client';
 import { setupUsageRedesign } from './redesign-usage.fixture';
 import { reportFixture, seriesFixture } from '../src/usage/metrics/fixtures.test-support';
+import { LocalStartup } from './agent-startup-fixtures';
+import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 test.use({ timezoneId: 'Asia/Singapore' });
+
+for (const width of [390, 1440]) {
+  for (const theme of ['light', 'dark']) {
+    for (const start of ['expanded', 'collapsed', 'option'] as const) {
+      test(`LOCAL fixed historical Usage keeps Agent disclosure focused during refresh (${width}px, ${theme}, ${start})`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.addInitScript(
+          (appearance) => localStorage.setItem('cma:appearance', appearance),
+          theme,
+        );
+        const boundary = new LocalStartup();
+        const metrics = new LocalUsageMetrics();
+        await boundary.route(page, baseURL!);
+        await metrics.route(page);
+        await metrics.session(page);
+        await page.route(/\/api\/v1\/agents(?:\?|$)/, (route) => {
+          if (new URL(route.request().url()).searchParams.get('sandbox') !== 'sbx-1')
+            return route.fallback();
+          const agent = boundary.agent;
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  ...agent,
+                  owner_title: 'Research Agent',
+                  sandbox_id: 'sbx-1',
+                  workspace_id: agent.workspace.id,
+                  worktree_id: agent.worktree.id,
+                },
+              ],
+            },
+          });
+        });
+        let reads = 0;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route('**/api/v1/usage/metrics/reports', async (route) => {
+          if (route.request().method() === 'POST' && ++reads === 2) await held;
+          await route.fallback();
+        });
+        await page.clock.install({ time: new Date('2026-12-04T00:00:00Z') });
+        await page.goto(
+          '/usage?range=custom&from=2026-11-25T00%3A00&to=2026-12-01T00%3A00&sandbox=sbx-1',
+        );
+        const dialog = page.getByRole('dialog', { name: 'Your usage' });
+        const toggle = dialog.getByRole('button', { name: /^Agent:/ });
+        const expanded = start !== 'collapsed';
+        await toggle.focus();
+        if (expanded) await toggle.press('Enter');
+        const picker = dialog.getByRole('button', { name: 'Usage Agent', exact: true });
+        if (expanded) await expect(picker).toBeVisible();
+        await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+        await expect(toggle).toBeFocused();
+        const original = await toggle.elementHandle();
+        const option = page.getByRole('option', { name: /Research Agent/ });
+        if (start === 'option') {
+          await picker.press('Enter');
+          await option.focus();
+          await expect(option).toBeFocused();
+        }
+        expect(reads).toBe(1);
+
+        await page.clock.fastForward(60_001);
+        await expect.poll(() => reads).toBe(2);
+        await expect(toggle).toBeVisible();
+        await expect(toggle).toBeEnabled();
+        if (start === 'option') {
+          await expect(option).toBeFocused();
+          await option.press('Enter');
+          await expect(picker).toBeFocused();
+          await toggle.focus();
+        } else await expect(toggle).toBeFocused();
+        await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+        expect(await original!.evaluate((element) => element.isConnected)).toBe(true);
+        if (expanded) await expect(picker).toBeVisible();
+        await toggle.press('Enter');
+        await expect(toggle).toHaveAttribute('aria-expanded', String(!expanded));
+        await expect(toggle).toBeFocused();
+        await toggle.press('Enter');
+        await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+        release();
+        await expect.poll(() => metrics.creates.length).toBe(2);
+        await expect(dialog.getByRole('button', { name: 'Refresh usage' })).toBeEnabled();
+        await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+        await expect(toggle).toBeFocused();
+        expect(await original!.evaluate((element) => element.isConnected)).toBe(true);
+        if (!expanded) await toggle.press('Enter');
+        await expect(picker).toBeVisible();
+        await picker.click();
+        await expect(page.getByRole('option', { name: /Research Agent/ })).toBeVisible();
+        expect(metrics.creates[1]?.input).toEqual(metrics.creates[0]?.input);
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+      });
+    }
+  }
+}
 
 test('LOCAL fixed historical Home PVC disk chart keeps page two and focus through background refresh (#5323)', async ({
   page,

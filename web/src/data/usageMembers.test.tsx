@@ -4,8 +4,48 @@ import type { PropsWithChildren } from 'react';
 import { expect, it, vi } from 'vitest';
 import { renderHookWithQueryClient as renderHook } from '../test/query';
 import { asOf, metricRow, metricsClient, reportFixture } from '../usage/metrics/testFixtures';
-import { useUsageCharts, useUsageFilterOptions, useUsageSandboxPage } from './usageMembers';
+import {
+  useUsageAgentPage,
+  useUsageCharts,
+  useUsageFilterOptions,
+  useUsageSandboxPage,
+} from './usageMembers';
 import { QueryIdentity } from './queryIdentity';
+
+it.each(['cursor', 'report scope', 'Sandbox'] as const)(
+  'does not reuse a retained Agent page across a different %s',
+  async (boundary) => {
+    const api = {
+      read: vi.fn(),
+      list: vi.fn().mockResolvedValue({
+        items: [{ id: 'agt-1', sandboxId: 'sbx-1', name: 'Research Agent' }],
+        next: 'next',
+      }),
+    };
+    const initial = {
+      sandbox: 'sbx-1',
+      cursor: undefined as string | undefined,
+      scope: 'report-a',
+      active: true,
+    };
+    const { result, rerender } = renderHook(
+      ({ sandbox, cursor, scope, active }) =>
+        useUsageAgentPage(api, sandbox, cursor, active, scope),
+      { initialProps: initial },
+    );
+    await waitFor(() => expect(result.current.data?.items).toHaveLength(1));
+    rerender({ ...initial, active: false });
+    expect(result.current.data?.items).toHaveLength(1);
+    rerender({
+      sandbox: boundary === 'Sandbox' ? 'sbx-2' : initial.sandbox,
+      cursor: boundary === 'cursor' ? 'next' : initial.cursor,
+      scope: boundary === 'report scope' ? 'report-b' : initial.scope,
+      active: false,
+    });
+    expect(result.current.data).toBeUndefined();
+    expect(api.list).toHaveBeenCalledOnce();
+  },
+);
 
 it('continues an explicitly scoped filter discovery from loading to an empty page', async () => {
   const api = metricsClient();
