@@ -137,7 +137,7 @@ async fn exercise(manual: bool) {
     let original_pod = wire.original_pod();
     let mut active = first.clone();
     // Three earlier physical Pods have confirmed this exact Agent epoch.
-    for _ in 0..3 {
+    for expected_boots in 1..=3 {
         wire.bind(&active).await;
         authority
             .run(
@@ -147,7 +147,7 @@ async fn exercise(manual: bool) {
             .await
             .unwrap()
             .unwrap();
-        assert!(wire.confirmed(&authority.owner()));
+        assert_eq!(wire.confirmed_boots(&authority.owner()), expected_boots);
         wire.transport.retire(&wire.handle).await.unwrap();
         let paused = Box::pin(fixture.pause(&active)).await;
         wire.reflect(&paused);
@@ -170,6 +170,7 @@ async fn exercise(manual: bool) {
         reply = &mut exchange => panic!("Resources completed before its held reply: {reply:?}"),
         result = tokio::time::timeout(Duration::from_secs(10), resources) => result.unwrap().unwrap(),
     }
+    assert_eq!(wire.confirmed_boots(&authority.owner()), 4);
     let (challenged, allow_renewal) = wire.hold_reply("challenge");
     let (renewed, release_confirm) = wire.hold_reply("confirm");
     fixture

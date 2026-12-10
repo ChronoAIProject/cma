@@ -29,7 +29,7 @@ struct Boot {
     >,
     challenge: Option<(TransportOwner, String)>,
     status: Option<RuntimeStatus>,
-    confirmed: Vec<TransportOwner>,
+    confirmed: Vec<(TransportOwner, u64)>,
 }
 pub(super) struct Wire {
     pub transport: ProviderHostedControlTransport,
@@ -166,8 +166,15 @@ impl Wire {
         self.api.state.lock().unwrap().rows.get_mut(MEMBER).unwrap()["metadata"]["uid"] =
             json!("different-member");
     }
-    pub fn confirmed(&self, owner: &TransportOwner) -> bool {
-        self.boot.lock().unwrap().confirmed.contains(owner)
+    pub fn confirmed_boots(&self, owner: &TransportOwner) -> usize {
+        self.boot
+            .lock()
+            .unwrap()
+            .confirmed
+            .iter()
+            .filter_map(|(confirmed, generation)| (confirmed == owner).then_some(*generation))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     }
 }
 
@@ -192,7 +199,8 @@ async fn reply(
                 let req: layer3_adapter::owner_protocol::OwnerConfirmation =
                     serde_json::from_value(body).unwrap();
                 assert_eq!(boot.challenge.take(), Some((req.owner.clone(), req.nonce)));
-                boot.confirmed.push(req.owner.clone());
+                let generation = boot.status.as_ref().unwrap().generation;
+                boot.confirmed.push((req.owner.clone(), generation));
                 json!({"protocol":OWNER_PROTOCOL_VERSION,"owner":req.owner})
             }
             "revoke" => return (StatusCode::CONFLICT, Json(json!({}))),
