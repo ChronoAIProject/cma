@@ -7,7 +7,7 @@
       "kind": "policy",
       "default": {"dependent_rule": "workflow_expression"},
       "definition": {"path": ".github/workflows/staging-cd.yml", "symbol": "allocate"},
-      "read_sites": [{"path": ".github/workflows/staging-cd.yml", "symbol": "allocate"}, {"path": ".github/workflows/staging-release.yml", "symbol": "finalize"}],
+      "read_sites": [{"path": ".github/workflows/staging-cd.yml", "symbol": "allocate"}, {"path": ".github/workflows/staging-release.yml", "symbol": "finalize"}, {"path": ".github/workflows/verify-release-tag-credential.yml", "symbol": "probe"}],
       "owner_role": "release",
       "lifecycle": "release",
       "supported_environments": ["staging"],
