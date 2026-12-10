@@ -282,16 +282,39 @@ impl DispatchRouting {
         dispatch_current(updates, now, || coordinator.is_ready(), select)
     }
 
-    pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
-        let DispatchMembership::Coordinator { coordinator, .. } = &self.source else {
-            return false;
-        };
-        let Ok(fresh) = coordinator.refresh_placement_for_grant(min_remaining).await else {
-            return false;
-        };
-        self.router
-            .replace_membership(&MembershipUpdate::Confirmed(fresh), Instant::now())
-            .is_ok()
+    /// Re-sample committed membership before replacing an Active Sandbox's owner.
+    pub(crate) async fn confirm_receiver_placement(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &SandboxId,
+    ) -> bool {
+        if let DispatchMembership::Coordinator {
+            coordinator,
+            updates,
+        } = &self.source
+        {
+            if coordinator.refresh_membership_view().await.is_err() {
+                return false;
+            }
+            if self
+                .router
+                .replace_membership(&updates.borrow(), Instant::now())
+                .is_err()
+            {
+                return false;
+            }
+        }
+        self.snapshot(Instant::now()).is_some_and(|view| {
+            view.work_scope().is_some_and(|current| {
+                current.member_instance_id == scope.member_instance_id
+                    && current.protocol == scope.protocol
+                    && current.placement_revision == scope.placement_revision
+                    && current
+                        .buckets
+                        .binary_search(&sandbox_shard_id(sandbox.as_str()))
+                        .is_ok()
+            })
+        })
     }
 }
 

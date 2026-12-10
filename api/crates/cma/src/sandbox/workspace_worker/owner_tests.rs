@@ -1,14 +1,11 @@
 use super::*;
-use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::credential_rotation::tests::{
     acknowledged_receiver, bootstrapped_runtime,
 };
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::SandboxId;
-use layer3_adapter::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
-};
+use layer3_adapter::owner_protocol::SandboxOwnerAcknowledgement;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
     RuntimeIdentity, WorkspacePlan,
@@ -21,13 +18,11 @@ use std::sync::Mutex;
 const MEMBER: &str = "fixture-member";
 
 /// Confirms one receiver, or fails, and records each confirmation it gave.
-/// It refuses every renewal and counts them.
 struct FixtureCustody {
     handle: RuntimeHandle,
     acknowledgement: SandboxOwnerAcknowledgement,
     unavailable: bool,
     confirmed: Mutex<Vec<(String, SandboxId)>>,
-    renewals: AtomicUsize,
 }
 
 impl FixtureCustody {
@@ -37,18 +32,17 @@ impl FixtureCustody {
             acknowledgement,
             unavailable: false,
             confirmed: Mutex::default(),
-            renewals: AtomicUsize::new(0),
         }
     }
 }
 
 #[async_trait::async_trait]
 impl WorkspaceReceiverCustody for FixtureCustody {
-    async fn confirm_renewable_workspace_receiver(
+    async fn confirm_workspace_receiver(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
-    ) -> Result<Option<RenewableSandboxReceiver>, SandboxStoreError> {
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
         self.confirmed
             .lock()
             .unwrap()
@@ -56,26 +50,10 @@ impl WorkspaceReceiverCustody for FixtureCustody {
         if self.unavailable {
             return Err(SandboxStoreError::Unavailable("fixture custody".into()));
         }
-        Ok(Some(RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle: self.handle.clone(),
-                acknowledgement: self.acknowledgement.clone(),
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
-            },
-            sandbox,
-            scope.placement_revision,
-        )))
-    }
-
-    /// This fixture never renews: a send that reaches its renewal point ends.
-    async fn renew_workspace_receiver(
-        &self,
-        _: &WorkScope<'_>,
-        _: &RenewableSandboxReceiver,
-        _: tokio::time::Instant,
-    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
-        self.renewals.fetch_add(1, Ordering::SeqCst);
-        Ok(None)
+        Ok(Some(ConfirmedSandboxReceiver {
+            handle: self.handle.clone(),
+            acknowledgement: self.acknowledgement.clone(),
+        }))
     }
 }
 
@@ -118,7 +96,7 @@ fn initialize(runtime: &RuntimeIdentity, name: &str) -> InitializeWorkspaceReque
 #[tokio::test]
 async fn bootstrapped_parents_confirm_and_present_the_sandbox_owner() {
     let fixture = bootstrapped_runtime().await;
-    let owner = acknowledged_receiver(&fixture, Duration::from_secs(5)).acknowledgement;
+    let owner = acknowledged_receiver(&fixture).acknowledgement;
     let custody = Arc::new(FixtureCustody::new(fixture.handle.clone(), owner.clone()));
     let receiver = receiver(&custody);
     let mut parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
@@ -132,20 +110,16 @@ async fn bootstrapped_parents_confirm_and_present_the_sandbox_owner() {
             .await
             .expect("a bootstrapped parent confirms its Sandbox owner");
         let request = initialize(&fixture.runtime, name);
-        SandboxOwnerAuthority::Renewing(Box::new(RenewingSandboxOwner {
-            receiver: confirmed,
-            custody: receiver.custody.clone(),
-            routing: receiver.routing.clone(),
-        }))
-        .send(
-            &fixture.handle,
-            fixture
-                .adapter
-                .initialize_workspace(&fixture.handle, &request),
-        )
-        .await
-        .expect("a live owner sends")
-        .unwrap();
+        SandboxOwnerAuthority::Confirmed(Box::new(confirmed))
+            .send(
+                &fixture.handle,
+                fixture
+                    .adapter
+                    .initialize_workspace(&fixture.handle, &request),
+            )
+            .await
+            .expect("a live owner sends")
+            .unwrap();
     }
     assert_eq!(
         sent_owners(&fixture.backend, "initialize_workspace"),
@@ -163,7 +137,7 @@ async fn bootstrapped_parents_confirm_and_present_the_sandbox_owner() {
 #[tokio::test]
 async fn unconfirmed_custody_yields_no_owner_to_send_under() {
     let fixture = bootstrapped_runtime().await;
-    let owner = acknowledged_receiver(&fixture, Duration::from_secs(5)).acknowledgement;
+    let owner = acknowledged_receiver(&fixture).acknowledgement;
     let mut parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
     // A confirmation for another receiver is never presented here.
     let foreign = Arc::new(FixtureCustody::new(
@@ -199,57 +173,16 @@ async fn unconfirmed_custody_yields_no_owner_to_send_under() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn owner_lease_passing_during_lookup_sends_nothing() {
-    let reached = AtomicUsize::new(0);
-    let handle = RuntimeHandle::new("runtime-1");
-    let acknowledgement = SandboxOwnerAcknowledgement {
-        owner: SandboxTransportOwner {
-            protocol: OWNER_PROTOCOL_VERSION,
-            runtime: RuntimeIdentity {
-                sandbox_id: "sandbox-1".into(),
-                generation: 1,
-                home_identity: "a".repeat(43),
-                boot_id: "boot-1".into(),
-            },
-            instance_id: MEMBER.into(),
-            epoch: 1,
-        },
-    };
-    let custody = Arc::new(FixtureCustody::new(handle.clone(), acknowledgement.clone()));
-    let routing = DispatchRouting::fixture();
-    // The receiver is pinned at the current placement, so its renewal reaches
-    // the custody, which refuses it.
-    let placement_revision = routing
-        .snapshot(tokio::time::Instant::now())
-        .and_then(|view| view.work_scope().map(|scope| scope.placement_revision))
-        .unwrap();
-    let parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
-    let owner = SandboxOwnerAuthority::Renewing(Box::new(RenewingSandboxOwner {
-        receiver: RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle: handle.clone(),
-                acknowledgement,
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
-            },
-            &parent,
-            placement_revision,
-        ),
-        custody: custody.clone(),
-        routing,
-    }));
-    // Binding and endpoint lookup outlast the receiver lease; the HTTP send
-    // behind them must never start.
-    let started = tokio::time::Instant::now();
-    let sent = owner
-        .send(&handle, async {
+async fn delayed_workspace_send_completes_under_its_installed_epoch() {
+    let fixture = bootstrapped_runtime().await;
+    let owner = SandboxOwnerAuthority::Confirmed(Box::new(acknowledged_receiver(&fixture)));
+    let count = AtomicUsize::new(0);
+    let result = owner
+        .send(&fixture.handle, async {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            reached.fetch_add(1, Ordering::SeqCst);
+            count.fetch_add(1, Ordering::SeqCst)
         })
         .await;
-    assert!(sent.is_none());
-    // The attempt ended at its one refused renewal, within the first lease.
-    assert_eq!(custody.renewals.load(Ordering::SeqCst), 1);
-    assert!(started.elapsed() < Duration::from_secs(1));
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(reached.load(Ordering::SeqCst), 0);
+    assert_eq!(result, Some(0));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
 }

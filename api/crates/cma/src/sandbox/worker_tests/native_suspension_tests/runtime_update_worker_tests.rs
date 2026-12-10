@@ -104,7 +104,6 @@ impl SandboxReceiverCustody for UpdateFixtureReceiver {
                         epoch: claim.owner_epoch,
                     },
                 },
-                valid_until: Instant::now() + Duration::from_secs(1),
             })
         }))
     }

@@ -17,7 +17,7 @@ use layer3_adapter::{
     hosted::with_acknowledged_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxTransportOwner,
     },
     RuntimeHandle,
 };
@@ -25,15 +25,12 @@ use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod mongo;
-#[cfg(test)]
-pub(crate) mod receiver_gate_port;
-mod renewal;
 mod targets;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 pub(crate) use mongo::MongoOperationGrant;
-pub(crate) use renewal::RenewableSandboxReceiver;
 use targets::ReceiverTarget;
 
 const CONFIRMATION_BUDGET: Duration = Duration::from_millis(1_500);
@@ -157,15 +154,6 @@ pub(crate) trait ReceiverGrantStore: Send + Sync {
         request: CustodyRequest<'_>,
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError>;
-
-    /// Extend the exact still-live grant at its own epoch, never reserving
-    /// another, and return the conservative local deadline of the result.
-    async fn renew_grant(
-        &self,
-        scope: &WorkScope<'_>,
-        request: CustodyRequest<'_>,
-        grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError>;
 }
 
 #[async_trait::async_trait]
@@ -185,41 +173,24 @@ pub(crate) trait SandboxEpochReceiver: Send + Sync {
     ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError>;
 }
 
-/// Authority for one exact receiver, bounded by its installed lease.
+/// Acknowledgement of the owner installed on this exact runtime boot.
+#[derive(Clone)]
 pub(crate) struct ConfirmedSandboxReceiver {
     pub(crate) handle: RuntimeHandle,
     pub(crate) acknowledgement: SandboxOwnerAcknowledgement,
-    pub(crate) valid_until: Instant,
 }
 
 impl ConfirmedSandboxReceiver {
-    /// Send `effect` on this exact receiver as its acknowledged owner, bounded
-    /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
-    /// sent once the lease has passed, and an effect still pending at
-    /// `valid_until`, binding and endpoint lookup included, is abandoned.
     pub(crate) async fn send<F: Future>(
         &self,
         handle: &RuntimeHandle,
         effect: F,
     ) -> Option<F::Output> {
-        if self.handle != *handle || Instant::now() >= self.valid_until {
+        if self.handle != *handle {
             return None;
         }
-        tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(self.valid_until) => None,
-            output = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect) => {
-                Some(output)
-            }
-        }
+        Some(with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect).await)
     }
-}
-
-/// A confirmed receiver and the exact grant that authorized it.
-struct ConfirmedGrant {
-    receiver: ConfirmedSandboxReceiver,
-    target: ReceiverTarget,
-    write_fence: u64,
 }
 
 /// The committed operation can proceed with a receiver or a durable proof
@@ -232,6 +203,8 @@ pub(crate) enum SandboxOperationAuthority {
 pub(crate) struct DurableSandboxReceiverCustody {
     store: Arc<dyn ReceiverGrantStore>,
     receiver: Arc<dyn SandboxEpochReceiver>,
+    installed:
+        moka::sync::Cache<SandboxId, Arc<tokio::sync::Mutex<Option<ConfirmedSandboxReceiver>>>>,
 }
 
 impl DurableSandboxReceiverCustody {
@@ -239,7 +212,12 @@ impl DurableSandboxReceiverCustody {
         store: Arc<dyn ReceiverGrantStore>,
         receiver: Arc<dyn SandboxEpochReceiver>,
     ) -> Self {
-        Self { store, receiver }
+        Self {
+            store,
+            receiver,
+            // Eviction only requires another confirmation of the same durable epoch.
+            installed: moka::sync::Cache::new(4096),
+        }
     }
 
     pub(crate) async fn confirm_operation(
@@ -259,7 +237,7 @@ impl DurableSandboxReceiverCustody {
         Ok(self
             .confirm(scope, CustodyRequest::Operation(ctx), deadline)
             .await?
-            .map(|confirmed| SandboxOperationAuthority::Receiver(confirmed.receiver)))
+            .map(SandboxOperationAuthority::Receiver))
     }
 
     /// A durable proof, valid until the returned instant, that the cold Create
@@ -292,7 +270,7 @@ impl DurableSandboxReceiverCustody {
         scope: &WorkScope<'_>,
         request: CustodyRequest<'_>,
         deadline: Instant,
-    ) -> Result<Option<ConfirmedGrant>, SandboxStoreError> {
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
         let sandbox_id = request.sandbox_id();
         if !scope_contains(scope, sandbox_id) {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, reason = "sandbox_outside_scope", "Sandbox receiver custody confirmation skipped");
@@ -310,81 +288,62 @@ impl DurableSandboxReceiverCustody {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, grant_member = %grant.target.member, owner_epoch = grant.target.epoch, reason = "grant_mismatch", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
-        let started = Instant::now();
-        if started >= grant.until {
-            tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
-            return Ok(None);
-        }
-        let owner = grant.target.owner();
-        let challenge = tokio::time::timeout_at(
-            grant.until.min(deadline),
-            self.receiver.challenge(&grant.target.handle, &owner),
-        )
-        .await
-        .map_err(|_| custody_timeout())??;
-        let received = Instant::now();
-        let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-        let valid_until = started + lifetime;
-        let expires_by = received + lifetime;
-        if challenge.owner != owner
-            || challenge.nonce.is_empty()
-            || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-            || received >= valid_until
-        {
-            tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
-            return Ok(None);
-        }
-        if expires_by >= grant.until {
-            tracing::warn!(
-                %sandbox_id,
-                member = scope.member_instance_id,
-                owner_epoch = grant.target.epoch,
-                grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
-                challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
-                receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
-                reason = "grant_shorter_than_receiver_lease",
-                "Sandbox receiver custody confirmation deferred"
-            );
-            return Ok(None);
-        }
-        let confirmation = SandboxOwnerConfirmation {
-            owner,
-            nonce: challenge.nonce,
-        };
-        tokio::time::timeout_at(valid_until.min(deadline), async {
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
+        let slot = self
+            .installed
+            .get_with(sandbox_id.clone(), || Arc::default());
+        tokio::time::timeout_at(deadline, async {
+            let mut installed = slot.lock().await;
+            if Instant::now() >= grant.until {
                 return Ok(None);
+            }
+            let owner = grant.target.owner();
+            if let Some(known) = installed.as_ref().filter(|known| {
+                known.handle == grant.target.handle && known.acknowledgement.owner == owner
+            }) {
+                return Ok(Some(known.clone()));
+            }
+            let challenge = self
+                .receiver
+                .challenge(&grant.target.handle, &owner)
+                .await?;
+            if challenge.owner != owner
+                || challenge.nonce.is_empty()
+                || challenge.nonce_valid_for_ms
+                    != layer3_adapter::owner_protocol::SANDBOX_OWNER_CHALLENGE_TTL_MS
+            {
+                return Ok(None);
+            }
+            let confirmation = SandboxOwnerConfirmation {
+                owner,
+                nonce: challenge.nonce,
             };
-            if expires_by >= proved_until {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
+            if self
+                .store
+                .confirm_grant(scope, request, &grant)
+                .await?
+                .is_none()
+            {
                 return Ok(None);
             }
             let acknowledgement = self
                 .receiver
                 .confirm(&grant.target.handle, &confirmation)
                 .await?;
-            if acknowledgement.owner != confirmation.owner {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
+            if acknowledgement.owner != confirmation.owner
+                || self
+                    .store
+                    .confirm_grant(scope, request, &grant)
+                    .await?
+                    .is_none()
+            {
                 return Ok(None);
             }
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
+            let receiver = ConfirmedSandboxReceiver {
+                handle: grant.target.handle,
+                acknowledgement,
             };
-            if Instant::now() >= valid_until || expires_by >= proved_until {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_deadline_exceeded", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
-            }
-            Ok(Some(ConfirmedGrant {
-                receiver: ConfirmedSandboxReceiver {
-                    handle: grant.target.handle.clone(),
-                    acknowledgement,
-                    valid_until,
-                },
-                write_fence: grant.write_fence,
-                target: grant.target,
-            }))
+            *installed = Some(receiver.clone());
+            Ok(Some(receiver))
         })
         .await
         .map_err(|_| custody_timeout())?
@@ -431,7 +390,7 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
                 Instant::now() + CONFIRMATION_BUDGET,
             )
             .await?
-            .map(|ConfirmedGrant { receiver, .. }| CredentialReceiverProof {
+            .map(|receiver| CredentialReceiverProof {
                 runtime: receiver.acknowledgement.owner.runtime.clone(),
                 owner_epoch: receiver.acknowledgement.owner.epoch,
                 // The rotation must present this exact acknowledged owner.
@@ -442,20 +401,11 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
 
 #[async_trait::async_trait]
 impl WorkspaceReceiverCustody for DurableSandboxReceiverCustody {
-    async fn confirm_renewable_workspace_receiver(
+    async fn confirm_workspace_receiver(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
-    ) -> Result<Option<RenewableSandboxReceiver>, SandboxStoreError> {
-        self.confirm_renewable_workspace(scope, sandbox).await
-    }
-
-    async fn renew_workspace_receiver(
-        &self,
-        scope: &WorkScope<'_>,
-        receiver: &RenewableSandboxReceiver,
-        previous: Instant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        self.renew(scope, receiver, previous).await
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        self.confirm_workspace(scope, sandbox).await
     }
 }

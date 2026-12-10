@@ -16,7 +16,7 @@ use layer2_core::{
 use layer3_adapter::{
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxTransportOwner,
     },
     RuntimeHandle,
 };
@@ -40,7 +40,7 @@ impl SandboxEpochReceiver for ExactReceiver {
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: "image-update-fixture".into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: layer3_adapter::owner_protocol::SANDBOX_OWNER_CHALLENGE_TTL_MS,
         })
     }
 
@@ -146,7 +146,6 @@ async fn admitted_image_update_confirms_the_original_receiver_under_the_exact_at
     };
     assert_eq!(proof.handle, receiver.handle);
     assert_eq!(proof.acknowledgement.owner, receiver.owner);
-    assert!(Instant::now() < proof.valid_until);
 
     let mut stale_attempt = ctx.clone();
     stale_attempt.attempt += 1;

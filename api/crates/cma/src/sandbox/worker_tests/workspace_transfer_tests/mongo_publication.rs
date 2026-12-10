@@ -18,11 +18,14 @@ use tokio::sync::Notify;
 
 #[path = "mongo_publication/renewal.rs"]
 mod renewal;
+#[path = "mongo_publication/slow_owner.rs"]
+mod slow_owner;
 
 struct RecordingBackend {
     backend: InMemoryHostedBackend,
     initializations: Arc<Mutex<Vec<InitializeWorkspaceRequest>>>,
     initialization_gate: Option<Arc<renewal::InitializationGate>>,
+    checkout: Option<Arc<slow_owner::Checkout>>,
 }
 
 #[async_trait::async_trait]
@@ -57,6 +60,11 @@ impl HostedBackend for RecordingBackend {
                 .lock()
                 .unwrap()
                 .push(initialize.clone());
+        }
+        if let (HostedMutation::InitializeWorkspace(_), Some(checkout)) = (request, &self.checkout)
+        {
+            checkout.started.notify_one();
+            checkout.complete.notified().await;
         }
         let result = self.backend.exchange_mutation(handle, request).await;
         if let (HostedMutation::InitializeWorkspace(_), Some(gate)) =
@@ -201,6 +209,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             backend: harness.backend.clone(),
             initializations: initializations.clone(),
             initialization_gate: initialization_gate.clone(),
+            checkout: None,
         },
         CodexSandboxSpec::default(),
     )

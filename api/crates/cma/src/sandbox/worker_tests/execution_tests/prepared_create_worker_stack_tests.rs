@@ -133,7 +133,6 @@ impl SandboxReceiverCustody for PreparedCreateReceiver {
             ConfirmedSandboxReceiver {
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement { owner },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
             },
         )))
     }

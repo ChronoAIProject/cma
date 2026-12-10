@@ -239,32 +239,41 @@ impl MongoOperationGrant {
         {
             return Ok(None);
         }
-        let started = Instant::now();
-        let Some(committed) = self
+        let grant = match self
             .store
-            .reserve_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
+            .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
             .await?
+        {
+            Some(current) => current,
+            None => {
+                if !self
+                    .routing
+                    .confirm_receiver_placement(scope, &sandbox.id)
+                    .await
+                {
+                    return Ok(None);
+                }
+                let Some(reserved) = self
+                    .store
+                    .reserve_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                reserved
+            }
+        };
+        let Some(target) =
+            ReceiverTarget::active(sandbox, scope.member_instance_id, grant.owner_epoch)
         else {
             return Ok(None);
         };
         Ok(self
-            .active_deadline(
-                scope,
-                shard,
-                started,
-                committed.server_now_ms,
-                committed.expires_at_ms,
-            )
-            .and_then(|until| {
-                Some(ReceiverGrant {
-                    target: ReceiverTarget::active(
-                        sandbox,
-                        scope.member_instance_id,
-                        committed.owner_epoch,
-                    )?,
-                    write_fence: committed.write_fence,
-                    until,
-                })
+            .placement_deadline(scope, shard)
+            .map(|until| ReceiverGrant {
+                target,
+                write_fence: grant.write_fence,
+                until,
             }))
     }
 
@@ -304,34 +313,21 @@ impl MongoOperationGrant {
         sandbox: &Sandbox,
         grant: &ReceiverGrant,
         purpose: ActiveReceiverPurpose,
-        renew: bool,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         let shard = sandbox_shard_id(sandbox.id.as_str());
         if self.placement_deadline(scope, shard).is_none() {
             return Ok(None);
         }
-        let started = Instant::now();
-        let current = if renew {
-            self.store
-                .renew_active_receiver(scope, sandbox, grant.target.epoch, purpose)
-                .await?
-        } else {
-            self.store
-                .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
-                .await?
-        };
-        let Some(current) = current.filter(|current| {
-            current.owner_epoch == grant.target.epoch && current.write_fence == grant.write_fence
-        }) else {
-            return Ok(None);
-        };
-        Ok(self.active_deadline(
-            scope,
-            shard,
-            started,
-            current.server_now_ms,
-            current.expires_at_ms,
-        ))
+        let current = self
+            .store
+            .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
+            .await?;
+        Ok(current
+            .filter(|current| {
+                current.owner_epoch == grant.target.epoch
+                    && current.write_fence == grant.write_fence
+            })
+            .and_then(|_| self.placement_deadline(scope, shard)))
     }
 
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
@@ -413,24 +409,6 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .filter(|until| proven && Instant::now() < *until))
     }
 
-    async fn renew_grant(
-        &self,
-        scope: &WorkScope<'_>,
-        request: CustodyRequest<'_>,
-        grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        match request {
-            // The executing operation renews its own lease; prove it afresh.
-            CustodyRequest::Operation(_) => self.confirm_grant(scope, request, grant).await,
-            CustodyRequest::Active {
-                sandbox, purpose, ..
-            } => {
-                self.confirm_active_grant(scope, sandbox, grant, purpose, true)
-                    .await
-            }
-        }
-    }
-
     async fn confirm_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -448,7 +426,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {
-                self.confirm_active_grant(scope, sandbox, grant, purpose, false)
+                self.confirm_active_grant(scope, sandbox, grant, purpose)
                     .await
             }
         }

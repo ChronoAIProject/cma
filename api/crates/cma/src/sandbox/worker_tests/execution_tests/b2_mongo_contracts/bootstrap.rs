@@ -1,3 +1,5 @@
+#[path = "bootstrap/slow_reply.rs"]
+mod slow_reply;
 use super::*;
 use crate::sandbox::worker_tests::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 #[path = "bootstrap/binding_fixture.rs"]

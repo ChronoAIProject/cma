@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
@@ -9,10 +7,6 @@ use super::{
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use layer2_core::sandbox::store::SandboxStoreError;
-
-const INITIAL_RECEIVER_HEADROOM: Duration = Duration::from_millis(250);
-const RENEWAL_GRANT_MIN_REMAINING: Duration =
-    Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
 pub(super) async fn resolve_server_clock(
     store: &MongoSandboxStore,
@@ -29,36 +23,6 @@ pub(super) async fn resolve_server_clock(
 }
 
 impl ReceiverScope {
-    pub(super) async fn ensure_renewal_placement(&self, previous: Instant) -> Option<Instant> {
-        if Instant::now() >= previous {
-            return None;
-        }
-        let until = self.placement_deadline()?;
-        if until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING {
-            self.routing
-                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                .await;
-            return self
-                .placement_deadline()
-                .filter(|_| Instant::now() < previous);
-        }
-        Some(until)
-    }
-
-    pub(super) async fn refresh_renewal_grant(&self, committed: &OperationContext) {
-        if let Ok(status) = persisted_sandbox_status(committed.lease.op_kind) {
-            let phases = self.store.sandbox_phases(status.as_str());
-            let _ = phases.renew_owned_operation_lease(committed).await;
-        }
-        if self.placement_deadline().is_some_and(|until| {
-            until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING
-        }) {
-            self.routing
-                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                .await;
-        }
-    }
-
     pub(super) async fn take_initial_receiver(
         &self,
         committed: &OperationContext,
@@ -74,7 +38,6 @@ impl ReceiverScope {
                     && receiver.acknowledgement.owner.epoch == committed.owner_epoch
                     && receiver.handle == *handle
                     && receiver.acknowledgement.owner.runtime == *identity
-                    && Instant::now() + INITIAL_RECEIVER_HEADROOM < receiver.valid_until
             });
             reusable.then(|| slot.take()).flatten()
         };
@@ -87,8 +50,7 @@ impl ReceiverScope {
         let valid = matches!(
             phases.confirm_claim(committed).await?,
             Confirmed::Applied(()) | Confirmed::Replayed(())
-        ) && self.accepts_placement()
-            && Instant::now() < receiver.valid_until;
+        ) && self.accepts_placement();
         Ok(valid.then_some(receiver))
     }
 }

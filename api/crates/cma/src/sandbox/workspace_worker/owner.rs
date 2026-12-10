@@ -1,7 +1,7 @@
 //! Present the confirmed Sandbox owner on Workspace mutations.
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::RenewableSandboxReceiver;
+use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 
 /// Multi-replica custody of the Sandbox receiver used by Workspace mutations.
@@ -40,13 +40,7 @@ impl WorkspaceWorker {
             None => Some(SandboxOwnerAuthority::Unowned),
             Some(receiver) => {
                 let confirmed = confirm_sandbox_owner(receiver, parent, runtime).await?;
-                Some(SandboxOwnerAuthority::Renewing(Box::new(
-                    RenewingSandboxOwner {
-                        receiver: confirmed,
-                        custody: receiver.custody.clone(),
-                        routing: receiver.routing.clone(),
-                    },
-                )))
+                Some(SandboxOwnerAuthority::Confirmed(Box::new(confirmed)))
             }
         }
     }
@@ -56,33 +50,10 @@ impl WorkspaceWorker {
 pub(super) enum SandboxOwnerAuthority {
     /// A single-replica worker has no Sandbox receiver custody.
     Unowned,
-    /// The receiver confirmed immediately before this mutation and renewed at
-    /// its pinned epoch while the mutation runs.
-    Renewing(Box<RenewingSandboxOwner>),
-}
-
-/// A confirmed receiver and the custody that renews it.
-pub(super) struct RenewingSandboxOwner {
-    receiver: RenewableSandboxReceiver,
-    custody: Arc<dyn WorkspaceReceiverCustody>,
-    routing: DispatchRouting,
-}
-
-impl RenewingSandboxOwner {
-    /// Renew under the placement the receiver was confirmed under. A renewal
-    /// that is lost, not proved, unavailable or under another placement ends
-    /// the attempt without accepting a reply.
-    async fn send<F: Future>(&self, runtime: &RuntimeHandle, effect: F) -> Option<F::Output> {
-        self.receiver
-            .send_placed(self.custody.as_ref(), &self.routing, runtime, effect)
-            .await
-    }
+    Confirmed(Box<ConfirmedSandboxReceiver>),
 }
 
 impl SandboxOwnerAuthority {
-    /// Send `effect` as this owner. A confirmed owner bounds the whole send by
-    /// its acknowledged and renewed receiver lease; `None` means nothing
-    /// further is sent.
     pub(super) async fn send<F: Future>(
         &self,
         runtime: &RuntimeHandle,
@@ -90,7 +61,7 @@ impl SandboxOwnerAuthority {
     ) -> Option<F::Output> {
         match self {
             Self::Unowned => Some(effect.await),
-            Self::Renewing(owner) => owner.send(runtime, effect).await,
+            Self::Confirmed(owner) => owner.send(runtime, effect).await,
         }
     }
 }
@@ -100,11 +71,10 @@ pub(super) fn custody_unconfirmed() -> WorkerFailure {
     WorkerFailure::custody_deferred("Sandbox receiver custody is unconfirmed")
 }
 
-/// The reply a send abandoned at its receiver lease is reported as. Retryable:
-/// recovery settles any effect already committed under its original operation.
-pub(super) fn owner_lease_passed() -> layer3_adapter::AdapterError {
+/// Refuse sending with an acknowledgement for another runtime.
+pub(super) fn owner_mismatch() -> layer3_adapter::AdapterError {
     layer3_adapter::AdapterError::Unavailable(
-        "the confirmed Sandbox owner lease passed before the Workspace reply".into(),
+        "the confirmed Sandbox owner belongs to another runtime".into(),
     )
 }
 
@@ -112,7 +82,7 @@ async fn confirm_sandbox_owner(
     receiver: &WorkspaceSandboxReceiver,
     parent: &Sandbox,
     runtime: &RuntimeHandle,
-) -> Option<RenewableSandboxReceiver> {
+) -> Option<ConfirmedSandboxReceiver> {
     // An Active Sandbox has an independent receiver grant; a profile Workspace
     // of a Provisioning Sandbox uses its Create operation's receiver. No other
     // parent is bootstrapped for Workspace mutations.
@@ -133,7 +103,7 @@ async fn confirm_sandbox_owner(
     };
     let confirmed = match receiver
         .custody
-        .confirm_renewable_workspace_receiver(&scope, parent)
+        .confirm_workspace_receiver(&scope, parent)
         .await
     {
         Ok(Some(confirmed)) => confirmed,
@@ -150,12 +120,10 @@ async fn confirm_sandbox_owner(
             return None;
         }
     };
-    if confirmed.receiver.handle == *runtime
-        && tokio::time::Instant::now() < confirmed.receiver.valid_until
-    {
+    if confirmed.handle == *runtime {
         Some(confirmed)
     } else {
-        tracing::warn!(sandbox_id = %parent.id, reason = "confirmed_handle_mismatch_or_expired", "Workspace Sandbox receiver custody unconfirmed");
+        tracing::warn!(sandbox_id = %parent.id, reason = "confirmed_handle_mismatch", "Workspace Sandbox receiver custody unconfirmed");
         None
     }
 }

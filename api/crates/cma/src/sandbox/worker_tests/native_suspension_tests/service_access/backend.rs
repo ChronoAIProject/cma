@@ -340,7 +340,6 @@ impl SandboxReceiverCustody for Receiver {
                         instance_id: claim.lease.owner_member.clone(),
                     },
                 },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
             },
         )))
     }
@@ -402,7 +401,6 @@ impl SandboxReceiverCustody for Receiver {
                         instance_id: scope.member_instance_id.to_owned(),
                     },
                 },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
             },
         }))
     }

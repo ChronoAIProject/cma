@@ -23,7 +23,7 @@ use layer2_core::profiles::ThinkingEffort;
 use layer2_core::{sandbox_shard_id, OutboxStatus};
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+    SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_TTL_MS,
 };
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy};
 use mongodb::bson::{doc, DateTime, Document};
@@ -456,7 +456,7 @@ impl SandboxEpochReceiver for Receiver {
         let challenge = SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: uuid::Uuid::new_v4().simple().to_string(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: SANDBOX_OWNER_CHALLENGE_TTL_MS,
         };
         self.challenges
             .lock()

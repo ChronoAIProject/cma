@@ -234,7 +234,6 @@ pub(in crate::sandbox) async fn bootstrapped_runtime() -> BootstrappedRuntime {
 /// The receiver an Active custody confirmation returns for `fixture`.
 pub(in crate::sandbox) fn acknowledged_receiver(
     fixture: &BootstrappedRuntime,
-    valid_for: Duration,
 ) -> ConfirmedSandboxReceiver {
     use layer3_adapter::owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
@@ -249,7 +248,6 @@ pub(in crate::sandbox) fn acknowledged_receiver(
                 epoch: 3,
             },
         },
-        valid_until: tokio::time::Instant::now() + valid_for,
     }
 }
 
@@ -276,7 +274,7 @@ async fn active_rotation_presents_the_acknowledged_sandbox_owner() {
         credential(2),
     )
     .unwrap();
-    let receiver = acknowledged_receiver(&fixture, Duration::from_secs(5));
+    let receiver = acknowledged_receiver(&fixture);
     let receipt = rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &receiver)
         .await
         .expect("a live acknowledgement sends the rotation")
@@ -299,19 +297,13 @@ async fn active_rotation_without_live_custody_of_its_receiver_sends_nothing() {
         credential(2),
     )
     .unwrap();
-    let expired = acknowledged_receiver(&fixture, Duration::ZERO);
-    assert!(
-        rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &expired)
-            .await
-            .is_none()
-    );
-    let mut foreign = acknowledged_receiver(&fixture, Duration::from_secs(5));
+    let mut foreign = acknowledged_receiver(&fixture);
     foreign.handle = RuntimeHandle::new("another-runtime");
     assert!(
         rotate_as_sandbox_owner(&fixture.adapter, &fixture.handle, &request, &foreign)
             .await
             .is_none()
     );
-    // Neither reached the runtime.
+    // No mutation reached the foreign runtime.
     assert!(sent_owners(&fixture.backend, "rotate_credential").is_empty());
 }

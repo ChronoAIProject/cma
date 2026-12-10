@@ -80,15 +80,6 @@ impl ReceiverGrantStore for Fixture {
             .filter(|ctx| ctx.sandbox_id == sandbox.id))
     }
 
-    async fn renew_grant(
-        &self,
-        _: &WorkScope<'_>,
-        _: CustodyRequest<'_>,
-        _: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        panic!("operation custody fixture does not renew receiver grants")
-    }
-
     async fn confirm_grant(
         &self,
         _: &WorkScope<'_>,
@@ -113,7 +104,7 @@ impl SandboxEpochReceiver for Fixture {
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: "fixture-challenge".into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: layer3_adapter::owner_protocol::SANDBOX_OWNER_CHALLENGE_TTL_MS,
         })
     }
 
@@ -233,7 +224,6 @@ async fn claim_backed_create_preserves_the_receiver_acknowledgement_after_readba
         parent: Some(parent),
         ..Fixture::default()
     });
-    let started = Instant::now();
     let Some(SandboxOperationAuthority::Receiver(proof)) = confirm(&port, &ctx).await else {
         panic!("expected confirmed ownership of the prepared receiver")
     };
@@ -250,10 +240,6 @@ async fn claim_backed_create_preserves_the_receiver_acknowledgement_after_readba
     assert_eq!(
         proof.acknowledgement.owner.runtime.home_identity,
         home_identity
-    );
-    assert_eq!(
-        proof.valid_until,
-        started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)
     );
     assert_eq!(
         *port.calls.lock().unwrap(),
@@ -455,11 +441,10 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
         ..Fixture::default()
     });
     let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
-        .confirm_renewable_workspace_receiver(&scope, &parent)
+        .confirm_workspace_receiver(&scope, &parent)
         .await
         .unwrap()
-        .expect("the Create operation's acknowledged receiver")
-        .receiver;
+        .expect("the Create operation's acknowledged receiver");
     // The profile Workspace presents the owner `bootstrap` confirmed.
     assert_eq!(confirmed.handle.as_str(), "prepared-runtime");
     assert_eq!(confirmed.acknowledgement.owner.epoch, ctx.owner_epoch);
@@ -490,7 +475,7 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
     });
     assert!(
         DurableSandboxReceiverCustody::new(unadmitted.clone(), unadmitted.clone())
-            .confirm_renewable_workspace_receiver(&scope, &parent)
+            .confirm_workspace_receiver(&scope, &parent)
             .await
             .unwrap()
             .is_none()
@@ -515,7 +500,7 @@ async fn provisioning_workspace_receiver_is_only_the_pinned_create_operation() {
             ..Fixture::default()
         });
         let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
-            .confirm_renewable_workspace_receiver(scope, &parent)
+            .confirm_workspace_receiver(scope, &parent)
             .await
             .unwrap();
         let calls = port.calls.lock().unwrap().clone();
@@ -603,4 +588,45 @@ fn renewed_operation_context_matches_forward_lease_extension_only() {
     let mut rollback = extended;
     rollback.lease.phase = OpExecPhase::FencingRollback;
     assert!(!mongo::renews_operation(&rollback, &original));
+}
+
+#[tokio::test(start_paused = true)]
+async fn same_boot_and_member_reuse_the_installed_epoch_after_a_slow_effect() {
+    let (ctx, parent) = prepared();
+    let port = Arc::new(Fixture {
+        parent: Some(parent),
+        ..Fixture::default()
+    });
+    let custody = DurableSandboxReceiverCustody::new(port.clone(), port.clone());
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    for _ in 0..2 {
+        let Some(SandboxOperationAuthority::Receiver(owner)) =
+            custody.confirm_operation(&scope, &ctx).await.unwrap()
+        else {
+            panic!("missing confirmed owner");
+        };
+        let result = owner
+            .send(&owner.handle, async {
+                tokio::time::sleep(Duration::from_secs(31)).await;
+                ctx.owner_epoch
+            })
+            .await;
+        assert_eq!(result, Some(ctx.owner_epoch));
+    }
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback",
+            "committed"
+        ]
+    );
 }

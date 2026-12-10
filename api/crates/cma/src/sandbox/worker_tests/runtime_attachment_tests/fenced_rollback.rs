@@ -197,7 +197,6 @@ fn fixture_receiver(claim: &OperationContext) -> SandboxOperationAuthority {
                 epoch: claim.owner_epoch,
             },
         },
-        valid_until: Instant::now() + Duration::from_secs(4),
     })
 }
 

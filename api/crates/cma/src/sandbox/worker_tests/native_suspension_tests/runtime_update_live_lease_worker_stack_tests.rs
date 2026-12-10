@@ -14,7 +14,7 @@ use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, Capture, Site, Workers, TWO_MIB,
 };
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
-use layer3_adapter::{owner_protocol::SANDBOX_RECEIVER_LEASE_MS, SandboxAdapter as _};
+use layer3_adapter::SandboxAdapter as _;
 use std::time::SystemTime;
 
 const SETUP_STACK: usize = 64 * 1024 * 1024;
@@ -60,7 +60,6 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
         }
         // Acquire the running original from its admitted binding, and the
         // replacement from its recorded dispatch. Both must be live at the adapter.
-        let started = Instant::now();
         let Some(grant) = self
             .grants
             .committed_grant(scope, CustodyRequest::Operation(claim))
@@ -74,10 +73,7 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
             .await
             .and_then(|status| status.ready_process_identity())
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let valid_until = grant
-            .until
-            .min(started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS));
-        if observed != grant.target.runtime || Instant::now() >= valid_until {
+        if observed != grant.target.runtime || Instant::now() >= grant.until {
             return Ok(None);
         }
         Ok(Some(SandboxOperationAuthority::Receiver(
@@ -91,7 +87,6 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
                         epoch: grant.target.epoch,
                     },
                 },
-                valid_until,
             },
         )))
     }

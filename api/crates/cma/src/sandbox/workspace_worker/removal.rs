@@ -353,7 +353,7 @@ impl WorkspaceWorker {
                         .remove_workspace(&runtime, &request),
                 )
                 .await
-                .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
+                .unwrap_or_else(|| Err(super::owner::owner_mismatch()))
         })
         .await;
         let reply = match reply {

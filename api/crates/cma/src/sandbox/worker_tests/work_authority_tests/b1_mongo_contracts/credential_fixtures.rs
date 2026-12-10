@@ -64,7 +64,6 @@ impl SandboxReceiverCustody for ActiveCredentialReceiver {
             receiver: ConfirmedSandboxReceiver {
                 handle: layer3_adapter::RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement,
-                valid_until: tokio::time::Instant::now() + std::time::Duration::from_secs(5),
             },
         }))
     }

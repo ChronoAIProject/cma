@@ -19,26 +19,10 @@ use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::Instant;
 
-pub(in crate::sandbox::worker_tests) fn retained_fixture_scope<'a, F: Future + 'a>(
-    store: &'a MongoSandboxStore,
-    claim: &'a OperationContext,
-    provider_version: &'a str,
-    effect: F,
-) -> impl Future<Output = F::Output> + 'a {
-    retained_fixture_scope_with_validity(
-        store,
-        claim,
-        provider_version,
-        Duration::from_secs(1),
-        effect,
-    )
-}
-
-async fn retained_fixture_scope_with_validity<F: Future>(
+pub(in crate::sandbox::worker_tests) async fn retained_fixture_scope<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
     provider_version: &str,
-    valid_for: Duration,
     effect: F,
 ) -> F::Output {
     let store = Arc::new(store.clone());
@@ -100,9 +84,8 @@ async fn retained_fixture_scope_with_validity<F: Future>(
     } else {
         None
     };
-    let custody = Arc::new(TimedRetainedFixtureReceiver {
+    let custody = Arc::new(RetainedFixtureReceiver {
         store: store.clone(),
-        valid_for,
     });
     with_fixture_receiver_scope(store, claim, routing, custody, stopped, effect)
         .await
@@ -112,28 +95,15 @@ async fn retained_fixture_scope_with_validity<F: Future>(
 
 /// Direct batch fixtures start after a synthetic provider Resume. Reserve
 /// its original exact permit so receiver confirmation exercises production.
-pub(in crate::sandbox::worker_tests) fn retained_dispatch_fixture_scope<'a, F: Future + 'a>(
-    store: &'a MongoSandboxStore,
-    claim: &'a OperationContext,
-    effect: F,
-) -> impl Future<Output = F::Output> + 'a {
-    retained_dispatch_fixture_scope_with_validity(store, claim, Duration::from_secs(1), effect)
-}
-
-/// Same as `retained_dispatch_fixture_scope`, with a caller-specified receiver
-/// confirmation window for scenarios that hold the reply past a short lease.
-pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope_with_validity<
-    F: Future,
->(
+pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
-    valid_for: Duration,
     effect: F,
 ) -> F::Output {
     if let Some(sandbox) = store.read_revive_unlaunched_source(claim).await.unwrap() {
         record_resume_permit(store, claim, &sandbox).await;
     }
-    retained_fixture_scope_with_validity(store, claim, "fixture-version", valid_for, effect).await
+    retained_fixture_scope(store, claim, "fixture-version", effect).await
 }
 
 async fn record_resume_permit(
@@ -236,14 +206,8 @@ pub(super) struct RetainedFixtureReceiver {
     pub(super) store: Arc<MongoSandboxStore>,
 }
 
-struct TimedRetainedFixtureReceiver {
-    store: Arc<MongoSandboxStore>,
-    valid_for: Duration,
-}
-
 async fn confirm_fixture_operation(
     store: &MongoSandboxStore,
-    valid_for: Duration,
     scope: &WorkScope<'_>,
     claim: &OperationContext,
 ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
@@ -292,7 +256,6 @@ async fn confirm_fixture_operation(
                     instance_id: claim.lease.owner_member.clone(),
                 },
             },
-            valid_until: Instant::now() + valid_for,
         },
     )))
 }
@@ -304,17 +267,6 @@ impl SandboxReceiverCustody for RetainedFixtureReceiver {
         scope: &WorkScope<'_>,
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        confirm_fixture_operation(&self.store, Duration::from_secs(1), scope, claim).await
-    }
-}
-
-#[async_trait::async_trait]
-impl SandboxReceiverCustody for TimedRetainedFixtureReceiver {
-    async fn confirm_operation(
-        &self,
-        scope: &WorkScope<'_>,
-        claim: &OperationContext,
-    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        confirm_fixture_operation(&self.store, self.valid_for, scope, claim).await
+        confirm_fixture_operation(&self.store, scope, claim).await
     }
 }
