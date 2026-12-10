@@ -1,0 +1,144 @@
+name: Workspace setup finality qualification
+on:
+  push:
+    branches: [diag/workspace-setup-qualification]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: a7822021125a37e91333e1de7c37d57485d73c6c
+  COMPILER: rust:1.96.1-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e04d3dda08a479
+  BASE_TAG: manual-20261210-26fd80696b95
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    name: Unit controls (${{ matrix.version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: before
+            revision: d2c4a47340c59db4c057327d924ec08b121408ef
+          - version: after
+            revision: a7822021125a37e91333e1de7c37d57485d73c6c
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ matrix.revision }}
+          path: subject
+          persist-credentials: false
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Compile the Layer 4 test binary
+        run: |
+          mkdir "$RUNNER_TEMP/test-target"
+          docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE/subject,dst=/source,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/test-target,dst=/out" -w /source/api \
+            -e CARGO_TARGET_DIR=/out -e CARGO_PROFILE_TEST_DEBUG=0 -e CARGO_INCREMENTAL=0 \
+            "$COMPILER" sh -ec 'apk add --no-cache musl-dev && cargo test -j2 --locked -p layer4-runtime --bin layer4-runtime --no-run --message-format=json-render-diagnostics >/out/build.jsonl'
+          binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="layer4-runtime" and .profile.test and .executable!=null) | .executable' "$RUNNER_TEMP/test-target/build.jsonl")
+          test -n "$binary"
+          sudo install -m0755 "$RUNNER_TEMP/test-target/${binary#/out/}" "$RUNNER_TEMP/test-bin"
+      - name: Run the named controls and classify the 17 tests under PID 1
+        run: |
+          base="ghcr.io/chronoaiproject/cma-runtime:$BASE_TAG"
+          docker pull --quiet "$base"
+          fixture=$(docker inspect --format '{{.Id}}' "$base")
+          bash .github/scripts/diag-workspace-units.sh "$RUNNER_TEMP/test-bin" "$fixture" "${{ matrix.version }}" "$GITHUB_WORKSPACE/subject"
+
+  release-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Build the candidate runtime with the release compiler
+        run: |
+          mkdir "$RUNNER_TEMP/runtime-release"
+          docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE/api,dst=/build,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/runtime-release,dst=/out" -w /build -e CARGO_TARGET_DIR=/out \
+            -e CHRONO_BUILD=setup-finality -e CHRONO_BUILD_SHA="$CANDIDATE" "$COMPILER" \
+            sh -ec 'apk add --no-cache musl-dev && cargo build -j2 --release --locked -p layer4-runtime --bin layer4-runtime'
+          sha256sum "$RUNNER_TEMP/runtime-release/release/layer4-runtime"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: layer4-release
+          path: ${{ runner.temp }}/runtime-release/release/layer4-runtime
+          if-no-files-found: error
+          retention-days: 2
+
+  canary:
+    name: Image campaign (${{ matrix.profile }})
+    needs: release-binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            package: cma-runtime
+          - profile: omarchy
+            package: cma-runtime-omarchy
+    env:
+      CMA_RUNTIME_EVIDENCE_PROFILE: ${{ matrix.profile }}
+      IMAGE: workspace-qualification:${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: layer4-release
+          path: ${{ runner.temp }}/context
+      - name: Prepare hosted capacity
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
+      - name: Assemble the existing profile with the candidate release executable
+        id: image
+        run: |
+          base="ghcr.io/chronoaiproject/${{ matrix.package }}:$BASE_TAG"
+          docker pull --quiet "$base"
+          pinned=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base")
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$base")
+          [[ "$revision" == 26fd80696b95* ]]
+          echo "Profile base $pinned"
+          cd "$RUNNER_TEMP/context"
+          sha256sum layer4-runtime
+          cat > Dockerfile <<'DOCKER'
+          ARG BASE
+          FROM ${BASE}
+          ARG SOURCE
+          LABEL org.opencontainers.image.revision="${SOURCE}" org.opencontainers.image.version="setup-finality"
+          COPY --chmod=0755 layer4-runtime /usr/local/bin/layer4-runtime
+          DOCKER
+          docker build --quiet --build-arg BASE="$pinned" --build-arg SOURCE="$CANDIDATE" -t "$IMAGE" .
+          docker image inspect --format 'Candidate image {{.Id}}' "$IMAGE"
+      - name: Run and independently verify the original image campaign
+        run: |
+          evidence="$RUNNER_TEMP/evidence.json"
+          status=0
+          node .github/scripts/runtime-image-evidence.mjs run "$IMAGE" "$CANDIDATE" "$evidence" | tee "$RUNNER_TEMP/campaign.out" || status=$?
+          jq -c '{result,cleanup,image:.image.Id}' "$evidence"
+          test "$status" -eq 0
+          grep -Fxq 'Runtime image contract and exact cleanup passed' "$RUNNER_TEMP/campaign.out"
+          node .github/scripts/runtime-image-evidence.mjs verify "$IMAGE" "$CANDIDATE" "$evidence"
+      - name: Check first, replay and fresh Workspace beside the install service
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: bash .github/scripts/diag-workspace-continuity.sh "$IMAGE"
