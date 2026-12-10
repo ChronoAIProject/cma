@@ -1,11 +1,11 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
+const { randomBytes } = require("node:crypto");
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
+const { operationId, supervisorFixture } = require("./supervisor_fixture.cjs");
 const { bridgePath, names, processRpc, stop, fixture } = require("./native_tools_fixture.cjs");
 
 test("pinned Codex keeps exact native tool names through live key rotation and conversation reload", { timeout: 120000 }, async () => {
@@ -17,16 +17,8 @@ test("pinned Codex keeps exact native tool names through live key rotation and c
   const server = await fixture();
   let runtime;
   let bridge;
-  const controlOrigin = "http://127.0.0.1:19090";
+  const supervisor = supervisorFixture("http://127.0.0.1:19090", "native-tools-fixture");
   const credential = () => randomBytes(32).toString("hex");
-  const control = async (frame) => {
-    const response = await fetch(controlOrigin + "/runtime/control", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(frame),
-      signal: AbortSignal.timeout(10000), redirect: "error",
-    });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
   const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
   const connect = async () => {
     bridge = processRpc(process.execPath, [program], {
@@ -47,36 +39,36 @@ test("pinned Codex keeps exact native tool names through live key rotation and c
       cwd: directory, detached: true, stdio: ["ignore", "ignore", "ignore"],
       env: { PATH: process.env.PATH, TMPDIR: directory, CHRONO_RUNTIME_HOME: runtimeHome,
         CHRONO_RUNTIME_STATE_ROOT: join(directory, "state"), CHRONO_SANDBOX_ID: "native-tools-fixture",
-        CHRONO_RUNTIME_GENERATION: "1", CHRONO_RUNTIME_BIND: "127.0.0.1:19090",
+        CHRONO_RUNTIME_HOME_IDENTITY: supervisor.homeIdentity, CHRONO_RUNTIME_GENERATION: "1", CHRONO_RUNTIME_BIND: "127.0.0.1:19090",
         CHRONO_TOOL_PROXY_URL: server.origin + "/mcp" },
     });
-    for (let attempt = 0; ; attempt++) {
-      try { const response = await fetch(controlOrigin + "/ready", { signal: AbortSignal.timeout(1000) }); assert.equal(response.status, 200); break; }
-      catch { assert(attempt < 40, "runtime did not start"); await delay(100); }
-    }
-    const parts = [Buffer.from("chrono.install.request.v2\0")];
-    for (const value of [30, 60]) { const bytes = Buffer.alloc(8); bytes.writeBigUInt64BE(BigInt(value)); parts.push(bytes); }
-    for (const value of [4096, 0]) { const bytes = Buffer.alloc(4); bytes.writeUInt32BE(value); parts.push(bytes); }
-    const digest = createHash("sha256").update(Buffer.concat(parts)).digest("hex");
-    assert.equal((await control({ t: "install", operation_id: "native-tools-install", request_sha256: digest, commands: [], timeout_s: 30, total_timeout_s: 60, output_limit: 4096 })).t, "install");
-    // Legacy runtime scratch belongs to this fixture and must leave the image
-    // with its cleanup, including the durable installation receipt.
+    await supervisor.ready();
+    server.state.expectedCredential = credential();
+    await supervisor.bootstrap(server.state.expectedCredential);
     const installed = JSON.parse(readFileSync(join(directory, "cma-checkpoints/runtime-state/install-v2.json"), "utf8"));
     assert.equal(installed.sandbox_id, "native-tools-fixture");
     assert.equal(installed.state, "completed");
-    const deliver = async (generation) => {
-      server.state.expectedCredential = credential();
-      assert.equal((await control({ t: "credential", operation_id: "native-tools-key-" + generation,
-        value: server.state.expectedCredential, custody_generation: generation })).installed, true);
-      assert.equal((await control({ t: "tool_proxy_status", sandbox_id: "native-tools-fixture", generation: 1,
-        endpoint: server.origin + "/mcp", credential_generation: generation })).t, "tool_proxy_status");
+    const checkProxy = async (generation) => {
+      const status = await supervisor.post("/runtime/control", { t: "tool_proxy_status",
+        sandbox_id: "native-tools-fixture", generation: 1, endpoint: server.origin + "/mcp",
+        credential_generation: generation });
+      assert.equal(status.t, "tool_proxy_status");
     };
-    await deliver(1);
+    await checkProxy(1);
     await connect();
     const created = await bridge.call("session/new", { cwd: directory, mcpServers: tools });
     assert.equal(typeof created.sessionId, "string");
     for (let phase = 0; phase < 3; phase++) {
-      if (phase === 1) await deliver(2);
+      if (phase === 1) {
+        server.state.expectedCredential = credential();
+        const request = { rt_op_id: operationId("rotate-key-2"),
+          credential: { value: server.state.expectedCredential, custody_generation: 2 } };
+        const rotated = await supervisor.post("/runtime/control", { t: "rotate_credential",
+          d: supervisor.envelope(request, { fence: 2 }) });
+        assert.equal(rotated.t, "rotate_credential");
+        assert.equal(rotated.d.receipt.installed, true);
+        await checkProxy(2);
+      }
       if (phase === 2) {
         await bridge.close(); await connect();
         await bridge.call("session/load", { sessionId: created.sessionId, cwd: directory, mcpServers: tools });
