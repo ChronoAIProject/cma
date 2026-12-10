@@ -136,8 +136,9 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     const onAction = vi.fn();
     const items = repeatedWorkspacesFixture();
 
-    renderTree({ view: 'sandbox', items, onAction });
+    renderTree({ view: 'sandbox', items, onAction, groupDirectories: true });
 
+    const created = `Created ${new Date('2026-09-06T00:00:00Z').toLocaleString()}`;
     const pausedTree = screen.getByRole('tree', { name: 'Paused sandboxes' });
     const disclosureButtons = within(pausedTree).getAllByRole('button', {
       name: /^Collapse \/home\/cma\/workspace/,
@@ -146,9 +147,9 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     const disclosureNames = disclosureButtons.map((button) => button.getAttribute('aria-label'));
     expect(new Set(disclosureNames).size).toBe(3);
     expect(disclosureNames).toEqual([
-      'Collapse /home/cma/workspace, New task sandbox, ID ce74e6',
-      'Collapse /home/cma/workspace, New task sandbox, ID 9912ab',
-      'Collapse /home/cma/workspace, Review Sandbox, ID 4455ff',
+      `Collapse /home/cma/workspace, New task sandbox, ${created}`,
+      `Collapse /home/cma/workspace, New task sandbox, ${created}, item 2`,
+      `Collapse /home/cma/workspace, Review Sandbox, ${created}`,
     ]);
 
     const workspaceRows = [
@@ -163,14 +164,16 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     const rowButtonNames = rowButtons.map((button) => button.textContent);
     expect(new Set(rowButtonNames).size).toBe(3);
 
-    for (const [index, shortId] of ['ce74e6', '9912ab', '4455ff'].entries()) {
+    for (const index of workspaceRows.keys()) {
       const row = workspaceRows[index]!;
       const visibleName = row.querySelector('.tree-row__name');
       expect(visibleName).toHaveTextContent('/home/cma/workspace');
       expect(visibleName).toHaveAttribute('title', '/home/cma/workspace');
 
       const expectedSuffix =
-        index === 2 ? `Review Sandbox, ID ${shortId}` : `New task sandbox, ID ${shortId}`;
+        index === 2
+          ? `Review Sandbox, ${created}`
+          : `New task sandbox, ${created}${index === 1 ? ', item 2' : ''}`;
       const optionsButton = within(row).getByRole('button', {
         name: `Options for /home/cma/workspace, ${expectedSuffix}`,
       });
@@ -181,7 +184,7 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     }
 
     // Unique Workspace path stays concise.
-    const liveTree = screen.getByRole('tree', { name: 'Live sandboxes' });
+    const liveTree = screen.getByRole('tree', { name: 'Active sandboxes' });
     expect(
       within(liveTree).getByRole('button', { name: 'Collapse /home/cma/unique-repo' }),
     ).toBeInTheDocument();
@@ -196,7 +199,7 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     expect(screen.getByText('Gamma task')).toBeVisible();
     expect(
       within(pausedTree).getByRole('button', {
-        name: 'Expand /home/cma/workspace, New task sandbox, ID ce74e6',
+        name: `Expand /home/cma/workspace, New task sandbox, ${created}`,
       }),
     ).toHaveAttribute('aria-expanded', 'false');
 
@@ -210,12 +213,12 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
 
     // Options menu association and Escape focus-return stay intact.
     const secondOptions = within(pausedTree).getByRole('button', {
-      name: 'Options for /home/cma/workspace, New task sandbox, ID 9912ab',
+      name: `Options for /home/cma/workspace, New task sandbox, ${created}, item 2`,
     });
     await user.click(secondOptions);
     expect(
       screen.getByRole('menu', {
-        name: 'Actions for /home/cma/workspace, New task sandbox, ID 9912ab',
+        name: `Actions for /home/cma/workspace, New task sandbox, ${created}, item 2`,
       }),
     ).toBeVisible();
     await user.keyboard('{Escape}');
@@ -234,8 +237,8 @@ describe('Environments tree workspace disambiguation (#4861)', () => {
     const links = screen.getAllByRole('link', { name: /^\/home\/cma\/workspace/ });
     expect(links).toHaveLength(2);
     expect(new Set(links.map((link) => link.textContent)).size).toBe(2);
-    expect(links[0]!.textContent).toContain('ID ce74e6');
-    expect(links[1]!.textContent).toContain('ID 9912ab');
+    expect(links[0]).toHaveAccessibleName(/New task sandbox, Created/);
+    expect(links[1]).toHaveAccessibleName(/New task sandbox, Created.+item 2/);
   });
 });
 
@@ -252,10 +255,10 @@ describe('Nested resource disclosure semantics (#4877)', () => {
       })),
     }));
 
-    const view = renderTree({ view: 'sandbox', items });
+    const view = renderTree({ view: 'sandbox', items, groupDirectories: true });
 
     // 1. Status section disclosure
-    const statusButton = screen.getByRole('button', { name: 'Collapse Live sandboxes' });
+    const statusButton = screen.getByRole('button', { name: 'Collapse Active sandboxes' });
     expect(statusButton).toHaveAttribute('aria-expanded', 'true');
     const statusRegion = controlledRegion(statusButton);
     expect(statusRegion).not.toHaveAttribute('hidden');
@@ -385,28 +388,19 @@ describe('Nested resource disclosure semantics (#4877)', () => {
     const shared = sharedFixture();
 
     render(<SandboxTree client={shared.sdk} organization="org_research" onNavigate={vi.fn()} />);
-    await screen.findByRole('link', { name: new RegExp(sharedAgent.title) });
+    await user.click(await screen.findByRole('button', { name: `Expand ${sharedSandbox.name}` }));
+    const agent = await screen.findByRole('link', { name: new RegExp(sharedAgent.title) });
+    expect(agent.closest('[role="treeitem"]')).toHaveAttribute('aria-level', '2');
+    expect(
+      screen.queryByRole('link', { name: new RegExp(sharedWorkspace.name) }),
+    ).not.toBeInTheDocument();
 
-    const groupButton = screen.getByRole('button', { name: 'Collapse Live sandboxes' });
+    const groupButton = screen.getByRole('button', { name: 'Collapse Active sandboxes' });
     const sandboxButton = screen.getByRole('button', { name: `Collapse ${sharedSandbox.name}` });
-    const workspaceButton = screen.getByRole('button', {
-      name: `Collapse ${sharedWorkspace.name}`,
-    });
-
-    for (const button of [groupButton, sandboxButton, workspaceButton]) {
+    for (const button of [groupButton, sandboxButton]) {
       expect(button).toHaveAttribute('aria-expanded', 'true');
       expect(controlledRegion(button)).not.toHaveAttribute('hidden');
     }
-
-    await user.click(workspaceButton);
-    const collapsedWorkspace = screen.getByRole('button', {
-      name: `Expand ${sharedWorkspace.name}`,
-    });
-    expect(collapsedWorkspace).toHaveAttribute('aria-expanded', 'false');
-    expect(controlledRegion(collapsedWorkspace)).toHaveAttribute('hidden');
-    expect(
-      screen.queryByRole('link', { name: new RegExp(sharedAgent.title) }),
-    ).not.toBeInTheDocument();
 
     await user.click(sandboxButton);
     const collapsedSandbox = screen.getByRole('button', { name: `Expand ${sharedSandbox.name}` });
@@ -414,7 +408,7 @@ describe('Nested resource disclosure semantics (#4877)', () => {
     expect(controlledRegion(collapsedSandbox)).toHaveAttribute('hidden');
 
     await user.click(groupButton);
-    const collapsedGroup = screen.getByRole('button', { name: 'Expand Live sandboxes' });
+    const collapsedGroup = screen.getByRole('button', { name: 'Expand Active sandboxes' });
     expect(collapsedGroup).toHaveAttribute('aria-expanded', 'false');
     expect(controlledRegion(collapsedGroup)).toHaveAttribute('hidden');
   });

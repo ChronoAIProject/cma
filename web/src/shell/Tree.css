@@ -465,3 +465,14 @@ body:not([data-ds-dark-theme])
     animation: none;
   }
 }
+
+.tree-row__quick-actions {
+  display: none;
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tree-row:is(:hover, :focus-within) .tree-row__quick-actions {
+    display: inline-flex;
+  }
+}

@@ -1,3 +1,4 @@
+import { expandTreeFixtures } from './Tree.test-support';
 import '../test/connectedAccounts';
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -91,6 +92,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         <App current={sandbox} />
       </CmaClientProvider>
     );
+    expandTreeFixtures('lifecycle-viewer', ['group:paused', 'sandbox:sbx_1']);
     const view = render(draw());
     const link = screen.getByRole('link', { name: /Agent one/ });
     expect(link).toHaveAttribute('href', '/agents/agt_1');

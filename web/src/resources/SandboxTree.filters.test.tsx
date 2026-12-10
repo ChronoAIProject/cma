@@ -161,7 +161,8 @@ it.each([true, false])(
       (await screen.findByRole('treeitem', { name: new RegExp(name) })).querySelector(
         '.tree-row__state',
       );
-    expect(await rowStatus(workspace.name)).toHaveTextContent('Updating runtime');
+    await userEvent.click(await screen.findByRole('button', { name: `Expand ${sandbox.name}` }));
+    expect(await rowStatus(sandbox.name)).toHaveTextContent('Updating runtime');
     expect(await rowStatus('ready conversation')).toHaveTextContent('Updating runtime');
     expect(await rowStatus('stopped conversation')).toHaveTextContent('Stopped');
 
@@ -173,7 +174,9 @@ it.each([true, false])(
     );
     await screen.findByText('No Sandboxes match Updating runtime on this page.');
     view.rerender(<SandboxTree {...props} statusFilter="active" />);
-    expect(await rowStatus(workspace.name)).toHaveTextContent('Ready');
+    expect(
+      screen.queryByRole('treeitem', { name: new RegExp(workspace.name) }),
+    ).not.toBeInTheDocument();
     expect(await rowStatus('ready conversation')).toHaveTextContent('Ready');
     expect(await rowStatus('stopped conversation')).toHaveTextContent('Stopped');
   },
@@ -223,10 +226,11 @@ it.each([true, false])(
       onNavigate: vi.fn(),
     };
     const view = render(<SandboxTree {...props} />);
-    const live = await screen.findByRole('tree', { name: 'Live sandboxes' });
+    const live = await screen.findByRole('tree', { name: 'Active sandboxes' });
     await waitFor(() => expect(live).not.toHaveAttribute('aria-busy'));
     const liveNames = within(live)
       .getAllByRole('treeitem')
+      .filter((item) => item.querySelector('.tree-row__state')?.textContent === 'Live')
       .map((item) => item.textContent);
     expect(liveNames).toHaveLength(shared ? 2 : 1);
     view.rerender(<SandboxTree {...props} statusFilter="active" />);
@@ -267,7 +271,7 @@ it('keeps sandbox access pending until enrichment settles and shows unavailable 
     },
   });
   render(<SandboxTree client={client} shared onNavigate={vi.fn()} />);
-  const tree = await screen.findByRole('tree', { name: 'Live sandboxes' });
+  const tree = await screen.findByRole('tree', { name: 'Active sandboxes' });
   await waitFor(() => expect(pending.size).toBe(2));
 
   expect(tree).toHaveAttribute('aria-busy', 'true');

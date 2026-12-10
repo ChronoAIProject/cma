@@ -86,7 +86,7 @@ it('excludes parked runtime updates from rotating and reviving filters while kee
   expect(
     all.groups.find((group) => group.id === 'needs_attention')?.items.map((s) => s.id),
   ).toEqual(['sbx-parked-rot', 'sbx-parked-rev', 'sbx-failed']);
-  expect(all.groups.find((group) => group.id === 'changing')?.items.map((s) => s.id)).toEqual([
+  expect(all.groups.find((group) => group.id === 'active')?.items.map((s) => s.id)).toEqual([
     'sbx-active-rot',
     'sbx-active-rev',
   ]);
