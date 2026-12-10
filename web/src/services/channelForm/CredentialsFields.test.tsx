@@ -109,7 +109,7 @@ it('uses distinct Channel HMAC and Agent provider credential groups for managed 
   fireEvent.click(screen.getByRole('option', { name: 'Fixture bot' }));
   enterChannelField('Channel name', 'Managed webhook');
   nextStudioStep();
-  fireEvent.click(screen.getByRole('button', { name: 'Destination 1 type' }));
+  fireEvent.click(screen.getByLabelText('Destination 1 type', { selector: 'button' }));
   fireEvent.click(screen.getByRole('option', { name: 'Result webhook' }));
 
   expect(screen.queryByRole('group', { name: 'Private credentials' })).not.toBeInTheDocument();

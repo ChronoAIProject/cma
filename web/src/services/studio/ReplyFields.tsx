@@ -99,6 +99,7 @@ export function ReplyFields({
             <Section key={index} title={`Reply destination ${index + 1}`}>
               <Choice
                 {...field(`${path}/type`, `Destination ${index + 1} type`)}
+                includeValueInName
                 path={path}
                 options={types.map((option) => {
                   const used = sinkTypeUsedBy(sinks.items, index, option.value);
