@@ -83,6 +83,13 @@
 .channel-form-section:focus {
   outline: none;
 }
+@media (max-width: 600px) {
+  .studio-wizard__body > .channel-form-section {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+}
 .channel-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
