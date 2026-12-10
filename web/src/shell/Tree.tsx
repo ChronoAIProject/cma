@@ -124,7 +124,6 @@ export function Tree({
           agentListAction(status, sandbox, task),
           observation?.label ?? statusLabel(effectiveStatus),
           32,
-          sandbox.color,
         )}
         route={{ kind: 'agent', agentId: agent.id }}
         selected={route.kind === 'agent' && route.agentId === agent.id}

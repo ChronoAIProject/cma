@@ -304,15 +304,6 @@ body:not([data-ds-dark-theme])
   flex: none;
 }
 
-.tree-row__signal-color {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-end: 0;
-  inline-size: var(--space-1);
-  block-size: var(--space-1);
-  border-radius: 50%;
-}
-
 .tree-row__age {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
