@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ca7e790f406b018bfa1fcf80b8091c61e0ab912e
+          ref: d1919cf5b2e38eef7b6194d7a71394560b1ad030
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -35,8 +35,8 @@ jobs:
         id: build
         if: always() && !cancelled()
         env:
-          CHRONO_BUILD: git-ca7e790f406b
-          CHRONO_BUILD_SHA: ca7e790f406b018bfa1fcf80b8091c61e0ab912e
+          CHRONO_BUILD: git-d1919cf5b2e3
+          CHRONO_BUILD_SHA: d1919cf5b2e38eef7b6194d7a71394560b1ad030
           CHRONO_BUILD_ARTIFACT: promotable
         run: npm run build
       - name: Install pinned browser
@@ -61,3 +61,11 @@ jobs:
       - name: Settings draft and conflict journeys
         if: always() && steps.browser.outcome == 'success'
         run: npx playwright test --config e2e/ui-primitives.config.ts s3f-07.check.ts s2b-03a.check.ts --project chromium --reporter=list
+      - name: Spend controls and cloud settings deep links
+        if: always() && steps.browser.outcome == 'success'
+        run: |
+          npx playwright test --config e2e/spend-controls.config.ts
+          npx playwright test --config e2e/spend-cloud.config.ts
+      - name: Spend policy focus recovery
+        if: always() && steps.browser.outcome == 'success'
+        run: npx playwright test --config e2e/ui-primitives.config.ts focus-recovery-pages.check.ts --grep 'spend policy removal' --project chromium --reporter=list
