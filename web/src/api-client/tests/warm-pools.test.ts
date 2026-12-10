@@ -34,6 +34,8 @@ describe('native warm pool controls', () => {
       });
       const list = await t.client.admin.listWarmPools();
       expect(list.default_config_sha256).toBeUndefined();
+      expect(list.default_selectable_pool_id).toBeUndefined();
+      expect(list.machine_selectable_pool_id).toBeUndefined();
       expect(list.machine_image).toBeUndefined();
       expect(list.items).toEqual(items);
       expect(list.items[0]?.config_sha256).toBeUndefined();
@@ -51,10 +53,14 @@ describe('native warm pool controls', () => {
       default_config_sha256: 'd'.repeat(64),
       available: true,
       machine_image: 'registry/desktop',
+      default_selectable_pool_id: null,
+      machine_selectable_pool_id: desktop.id,
     };
     t.answer(inventory);
     const list = await t.client.admin.listWarmPools();
     expect(list.machine_image).toBe('registry/desktop');
+    expect(list.default_selectable_pool_id).toBeNull();
+    expect(list.machine_selectable_pool_id).toBe(desktop.id);
     expect(list.items.map((item) => item.machine)).toEqual([false, true]);
     t.answer({ ...inventory, machine_image: null });
     expect((await t.client.admin.listWarmPools()).machine_image).toBeNull();
@@ -186,6 +192,12 @@ describe('native warm pool controls', () => {
   });
   it('refuses unsafe numeric targets and missing replay keys before HTTP', () => {
     const t = transport();
+    expect(() =>
+      t.client.admin.configureWarmPool(
+        { runtime: 'machine', cpu_millis: 2000, memory_mib: 4096, target_replicas: 0 },
+        { idempotencyKey: 'zero-create' },
+      ),
+    ).toThrow(ValidationError);
     expect(() =>
       t.client.admin.configureWarmPool(
         { cpu_millis: 1000, memory_mib: 1024, target_replicas: 1001 },

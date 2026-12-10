@@ -87,8 +87,6 @@ export function WarmPoolRow({
   pool,
   previousRuntime = false,
   currentDefault = false,
-  defaultConfiguration = false,
-  matchingSize = false,
   runtimeVersion,
   disambiguator,
   onChanged,
@@ -97,8 +95,6 @@ export function WarmPoolRow({
   readonly pool: WarmPoolView;
   readonly previousRuntime?: boolean;
   readonly currentDefault?: boolean;
-  readonly defaultConfiguration?: boolean;
-  readonly matchingSize?: boolean;
   readonly runtimeVersion?: string | undefined;
   readonly disambiguator?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
@@ -256,12 +252,8 @@ export function WarmPoolRow({
             <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
           ) : null}
           {currentDefault ? (
-            <span className="warm-pool-tag">Used for new default-size Agents</span>
+            <span className="warm-pool-tag">Default pool for new Agents</span>
           ) : null}
-          {!currentDefault && defaultConfiguration ? (
-            <span className="warm-pool-tag">Default configuration</span>
-          ) : null}
-          {matchingSize ? <span className="warm-pool-tag">For matching size</span> : null}
           {pool.config_sha256 ? (
             <details className="warm-pool-config">
               <summary aria-label={`Pool configuration — ${poolLabel}`}>Pool configuration</summary>
@@ -326,7 +318,11 @@ export function WarmPoolRow({
             ) : (
               <div className="warm-pool-row-actions">
                 <span className="warm-pool-action-status">
-                  {pool.retirement_status === 'drained' ? 'Drained' : 'Retiring'}
+                  {pool.retirement_status === 'drained'
+                    ? 'Drained'
+                    : pool.status === 'disabled' && !pool.retirement_status
+                      ? 'Disabled'
+                      : 'Retiring'}
                 </span>
                 <Button
                   size="sm"

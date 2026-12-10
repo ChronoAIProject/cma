@@ -55,6 +55,9 @@ export const warmPoolList = object({
   /** Configured shared desktop image; null when none is configured, absent from older servers. */
   machine_image: optional(nullable(text)),
   machine_config_sha256: optional(nullable(text)),
+  /** A selected pool can have no ready spares. Only explicit null denotes an empty slot. */
+  default_selectable_pool_id: optional(nullable(text)),
+  machine_selectable_pool_id: optional(nullable(text)),
   default_claim_pool_id: optional(nullable(text)),
   machine_claim_pool_id: optional(nullable(text)),
   default_capacity_pool_id: optional(nullable(text)),
@@ -64,6 +67,7 @@ export const warmPoolList = object({
 export type WarmPoolList = Output<typeof warmPoolList>;
 
 export interface ConfigureWarmPoolBody {
+  readonly runtime?: 'standard' | 'machine';
   readonly cpu_millis: number;
   readonly memory_mib: number;
   readonly target_replicas: number;
@@ -91,6 +95,9 @@ export function validateWarmPoolTarget(body: ConfigureWarmPoolBody | ResizeWarmP
   )
     throw new ValidationError('target_replicas must be an integer between 0 and 1000');
   if ('cpu_millis' in body) {
+    if (body.target_replicas === 0) throw new ValidationError('a new pool needs a positive target');
+    if (body.runtime !== undefined && body.runtime !== 'standard' && body.runtime !== 'machine')
+      throw new ValidationError('unknown warm pool runtime');
     for (const value of [body.cpu_millis, body.memory_mib])
       if (!Number.isInteger(value) || value < 1 || value > 1_048_576)
         throw new ValidationError(

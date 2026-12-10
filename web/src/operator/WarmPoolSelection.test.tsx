@@ -43,13 +43,25 @@ it('shows the selected pool at its real size even with no claimable spare', asyn
 
 it('treats only explicit empty slots on an available inventory as permission to create', async () => {
   const client = operatorClient();
-  const { default_selectable_pool_id: _selected, ...older } = inventory;
+  const older = {
+    items: inventory.items,
+    available: true,
+    default_image: warmPool.image,
+    default_cpu_millis: 1000,
+    default_memory_mib: 4096,
+    machine_image: desktop.image,
+    machine_selectable_pool_id: desktop.id,
+  };
   client.admin.listWarmPools.mockResolvedValue(older);
   render(<WarmPools client={client} />);
   await screen.findByText('Active pool unknown.');
   expect(screen.queryByText('Configure a warm pool')).toBeNull();
 
-  client.admin.listWarmPools.mockResolvedValue({ ...inventory, available: false, default_selectable_pool_id: null });
+  client.admin.listWarmPools.mockResolvedValue({
+    ...inventory,
+    available: false,
+    default_selectable_pool_id: null,
+  });
   await userEvent.click(screen.getByRole('button', { name: 'Refresh pools' }));
   await screen.findByText(/Warm pool capacity is currently unavailable/);
   expect(screen.queryByText('Configure a warm pool')).toBeNull();
@@ -60,7 +72,9 @@ it('addresses an empty desktop slot and refreshes the winner after a concurrent 
   const user = userEvent.setup();
   const empty = { ...inventory, items: [selected], machine_selectable_pool_id: null };
   client.admin.listWarmPools.mockResolvedValueOnce(empty).mockResolvedValue(inventory);
-  client.admin.configureWarmPool.mockRejectedValueOnce(new ApiError(409, 'Conflict', 'warm_pool_active'));
+  client.admin.configureWarmPool.mockRejectedValueOnce(
+    new ApiError(409, 'Conflict', 'warm_pool_active'),
+  );
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));
   const form = within(screen.getByRole('button', { name: 'Save pool target' }).closest('form')!);
@@ -75,4 +89,37 @@ it('addresses an empty desktop slot and refreshes the winner after a concurrent 
   await screen.findByText('Disable the current pool first.');
   await waitFor(() => expect(screen.queryByText('Configure a warm pool')).toBeNull());
   expect(await screen.findByText('New Agents use 1000 millicores / 4096 MiB.')).toBeVisible();
+});
+
+it('selects the runtime on Create when both slots are empty and reads the new default', async () => {
+  const client = operatorClient();
+  const user = userEvent.setup();
+  const empty = {
+    ...inventory,
+    items: [disabled],
+    default_selectable_pool_id: null,
+    machine_selectable_pool_id: null,
+  };
+  const created = { ...desktop, id: 'new-desktop', cpu_millis: 3000, memory_mib: 8192 };
+  client.admin.listWarmPools.mockResolvedValueOnce(empty).mockResolvedValue({
+    ...empty,
+    items: [disabled, created],
+    machine_selectable_pool_id: created.id,
+  });
+  client.admin.configureWarmPool.mockResolvedValue(created);
+  render(<WarmPools client={client} />);
+  await user.click(await screen.findByText('Configure a warm pool'));
+  await user.click(screen.getByRole('button', { name: /Runtime/i }));
+  await user.click(screen.getByRole('option', { name: 'Shared desktop runtime' }));
+  const form = within(screen.getByRole('button', { name: 'Save pool target' }).closest('form')!);
+  fireEvent.change(form.getByLabelText('CPU (millicores)'), { target: { value: '3000' } });
+  fireEvent.change(form.getByLabelText('Memory (MiB)'), { target: { value: '8192' } });
+  await user.click(form.getByRole('button', { name: 'Save pool target' }));
+  expect(client.admin.configureWarmPool).toHaveBeenCalledWith(
+    { runtime: 'machine', cpu_millis: 3000, memory_mib: 8192, target_replicas: 2 },
+    { idempotencyKey: expect.any(String) },
+  );
+  const machine = within(screen.getByRole('region', { name: 'Shared desktop runtime' }));
+  expect(await machine.findByText('New Agents use 3000 millicores / 8192 MiB.')).toBeVisible();
+  expect(machine.getByRole('spinbutton', { name: /^Ready Sandbox target/ })).toBeEnabled();
 });
