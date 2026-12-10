@@ -6,9 +6,10 @@ use crate::store::sandbox_transactions::ApplyError;
 use crate::store::workspace_admission::{commit, ApplyError as AdmissionError};
 use crate::store::workspaces::{read_workspace, workspace_document, workspace_replacement_fields};
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    SandboxEventKind, SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus,
+    Sandbox, SandboxEventKind, SandboxOrigin, SandboxStoreError, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -20,6 +21,7 @@ impl MongoSandboxStore {
         &self,
         session: &mut ClientSession,
         stored: &Document,
+        parent: &Sandbox,
         workspace: &Workspace,
     ) -> Result<Vec<SandboxEventKind>, ApplyError> {
         require_cold_workspace_pin(stored, workspace).map_err(ApplyError::Domain)?;
@@ -43,6 +45,25 @@ impl MongoSandboxStore {
         if let Some(row) = existing {
             self.finish_cold_workspace_reservation(session, &row, workspace)
                 .await?;
+            if let Some(filter) = Self::cold_bootstrap_agent_filter(parent, &workspace.id) {
+                // The reservation is visible during Bootstrap. Start its execution
+                // budget when this transaction publishes the Workspace Ready.
+                let at = workspace.ready_at.as_deref().ok_or_else(conflict)?;
+                let ready = mongodb::bson::DateTime::parse_rfc3339_str(at).map_err(|error| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                })?;
+                let budget = i64::try_from(MajorOpKind::StartAgent.hard_deadline().as_millis())
+                    .map_err(|_| conflict())?;
+                let deadline = ready
+                    .timestamp_millis()
+                    .checked_add(budget)
+                    .ok_or_else(conflict)?;
+                self.agents
+                    .update_one(filter, doc! {"$set": {"op_lease.deadline_at_ms": deadline}})
+                    .session(&mut *session)
+                    .await
+                    .map_err(ApplyError::Driver)?;
+            }
         } else {
             self.workspaces
                 .insert_one(workspace_document(workspace).map_err(ApplyError::Domain)?)
@@ -58,6 +79,24 @@ impl MongoSandboxStore {
             resolved_commit,
         });
         Ok(events)
+    }
+
+    pub(in crate::store) fn cold_bootstrap_agent_filter(
+        parent: &Sandbox,
+        workspace: &layer2_core::WorkspaceId,
+    ) -> Option<Document> {
+        let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
+            return None;
+        };
+        Some(doc! {
+            "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
+            "workspace_id": workspace.as_str(), "status": "starting",
+            "record.origin.type": "lifecycle", "record.origin.operation_id": operation_id,
+            "record.requested_stop_reason": Bson::Null, "work_lease_holder": Bson::Null,
+            "op_lease.op_id": operation_id, "op_lease.op_kind": "start_agent",
+            "op_lease.op_fence": 1_i64, "op_lease.phase": "executing",
+            "op_lease.owner_member": crate::store::agents::STARTUP_UNCLAIMED,
+        })
     }
 
     async fn finish_cold_workspace_reservation(

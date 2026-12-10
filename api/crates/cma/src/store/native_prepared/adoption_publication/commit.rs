@@ -243,7 +243,7 @@ impl CreatePublicationBody for CreatePublication<'_> {
         let mut events = match lineage {
             CreateSuccessLineage::Cold(workspace, _, _) => {
                 let mut events = store
-                    .publish_cold_workspace(session, &stored, workspace)
+                    .publish_cold_workspace(session, &stored, parent, workspace)
                     .await?;
                 events.extend(
                     super::super::super::admission::publish_additional_workspaces(
