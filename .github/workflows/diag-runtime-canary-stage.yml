@@ -19,7 +19,7 @@ defaults:
     shell: bash
 
 env:
-  FIX: 3595e9bd116cd4f695518688aa68d730aa9d04c5
+  FIX: 617d6ccc2ac34cadd6cdb2ec3ff1a7d293a4afbf
 
 jobs:
   script-tests:
