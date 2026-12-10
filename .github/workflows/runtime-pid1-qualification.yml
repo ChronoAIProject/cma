@@ -29,13 +29,17 @@ jobs:
           persist-credentials: false
       - name: Prepare compiler capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: "1.96.1"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: api
-          save-if: "false"
-      - name: Exercise early TERM in a Linux PID namespace
-        working-directory: api
-        run: cargo test --locked -p layer4-runtime --test startup_term pid1_handles_term_during_startup -- --nocapture
+      - name: Build the deployed runtime target with its pinned compiler
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-release"
+          docker run --rm \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/api,dst=/build,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/runtime-release,dst=/out" \
+            --workdir /build --env CARGO_TARGET_DIR=/out \
+            rust:1.96.1-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e04d3dda08a479 \
+            sh -ec 'apk add --no-cache musl-dev && cargo build -j2 --release --locked -p layer4-runtime --bin layer4-runtime'
+          file "$RUNNER_TEMP/runtime-release/release/layer4-runtime"
+      - name: Exercise the release executable with the identical PID-1 control
+        run: |
+          python3 api/crates/layer4-runtime/tests/pid1_startup_term.py \
+            "$RUNNER_TEMP/runtime-release/release/layer4-runtime" --sudo-unshare
