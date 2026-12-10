@@ -93,7 +93,7 @@ for (const [theme, width] of [
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled();
     await expect(page.getByText(/Your draft is retained/)).toHaveCount(0);
     await page.getByRole('tab', { name: 'Warm pools' }).click();
-    await expect(page.getByText('Configure a warm pool', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Configure a warm pool', { exact: true })).toBeVisible();
     const poolRow = page
       .getByRole('table', { name: 'Current runtime pools' })
       .getByRole('row', { name: 'Warm pool 1000 millicores / 1024 MiB', exact: true });

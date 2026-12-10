@@ -1,10 +1,16 @@
 import { useRef, useState } from 'react';
-import { ApiError, type ConfigureWarmPoolBody } from '@cma/client';
+import {
+  ApiError,
+  type ConfigureWarmPoolBody,
+  type ConfiguredWarmPool,
+  type WarmPoolView,
+} from '@cma/client';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
+import { warmPoolSizeLabel } from './warmPoolLabels';
 import { validPoolNumber, WarmPoolNumber } from './WarmPoolFields';
 
 type Runtime = NonNullable<ConfigureWarmPoolBody['runtime']>;
@@ -12,23 +18,33 @@ interface RuntimeOption {
   readonly value: Runtime;
   readonly label: string;
   readonly image: string;
+  readonly selected: WarmPoolView | null | undefined;
 }
 interface CreateProps {
   readonly client: OperatorClient;
   readonly runtimes: readonly RuntimeOption[];
   readonly cpuMillis: number;
   readonly memoryMib: number;
-  readonly onResult: (runtime: Runtime, message: string) => void;
+  readonly onResult: (runtime: Runtime, receipt: ConfiguredWarmPool) => void;
 }
 
 export function WarmPoolCreate(props: CreateProps) {
   const [choice, setChoice] = useState<Runtime>('standard');
-  const runtime = props.runtimes.find((item) => item.value === choice) ?? props.runtimes[0];
-  if (!runtime) return null;
+  const known = props.runtimes.filter((item) => item.selected !== undefined);
+  const active = known.find((item) => item.value === choice) ?? known[0];
   return (
-    <details className="warm-pool-create">
-      <summary>Configure a warm pool</summary>
-      <CreateForm key={runtime.value} {...props} runtime={runtime} onChoose={setChoice} />
+    <details className="warm-pool-create" hidden={!active}>
+      {active && <summary>Configure a warm pool</summary>}
+      {props.runtimes.map((runtime) => (
+        <CreateForm
+          key={runtime.value}
+          {...props}
+          runtimes={known}
+          runtime={runtime}
+          visible={runtime === active}
+          onChoose={setChoice}
+        />
+      ))}
     </details>
   );
 }
@@ -38,16 +54,30 @@ function CreateForm({
   runtimes,
   runtime,
   onChoose,
+  visible,
   cpuMillis,
   memoryMib,
   onResult,
-}: CreateProps & { readonly runtime: RuntimeOption; readonly onChoose: (value: Runtime) => void }) {
+}: CreateProps & {
+  readonly runtime: RuntimeOption;
+  readonly visible: boolean;
+  readonly onChoose: (value: Runtime) => void;
+}) {
   const image = runtime.image;
+  const selected = runtime.selected;
   const [cpu, setCpu] = useState(
-    runtime.value === 'standard' && cpuMillis > 0 ? String(cpuMillis) : '',
+    selected
+      ? String(selected.cpu_millis)
+      : runtime.value === 'standard' && cpuMillis > 0
+        ? String(cpuMillis)
+        : '',
   );
   const [memory, setMemory] = useState(
-    runtime.value === 'standard' && memoryMib > 0 ? String(memoryMib) : '',
+    selected
+      ? String(selected.memory_mib)
+      : runtime.value === 'standard' && memoryMib > 0
+        ? String(memoryMib)
+        : '',
   );
   const [target, setTarget] = useState('2');
   const [busy, setBusy] = useState(false);
@@ -58,10 +88,20 @@ function CreateForm({
     image: string;
   }>();
   const submitting = useRef(false);
+  if (!visible || selected === undefined) return null;
   const valid =
     validPoolNumber(cpu, 1, 1_048_576) &&
     validPoolNumber(memory, 1, 1_048_576) &&
     validPoolNumber(target, 1);
+  const matchesSize =
+    selected?.cpu_millis === Number(cpu) &&
+    selected.memory_mib === Number(memory) &&
+    selected.image === image;
+  const confirmLabel = selected
+    ? matchesSize
+      ? `Configure pool ${selected.id}`
+      : `Create pool and disable ${selected.id}`
+    : 'Save pool target';
   async function save() {
     if (submitting.current || (!pending && (!valid || !image))) return;
     const request = pending ?? {
@@ -79,14 +119,11 @@ function CreateForm({
     setBusy(true);
     setFailure(undefined);
     try {
-      await client.admin.configureWarmPool(request.body, {
+      const receipt = await client.admin.configureWarmPool(request.body, {
         idempotencyKey: request.key,
       });
       setPending(undefined);
-      onResult(
-        runtime.value,
-        'Pool target saved. Ready capacity updates after the controller applies it.',
-      );
+      onResult(runtime.value, receipt);
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -95,11 +132,7 @@ function CreateForm({
         error.status !== 408
       )
         setPending(undefined);
-      if (error instanceof ApiError && error.status === 409 && error.code === 'warm_pool_active') {
-        onResult(runtime.value, 'Disable the current pool first.');
-      } else {
-        setFailure(operatorFailure(error));
-      }
+      setFailure(operatorFailure(error));
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -151,15 +184,31 @@ function CreateForm({
           disabled={busy || pending !== undefined}
         />
       </div>
+      {selected && (
+        <p className="operator-notice">
+          {pending
+            ? 'Currently enabled pool'
+            : matchesSize
+              ? 'This size matches the current pool'
+              : 'Creating this pool disables'}{' '}
+          {selected.id} ({warmPoolSizeLabel(selected)}, target {selected.target_replicas}, Ready{' '}
+          {(selected.observed ? selected.ready_replicas : null) ?? 'unknown'}).
+          {!pending &&
+            (matchesSize
+              ? ' The same definition keeps this pool. A different definition disables it.'
+              : ' Its spares drain and claimed Sandboxes keep running.')}
+        </p>
+      )}
       <FailureNotice failure={failure} />
       {pending && !busy ? (
         <p role="status">
-          The result is unconfirmed. Retry keeps the original resources and request identity.
+          The result is unconfirmed. Retry keeps the original resources and request identity. A
+          replay returns the original result.
         </p>
       ) : null}
       <div className="operator-actions">
         <Button type="submit" variant="primary" disabled={busy || (!pending && (!valid || !image))}>
-          {busy ? 'Saving target…' : pending ? 'Retry same request' : 'Save pool target'}
+          {busy ? 'Saving target…' : pending ? 'Retry same request' : confirmLabel}
         </Button>
       </div>
     </form>

@@ -485,3 +485,65 @@ test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover kn
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
   expect(boundary.errors).toEqual([]);
 });
+
+test('LOCAL replaces a runtime pool with one confirmed command and shows the disable receipt in history', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = await openWarmPools(page, baseURL!, [currentDefaultPool], {
+    width: 1280,
+    height: 800,
+  });
+  const next = { ...currentDefaultPool, id: 'wp_next', cpu_millis: 2000, target_replicas: 2 };
+  const old: WarmPoolView = {
+    ...currentDefaultPool,
+    target_replicas: 0,
+    current_runtime: false,
+    status: 'disabled',
+    retirement_status: 'pending',
+  };
+  let replaced = false;
+  const writes: string[] = [];
+  await page.route('**/api/v1/admin/warm-pools**', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET')
+      return route.fulfill({
+        json: warmPoolPayload(replaced ? [next, old] : [currentDefaultPool]),
+      });
+    writes.push(method);
+    expect(route.request().postDataJSON()).toEqual({
+      runtime: 'standard',
+      cpu_millis: 2000,
+      memory_mib: 4096,
+      target_replicas: 2,
+    });
+    replaced = true;
+    return route.fulfill({
+      status: 202,
+      json: {
+        ...next,
+        disabled_pool: {
+          id: old.id,
+          cpu_millis: 1000,
+          memory_mib: 4096,
+          target_replicas: 3,
+          ready_replicas: 1,
+        },
+      },
+    });
+  });
+  await page.getByText('Configure a warm pool', { exact: true }).click();
+  await page.getByLabel('CPU (millicores)', { exact: true }).fill('2000');
+  await expect(
+    page.getByText(/Creating this pool disables wp_current_default.*target 3, Ready 2/),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Create pool and disable wp_current_default' }).click();
+  const active = page.getByRole('table', { name: 'Current runtime pools' });
+  await expect(active.getByRole('row', { name: /2000 millicores/ })).toContainText('Default pool');
+  const history = page.getByRole('table', { name: 'Standard runtime previous pools' });
+  await expect(history.getByRole('row', { name: /1000 millicores/ })).toContainText(
+    /Disabled wp_current_default.*target 3, Ready 1/,
+  );
+  expect(writes).toEqual(['POST']);
+  expect(boundary.errors).toEqual([]);
+});

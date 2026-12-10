@@ -124,6 +124,24 @@ describe('native warm pool controls', () => {
       await expect(t.client.admin.listWarmPools()).rejects.toBeInstanceOf(ProtocolError);
     }
   });
+  it('preserves the disabled pool summary from the atomic configure receipt', async () => {
+    const t = transport();
+    const previous = {
+      id: 'previous',
+      cpu_millis: 1000,
+      memory_mib: 4096,
+      target_replicas: 3,
+      ready_replicas: null,
+    };
+    t.answer({ ...pool, disabled_pool: previous }, 202);
+    const result = await t.client.admin.configureWarmPool(
+      { runtime: 'machine', cpu_millis: 2000, memory_mib: 8192, target_replicas: 2 },
+      { idempotencyKey: 'replace-original' },
+    );
+    expect(result.id).toBe(pool.id);
+    expect(result.disabled_pool).toEqual(previous);
+  });
+
   it('sends idempotent create and revision guarded disable commands', async () => {
     const t = transport();
     t.answer(pool, 202);

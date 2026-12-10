@@ -1,5 +1,10 @@
 import { useId, useState } from 'react';
-import { ApiError, type WarmPoolList, type WarmPoolView } from '@cma/client';
+import {
+  ApiError,
+  type WarmPoolList,
+  type WarmPoolView,
+  type ConfiguredWarmPool,
+} from '@cma/client';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { Alert } from '../ui/Alert';
@@ -40,7 +45,9 @@ function warmPoolRefreshSummary(list: WarmPoolList): string {
 export function WarmPools({ client }: { readonly client: OperatorClient }) {
   const read = useWarmPools(client);
   const loadingId = useId();
-  const [createNotice, setCreateNotice] = useState('');
+  const [created, setCreated] = useState<
+    Partial<Record<'standard' | 'machine', ConfiguredWarmPool>>
+  >({});
   const error = read.error;
   const data =
     error instanceof ApiError && [401, 403, 404].includes(error.status) ? undefined : read.data;
@@ -66,19 +73,23 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
         : '';
   const standard = data && error === null ? selectablePool(data, false) : undefined;
   const machine = data && error === null ? selectablePool(data, true) : undefined;
-  const emptyRuntimes = [];
+  const runtimes = [];
   if (data) {
-    if (data.default_image && standard === null)
-      emptyRuntimes.push({
+    const standardImage = standard?.image || data.default_image;
+    const machineImage = machine?.image || data.machine_image;
+    if (standardImage)
+      runtimes.push({
         value: 'standard' as const,
         label: 'Standard runtime',
-        image: data.default_image,
+        image: standardImage,
+        selected: standard,
       });
-    if (data.machine_image && machine === null)
-      emptyRuntimes.push({
+    if (machineImage)
+      runtimes.push({
         value: 'machine' as const,
         label: 'Shared desktop runtime',
-        image: data.machine_image,
+        image: machineImage,
+        selected: machine,
       });
   }
   const changed = (pool: WarmPoolView) => void read.accept(pool);
@@ -119,24 +130,22 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             Set a target to 0 to disable spare capacity. Agents that have already claimed a Sandbox
             keep running.
           </p>
-          {emptyRuntimes.length > 0 && (
-            <WarmPoolCreate
-              client={client}
-              runtimes={emptyRuntimes}
-              cpuMillis={data.default_cpu_millis}
-              memoryMib={data.default_memory_mib}
-              onResult={(runtime, message) => {
-                setCreateNotice(message);
-                void read.refreshSelection(runtime);
-              }}
-            />
-          )}
-          {createNotice && <p role="status">{createNotice}</p>}
+          <WarmPoolCreate
+            client={client}
+            runtimes={runtimes}
+            cpuMillis={data.default_cpu_millis}
+            memoryMib={data.default_memory_mib}
+            onResult={(runtime, receipt) => {
+              setCreated((previous) => ({ ...previous, [runtime]: receipt }));
+              void read.refreshSelection(runtime);
+            }}
+          />
           <WarmPoolRuntime
             title="Standard runtime"
             currentLabel="Current runtime pools"
             image={data.default_image}
             selected={standard}
+            created={created.standard}
             pools={data.items.filter((pool) => pool.machine !== true)}
             versions={data.runtime_versions}
             client={client}
@@ -147,6 +156,7 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             currentLabel="Shared desktop pool"
             image={data.machine_image}
             selected={machine}
+            created={created.machine}
             pools={data.items.filter((pool) => pool.machine === true)}
             versions={data.runtime_versions}
             client={client}

@@ -1,4 +1,4 @@
-import type { WarmPoolList, WarmPoolView } from '@cma/client';
+import type { WarmPoolList, WarmPoolView, ConfiguredWarmPool } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Table } from '../ui/Table';
 import type { OperatorClient } from './client';
@@ -14,6 +14,7 @@ export function WarmPoolRuntime({
   currentLabel,
   image,
   selected,
+  created,
   pools,
   versions,
   client,
@@ -22,6 +23,7 @@ export function WarmPoolRuntime({
   readonly title: string;
   readonly currentLabel: string;
   readonly image: string | null | undefined;
+  readonly created?: ConfiguredWarmPool;
   readonly selected: WarmPoolView | null | undefined;
   readonly pools: readonly WarmPoolView[];
   readonly versions: WarmPoolList['runtime_versions'];
@@ -32,6 +34,10 @@ export function WarmPoolRuntime({
   const previous = pools.filter((pool) => pool !== selected);
   const actionablePrevious = previous.filter((pool) => !isDrainedHistoricalPool(pool));
   const drainedPrevious = previous.filter(isDrainedHistoricalPool);
+  const disabled = created?.disabled_pool;
+  const replacementNote = disabled
+    ? `Disabled ${disabled.id} at replacement (${warmPoolSizeLabel(disabled)}, target ${disabled.target_replicas}, Ready ${disabled.ready_replicas ?? 'unknown'}).`
+    : undefined;
   const ready = selected?.observed ? selected.ready_replicas : null;
   const previousNeedsAttention = selected !== undefined && actionablePrevious.length > 0;
   const historyLabel = selected === undefined ? 'Recorded pools' : 'Pool history';
@@ -84,6 +90,10 @@ export function WarmPoolRuntime({
           )}
         </Table>
       ) : null}
+      {created && <p role="status">Pool target saved for {created.id}.</p>}
+      {replacementNote && !previous.some((pool) => pool.id === disabled?.id) && (
+        <p className="operator-notice">{replacementNote}</p>
+      )}
       {previousNeedsAttention ? (
         <Alert tone="warning">
           Other pools have spare capacity or need attention. Review them below. Claimed Sandboxes
@@ -108,6 +118,7 @@ export function WarmPoolRuntime({
                   client={client}
                   pool={pool}
                   previousRuntime
+                  replacementNote={pool.id === disabled?.id ? replacementNote : undefined}
                   runtimeVersion={versionFor(pool.image)}
                   disambiguator={disambiguators.get(pool.id)}
                   onChanged={onChanged}
@@ -118,7 +129,10 @@ export function WarmPoolRuntime({
         </details>
       ) : null}
       {drainedPrevious.length > 0 ? (
-        <details className="warm-pool-create">
+        <details
+          className="warm-pool-create"
+          open={drainedPrevious.some((pool) => pool.id === disabled?.id)}
+        >
           <summary
             aria-label={`Retained previous templates (${drainedPrevious.length}) — ${title}`}
           >
@@ -141,6 +155,7 @@ export function WarmPoolRuntime({
                   client={client}
                   pool={pool}
                   previousRuntime
+                  replacementNote={pool.id === disabled?.id ? replacementNote : undefined}
                   runtimeVersion={versionFor(pool.image)}
                   disambiguator={disambiguators.get(pool.id)}
                   onChanged={onChanged}
