@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCmaClient } from '../api/context';
@@ -78,10 +79,12 @@ export function Resources({
   agentId,
   sandboxId,
   availability,
+  extraReading,
 }: {
-  readonly agentId: string;
+  readonly agentId?: string;
   readonly sandboxId: string;
   readonly availability: SandboxResourceAvailability;
+  readonly extraReading?: ReactNode;
 }) {
   const client = useCmaClient();
   const runtimeVersion = availability.state === 'live' ? availability.runtimeVersion : undefined;
@@ -153,6 +156,7 @@ export function Resources({
               : ` · ↑ ${formatBytes(reading.sent_bytes)}`}
           </span>
         </div>
+        {extraReading}
       </div>
       <Presence>
         {notice === undefined ? null : (

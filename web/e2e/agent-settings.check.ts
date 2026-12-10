@@ -309,13 +309,13 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await expect(chip).toHaveText('Fast model High');
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
-  // Service access is read-only in Details; the Sandbox's Access tab edits it.
+  // Service access is read-only in Details; the Sandbox's Tools & Skills tab edits it.
   await expect(details.getByRole('list', { name: 'Services' }).getByRole('listitem')).toHaveCount(
     3,
   );
   await expect(details.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_route?tab=access',
+    '/sandboxes/sbx_route?tab=tools',
   );
   // The catalogue is management detail behind a closed disclosure.
   await expect(details.getByRole('button', { name: 'Install Skill 0', exact: true })).toBeHidden();

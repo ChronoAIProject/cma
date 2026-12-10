@@ -77,20 +77,15 @@ export function SandboxMachine({
           {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
         </section>
       )}
-      <section className="sandbox-page__band">
+      <section className="sandbox-page__band sandbox-machine__readings">
         <h2>Machine resources</h2>
-        {sandbox.status === 'retired' ? (
-          <p>This environment is no longer running. Live resource usage is no longer available.</p>
-        ) : sandbox.status === 'retiring' ? (
-          <p>Live resource usage is unavailable while this environment is retiring.</p>
-        ) : resourceAgent === undefined ? (
-          <p>Resources are available when this Sandbox has an Agent.</p>
-        ) : visible ? (
+        {visible ? (
           <Resources
-            agentId={resourceAgent.id}
+            agentId={resourceAgent?.id}
             sandboxId={sandbox.id}
             availability={
               sandbox.status === 'active' &&
+              resourceAgent &&
               sandbox.runtimeVersion &&
               !busy &&
               !stale &&
@@ -105,12 +100,28 @@ export function SandboxMachine({
                     }
                   : {
                       state: 'unavailable',
-                      notice: 'Live resources will be available when the Sandbox is active.',
+                      notice:
+                        sandbox.status === 'retired'
+                          ? 'This environment is no longer running. Live resource usage is no longer available.'
+                          : sandbox.status === 'retiring'
+                            ? 'Live resource usage is unavailable while this environment is retiring.'
+                            : resourceAgent === undefined
+                              ? 'Resources are available when this Sandbox has an Agent.'
+                              : 'Live resources will be available when the Sandbox is active.',
                     }
+            }
+            extraReading={
+              <div className="resources__row">
+                <span className="resources__figure">
+                  Runtime ·{' '}
+                  {(sandbox.runtimeUpdate === undefined
+                    ? sandbox.runtimeVersion
+                    : sandbox.runtimeUpdate.currentVersion) ?? 'Not reported'}
+                </span>
+              </div>
             }
           />
         ) : null}
-        <h3>Runtime</h3>
         {runtime ?? (
           <SandboxRuntimeFacts
             sandboxId={sandbox.id}

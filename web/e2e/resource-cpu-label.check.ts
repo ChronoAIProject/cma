@@ -37,6 +37,7 @@ for (const width of [390, 1600]) {
 
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Machine resources' })).toBeVisible();
       await expect(page.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
         timeout: 12000,

@@ -30,7 +30,7 @@ export function cpuMillis(
 
 export function useAgentResourceReadings(
   client: CmaWebClient,
-  agentId: string,
+  agentId: string | undefined,
   sandboxId: string,
   runtimeVersion: string | undefined,
 ): (Omit<ResourceReading, 'unsupported'> & { readonly error?: string }) | undefined {
@@ -41,7 +41,7 @@ export function useAgentResourceReadings(
   );
   const previous = useRef<{ scope: typeof scope; reading: AgentResources } | undefined>(undefined);
   const read = useMemo(() => {
-    if (runtimeVersion === undefined) return undefined;
+    if (runtimeVersion === undefined || agentId === undefined) return undefined;
     return async (signal: AbortSignal) => {
       let reading: AgentResources;
       try {
@@ -70,7 +70,7 @@ export function useAgentResourceReadings(
     };
   }, [agentId, client, runtimeVersion, sandboxId, scope]);
   const { state } = useResourceQuery<ResourceReading>(client, {
-    key: ['agent-resources', agentId, sandboxId, runtimeVersion ?? null],
+    key: ['agent-resources', agentId ?? null, sandboxId, runtimeVersion ?? null],
     read,
     retainStale: true,
     observerOwned: true,
@@ -94,7 +94,7 @@ export function useAgentResourceReadings(
 export function useAgentSandboxCapacity(
   client: CmaWebClient,
   sandboxId: string,
-  agentId: string,
+  agentId: string | undefined,
   runtimeVersion: string | undefined,
   active: boolean,
 ) {
@@ -108,7 +108,7 @@ export function useAgentSandboxCapacity(
     [active, client, sandboxId],
   );
   const { state } = useResourceQuery(client, {
-    key: ['agent-sandbox-capacity', agentId, sandboxId, runtimeVersion ?? null],
+    key: ['agent-sandbox-capacity', agentId ?? null, sandboxId, runtimeVersion ?? null],
     read,
     observerOwned: true,
   });

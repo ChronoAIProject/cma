@@ -48,7 +48,8 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
     route.fulfill({ json: { items: writes.length ? [receipt()] : [] } }),
   );
   await page.goto('/sandboxes/sbx_route?tab=access');
-  const access = page.getByRole('region', { name: 'Service access' });
+  await page.getByText('Add or remove tools', { exact: true }).click();
+  const access = page.getByRole('region', { name: 'Authorized tools' });
   await expect(
     access.getByText('The catalog is temporarily unavailable. Try again.'),
   ).toBeVisible();
@@ -117,7 +118,7 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
   await expect(details.getByRole('list', { name: 'Services' })).toContainText('GitHub');
   await expect(details.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_route?tab=access',
+    '/sandboxes/sbx_route?tab=tools',
   );
   expect(writes).toHaveLength(1);
   expect(boundary.writes).toEqual([]);

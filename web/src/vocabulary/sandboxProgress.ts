@@ -67,10 +67,15 @@ export function environmentActivityLabel(
   const { status, group } = sandboxStatusPresentation(sandbox);
   if (group === 'needs_attention' && status !== 'failed') return sandboxProgressCopy.parkedStage;
   const operation = sandbox.lifecycle?.operation;
-  if (operation === undefined || status === 'failed' || status === 'retired')
+  if (
+    operation === undefined ||
+    status === 'failed' ||
+    status === 'retired' ||
+    (status === 'retiring' && operation.opKind !== 'retire_sandbox')
+  )
     return environmentStatusWord(status);
-  if (operation.phase === 'fencing_rollback') return lifecycleStageCopy.fencing_rollback.label;
-  return operation.phase === 'executing'
-    ? environmentOperationWord(operation.opKind)
-    : 'Status unavailable';
+  const executing = environmentOperationWord(operation.opKind);
+  if (operation.phase === 'fencing_rollback' && executing !== 'Status unavailable')
+    return lifecycleStageCopy.fencing_rollback.label;
+  return operation.phase === 'executing' ? executing : 'Status unavailable';
 }
