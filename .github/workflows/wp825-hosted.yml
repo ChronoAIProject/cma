@@ -4,6 +4,7 @@ on:
     branches: [tmp/wp825-b5-trace-542572bb]
 permissions:
   contents: read
+  actions: read
 env:
   CI: "false"
   RUST_MIN_STACK: "33554432"
@@ -14,144 +15,76 @@ env:
     test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
     | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
 jobs:
-  build:
-    name: Compile dependencies
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: "1.96.1"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: api
-          cache-on-failure: true
-      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
-        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
-      - name: Compile through the cma test binary dependencies
-        working-directory: api
-        run: |
-          cat > "$RUNNER_TEMP/skip-test-binary" <<'SH'
-          #!/usr/bin/env bash
-          if [[ " $* " == *" --crate-name cma "* && " $* " == *" --test "* ]]; then
-            touch "$RUNNER_TEMP/b5-root-reached"
-            exit 77
-          fi
-          exec "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/skip-test-binary"
-          rc=0
-          RUSTC_WRAPPER="$RUNNER_TEMP/skip-test-binary" cargo test --locked -p cma --bin cma --no-run >"$RUNNER_TEMP/build.log" 2>&1 || rc=$?
-          tail -20 "$RUNNER_TEMP/build.log"
-          [[ "$rc" == 101 && -e "$RUNNER_TEMP/b5-root-reached" ]]
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: b5-numbered-workspace-deps-v1
-          path: |
-            api/target/debug
-            ~/.cargo/registry
-            ~/.cargo/git
   trace:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Add compiler swap
-        run: |
-          sudo fallocate -l 8G /b5.swap
-          sudo chmod 600 /b5.swap
-          sudo mkswap /b5.swap
-          sudo swapon /b5.swap
+        with:
+          ref: f4111ea344bd5f64522a0c751dba660b49fea5e9
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: "1.96.1"
-      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
-        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: b5-numbered-workspace-deps-v1
-          fail-on-cache-miss: true
-          path: |
-            api/target/debug
-            ~/.cargo/registry
-            ~/.cargo/git
       - name: Install pinned nextest
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
         with:
           tool: cargo-nextest@0.9.151
           fallback: none
-      - name: Trace the two numbered recovery contracts
+      - name: Restore original compiled tests and verify their identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:api)" = bd3474ab6957de5af4071d2452c7c9ea941e07e2
+          cd "$RUNNER_TEMP"
+          gh api repos/ChronoAIProject/cma/actions/artifacts/16385092858/zip > tests.zip
+          echo 'd832feceb06a56f227bf5ead27d7fe3df4f1668e33553f9491c5dfeaf25e6b56  tests.zip' | sha256sum --check
+          unzip -q tests.zip backend-tests.tar.zst
+          cd "$GITHUB_WORKSPACE/api"
+          cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only > "$RUNNER_TEMP/binaries.txt"
+      - name: Record original outcome then observe the two cases on a fresh profiled replica set
         shell: bash
         run: |
           set -euo pipefail
           export B5_OUT="$RUNNER_TEMP/b5"
           mkdir "$B5_OUT"
-          runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
-          awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' \
-            .github/scripts/authenticated-mongo-contract.sh > "$runner"
-          cat >> "$runner" <<'CONTRACT'
+          git rev-parse HEAD HEAD:api > "$B5_OUT/source.txt"
+          for mode in baseline observation; do
+            export B5_MODE="$mode"
+            runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
+            awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' .github/scripts/authenticated-mongo-contract.sh > "$runner"
+            if [[ $mode == observation ]]; then
+              sed -i 's/--setParameter enableTestCommands=1/--setParameter enableTestCommands=1 --profile 2 --slowms 0/' "$runner"
+            fi
+            cat >> "$runner" <<'CONTRACT'
           export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
-          python3 - <<'PYTRACE'
-          from pathlib import Path
-          fixture = Path("crates/cma/src/sandbox/worker_tests/native_suspension_tests"
-                         "/nonexecuting_recovery_tests/fenced_native/steps.rs")
-          source = fixture.read_text()
-          start = "        let progressed = worker.run_one"
-          end = "        let stored = self.stored"
-          assert source.count(start) == source.count(end) == 1
-          source = source.replace(start, """        let _ = tracing_subscriber::fmt()
-                  .with_env_filter("cma::sandbox::worker::execute=debug")
-                  .with_test_writer().try_init();
-              let due_before = self.retry_state(id).await;
-              let db_before = self.store.outbox_debts().server_time_ms().await.unwrap();
-              let start_calls = self.provider.backend.calls.snapshot().len();
-          """ + start)
-          source = source.replace(end, """        if !progressed {
-                  let row = self.database.collection::<Document>("sandboxes")
-                      .find_one(doc! { "_id": id.as_str() })
-                      .projection(doc! { "owner_epoch": 1, "runtime_generation": 1, "op_attempt": 1,
-                          "op_retry_at_ms": 1, "op_lease": 1, "op_quiescence_target": 1,
-                          "op_runtime_transition_permit.operation_id": 1, "op_revive_dispatch.runtime_id": 1,
-                          "op_image_update_suspend_original.transition.operation_id": 1,
-                          "op_image_update_start_target.transition.operation_id": 1 })
-                      .await.unwrap().unwrap();
-                  let calls = self.provider.backend.calls.snapshot();
-                  if let Ok(Some(ctx)) = self.store.read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str())).await {
-                      eprintln!("B5 recovery majority read after step: revive_unlaunched={:?}, admits_unpublished_update={:?}",
-                          self.store.read_revive_unlaunched_source(&ctx).await.map(|o| o.is_some()),
-                          self.store.admits_unpublished_image_update_provider(&ctx).await);
-                  }
-                  eprintln!("B5 recovery id={id} mongo_before={db_before} host_now={:?} prior_retry={due_before:?} row={row:?} new_calls={:?} lose_suspend={} lose_resume={}",
-                      SystemTime::now(), &calls[start_calls..], self.provider.backend.lose_suspend.load(Ordering::SeqCst),
-                      self.provider.backend.lose_resume.load(Ordering::SeqCst));
-              }
-          """ + end)
-          fixture.write_text(source)
-          base = Path('crates/cma/src')
-          for file in [
-              'sandbox/worker/scheduling/receiver_authority/acquire.rs', 'sandbox/worker/scheduling.rs',
-              'sandbox/worker/lifecycle/home_recovery.rs', 'sandbox/native_image_update.rs',
-              'store/sandbox_transactions/atomic_update/recovery.rs',
-              'store/sandbox_transactions/atomic_pause_revive/readback.rs',
-              'store/sandbox_transactions/atomic_update/permits.rs', 'store/sandbox_transactions/receiver_incarnation.rs',
-          ]:
-              p = base / file
-              code = p.read_text()
-              for value in ['return Ok(None)', 'return Ok(false)', 'return Ok(Confirmed::Superseded)',
-                            'return Err(PhaseBError::CustodyLost)', 'return Err(SandboxStoreError::Conflict)']:
-                  code = code.replace(value, '{ eprintln!("B5 exit {}:{} ' + value + '", file!(), line!()); ' + value + ' }')
-              p.write_text(code)
-          PYTRACE
-          cargo nextest run --locked -p cma --bin cma --profile mongo-ordinary --run-ignored all \
-            --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$B5_FILTER" \
-            2>&1 | tee "$B5_OUT/trace.log"
+          rc=0
+          cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json \
+            --cargo-metadata target/nextest/cargo-metadata.json --profile mongo-ordinary --run-ignored all \
+            --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$B5_FILTER" 2>&1 \
+            | tee "$B5_OUT/$B5_MODE.log" || rc=$?
+          echo "$rc" > "$B5_OUT/$B5_MODE.exit"
+          docker exec -i "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --file /dev/stdin <<'JS' > "$B5_OUT/$B5_MODE.mongo.jsonl"
+          await db.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
+          const dbs = (await db.adminCommand({listDatabases:1,nameOnly:true})).databases;
+          for (const {name} of dbs.filter(d=>/^cma_b1_[0-9a-f]{32}$/.test(d.name))) {
+            const f=db.getSiblingDB(name);
+            const projection={_id:1,status:1,owner_epoch:1,runtime_generation:1,op_lease:1,op_attempt:1,op_retry_at_ms:1,op_quiescence_target:1,"record.lifecycle.unpublished_recovery.quiescence":1,"op_runtime_transition_permit.operation_id":1};
+            const rows=await f.sandboxes.find({},projection).limit(5).toArray();
+            print(EJSON.stringify({db:name,mongo_now:(await db.hello()).localTime,rows}));
+            if (!(await f.getCollectionNames()).includes("system.profile")) continue;
+            const queries=await f.system.profile.find({op:{$in:["query","update","command"]},ns:{$not:/system\.profile$/}}).sort({$natural:-1}).limit(100).toArray();
+            for(const e of queries.reverse()) {
+              const c=e.command||{};
+              print(EJSON.stringify({at:e.ts,ns:e.ns,op:e.op,query:c.filter||c.query||c.q,updates:(c.updates||[]).map(x=>x.q),nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
+            }
+          }
+          JS
           CONTRACT
-          bash "$runner" am
+            bash "$runner" am
+          done
+          exit "$(cat "$B5_OUT/baseline.exit")"
       - name: Save recovery traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
