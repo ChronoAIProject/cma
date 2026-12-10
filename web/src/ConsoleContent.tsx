@@ -45,7 +45,10 @@ import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
-import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
+import {
+  withoutRetiredSandboxes,
+  type useDeletionNoticeReconciliation,
+} from './useDeletionNoticeReconciliation';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
@@ -103,9 +106,9 @@ export function ConsoleContent({
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
-  const navigation = useNavigation(client);
-  const refreshNavigation = navigation.refresh;
-  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation]);
+  const { refresh: refreshNavigation, ...snapshot } = useNavigation(client);
+  const navigation = withoutRetiredSandboxes(snapshot, settlements);
+  useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
   const refresh = useCallback(() => {
     refreshNavigation();
     setRevision((value) => value + 1);
@@ -150,6 +153,7 @@ export function ConsoleContent({
     permissions,
     settlements,
     { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
+    authEpoch,
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -420,7 +424,7 @@ export function ConsoleContent({
                 onScope={setNavigationScope}
                 route={route}
                 viewerId={user.id}
-                navigation={navigation}
+                navigation={{ ...navigation, refresh: refreshNavigation }}
                 currentAgent={ready?.detail}
                 currentActivity={ready?.activityStatus}
                 currentTurnId={historyIncomplete ? undefined : ready?.conversation.latestTurnId}

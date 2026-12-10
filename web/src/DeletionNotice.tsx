@@ -58,16 +58,24 @@ export function DeletionNotice({
 export function DeletionProgress({
   requests,
   isStopped = () => false,
+  getReturnFocus,
   onClose,
   onViewStatus,
 }: {
   readonly requests: readonly DeletionRequest[];
   readonly isStopped?: (request: DeletionRequest) => boolean;
+  readonly getReturnFocus?: () => HTMLElement | null;
   readonly onClose: () => void;
   readonly onViewStatus: (request: DeletionRequest) => void;
 }) {
   return (
-    <Modal open title="Deletion progress" onClose={onClose}>
+    <Modal
+      open
+      title="Deletion progress"
+      getReturnFocus={getReturnFocus}
+      recoverFocusOnContentChange
+      onClose={onClose}
+    >
       <ul className="deletion-summary__requests">
         {requests.map((request, index) => {
           const action = request.action;

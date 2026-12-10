@@ -26,6 +26,7 @@ import { useDeletionNotice, type DeletionNoticeContext } from './useDeletionNoti
 import { useHistoryExport } from './agent/useHistoryExport';
 import type { AppRoute } from './routing/routes';
 import { SandboxActionStatus, type SandboxActionRequest } from './sandbox/SandboxActionStatus';
+import { useAcceptedDeletionChecks } from './data/acceptedDeletionChecks';
 
 export type CreateAction =
   | Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }>
@@ -46,6 +47,7 @@ export function useResourceActions(
   agentPermissions?: AgentDeletionPermissions,
   settlements?: DeletionSettlements,
   noticeContext: DeletionNoticeContext = { view: '', environment: true },
+  recheckEpoch?: number,
 ) {
   // Commands may settle after navigation; target matching belongs to the current view.
   const changed = useRef(onChanged);
@@ -65,6 +67,7 @@ export function useResourceActions(
     return request === undefined || request.accepted ? undefined : { request, restored: true };
   });
   const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
+  useAcceptedDeletionChecks(client, viewerId, recheckEpoch, enabled, deletionRequests);
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
   const deletionStatusRef = useRef<HTMLButtonElement>(null);
   const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
@@ -353,6 +356,7 @@ export function useResourceActions(
           <DeletionProgress
             requests={deletionRequests}
             isStopped={isStopped}
+            getReturnFocus={() => queueReturnFocus.current?.() ?? null}
             onClose={notice.closeList}
             onViewStatus={(request) => {
               notice.closeList();

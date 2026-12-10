@@ -5,6 +5,7 @@ import { coalesceDetailReads } from './api/detailReads';
 import { agentDetail } from './api/rest/hierarchy';
 import type { DeleteAction, DeletionRequest } from './deletion';
 import { forgetDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
+import type { NavigationState } from './shell/navigation';
 
 function targetId(action: DeleteAction) {
   return action.kind === 'delete_sandbox'
@@ -24,6 +25,23 @@ export interface DeletionSettlements {
   readonly client: CmaWebClient;
   readonly viewerId: string;
   readonly requests: readonly DeletionRequest[];
+}
+
+export function withoutRetiredSandboxes<T extends NavigationState>(
+  navigation: T,
+  settlements: DeletionSettlements | undefined,
+): T {
+  if (navigation.status !== 'ready' || !settlements) return navigation;
+  const retired = new Set(
+    settlements.requests.flatMap(({ action }) =>
+      action.kind === 'delete_sandbox' ? [action.sandboxId] : [],
+    ),
+  );
+  if (retired.size === 0) return navigation;
+  return {
+    ...navigation,
+    items: navigation.items.filter(({ sandbox }) => !retired.has(sandbox.id)),
+  };
 }
 
 export function reconcileDeletionRequests(
@@ -79,7 +97,7 @@ function withClientProperty<T extends object, K extends keyof T>(
   });
 }
 
-/** Observe existing reads only; a missing resource is never proof of completed cleanup. */
+/** Confirm cleanup from authoritative detail reads. List omission and read errors leave it unsettled. */
 function observeAcceptedDeletions(
   source: CmaWebClient,
   viewerId: string,

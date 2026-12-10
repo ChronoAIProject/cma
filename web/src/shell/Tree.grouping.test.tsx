@@ -164,7 +164,7 @@ it('moves lifecycle transitions between groups without losing the selected route
   }
   view.rerender(renderStatus('retiring'));
   expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
-  await actor.click(screen.getByText('Cleaning up 1 sandboxes'));
+  await actor.click(screen.getByText('Cleaning up 1 sandbox'));
   expect(screen.getByRole('button', { name: 'View status for Atlas' })).toBeVisible();
 });
 
