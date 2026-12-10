@@ -44,6 +44,8 @@ async fn retained_repeat_admission_serializes_identical_and_distinct_keys() {
             .await
             .unwrap();
     let other = MongoSandboxStore::open(&other_client, &name).await.unwrap();
+    // Every production replica installs admission routing at composition.
+    other.install_sandbox_admission_routing_fixture().unwrap();
     for (fixture, identical) in [("sbx_repeat_same", true), ("sbx_repeat_distinct", false)] {
         let first = seed_repeat(&store, fixture).await;
         let id = first.snapshot.retained.sandbox.id.clone();

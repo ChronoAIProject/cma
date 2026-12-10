@@ -22,6 +22,8 @@ async fn retained_reopen_mongo_two_instances_preserve_receipt_and_old_reader_fie
     let id = &request.snapshot.retained.sandbox.id;
     let before = request.snapshot.retained.agents.clone();
     let second = MongoSandboxStore::open(&client, &name).await.unwrap();
+    // Every production replica installs admission routing at composition.
+    second.install_sandbox_admission_routing_fixture().unwrap();
     let (a, b) = tokio::join!(
         store.admit_retained_reopen(request.clone()),
         second.admit_retained_reopen(request.clone())
