@@ -65,31 +65,52 @@ pub(in crate::supervisor) struct DirectoryIdentity {
 }
 
 impl DirectoryIdentity {
-    pub(in crate::supervisor) fn inspect(path: &Path) -> Result<Option<Self>> {
+    pub(in crate::supervisor) fn on_home(
+        home: &Path,
+        metadata: &std::fs::Metadata,
+    ) -> Result<Self> {
+        let root = std::fs::symlink_metadata(home).map_err(slot_record_io)?;
+        if !root.is_dir() || !metadata.is_dir() || metadata.dev() != root.dev() {
+            return Err(invalid_slot_record());
+        }
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    pub(in crate::supervisor) fn inspect(home: &Path, path: &Path) -> Result<Option<Self>> {
         match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() => Ok(Some(Self {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            })),
+            Ok(metadata) => Self::on_home(home, &metadata).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Ok(_) => Err(invalid_slot_record()),
             Err(error) => Err(slot_record_io(error)),
         }
     }
 
-    pub(in crate::supervisor) fn require_directory(self, directory: &std::fs::File) -> Result<()> {
-        let stat = directory.metadata().map_err(slot_record_io)?;
-        if stat.is_dir() && (stat.dev(), stat.ino()) == (self.device, self.inode) {
+    // The device in a retained record belongs to its writer's mount namespace.
+    // The observation already proves membership in the current home filesystem.
+    pub(in crate::supervisor) fn matches_observed(self, observed: Option<Self>) -> bool {
+        observed.is_some_and(|current| current.inode == self.inode)
+    }
+
+    pub(in crate::supervisor) fn require_directory(
+        self,
+        home: &Path,
+        directory: &std::fs::File,
+    ) -> Result<()> {
+        let current = Self::on_home(home, &directory.metadata().map_err(slot_record_io)?)?;
+        if self.matches_observed(Some(current)) {
             Ok(())
         } else {
             Err(invalid_slot_record())
         }
     }
 
-    pub(in crate::supervisor) fn require(self, path: &Path) -> Result<()> {
-        match Self::inspect(path)? {
-            Some(observed) if observed == self => Ok(()),
-            _ => Err(invalid_slot_record()),
+    pub(in crate::supervisor) fn require(self, home: &Path, path: &Path) -> Result<()> {
+        if self.matches_observed(Self::inspect(home, path)?) {
+            Ok(())
+        } else {
+            Err(invalid_slot_record())
         }
     }
 }
@@ -152,21 +173,21 @@ impl SlotBinding {
             return Err(invalid_slot_record());
         }
         let home = config.agent_home(self.slot.as_str());
-        if DirectoryIdentity::inspect(&home)?.is_none() {
+        if DirectoryIdentity::inspect(&config.home, &home)?.is_none() {
             let staging = crate::agent_home::adoption_stage_path(
                 config,
                 self.slot.as_str(),
                 &adoption.operation,
                 adoption.stage_attempt,
             );
-            adoption.replacement.require(&staging)?;
+            adoption.replacement.require(&config.home, &staging)?;
             crate::agent_home::StagedHome {
                 staging,
                 target: home,
             }
             .publish_unsynced()?;
         } else {
-            adoption.replacement.require(&home)?;
+            adoption.replacement.require(&config.home, &home)?;
         }
         self.home_identity = Some(adoption.replacement);
         self.home_plan_digest = Some(adoption.plan_digest);
@@ -199,15 +220,15 @@ impl SlotBinding {
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(parent)
             .map_err(slot_record_io)?;
-        if DirectoryIdentity::inspect(&home)? == Some(previous) {
-            adoption.replacement.require(&stage)?;
+        if previous.matches_observed(DirectoryIdentity::inspect(&config.home, &home)?) {
+            adoption.replacement.require(&config.home, &stage)?;
             let name = stage.file_name().ok_or_else(invalid_slot_record)?;
             let name = std::ffi::CString::new(name.as_encoded_bytes())
                 .map_err(|_| invalid_slot_record())?;
             crate::agent_skill_upgrade::exchange_entries(&directory, &name, &directory, c"home")
                 .map_err(slot_record_io)?;
         }
-        adoption.replacement.require(&home)?;
+        adoption.replacement.require(&config.home, &home)?;
         directory.sync_all().map_err(slot_record_io)?;
         if let Some(retired) = owned_if_present(&config.home, &stage, Some(previous))? {
             crate::workspace_source::trash::atomic_move_to_trash(
@@ -373,8 +394,10 @@ pub(in crate::supervisor) fn owned_if_present(
     path: &Path,
     expected: Option<DirectoryIdentity>,
 ) -> Result<Option<OwnedPath>> {
-    match DirectoryIdentity::inspect(path)? {
-        Some(observed) if expected == Some(observed) => OwnedPath::capture(root, path).map(Some),
+    match DirectoryIdentity::inspect(root, path)? {
+        Some(observed) if expected.is_some_and(|saved| saved.matches_observed(Some(observed))) => {
+            OwnedPath::capture(root, path).map(Some)
+        }
         None => Ok(None),
         Some(_) => Err(invalid_slot_record()),
     }
@@ -497,4 +520,24 @@ pub(in crate::supervisor) async fn remove_slot_branch(
         .await?;
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn retained_directory_identity_rejects_equal_inode_on_another_filesystem() {
+    // Linux procfs and the /dev/shm tmpfs each number their root directory 1.
+    let home = Path::new("/dev/shm");
+    let other = Path::new("/proc");
+    let original = DirectoryIdentity::inspect(home, home).unwrap().unwrap();
+    let foreign = std::fs::metadata(other).unwrap();
+    assert_eq!(original.inode, foreign.ino());
+    assert_ne!(original.device, foreign.dev());
+    assert_eq!(
+        original.require(home, other).unwrap_err().code,
+        "agent_slot_identity_changed"
+    );
+    assert_eq!(
+        DirectoryIdentity::inspect(home, other).unwrap_err().code,
+        "agent_slot_identity_changed"
+    );
 }

@@ -532,10 +532,10 @@ async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
         },
         operation: op_id.clone(),
         resources: Some(resources),
-        home_identity: DirectoryIdentity::inspect(&home).unwrap(),
+        home_identity: DirectoryIdentity::inspect(&supervisor.config.home, &home).unwrap(),
         home_plan_digest: None,
         home_adoption: None,
-        worktree_identity: DirectoryIdentity::inspect(&worktree).unwrap(),
+        worktree_identity: DirectoryIdentity::inspect(&supervisor.config.home, &worktree).unwrap(),
         worktree_stage_attempt: 0,
         worktree_conflict_cleanup: false,
         checkout_refusal: None,
@@ -793,7 +793,9 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
             let reg = slot_registration(&config.home, &target, &stage, &op)
                 .unwrap()
                 .unwrap();
-            let reg_id = DirectoryIdentity::inspect(&reg).unwrap().unwrap();
+            let reg_id = DirectoryIdentity::inspect(&config.home, &reg)
+                .unwrap()
+                .unwrap();
             let slot = AgentSlot::new(slot_name);
             let binding = SlotBinding {
                 slot: slot.clone(),
@@ -813,7 +815,7 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
                 home_identity: None,
                 home_plan_digest: None,
                 home_adoption: None,
-                worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+                worktree_identity: DirectoryIdentity::inspect(&config.home, &stage).unwrap(),
                 worktree_stage_attempt: 0,
                 worktree_conflict_cleanup: false,
                 checkout_refusal: None,
@@ -877,7 +879,7 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published_b)
+        .require(&supervisor.config.home, &published_b)
         .unwrap();
     assert!(win_reg.is_dir());
     assert_eq!(
@@ -977,7 +979,9 @@ async fn stage_gate_test_binding_for_workspace(
     let reg = slot_registration(&config.home, target, &stage, op)
         .unwrap()
         .unwrap();
-    let reg_id = DirectoryIdentity::inspect(&reg).unwrap().unwrap();
+    let reg_id = DirectoryIdentity::inspect(&config.home, &reg)
+        .unwrap()
+        .unwrap();
     let slot = AgentSlot::new(slot_name);
     let binding = SlotBinding {
         slot: slot.clone(),
@@ -997,7 +1001,7 @@ async fn stage_gate_test_binding_for_workspace(
         home_identity: None,
         home_plan_digest: None,
         home_adoption: None,
-        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_identity: DirectoryIdentity::inspect(&config.home, &stage).unwrap(),
         worktree_stage_attempt: 0,
         worktree_conflict_cleanup: false,
         checkout_refusal: None,
@@ -1147,7 +1151,7 @@ async fn conflict_cleanup_keeps_slot_record_until_branch_deletion_and_resumes_on
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published)
+        .require(&supervisor.config.home, &published)
         .unwrap();
     assert!(win_reg.is_dir());
     assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)
@@ -1275,7 +1279,7 @@ async fn startup_recovery_resumes_conflict_cleanup_after_either_trash_move() {
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published)
+        .require(&supervisor.config.home, &published)
         .unwrap();
     assert!(win_reg.is_dir());
     assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)
@@ -1506,7 +1510,7 @@ done
     win_binding
         .worktree_identity
         .unwrap()
-        .require(&published)
+        .require(&supervisor.config.home, &published)
         .unwrap();
     assert!(win_reg.is_dir());
     assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)

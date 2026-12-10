@@ -107,8 +107,8 @@ impl Supervisor {
             binding.home_identity.ok_or_else(invalid_slot_record)?,
             binding.worktree_identity.ok_or_else(invalid_slot_record)?,
         );
-        home_id.require(Path::new(&plan.home))?;
-        worktree_id.require(Path::new(&plan.cwd))?;
+        home_id.require(&self.config.home, Path::new(&plan.home))?;
+        worktree_id.require(&self.config.home, Path::new(&plan.cwd))?;
         if !matches!(spawn_mode, SlotSpawnMode::PreclaimedWriter) {
             crate::conversation::verify_named(Path::new(&plan.home), &plan.conversation_id.0)?;
         }
@@ -170,8 +170,8 @@ impl Supervisor {
                 binding.home_identity.ok_or_else(invalid_slot_record)?,
                 binding.worktree_identity.ok_or_else(invalid_slot_record)?,
             );
-            home_id.require(Path::new(&plan.home))?;
-            worktree_id.require(Path::new(&plan.cwd))?;
+            home_id.require(&self.config.home, Path::new(&plan.home))?;
+            worktree_id.require(&self.config.home, Path::new(&plan.cwd))?;
             if !Path::new(&plan.cwd).join(".git").is_file() {
                 return Err(RuntimeError::rejected(
                     "agent_worktree_invalid",
