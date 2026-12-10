@@ -224,6 +224,7 @@ export function useQueuedInputs(
     tracker.beginMutation(item);
     errors.current.delete(item.responseId);
     bump();
+    let retryingRemoval = false;
     try {
       await session.authorize(request.signal);
       session.journal.queuedInputs.remember([item.commandId]);
@@ -233,9 +234,10 @@ export function useQueuedInputs(
         legacy?.commandId === null &&
         legacy.responseId === item.responseId
       ) {
+        retryingRemoval = legacy.body.source_command_id === item.commandId;
         const result = await recoverQueuedCancellation(session, request.signal);
         request.signal.throwIfAborted();
-        tracker.finishMutation(item, result ? { response: result } : undefined);
+        tracker.finishMutation(item, result ? { response: result } : undefined, retryingRemoval);
         publish();
         return;
       }
@@ -257,12 +259,14 @@ export function useQueuedInputs(
               ...(kind === 'edit' ? { text } : {}),
             });
       if (!intent) throw new Error('There is no pending request for this message.');
+      retryingRemoval =
+        kind === 'recover' && intent.action === 'remove' && intent.commandId === item.commandId;
       const result = await sendQueuedInputIntent(session, intent, request.signal);
       request.signal.throwIfAborted();
-      tracker.finishMutation(item, result);
+      tracker.finishMutation(item, result, retryingRemoval);
       publish();
     } catch (error) {
-      if (!request.signal.aborted) tracker.finishMutation(item);
+      if (!request.signal.aborted) tracker.finishMutation(item, undefined, retryingRemoval);
       if (!request.signal.aborted && !onIdentityChange(error))
         errors.current.set(item.responseId, queuedInputFeedback[action].uncertain);
       throw error;
