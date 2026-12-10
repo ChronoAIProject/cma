@@ -606,7 +606,7 @@ class CacheTests(unittest.TestCase):
         config.write_text('[build]\ntarget = "synthetic-target"\n')
         self.assertNotEqual(base.family, identity(fake, 'eg').family)
 
-    def test_workflow_persists_cargo_only_after_success_and_uses_pinned_runtime(self):
+    def test_complete_cargo_upload_requires_success_and_ci_only_reads_layer_caches(self):
         workflow = (ROOT / '.github/workflows/staging-release.yml').read_text()
         self.assertGreater(workflow.index('Retain accepted Cargo mounts'),
                            workflow.index('Build once, scan every layer, and publish exact bytes'))
@@ -627,7 +627,7 @@ class CacheTests(unittest.TestCase):
         ci = yaml.safe_load((ROOT / '.github/workflows/ci-images.yml').read_text())
         builds = [step['with'] for step in ci['jobs']['images']['steps']
                   if step.get('uses', '').startswith('docker/build-push-action@')]
-        self.assertEqual(len(builds), 2)
+        self.assertEqual(len(builds), 1)  # CI has one image build per matrix entry.
         for build in builds:
             for scope in ('cma-am', 'cma-eg', 'cma-web'):
                 self.assertIn(scope, build['cache-from'])
