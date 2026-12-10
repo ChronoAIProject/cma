@@ -1,6 +1,16 @@
 use super::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
+use mongodb::event::{command::CommandEvent, EventHandler};
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+#[path = "queued_cancellation_retry_tests.rs"]
+mod negative_retry;
 
 async fn failpoint_fixture() -> (Client, Client, String, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
@@ -21,10 +31,84 @@ async fn disable(admin: &Client) {
         .unwrap();
 }
 
-#[tokio::test]
+async fn cancel_across_abort<T>(
+    admin: &Client,
+    name: &str,
+    app: &str,
+    mut request: QueuedCancellationReservation,
+    expire_authority: bool,
+    after_abort: impl FnOnce(Option<Instant>) -> T,
+) -> (
+    Result<QueuedCancellationOutcome, CommandLedgerError>,
+    T::Output,
+)
+where
+    T: Future,
+{
+    let (paused, pause) = oneshot::channel();
+    let paused = Mutex::new(Some(paused));
+    let (resume, release) = mpsc::channel();
+    let release = Mutex::new(release);
+    let failed_write = AtomicBool::new(false);
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.into());
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let aborted = match event {
+            CommandEvent::Failed(event) if event.command_name == "update" => {
+                assert!(event.failure.contains_label("TransientTransactionError"));
+                failed_write.store(true, Ordering::Release);
+                false
+            }
+            CommandEvent::Failed(event) => event.command_name == "abortTransaction",
+            CommandEvent::Succeeded(event) => event.command_name == "abortTransaction",
+            _ => false,
+        };
+        if !aborted || !failed_write.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(paused) = paused.lock().unwrap().take() {
+            // Command monitoring runs inline. Hold this worker after the abort
+            // reply while a separate client commits the competing change.
+            paused.send(()).unwrap();
+            tokio::task::block_in_place(|| {
+                release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .unwrap();
+            });
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, name).await.unwrap();
+    admin
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
+            "data": {"failCommands": ["update"], "appName": app, "errorCode": 112_i32,
+                "errorLabels": ["TransientTransactionError"]},
+        })
+        .await
+        .unwrap();
+    let deadline = expire_authority.then(|| Instant::now() + Duration::from_secs(2));
+    request.command.authority_deadline = deadline;
+    let cancellation = tokio::spawn(async move { store.cancel_queued_response(request).await });
+    tokio::time::timeout(Duration::from_secs(10), pause)
+        .await
+        .unwrap()
+        .unwrap();
+    let concurrent = after_abort(deadline).await;
+    resume.send(()).unwrap();
+    let cancelled = cancellation.await.unwrap();
+    disable(admin).await;
+    (cancelled, concurrent)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn queued_cancellation_retries_two_streaming_write_conflicts_back_to_back() {
-    let (admin, client, name, app) = failpoint_fixture().await;
+    let (admin, _, name, app) = failpoint_fixture().await;
     let (stream, agent, parent) = fixture(&name, &admin).await;
     stream
         .reserve_command(live_request(&agent, &parent, "active-turn"))
@@ -53,7 +137,6 @@ async fn queued_cancellation_retries_two_streaming_write_conflicts_back_to_back(
         );
         requests.push(cancellation(&agent, &parent, &source, cancellation_key));
     }
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
         std::sync::Arc::new(stream.clone()),
         std::sync::Arc::default(),
@@ -66,28 +149,16 @@ async fn queued_cancellation_retries_two_streaming_write_conflicts_back_to_back(
     let mut assembly = AgentMessageAssembly::default();
     let mut previous_revision = agent.revision;
     for request in requests {
-        let configured = admin.database("admin").run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
-            "data": {"failCommands": ["update"], "appName": &app, "blockConnection": true,
-                "blockTimeMS": 2000_i32, "errorCode": 112_i32,
-                "errorLabels": ["TransientTransactionError"]},
-        }).await.unwrap();
-        let count = configured.get_i64("count")
-            .or_else(|_| configured.get_i32("count").map(i64::from))
-            .unwrap();
         let command_id = request.target.source_command_id.clone();
-        let (cancelled, streamed) = tokio::join!(
-            store.cancel_queued_response(request),
-            async {
-                admin.database("admin").run_command(doc! {
-                    "waitForFailPoint": "failCommand", "timesEntered": count + 1, "maxTimeMS": 5000_i32,
-                }).await.unwrap();
+        let (stream, agent, recorder, assembly) = (&stream, &agent, &recorder, &mut assembly);
+        let (cancelled, streamed) =
+            cancel_across_abort(&admin, &name, &app, request, false, |_| async move {
                 for _ in 0..32 {
                     let result = recorder
                         .record_update(
                             &agent.id,
                             runtime_generation,
-                            &mut assembly,
+                            assembly,
                             &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                                 ContentChunk::new(ContentBlock::from("streamed text ")),
                             )),
@@ -101,21 +172,57 @@ async fn queued_cancellation_retries_two_streaming_write_conflicts_back_to_back(
                     )));
                 }
                 stream.get_agent(&agent.id).await.unwrap().unwrap()
-            }
-        );
-        disable(&admin).await;
+            }).await;
         assert_eq!(streamed.revision, previous_revision + 32);
         previous_revision = streamed.revision;
         let result = applied(cancelled.unwrap());
         assert_eq!(result.response.status, AgentResponseStatus::Cancelled);
         assert_eq!(result.response.receipt.envelope.command_id, command_id);
-        assert_eq!(result.record.receipt.event_cursor, streamed.conversation.last_seq);
+        assert_eq!(
+            result.record.receipt.event_cursor,
+            streamed.conversation.last_seq
+        );
     }
     assert_eq!(
-        stream.get_agent(&agent.id).await.unwrap().unwrap().conversation.active_turn,
+        stream
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conversation
+            .active_turn,
         Some(active_turn)
     );
     admin.database(&name).drop().await.unwrap();
+}
+
+async fn snapshot<const N: usize>(
+    collections: [&mongodb::Collection<Document>; N],
+) -> Vec<Vec<Document>> {
+    let mut rows = Vec::with_capacity(N);
+    for collection in collections {
+        rows.push(
+            collection
+                .find(doc! {})
+                .sort(doc! {"_id": 1})
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap(),
+        );
+    }
+    rows
+}
+
+async fn ledger_snapshot(store: &MongoSandboxStore) -> Vec<Vec<Document>> {
+    snapshot([
+        &store.agent_commands,
+        &store.agent_command_orders,
+        &store.model_budget,
+        &store.command_authorization_audits,
+    ])
+    .await
 }
 
 #[tokio::test]
@@ -189,7 +296,12 @@ async fn queued_cancellation_unknown_commit_recovers_one_receipt_and_one_effect(
     let original = applied(store.cancel_queued_response(request.clone()).await.unwrap());
     let second = MongoSandboxStore::open(&admin, &name).await.unwrap();
     assert_eq!(
-        applied(second.cancel_queued_response(request).await.unwrap()),
+        applied(
+            second
+                .cancel_queued_response(request.clone())
+                .await
+                .unwrap()
+        ),
         original
     );
     assert_eq!(original.response.status, AgentResponseStatus::Cancelled);
@@ -205,6 +317,14 @@ async fn queued_cancellation_unknown_commit_recovers_one_receipt_and_one_effect(
             .unwrap(),
         1
     );
+    let ledger = ledger_snapshot(&store).await;
+    let mut expired = request;
+    expired.command.authority_deadline = Some(Instant::now());
+    assert_eq!(
+        second.cancel_queued_response(expired).await,
+        Err(CommandLedgerError::Conflict)
+    );
+    assert_eq!(ledger_snapshot(&store).await, ledger);
     admin.database(&name).drop().await.unwrap();
 }
 

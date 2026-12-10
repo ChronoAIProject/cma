@@ -29,7 +29,12 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
     request: &QueuedCancellationReservation,
     session: &mut ClientSession,
 ) -> Result<Option<(Agent, Sandbox)>, ApplyError> {
-    current_matching(store, request, session, Some(request.observed_agent_revision))
+    current_matching(
+        store,
+        request,
+        session,
+        Some(request.observed_agent_revision),
+    )
     .await
 }
 

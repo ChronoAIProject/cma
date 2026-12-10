@@ -21,9 +21,15 @@ async fn queued_cancellation_refuses_changed_owner_or_parent_after_revision_chur
         } else {
             CommandLedgerError::Conflict
         };
-        assert_eq!(store.cancel_queued_response(request).await.unwrap_err(), expected);
+        assert_eq!(
+            store.cancel_queued_response(request).await.unwrap_err(),
+            expected
+        );
         let state = store.lock();
-        assert_eq!(state.agent_commands[&source.receipt.envelope.command_id], source);
+        assert_eq!(
+            state.agent_commands[&source.receipt.envelope.command_id],
+            source
+        );
         assert!(state.queued_cancellations.is_empty());
     }
 }
@@ -42,7 +48,9 @@ async fn queued_cancellation_refuses_a_source_owned_by_another_tenant() {
     {
         let mut state = store.lock();
         state.agents.insert(agent.id.clone(), agent);
-        state.agent_commands.insert(command_id.clone(), source.clone());
+        state
+            .agent_commands
+            .insert(command_id.clone(), source.clone());
     }
 
     assert_eq!(
