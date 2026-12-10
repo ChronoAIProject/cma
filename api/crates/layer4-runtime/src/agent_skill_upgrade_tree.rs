@@ -164,7 +164,11 @@ pub(crate) async fn install_staged_archive(
         require_directory(&directory(&config.state_root)?, &private)?;
         require_child(&private, &scratch_name, &scratch)?;
         let archive = child_directory(&scratch, "archive")?;
-        reservation.remember_entry(entry, &archive)?;
+        // Only a same-filesystem rename can publish this inode on Home.
+        // A cross-filesystem copy records the destination inode at allocation.
+        if archive.metadata().map_err(io)?.dev() == staged.metadata().map_err(io)?.dev() {
+            reservation.remember_entry(entry, &archive)?;
+        }
         let candidate = match rename_new_at(
             scratch.as_raw_fd(),
             Path::new("archive"),

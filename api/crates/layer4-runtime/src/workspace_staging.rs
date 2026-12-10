@@ -179,6 +179,13 @@ pub(super) async fn prepare_checkpoint(
                 workspace_source::prepare(&checkout_root, config.allow_local_git, &request).await?
             };
             let metadata = checked_checkout(&checkout, &plan.workspace_id)?;
+            if metadata.dev()
+                != std::fs::symlink_metadata(&config.home)
+                    .map_err(io_error)?
+                    .dev()
+            {
+                return Err(invalid("workspace checkout is on another filesystem"));
+            }
             let checkpoint = Checkpoint {
                 request_sha256,
                 operation: InitializeWorkspaceCheckpoint {
@@ -228,7 +235,11 @@ impl Stage {
     fn owns(&self, path: &Path) -> Result<()> {
         let metadata =
             super::checked_staged_checkout(path, &self.plan, &self.checkpoint.source_commit)?;
-        if (metadata.dev(), metadata.ino()) != (self.checkpoint.device, self.checkpoint.inode)
+        if metadata.ino() != self.checkpoint.inode
+            || metadata.dev()
+                != std::fs::symlink_metadata(&self.home)
+                    .map_err(io_error)?
+                    .dev()
             || fs_durability::mount_identity(path).map_err(io_error)?
                 != fs_durability::mount_identity(&self.home).map_err(io_error)?
         {
