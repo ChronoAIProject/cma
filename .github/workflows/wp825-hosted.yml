@@ -1,4 +1,4 @@
-name: B5 archive and reopen trace
+name: B5 renewal decision trace
 on:
   push:
     branches: [tmp/wp825-b5-trace-542572bb]
@@ -12,8 +12,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   B5_FILTER: >-
-    test(=store::retirement_archive::tests::full_archive_reconstructs_home_conversations_and_ledgers_before_gate_release)
-    | test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::k1_mongo::issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines)
+    test(=sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests::local_lifecycle_tests::k1_mongo::issue_1164_peer_and_local_reopen_follow_renewals_past_old_deadlines)
 jobs:
   trace:
     runs-on: ubuntu-latest
@@ -49,7 +48,7 @@ jobs:
           export B5_OUT="$RUNNER_TEMP/b5"
           mkdir "$B5_OUT"
           git rev-parse HEAD HEAD:api > "$B5_OUT/source.txt"
-          for mode in baseline observation observation2; do
+          for mode in trace1 trace2 trace3 trace4 trace5 trace6; do
             export B5_MODE="$mode"
             runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
             awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' .github/scripts/authenticated-mongo-contract.sh > "$runner"
@@ -71,14 +70,17 @@ jobs:
           const dbs = (await db.adminCommand({listDatabases:1,nameOnly:true})).databases;
           for (const {name} of dbs.filter(d=>/^(cma_b1|retirement_archive)_[0-9a-f]{32}$/.test(d.name))) {
             const f=db.getSiblingDB(name);
-            const projection={_id:1,status:1,owner_epoch:1,runtime_generation:1,op_lease:1,op_attempt:1,work_pending:1,work_ready_at:1,work_lease_expires_at:1,"record.lifecycle.retirement_archive.verified":1,op_retry_at_ms:1,op_quiescence_target:1,"record.lifecycle.unpublished_recovery.quiescence":1,"op_runtime_transition_permit.operation_id":1};
+            const projection={_id:1,status:1,owner_epoch:1,runtime_generation:1,op_lease:1,op_attempt:1,op_rollback_cause:1,op_last_failure:1,op_committed_phase:1,work_pending:1,work_ready_at:1,work_lease_expires_at:1,"record.lifecycle.retirement_archive.verified":1,op_retry_at_ms:1,op_quiescence_target:1,"record.lifecycle.unpublished_recovery.quiescence":1,"op_runtime_transition_permit.operation_id":1};
             const rows=await f.sandboxes.find({},projection).limit(5).toArray();
             print(EJSON.stringify({db:name,mongo_now:(await db.hello()).localTime,rows}));
             if (!(await f.getCollectionNames()).includes("system.profile")) continue;
-            const queries=await f.system.profile.find({op:{$in:["query","update","command"]},ns:{$not:/system\.profile$/}}).sort({$natural:-1}).limit(100).toArray();
+            const queries=await f.system.profile.find({ns:name+".sandboxes",op:{$in:["query","update","command"]}}).sort({$natural:-1}).limit(280).toArray();
             for(const e of queries.reverse()) {
-              const c=e.command||{};
-              print(EJSON.stringify({at:e.ts,ns:e.ns,op:e.op,opname:Object.keys(c)[0],nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
+              const c=e.command||{}, q=c.filter||c.query||c.q||{}, u=c.u||c.update||{};
+              if (e.op==="query" && e.nreturned===1 && !c.projection) continue;
+              const changes=Object.keys(u.$set||{}), values={};
+              for(const k of changes.filter(k=>/^op_(retry_at_ms|attempt|rollback_cause|committed_phase|lease)(\.|$)/.test(k))) values[k]=u.$set[k];
+              print(EJSON.stringify({at:e.ts,op:e.op,opname:Object.keys(c)[0],fields:Object.keys(c.projection||{}),predicate:e.nreturned===0||e.nMatched===0?q:undefined,changes,values,unset:Object.keys(u.$unset||{}),nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
             }
           }
           })()
@@ -87,8 +89,8 @@ jobs:
           docker exec "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --eval "$js" > "$B5_OUT/$B5_MODE.mongo.jsonl"
           CONTRACT
             bash "$runner" am
+            if [[ $(cat "$B5_OUT/$mode.exit") != 0 ]]; then break; fi
           done
-          exit "$(cat "$B5_OUT/baseline.exit")"
       - name: Save recovery traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
