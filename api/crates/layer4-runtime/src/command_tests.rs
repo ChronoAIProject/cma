@@ -203,6 +203,37 @@ fn setup_sibling() -> (tokio::process::Child, (i32, u64)) {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn live_setup_completes_with_a_preexisting_install_service() {
+    let root = root("preexisting-service");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "c".repeat(64);
+    let cwd = root.join(".cma/staging").join(&operation).join("checkout/project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mut service = tokio::process::Command::new("/bin/sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let plan = CommandPlan {
+        commands: vec!["touch setup-ran".into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let result = run_workspace_setup(&config, &operation, &cwd, &plan).await;
+    assert!(
+        result.is_ok(),
+        "preexisting install service must not block live setup: {result:?}"
+    );
+    assert_eq!(result.unwrap().len(), 1);
+    assert!(cwd.join("setup-ran").is_file());
+    assert!(service.try_wait().unwrap().is_none());
+    service.kill().await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     crate::writer_fence::SupervisorBoundary::install().unwrap();
     let root = root("cancelled-workspace");
