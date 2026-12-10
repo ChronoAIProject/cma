@@ -16,9 +16,10 @@ use layer2_core::sandbox::{
 #[cfg(test)]
 use layer3_adapter::RuntimeHandle;
 
+use super::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 #[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
-use crate::sandbox::credential::CredentialError;
+use crate::sandbox::credential::{CredentialError, CredentialMaterial};
 use crate::sandbox::funding::FundingError;
 mod adapter_failure;
 mod credential_policy;
@@ -249,6 +250,75 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
         CredentialError::Security(_) => {
             WorkerFailure::terminal_security("credential authority was refused")
         }
+    }
+}
+
+/// The Create's one credential dispatch. Its reservation, request and stored
+/// result are shielded from a placement revision change: abandoning them
+/// midway loses the key value for good.
+pub(super) async fn issue_create_credential(
+    credentials: &crate::sandbox::credential::ManagedSandboxCredentials,
+    custody: &crate::store::MongoSandboxCredentialStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    ctx: &OperationContext,
+) -> Result<CredentialMaterial, CredentialError> {
+    let _shield = super::scheduling::receiver_authority::shield_dispatch();
+    credentials
+        .issue_for_create(custody, parent, ctx, std::time::SystemTime::now())
+        .await
+}
+
+/// Settles the Create's credential against the step that ran beside it. An
+/// attempt that lost custody there rules on nothing. With custody, a refused
+/// credential ends the Create whatever else that step reports.
+pub(crate) async fn settle_create_credential<T>(
+    store: &crate::store::MongoSandboxStore,
+    ctx: &OperationContext,
+    beside: Result<T, PhaseBError>,
+    material: Result<Result<CredentialMaterial, CredentialError>, PhaseBError>,
+) -> Result<(T, CredentialMaterial), PhaseBError> {
+    let error = match material {
+        Ok(Ok(material)) => return Ok((beside?, material)),
+        Ok(Err(error)) => error,
+        Err(failure) => {
+            beside?;
+            return Err(failure);
+        }
+    };
+    if matches!(beside, Err(PhaseBError::CustodyLost)) {
+        return Err(PhaseBError::CustodyLost);
+    }
+    match create_issuance_refusal(store, ctx, error).await {
+        PhaseBError::Fatal => Err(PhaseBError::Fatal),
+        refusal => Err(beside.err().unwrap_or(refusal)),
+    }
+}
+
+/// This attempt's issuance call has returned, so no attempt still holds the
+/// Create's one credential dispatch. For an uncertain result the store rules in
+/// one transaction: a dispatch reserved without a result ends the Create now,
+/// and an accepted result keeps it Executing for the next attempt to replay.
+/// Every other failure keeps its own class.
+pub(crate) async fn create_issuance_refusal(
+    store: &crate::store::MongoSandboxStore,
+    ctx: &OperationContext,
+    error: CredentialError,
+) -> PhaseBError {
+    if error == CredentialError::Uncertain {
+        let phases = store.sandbox_phases("provisioning");
+        // Boxed: this rare ruling must not widen every Create's Phase B future.
+        let ruling = Box::pin(
+            phases.mark_lost_create_issuance_rollback(ctx, crate::store::LostIssuance::Settled),
+        )
+        .await;
+        if matches!(ruling, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_))) {
+            return PhaseBError::Fatal;
+        }
+    }
+    if credential_failure(error).is_retryable() {
+        super::native_create::retry(ctx)
+    } else {
+        PhaseBError::Fatal
     }
 }
 

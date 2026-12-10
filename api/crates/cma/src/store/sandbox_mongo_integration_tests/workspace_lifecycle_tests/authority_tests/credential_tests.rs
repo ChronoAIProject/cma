@@ -16,6 +16,7 @@ mod erasure_gate_tests;
 mod late_mint_cleanup;
 mod legacy_admission_tests;
 mod legacy_tests;
+mod lost_dispatch;
 mod observation_tests;
 mod purge_owner_tests;
 mod responsibility_tests;
@@ -370,18 +371,6 @@ impl Fixture {
             .run_command(doc! {
                 "configureFailPoint":"failCommand", "mode":"off"
             })
-            .await
-            .unwrap();
-    }
-
-    async fn due_observation(&self) {
-        self.client
-            .database(&self.name)
-            .collection::<Document>("sandbox_credential_issuance")
-            .update_one(
-                doc! {"_id":self.claim.id.as_str()},
-                doc! {"$set":{"record.next_check_at":at(-1)}},
-            )
             .await
             .unwrap();
     }

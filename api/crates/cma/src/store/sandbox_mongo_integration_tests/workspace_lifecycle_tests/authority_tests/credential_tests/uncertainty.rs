@@ -39,8 +39,6 @@ async fn accepted_mint_lost_response_remains_unknown_through_takeover_and_retrie
     let mut fixture = Fixture::new("mint_unknown_takeover").await;
     let original = fixture.issue(1);
     let request = fixture.prepare().await;
-    let body: Value = serde_json::from_slice(&request.body).unwrap();
-    let name = body["name"].as_str().unwrap().to_owned();
     // Independent receiver ledger: one POST was accepted, but no result body
     // reaches the original. Dropping local work cannot undo that acceptance.
     request.stall_body();
@@ -53,25 +51,8 @@ async fn accepted_mint_lost_response_remains_unknown_through_takeover_and_retrie
             Err(CredentialError::Uncertain)
         ));
     }
-    assert_eq!(fixture.peer.count(), 3);
-    for listing in [
-        json!([]),
-        json!([{"id":"fixture-provider-key","name":&name}]),
-        json!([{"id":"fixture-provider-key","name":&name,"revoked":true}]),
-    ] {
-        fixture.due_observation().await;
-        let checking = fixture.issue(1);
-        let request = fixture.peer.next().await;
-        assert_eq!(request.method, axum::http::Method::GET);
-        assert_eq!(request.uri.path(), "/api/v1/api-keys");
-        request.json(listing);
-        assert!(matches!(
-            checking.await.unwrap().unwrap(),
-            Err(CredentialError::Uncertain)
-        ));
-    }
     assert_eq!(fixture.peer.count_route("POST", "/api/v1/api-keys"), 1);
-    assert_eq!(fixture.peer.count(), 6);
+    assert_eq!(fixture.peer.count(), 3);
     let intent = fixture
         .custody
         .issuance(&fixture.claim)

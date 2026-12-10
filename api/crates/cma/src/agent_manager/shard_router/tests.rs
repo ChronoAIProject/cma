@@ -428,12 +428,69 @@ fn coalesced_withdrawal_discards_old_work_and_wakes_regained_buckets() {
         .unwrap();
     assert!(change.revised);
     assert!(change.wake_local_lanes);
-    assert!(!router
-        .snapshot(now)
-        .unwrap()
-        .work_scope()
-        .unwrap()
-        .accepts(&candidate));
+    let regained = router.snapshot(now).unwrap();
+    assert!(!regained.work_scope().unwrap().accepts(&candidate));
+    // The regained bucket is a new hold, dated after the old candidate.
+    assert_eq!(
+        regained.held_since(candidate.shard_id),
+        Some(regained.placement_revision())
+    );
+    assert!(regained.placement_revision() > candidate.placement_revision);
+}
+
+#[test]
+fn a_hold_is_dated_from_the_revision_that_last_gained_its_bucket() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a"), member("b")]), now)
+        .unwrap();
+    let shared = router.snapshot(now).unwrap();
+    let kept = shared.my_assigned_buckets()[0];
+    let gained = (0..SHARD_BUCKET_COUNT)
+        .find(|bucket| shared.held_since(*bucket).is_none())
+        .unwrap();
+    assert_eq!(shared.held_since(kept), Some(shared.placement_revision()));
+
+    // "b" leaves in the next generation: "a" keeps its buckets and gains the rest.
+    router
+        .replace_membership(&sample(now, 2, 2, vec![member("a")]), now)
+        .unwrap();
+    let alone = router.snapshot(now).unwrap();
+    assert!(alone.placement_revision() > shared.placement_revision());
+    assert_eq!(alone.held_since(kept), Some(shared.placement_revision()));
+    assert_eq!(alone.held_since(gained), Some(alone.placement_revision()));
+
+    // A renewal of the same generation changes no hold.
+    router
+        .replace_membership(&sample(now, 3, 2, vec![member("a")]), now)
+        .unwrap();
+    let renewed = router.snapshot(now).unwrap();
+    assert_eq!(renewed.placement_revision(), alone.placement_revision());
+    assert_eq!(renewed.held_since(kept), Some(shared.placement_revision()));
+}
+
+#[test]
+fn a_renewal_applied_after_local_expiry_starts_new_holds() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a")]), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let bucket = first.my_assigned_buckets()[0];
+    assert_eq!(first.held_since(bucket), Some(first.placement_revision()));
+
+    // Published in time, applied here only after the previous view expired:
+    // the same generation, so the placement revision stays.
+    let late = now + Duration::from_secs(9);
+    assert!(router.snapshot(late).is_none());
+    router
+        .replace_membership(&sample(late, 2, 1, vec![member("a")]), late)
+        .unwrap();
+    let renewed = router.snapshot(late).unwrap();
+    assert_eq!(renewed.placement_revision(), first.placement_revision());
+    assert!(renewed.held_since(bucket).unwrap() > renewed.placement_revision());
 }
 
 #[test]
@@ -456,6 +513,10 @@ fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
     assert!(change.wake_local_lanes);
     let refreshed = router.snapshot(expired_at).unwrap();
     assert!(!refreshed.work_scope().unwrap().accepts(&candidate));
+    assert_eq!(
+        refreshed.held_since(candidate.shard_id),
+        Some(refreshed.placement_revision())
+    );
 }
 
 #[test]

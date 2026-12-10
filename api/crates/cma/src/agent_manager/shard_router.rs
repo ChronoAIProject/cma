@@ -58,6 +58,10 @@ pub(crate) struct ShardView {
     members: Vec<Member>,
     assignments: Option<Arc<[usize; BUCKETS]>>,
     assigned_buckets: Arc<[u16]>,
+    /// Per assigned bucket, the placement revision since which this member
+    /// has held it without interruption. A hold broken with no revision
+    /// change is dated from the next revision.
+    held_since: Arc<[u64]>,
     local_rank: Option<usize>,
 }
 
@@ -191,6 +195,24 @@ impl ShardRouter {
                 || assigned_buckets
                     .iter()
                     .any(|bucket| previous_buckets.binary_search(bucket).is_err()));
+        let held_since = match old {
+            // A renewal applied in time changes no hold.
+            Some(view) if !revised && now < view.valid_until => view.held_since.clone(),
+            _ => {
+                // A hold is uninterrupted only between adjacent generations of a
+                // view that was still valid here: an expired view held nothing,
+                // and anything else can hide a loss and regain of the same bucket.
+                let unbroken = old.filter(|view| !missed_generation && now < view.valid_until);
+                assigned_buckets
+                    .iter()
+                    .map(|bucket| {
+                        unbroken
+                            .and_then(|view| view.held_since(*bucket))
+                            .unwrap_or(published.revision + 1)
+                    })
+                    .collect()
+            }
+        };
         if revised {
             published.revision += 1;
         }
@@ -203,6 +225,7 @@ impl ShardRouter {
             members,
             assignments,
             assigned_buckets,
+            held_since,
             local_rank,
         }));
         Ok(PlacementChange {
@@ -355,6 +378,13 @@ impl ShardView {
 
     pub(crate) fn my_assigned_buckets(&self) -> &[u16] {
         &self.assigned_buckets
+    }
+
+    /// The placement revision since which this member has held `bucket`
+    /// without interruption; `None` when it does not hold it.
+    pub(crate) fn held_since(&self, bucket: u16) -> Option<u64> {
+        let slot = self.assigned_buckets.binary_search(&bucket).ok()?;
+        self.held_since.get(slot).copied()
     }
 
     pub(crate) fn is_rank_zero(&self) -> bool {

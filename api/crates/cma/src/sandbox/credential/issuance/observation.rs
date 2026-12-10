@@ -1,7 +1,6 @@
 use super::*;
 
 impl ManagedSandboxCredentials {
-    #[cfg(test)]
     pub(super) async fn observe_unknown(
         &self,
         sandbox: &Sandbox,
@@ -17,34 +16,6 @@ impl ManagedSandboxCredentials {
             tracing::debug!(sandbox_id = %sandbox.id, generation = intent.generation,
                 "credential observation retained unresolved issuance for reconciliation");
         }
-        Err(CredentialError::Uncertain)
-    }
-
-    pub(super) async fn observe_numbered_create(
-        &self,
-        sandbox: &Sandbox,
-        intent: &CredentialIssuance,
-        now: SystemTime,
-        custody: &MongoSandboxCredentialStore,
-        ctx: &OperationContext,
-    ) -> Result<CredentialMaterial, CredentialError> {
-        if intent.next_check_at > rfc3339_at(now)
-            || !custody
-                .confirm_create_observation(sandbox, ctx, intent)
-                .await
-                .map_err(custody_error)?
-        {
-            return Err(CredentialError::Uncertain);
-        }
-
-        let observation = self.observe_issuer(sandbox, intent).await;
-        custody
-            .record_create_observation(sandbox, ctx, intent, observation)
-            .await
-            .map_err(custody_error)?;
-        tracing::debug!(sandbox_id = %sandbox.id, generation = intent.generation,
-            "credential observation retained unresolved issuance for reconciliation");
-        // Inventory supplies metadata. Keep the original obligation unresolved.
         Err(CredentialError::Uncertain)
     }
 
