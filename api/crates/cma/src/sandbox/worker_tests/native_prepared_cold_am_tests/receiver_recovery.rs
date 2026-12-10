@@ -3,7 +3,7 @@ use crate::sandbox::worker_tests::native_suspension_tests::{runtime_image, Fence
 use crate::store::MongoSandboxStore;
 use layer2_core::{
     agent_ownership::{
-        Authority, MaintenancePolicy, Member, OwnershipCoordinator, OwnershipError, Settlement,
+        Authority, MaintenancePolicy, Member, OwnershipCoordinator, OwnershipError,
         DEFAULT_LEASE_MS, PROTOCOL_VERSION,
     },
     sandbox::{
@@ -51,7 +51,7 @@ impl Manager {
                 owned_agents: 0,
                 max_owned_agents: 8,
             },
-            false,
+            true,
             MaintenancePolicy::ContainFailures,
         )
         .await
@@ -134,37 +134,69 @@ async fn exercise(manual: bool) {
     let right = Manager::start(&fixture.store, "receiver-peer").await;
     let (owner, peer, authority) = active_authority(left, right, &agent.id).await;
     let wire = Wire::start(&first).await;
-    authority
-        .run(
-            wire.transport
-                .exchange(&wire.handle, RequestFrame::Resources),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(wire.confirmed(&authority.owner()));
     let original_pod = wire.original_pod();
-
-    let paused = Box::pin(fixture.pause(&first)).await;
-    wire.transport.retire(&wire.handle).await.unwrap();
-    wire.reflect(&paused);
-    let second = Box::pin(resume(&fixture, &paused)).await;
-    wire.reflect(&second);
+    let mut active = first.clone();
+    // Three earlier physical Pods have confirmed this exact Agent epoch.
+    for _ in 0..3 {
+        wire.bind(&active).await;
+        authority
+            .run(
+                wire.transport
+                    .exchange(&wire.handle, RequestFrame::Resources),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(wire.confirmed(&authority.owner()));
+        wire.transport.retire(&wire.handle).await.unwrap();
+        let paused = Box::pin(fixture.pause(&active)).await;
+        wire.reflect(&paused);
+        active = Box::pin(resume(&fixture, &paused)).await;
+    }
+    wire.bind(&active).await;
     assert!(Arc::ptr_eq(
         &authority,
         &owner.coordinator.acquire(&agent.id).await.unwrap().unwrap()
     ));
-    // A Pausing Sandbox has no committed stop receipt. The old Pod has already gone.
+    // Keep the fourth boot's exchange active so its real periodic renewal runs.
+    let (resources, release_resources) = wire.hold_reply("control");
+    let mut exchange = Box::pin(
+        authority.run(
+            wire.transport
+                .exchange(&wire.handle, RequestFrame::Resources),
+        ),
+    );
+    tokio::select! {
+        reply = &mut exchange => panic!("Resources completed before its held reply: {reply:?}"),
+        result = tokio::time::timeout(Duration::from_secs(10), resources) => result.unwrap().unwrap(),
+    }
     fixture
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            second.id.clone(),
-            second.owner.clone(),
+            active.id.clone(),
+            active.owner.clone(),
             layer2_core::now_rfc3339(),
             None,
         ))
         .await
         .unwrap();
+    let (renewed, release_confirm) = wire.hold_reply("confirm");
+    // A Confirm on the wire proves the challenge and durable Agent lease renewal finished.
+    tokio::time::timeout(Duration::from_secs(8), renewed)
+        .await
+        .expect("the live receiver must renew after Pause acceptance")
+        .unwrap();
+    drop(exchange);
+    wire.transport.retire(&wire.handle).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), authority.revoked())
+        .await
+        .unwrap();
+    assert!(authority.receiver_cancelled());
+    drop((release_resources, release_confirm));
+    assert_eq!(
+        fixture.stored(&active.id).await.status,
+        SandboxStatus::Pausing
+    );
     assert_eq!(
         owner.coordinator.retirement_background(&authority).await,
         Err(OwnershipError::Stale)
@@ -179,6 +211,7 @@ async fn exercise(manual: bool) {
     tokio::time::sleep(Duration::from_millis(DEFAULT_LEASE_MS + 1)).await;
     assert!(!owner.heartbeat.is_finished() && !peer.heartbeat.is_finished());
     let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    let message_at = std::time::Instant::now();
     let mut commands = Vec::new();
     for key in if manual {
         &["one"][..]
@@ -207,10 +240,20 @@ async fn exercise(manual: bool) {
             1 => wire.set_pod(original_pod.clone()),
             _ => wire.set_pod(serde_json::json!({"metadata":{"uid":[]}})),
         }
-        assert!(matches!(
-            owner.coordinator.retirement_background(&authority).await,
-            Err(_) | Ok(None)
-        ));
+        if negative == 0 {
+            // Start a fresh paced episode just before demand. A later Message cannot depend
+            // on the next housekeeping pass or on the maximum 60-second retry delay.
+            assert!(matches!(
+                owner.coordinator.retirement_background(&authority).await,
+                Err(_) | Ok(None)
+            ));
+            assert!(
+                owner
+                    .coordinator
+                    .background_cleanup_deferred(&agent.id)
+                    .await
+            );
+        }
         worker.run_scheduled(first_id).await.unwrap();
         peer_worker.run_scheduled(first_id).await.unwrap();
         assert!(matches!(
@@ -240,23 +283,33 @@ async fn exercise(manual: bool) {
         paused
     };
     wire.reflect(&current);
-    let cleanup = owner.coordinator.retirement_background(&authority).await;
+    // The command below is the sole caller allowed to settle the retained watches.
     worker.run_scheduled(first_id).await.unwrap();
     if manual {
         assert_eq!(
             sends.load(Ordering::SeqCst),
             1,
-            "queued Message must dispatch after manual Resume; first-boot cleanup={cleanup:?}"
+            "queued Message must dispatch after manual Resume without a housekeeping pass"
         );
     } else {
         assert_eq!(
             fixture.stored(&first.id).await.status,
             SandboxStatus::Reviving,
-            "queued Message must schedule Revive after the first boot is gone; cleanup={cleanup:?}"
+            "queued Message must schedule Revive without a housekeeping pass"
+        );
+        assert!(
+            message_at.elapsed() < Duration::from_secs(10),
+            "Message to Reviving took {:?}",
+            message_at.elapsed()
         );
         Box::pin(fixture.drive(&first.id, SandboxStatus::Active, &image)).await;
     }
-    assert_eq!(cleanup.unwrap(), Some(Settlement::Released));
+    assert!(
+        !owner
+            .coordinator
+            .background_cleanup_deferred(&agent.id)
+            .await
+    );
     let next = owner.coordinator.acquire(&agent.id).await.unwrap().unwrap();
     assert!(next.token.epoch > authority.token.epoch);
     if let [first_command, second_command] = commands.as_slice() {
