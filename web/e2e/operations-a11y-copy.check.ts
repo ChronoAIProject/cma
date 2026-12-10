@@ -372,7 +372,7 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
     }
   };
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await verifySettingsDisclosures(false);
 
   // Configure owner overrides and request models, save, and verify disclosure names persist.

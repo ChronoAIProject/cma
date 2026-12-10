@@ -31,6 +31,7 @@ export function settingsSection(url: URL): SettingsSection {
   if (tab === 'effective_config') return 'service-configuration';
   if (url.hash.startsWith('#setting-'))
     return storedSettingSection(url.hash.slice('#setting-'.length));
+  if (!url.searchParams.has('section')) return settingsSections[0].id;
   return (
     settingsSections.find(({ id }) => id === url.searchParams.get('section'))?.id ??
     'service-configuration'

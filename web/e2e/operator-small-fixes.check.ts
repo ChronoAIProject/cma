@@ -68,7 +68,11 @@ for (const [theme, width] of [
     await page.goto('/operations?tab=settings');
     if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
     else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
-    await page.getByRole('tab', { name: 'Platform settings' }).click();
+    await expect(page.getByRole('link', { name: 'Warm pools' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await page.getByRole('link', { name: 'Service configuration and spend' }).click();
     for (const [card, label, max] of [
       ['Agent log retention', 'Agent log retention (days)', 4294967295],
       ['Sandboxes per user', 'Sandboxes per user', 65535],

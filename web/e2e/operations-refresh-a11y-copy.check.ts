@@ -335,7 +335,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     });
   });
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
 
   // Verify Platform period and Cloud metering are peer cards showing Not configured.
   const platformCard = page.getByRole('region', { name: 'Platform period', exact: true });

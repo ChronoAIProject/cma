@@ -29,7 +29,7 @@ test('Platform Settings retains a draft after a revision conflict', async ({ pag
     route.fulfill({ json: { metering_enabled: false, settings_revision: stored.revision } }),
   );
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await page.getByRole('button', { name: 'Edit Agent log retention' }).press('Enter');
   const retention = page.getByRole('spinbutton', { name: 'Agent log retention (days)' });
   await retention.fill('45');

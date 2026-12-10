@@ -57,7 +57,7 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
   const ownersCard = page.getByRole('region', { name: 'Owner overrides', exact: true });
@@ -165,7 +165,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   };
   const { writes } = await routeSettings(page, initial);
 
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
   const autoPauseCard = page.getByRole('region', { name: 'Automatic pause', exact: true });
@@ -277,7 +277,7 @@ test('LOCAL #3408 Numeric settings expose validity, a live description and keybo
   await metrics.route(page);
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
-  await page.goto('/operations?tab=settings');
+  await page.goto('/operations?tab=settings&section=service-configuration');
 
   const save = page.getByRole('button', { name: 'Save settings' });
   for (const [title, label, max] of [

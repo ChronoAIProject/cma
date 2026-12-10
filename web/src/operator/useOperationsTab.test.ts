@@ -25,6 +25,7 @@ it('restores an Operations tab from browser navigation', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
   expect(result.current[0]).toBe('settings');
+  expect(result.current[2]).toBe('warm-pools');
 });
 
 it.each(['activity', 'sandboxes'])(
