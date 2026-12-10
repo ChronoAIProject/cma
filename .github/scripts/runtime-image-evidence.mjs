@@ -51,7 +51,7 @@ export function runtimeVersions(path = resolve(root, 'api/crates/layer3-adapter/
   const value = JSON.parse(readFileSync(path, 'utf8'));
   fields(value, ['schema', 'runtime_contract', 'bootstrap', 'home_layout']);
   assert.equal(value.schema, 'cma-runtime-versions-v1');
-  assert.deepEqual([value.runtime_contract, value.bootstrap, value.home_layout], ['4', '1', '2']);
+  assert.deepEqual([value.runtime_contract, value.bootstrap, value.home_layout], ['4', '2', '2']);
   const { schema, ...versions } = value;
   return versions;
 }
