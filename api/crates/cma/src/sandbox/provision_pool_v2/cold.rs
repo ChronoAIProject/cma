@@ -63,8 +63,8 @@ pub(super) async fn resolve_or_ensure_pool(
             cold_canary: false,
             generation: 0,
             image: layer3_adapter::released_image(req.image.clone()),
-            cpu_millis: deps.default_capacity.cpu_millis,
-            memory_mib: deps.default_capacity.memory_mib,
+            cpu_millis: req.capacity.cpu_millis,
+            memory_mib: req.capacity.memory_mib,
             home: req.home_volume_request.policy.clone(),
         };
         let (view, _) = ensure_cold_pool_ready(deps, req, cold, &spec).await?;

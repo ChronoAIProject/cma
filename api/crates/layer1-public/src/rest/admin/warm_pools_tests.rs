@@ -30,6 +30,8 @@ impl WarmPoolAdministration for Pools {
     async fn list(&self, _: &Caller) -> Result<WarmPoolList, WarmPoolError> {
         self.0.lock().unwrap().push("list".into());
         Ok(WarmPoolList {
+            default_selectable_pool_id: None,
+            machine_selectable_pool_id: None,
             items: vec![view()],
             default_image: "default".into(),
             default_cpu_millis: 1000,

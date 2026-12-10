@@ -195,31 +195,34 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         .await
         .unwrap();
 
+    let config = crate::warm_pools_v2::test_pool_configuration("example.invalid/agent:v1");
+    let id = config.config_sha256.as_str();
     let req = AdminPoolWriteRequest {
         subject: "admin:alice".into(),
         route: "PUT /admin/warm-pools/custom-1".into(),
         idempotency_key: Some("idem-key-1".into()),
         payload_digest_override: None,
-        pool_id: "custom-1".into(),
+        pool_id: id.into(),
         op_id: "admin-op-1".into(),
         owner_member: "member-a".into(),
-        kind: AdminPoolWriteKind::CreateOrUpdate {
-            image: "example.invalid/custom:v1".into(),
+        kind: AdminPoolWriteKind::Create {
+            image: "example.invalid/agent:v1".into(),
             lane: WarmPoolLane::Agent,
             target_replicas: 4,
             isolation_profile_sha256: profile_sha256(),
         },
         expected_revision: None,
-        configuration: None,
-        mode_override: None,
+        configuration: Some(config.clone()),
         now_ms: now,
     };
 
     // 1. Fresh admit -> Accepted { is_replay: false }, stored in operation_claims
     // without installing a foreign HTTP-pod op_lease.
-    let first = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let first = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     match first {
-        AdminAdmitOutcome::Accepted { target, is_replay } => {
+        AdminAdmitOutcome::Accepted {
+            target, is_replay, ..
+        } => {
             assert!(!is_replay);
             assert_eq!(target.target.target_replicas, 4);
             assert_eq!(target.target.op_lease, None);
@@ -229,14 +232,14 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
     }
     assert_eq!(
         db.collection::<Document>("operation_claims")
-            .count_documents(doc! { "pool_id": "custom-1" })
+            .count_documents(doc! { "pool_id": id })
             .await
             .unwrap(),
         1
     );
 
     // 2. Identical replay before settlement -> Accepted { is_replay: true } (202).
-    let replay = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let replay = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     assert!(matches!(
         replay,
         AdminAdmitOutcome::Accepted {
@@ -247,27 +250,24 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
 
     // 3. Same key with mutated payload -> PayloadMismatch (422).
     let mut conflicting = req.clone();
-    conflicting.kind = AdminPoolWriteKind::CreateOrUpdate {
-        image: "example.invalid/custom:v1".into(),
+    conflicting.kind = AdminPoolWriteKind::Create {
+        image: "example.invalid/agent:v1".into(),
         lane: WarmPoolLane::Agent,
         target_replicas: 9,
         isolation_profile_sha256: profile_sha256(),
     };
     assert_eq!(
-        store.tx_admin_admit_pool_op(&conflicting).await.unwrap(),
+        store
+            .tx_admin_admit_pool_op(&conflicting, &|_| None)
+            .await
+            .unwrap(),
         AdminAdmitOutcome::PayloadMismatch
     );
 
     // 4. A different shard-owning member acquires immediately at `now` (0ms stall)
     // and settles operation_claims atomically -> next replay returns SettledReplay (200).
     let target_fence = match store
-        .tx_reacquire_or_takeover_pool_op(
-            "custom-1",
-            "admin-op-1",
-            PoolOpKind::ResizePool,
-            "member-b",
-            now,
-        )
+        .tx_reacquire_or_takeover_pool_op(id, "admin-op-1", PoolOpKind::ResizePool, "member-b", now)
         .await
         .unwrap()
     {
@@ -276,7 +276,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
     };
     let obs = store
         .tx_record_reconcile_observation(
-            "custom-1",
+            id,
             target_fence,
             WarmPoolStatus::Preparing,
             &ReconcileObservation {
@@ -298,11 +298,11 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         .unwrap();
     assert_eq!(obs, TransitionOutcome::Applied);
 
-    let settled = store.tx_admin_admit_pool_op(&req).await.unwrap();
+    let settled = store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap();
     match settled {
         AdminAdmitOutcome::SettledReplay { outcome, .. } => {
             assert_eq!(outcome.status_code, 200);
-            assert_eq!(outcome.pool_id, "custom-1");
+            assert_eq!(outcome.pool_id, id);
             assert_eq!(outcome.target_replicas, 4);
         }
         other => panic!("expected SettledReplay, got {other:?}"),
@@ -351,6 +351,12 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             store
                 .tx_transition_pool_status(&PoolStatusTransitionInput {
                     pool_id: "cold-agent-1".into(),
+                    expected_revision: store
+                        .get_target("cold-agent-1")
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .revision,
                     expected_fence: Some(new_fence),
                     from,
                     to,
@@ -403,6 +409,8 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
         .bootstrap_seed_lane_releases(Some("example.invalid/agent:v1"), None, now)
         .await
         .unwrap();
+    let config = crate::warm_pools_v2::test_pool_configuration("example.invalid/agent:v1");
+    let id = config.config_sha256.as_str();
     let write = |key: &str,
                  op_id: &str,
                  kind: AdminPoolWriteKind,
@@ -411,13 +419,12 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
         route: "PUT /admin/warm-pools/custom-resize".into(),
         idempotency_key: Some(key.into()),
         payload_digest_override: None,
-        pool_id: "custom-resize".into(),
+        pool_id: id.into(),
         op_id: op_id.into(),
         owner_member: "member-a".into(),
         kind,
         expected_revision,
-        configuration: None,
-        mode_override: None,
+        configuration: Some(config.clone()),
         now_ms: now,
     };
     let failed = |at: i64| ReconcileObservation {
@@ -436,24 +443,27 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
 
     let created = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-create",
-                "admin-resize-1",
-                AdminPoolWriteKind::CreateOrUpdate {
-                    image: "example.invalid/custom:v1".into(),
-                    lane: WarmPoolLane::Agent,
-                    target_replicas: 4,
-                    isolation_profile_sha256: profile_sha256(),
-                },
-                None,
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-create",
+                    "admin-resize-1",
+                    AdminPoolWriteKind::Create {
+                        image: "example.invalid/agent:v1".into(),
+                        lane: WarmPoolLane::Agent,
+                        target_replicas: 4,
+                        isolation_profile_sha256: profile_sha256(),
+                    },
+                    None,
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );
     assert_eq!(created.target.op_lease, None);
     let predecessor = match store
         .tx_reacquire_or_takeover_pool_op(
-            "custom-resize",
+            id,
             "admin-resize-1",
             PoolOpKind::ResizePool,
             "member-b",
@@ -468,7 +478,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     assert_eq!(
         store
             .tx_record_reconcile_observation(
-                "custom-resize",
+                id,
                 predecessor,
                 WarmPoolStatus::Preparing,
                 &failed(now + 100),
@@ -477,19 +487,22 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
             .unwrap(),
         TransitionOutcome::Applied
     );
-    let failing = store.get_target("custom-resize").await.unwrap().unwrap();
+    let failing = store.get_target(id).await.unwrap().unwrap();
     assert_eq!(failing.last_error.as_deref(), Some("quota"));
 
     // Disable: the successor's own CAS clears the superseded failure and advances
     // last_op_fence without installing a foreign HTTP-pod op_lease.
     let disabled = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-disable",
-                "admin-resize-2",
-                AdminPoolWriteKind::Resize { target_replicas: 0 },
-                Some(failing.revision),
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-disable",
+                    "admin-resize-2",
+                    AdminPoolWriteKind::Resize { target_replicas: 0 },
+                    Some(failing.revision),
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );
@@ -504,7 +517,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     assert_ne!(
         store
             .tx_record_reconcile_observation(
-                "custom-resize",
+                id,
                 predecessor,
                 WarmPoolStatus::Preparing,
                 &failed(now + 200),
@@ -513,18 +526,21 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
             .unwrap(),
         TransitionOutcome::Applied
     );
-    let after_stale = store.get_target("custom-resize").await.unwrap().unwrap();
+    let after_stale = store.get_target(id).await.unwrap().unwrap();
     assert_eq!(after_stale.last_error, None);
 
     // Enable keeps the failure cleared until the shard owner's successor fence records one.
     let enabled = accepted(
         store
-            .tx_admin_admit_pool_op(&write(
-                "resize-enable",
-                "admin-resize-3",
-                AdminPoolWriteKind::Resize { target_replicas: 3 },
-                Some(after_stale.revision),
-            ))
+            .tx_admin_admit_pool_op(
+                &write(
+                    "resize-enable",
+                    "admin-resize-3",
+                    AdminPoolWriteKind::Resize { target_replicas: 3 },
+                    Some(after_stale.revision),
+                ),
+                &|_| None,
+            )
             .await
             .unwrap(),
     );
@@ -533,7 +549,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     assert_eq!(enabled.target.op_lease, None);
     let current = match store
         .tx_reacquire_or_takeover_pool_op(
-            "custom-resize",
+            id,
             "admin-resize-3",
             PoolOpKind::ResizePool,
             "member-b",
@@ -549,7 +565,7 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
     assert_eq!(
         store
             .tx_record_reconcile_observation(
-                "custom-resize",
+                id,
                 current,
                 WarmPoolStatus::Preparing,
                 &failed(now + 300),
@@ -558,6 +574,6 @@ async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_sam
             .unwrap(),
         TransitionOutcome::Applied
     );
-    let unavailable = store.get_target("custom-resize").await.unwrap().unwrap();
+    let unavailable = store.get_target(id).await.unwrap().unwrap();
     assert_eq!(unavailable.last_error.as_deref(), Some("quota"));
 }

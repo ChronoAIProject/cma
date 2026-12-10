@@ -15,9 +15,19 @@ use utoipa::ToSchema;
 use super::{AdminState, CollectionProblem};
 use crate::AuthenticatedCaller;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WarmPoolRuntime {
+    #[default]
+    Standard,
+    Machine,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigureWarmPoolBody {
+    #[serde(default)]
+    pub runtime: WarmPoolRuntime,
     pub cpu_millis: u32,
     pub memory_mib: u32,
     pub target_replicas: u32,
@@ -81,6 +91,11 @@ pub struct WarmPoolView {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolList {
     pub items: Vec<WarmPoolView>,
+    /// The enabled selection for each runtime, independent of provider readiness.
+    #[serde(default)]
+    pub default_selectable_pool_id: Option<String>,
+    #[serde(default)]
+    pub machine_selectable_pool_id: Option<String>,
     pub default_image: String,
     pub default_cpu_millis: u32,
     pub default_memory_mib: u32,
@@ -132,11 +147,30 @@ impl AdminWriteStatus {
     }
 }
 
+/// Pre-disable configuration and Ready count from the provider watch at admission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisabledWarmPool {
+    pub id: String,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub target_replicas: u32,
+    pub ready_replicas: Option<u32>,
+}
+
+/// Result of selecting a runtime pool. Replays describe the original selection.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConfiguredWarmPool {
+    #[serde(flatten)]
+    pub pool: WarmPoolView,
+    pub disabled_pool: Option<DisabledWarmPool>,
+}
+
 /// The pool an operator write produced and how the request was answered.
 #[derive(Clone, Debug)]
 pub struct AdminPoolWriteOutcome {
     pub status: AdminWriteStatus,
     pub pool: WarmPoolView,
+    pub disabled_pool: Option<DisabledWarmPool>,
 }
 
 impl AdminPoolWriteOutcome {
@@ -144,6 +178,7 @@ impl AdminPoolWriteOutcome {
         Self {
             status: AdminWriteStatus::Accepted202,
             pool,
+            disabled_pool: None,
         }
     }
 
@@ -151,6 +186,7 @@ impl AdminPoolWriteOutcome {
         Self {
             status: AdminWriteStatus::Ok200,
             pool,
+            disabled_pool: None,
         }
     }
 }
@@ -186,6 +222,7 @@ pub enum WarmPoolError {
     Forbidden,
     Invalid,
     Conflict,
+    Ambiguous,
     NotFound,
     Unavailable,
     ProviderConfigurationDrift,
@@ -197,6 +234,7 @@ impl From<WarmPoolError> for CollectionProblem {
             WarmPoolError::Forbidden => Self::NotAnOperator,
             WarmPoolError::Invalid => Self::InvalidRequest,
             WarmPoolError::Conflict => Self::Conflict,
+            WarmPoolError::Ambiguous => Self::WarmPoolAmbiguous,
             WarmPoolError::NotFound => Self::NotFound,
             WarmPoolError::Unavailable | WarmPoolError::ProviderConfigurationDrift => {
                 Self::Unavailable
@@ -257,7 +295,8 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/warm-pools", tag = "administration",
-    responses((status = 200, body = WarmPoolList), (status = 403, body = crate::rest::ProblemDocument)))]
+    responses((status = 200, body = WarmPoolList), (status = 403, body = crate::rest::ProblemDocument),
+        (status = 409, description = "warm_pool_ambiguous: historical pool selections require operator resolution", body = crate::rest::ProblemDocument)))]
 pub(crate) async fn list(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -272,7 +311,7 @@ pub(crate) async fn list(
 
 #[utoipa::path(post, path = "/api/v1/admin/warm-pools", tag = "administration",
     params(("Idempotency-Key" = String, Header)), request_body = ConfigureWarmPoolBody,
-    responses((status = 200, body = WarmPoolView), (status = 202, body = WarmPoolView),
+    responses((status = 200, body = ConfiguredWarmPool), (status = 202, body = ConfiguredWarmPool),
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 410, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument)))]
@@ -281,7 +320,7 @@ pub(crate) async fn configure(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     headers: HeaderMap,
     body: Result<Json<ConfigureWarmPoolBody>, axum::extract::rejection::JsonRejection>,
-) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
+) -> Result<(StatusCode, Json<ConfiguredWarmPool>), CollectionProblem> {
     caller.require(Capability::ConfigurePlatform)?;
     let key = idempotency_key(&headers)?.ok_or(CollectionProblem::InvalidRequest)?;
     let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
@@ -290,7 +329,13 @@ pub(crate) async fn configure(
         .as_ref()
         .ok_or(CollectionProblem::Unavailable)?;
     let outcome = service.configure_outcome(&caller, key, body).await?;
-    Ok((outcome.status.status_code(), Json(outcome.pool)))
+    Ok((
+        outcome.status.status_code(),
+        Json(ConfiguredWarmPool {
+            pool: outcome.pool,
+            disabled_pool: outcome.disabled_pool,
+        }),
+    ))
 }
 
 #[utoipa::path(put, path = "/api/v1/admin/warm-pools/{id}", tag = "administration",

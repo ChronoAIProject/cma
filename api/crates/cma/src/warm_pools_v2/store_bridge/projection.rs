@@ -1,5 +1,4 @@
 //! Projection of a stored target row into the controller's record.
-use layer3_adapter::agent_sandbox::NativePoolSpec;
 
 use super::WarmPoolV2StoreBridge;
 use crate::store::warm_pools_v2::WarmPoolTargetDoc;
@@ -13,15 +12,19 @@ impl WarmPoolV2StoreBridge {
         let configuration = match doc.configuration {
             Some(config) => config,
             None => {
-                let spec = NativePoolSpec {
-                    cold_canary: false,
-                    generation: 0,
-                    image: layer3_adapter::released_image(doc.image.clone()),
-                    cpu_millis: self.default_capacity.cpu_millis,
-                    memory_mib: self.default_capacity.memory_mib,
-                    home: self.default_home.clone(),
-                };
-                self.planner.plan(&spec)?.configuration
+                let binding = doc.binding.as_ref().ok_or_else(|| {
+                    WarmPoolV2Error::Store("pool has no stored configuration or binding".into())
+                })?;
+                let config = self.planner.plan(&binding.spec)?.configuration;
+                if config.config_sha256 != doc.target.pool_id
+                    || binding.config_sha256 != doc.target.pool_id
+                    || config.pod_policy != binding.pod_policy
+                {
+                    return Err(WarmPoolV2Error::Store(
+                        "stored pool binding differs from its configuration".into(),
+                    ));
+                }
+                config
             }
         };
         Ok(PoolTargetRecord {
@@ -32,6 +35,37 @@ impl WarmPoolV2StoreBridge {
             revision: doc.revision,
             last_op_fence: doc.last_op_fence,
             reconcile_requested: doc.reconcile_requested,
+        })
+    }
+}
+
+impl super::AdminPoolWrite {
+    pub(super) fn kind(
+        &self,
+    ) -> Result<crate::store::warm_pools_v2::AdminPoolWriteKind, WarmPoolV2Error> {
+        use crate::store::warm_pools_v2::AdminPoolWriteKind;
+        use crate::warm_pools_v2::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+        Ok(match self.route {
+            CONFIGURE_ROUTE => {
+                let config = self.configuration.as_ref().ok_or_else(|| {
+                    WarmPoolV2Error::Plan("missing warm pool configuration".into())
+                })?;
+                AdminPoolWriteKind::Create {
+                    image: config.spec.image.uri.clone(),
+                    lane: self.lane,
+                    target_replicas: self.target_replicas.unwrap_or(0),
+                    isolation_profile_sha256: self.isolation_profile_sha256.clone(),
+                }
+            }
+            RESIZE_ROUTE => AdminPoolWriteKind::Resize {
+                target_replicas: self.target_replicas.unwrap_or(0),
+            },
+            RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
+            _ => {
+                return Err(WarmPoolV2Error::Plan(
+                    "unknown warm pool admin operation".into(),
+                ))
+            }
         })
     }
 }

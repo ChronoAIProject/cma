@@ -112,11 +112,16 @@ async fn apply_monotonic_fence_cas(
     )?;
 
     extra_set.insert("last_op_fence", next_fence_i64);
-    let mut update = doc! { "$set": extra_set };
     if bump_revision {
-        update.insert("$inc", doc! { "revision": 1_i64 });
+        extra_set.insert(
+            "revision",
+            super::documents::next_revision(current.revision)?,
+        );
     }
-    let result = targets.update_one(filter, update).session(&mut *tx).await?;
+    let result = targets
+        .update_one(filter, doc! { "$set": extra_set })
+        .session(&mut *tx)
+        .await?;
     if result.matched_count == 1 {
         return Ok(PreemptionOutcome::Applied { fence: next_fence });
     }

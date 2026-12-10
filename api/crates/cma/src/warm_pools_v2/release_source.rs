@@ -45,6 +45,12 @@ impl DesiredLaneRelease {
     }
 }
 
+/// Authority for the size used when planning a released runtime image.
+pub(crate) enum ReleaseCapacity {
+    Current,
+    Inventory(Option<SandboxCapacity>),
+}
+
 #[async_trait]
 pub(crate) trait ReleaseDesiredSource: Send + Sync {
     /// The lane's desired release (generation 0), or `None` when this deployment serves no such lane.
@@ -52,23 +58,19 @@ pub(crate) trait ReleaseDesiredSource: Send + Sync {
     async fn desired_for_lane(
         &self,
         lane: WarmPoolLane,
-    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error>;
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
+        self.desired_for_lane_generation(lane, 0, ReleaseCapacity::Current)
+            .await
+    }
 
-    /// The lane's desired release planned at an explicit pool `generation` (used when an earlier
-    /// generation retired and cannot be revived). Never called while a storage session is open.
+    /// An inventory caller supplies its snapshot's capacity, including an empty
+    /// selection. A release worker reads the current selection before planning.
     async fn desired_for_lane_generation(
         &self,
         lane: WarmPoolLane,
         generation: u64,
-    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
-        if generation == 0 {
-            self.desired_for_lane(lane).await
-        } else {
-            Err(WarmPoolV2Error::Source(
-                "release source does not support generational pool planning".into(),
-            ))
-        }
-    }
+        capacity: ReleaseCapacity,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error>;
 
     /// Refresh any cached external release authority before promoting a ready
     /// candidate so an already-committed pointer move supersedes it instead of
@@ -93,6 +95,7 @@ pub(crate) struct ReleasedRuntimeDesiredSource {
     planner: Arc<dyn PoolPlanner>,
     agent: LaneDefaults,
     machine: Option<LaneDefaults>,
+    database: Option<mongodb::Database>,
     changed: Arc<Notify>,
 }
 
@@ -106,12 +109,14 @@ impl ReleasedRuntimeDesiredSource {
         agent: LaneDefaults,
         machine: Option<LaneDefaults>,
         changed: Arc<Notify>,
+        database: Option<mongodb::Database>,
     ) -> Self {
         Self {
             released,
             planner,
             agent,
             machine,
+            database,
             changed,
         }
     }
@@ -126,17 +131,11 @@ impl ReleasedRuntimeDesiredSource {
 
 #[async_trait]
 impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
-    async fn desired_for_lane(
-        &self,
-        lane: WarmPoolLane,
-    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
-        self.desired_for_lane_generation(lane, 0).await
-    }
-
     async fn desired_for_lane_generation(
         &self,
         lane: WarmPoolLane,
         generation: u64,
+        capacity: ReleaseCapacity,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
         let snapshot = self.released.snapshot();
         let image = match lane {
@@ -151,12 +150,22 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
                 "the {lane} lane has an empty released image"
             )));
         }
+        let capacity = match capacity {
+            ReleaseCapacity::Inventory(selected) => selected.unwrap_or(defaults.capacity),
+            ReleaseCapacity::Current => crate::store::warm_pools_v2::selection::capacity(
+                self.database.as_ref(),
+                lane,
+                defaults.capacity,
+            )
+            .await
+            .map_err(|error| WarmPoolV2Error::Store(error.to_string()))?,
+        };
         let spec = NativePoolSpec {
             cold_canary: false,
             generation,
             image: layer3_adapter::released_image(image.clone()),
-            cpu_millis: defaults.capacity.cpu_millis,
-            memory_mib: defaults.capacity.memory_mib,
+            cpu_millis: capacity.cpu_millis,
+            memory_mib: capacity.memory_mib,
             home: defaults.home.clone(),
         };
         let planned = self.planner.plan(&spec)?;

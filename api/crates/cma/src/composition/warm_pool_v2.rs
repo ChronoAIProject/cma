@@ -181,8 +181,6 @@ pub(super) fn attach(
         v2_store.clone(),
         permits,
         planner.clone(),
-        home_policy.clone(),
-        config.agent_manager_sandbox_capacity,
     ));
     let pool_control: Arc<dyn PoolControl> = Arc::new(Layer3PoolControlBridge::new(l3_control));
     let pool_wake: Arc<dyn PoolWake> = Arc::new(wake.clone());
@@ -215,6 +213,7 @@ pub(super) fn attach(
             agent_defaults,
             machine_defaults,
             release_changed,
+            Some(stores.runtime_switch_database()),
         ));
 
     let admin_service: Arc<dyn WarmPoolAdministration> = Arc::new(WarmPoolV2Administration::new(
@@ -242,11 +241,7 @@ pub(super) fn attach(
             member_id,
             &config.deployment_id,
         )
-        .with_cold_pools(
-            cold_pools,
-            isolation_sha,
-            config.agent_manager_sandbox_capacity,
-        )
+        .with_cold_pools(cold_pools, isolation_sha)
         .with_release_source(release_source.clone()),
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);

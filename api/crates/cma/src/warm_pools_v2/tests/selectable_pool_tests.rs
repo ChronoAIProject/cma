@@ -1,0 +1,468 @@
+//! The API, lane controller, target reconciler and lifecycle worker lease use one replica set.
+//! Only the provider watch and its requests are simulated.
+mod fixture;
+mod stale_drain;
+
+use axum::http::StatusCode;
+use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, WARM_POOL_TARGETS_V2};
+use layer2_core::SubjectId;
+use layer3_adapter::SandboxCapacity;
+use serde_json::Value;
+
+use super::fakes::{configuration, image, spec, MEMBER};
+use crate::{
+    store::warm_pools_v2::{
+        insert_provisioning_sandbox, synthetic_op_ctx, Op1BClaimGuardInput, WarmPoolV2Store,
+        WritablePoolShape,
+    },
+    warm_pools_v2::ports::{now_ms, PoolStore},
+};
+use fixture::{Fixture, LANE};
+
+fn capacity(cpu_millis: u32) -> SandboxCapacity {
+    SandboxCapacity {
+        cpu_millis,
+        memory_mib: 4096,
+    }
+}
+
+async fn created(f: &Fixture, cpu: u32, key: &str) -> String {
+    let (status, body) = f.create(cpu, key).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    body["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn replacing_the_enabled_pool_disables_it_and_records_one_selection() {
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    let before = f.rows("operation_claims").await.len();
+    let (status, selected) = f.create(2000, "replace").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{selected}");
+    let disabled = &selected["disabled_pool"];
+    assert_eq!(disabled["id"], old);
+    assert_eq!(disabled["target_replicas"], 2);
+    assert_eq!(disabled["ready_replicas"], 2);
+    let previous = f.store.pool_target(&old).await.unwrap().unwrap();
+    assert_eq!(
+        disabled["cpu_millis"],
+        previous.configuration.spec.cpu_millis
+    );
+    assert_eq!(
+        disabled["memory_mib"],
+        previous.configuration.spec.memory_mib
+    );
+    assert_eq!(previous.target.target_replicas, 0);
+    assert_eq!(previous.target.operator_replicas, Some(0));
+    assert_eq!(
+        f.lane().await.active_default_pool_id.as_deref(),
+        selected["id"].as_str()
+    );
+    let events = f.rows("operation_claims").await;
+    assert_eq!(events.len(), before + 1);
+    assert!(events.iter().any(|e| e
+        .get_document("disabled_pool")
+        .is_ok_and(|d| d.get_str("id").ok() == Some(old.as_str()))));
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_target_insert_aborts_the_preceding_disable_and_receipt() {
+    use mongodb::bson::doc;
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    // Reject only the submitted target, after the predecessor's zero-target write.
+    f.db.run_command(
+        doc! {"collMod":WARM_POOL_TARGETS_V2,"validator":{"target_replicas":{"$ne":7}}},
+    )
+    .await
+    .unwrap();
+    let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
+    let mut before = Vec::new();
+    for name in collections {
+        before.push(f.rows(name).await);
+    }
+    let (status, body) = fixture::send(
+        &f.admin,
+        axum::http::Method::POST,
+        fixture::POOLS,
+        "fault",
+        serde_json::json!({"cpu_millis":2000,"memory_mib":4096,"target_replicas":7}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    for (name, snapshot) in collections.into_iter().zip(before) {
+        assert_eq!(f.rows(name).await, snapshot, "{name}");
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn selection_replay_returns_its_original_result_after_a_later_replacement() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    let (status, first) = f.create(2050, "first").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let second = created(&f, 3000, "second").await;
+    let receipts = f.rows("operation_claims").await;
+    let first_receipt = receipts
+        .iter()
+        .find(|r| r.get_str("pool_id").ok() == first["id"].as_str())
+        .unwrap();
+    assert_eq!(first_receipt.get_str("admin_state").unwrap(), "settled");
+    assert!(first_receipt.get_datetime("expires_at").is_ok());
+    assert!(first_receipt.get_str("superseded_by").is_ok());
+    let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
+    let mut before = Vec::new();
+    for name in collections {
+        before.push(f.rows(name).await);
+    }
+    let (status, replay) = f.create(2050, "first").await;
+    assert!(
+        matches!(status, StatusCode::OK | StatusCode::ACCEPTED),
+        "{replay}"
+    );
+    assert_eq!(replay, first);
+    assert_eq!(
+        f.lane().await.active_default_pool_id.as_deref(),
+        Some(second.as_str())
+    );
+    for (name, snapshot) in collections.into_iter().zip(before) {
+        assert_eq!(f.rows(name).await, snapshot);
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn selecting_an_earlier_disabled_definition_reuses_its_record() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    let a = created(&f, 2500, "a").await;
+    let b = created(&f, 3500, "b").await;
+    let count = f.rows(WARM_POOL_TARGETS_V2).await.len();
+    let (status, again) = f.create(2500, "a-again").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(again["id"], a);
+    assert_eq!(again["disabled_pool"]["id"], b);
+    let (status, same) = f.create(2500, "a-same").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{same}");
+    assert_eq!(same["id"], a);
+    assert!(same["disabled_pool"].is_null());
+    assert_eq!(f.rows(WARM_POOL_TARGETS_V2).await.len(), count);
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn machine_replacement_disables_only_its_own_runtime() {
+    let f = Fixture::start().await;
+    let standard = f.seed_serving().await;
+    let machine = |cpu, key| {
+        fixture::send(
+            &f.admin,
+            axum::http::Method::POST,
+            fixture::POOLS,
+            key,
+            serde_json::json!({"runtime":"machine","cpu_millis":cpu,"memory_mib":4096,"target_replicas":2}),
+        )
+    };
+    let (status, old) = machine(3000, "machine-a").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{old}");
+    let (status, new) = machine(4000, "machine-b").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{new}");
+    assert_eq!(new["disabled_pool"]["id"], old["id"]);
+    let (_, list) = fixture::send(
+        &f.admin,
+        axum::http::Method::GET,
+        fixture::POOLS,
+        "list",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(list["default_selectable_pool_id"], standard);
+    assert_eq!(list["machine_selectable_pool_id"], new["id"]);
+    assert_eq!(
+        f.store
+            .pool_target(old["id"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .target_replicas,
+        0
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn replacing_the_pool_routes_the_next_agent_claim_to_the_new_size() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    let id = created(&f, 2000, "next").await;
+    let (size, admitted_image) = f.agent("fresh-agent").await;
+    f.reconcile(&id).await;
+    f.control.set_ready(&id, 2);
+    f.reconcile(&id).await;
+    assert_eq!(
+        size,
+        capacity(2000),
+        "admitted Agent must use the selected pool size"
+    );
+    let release = admitted_image.expect("admitted Agent must pin the selected image");
+    let mut admitted = spec(&release, size.cpu_millis, size.memory_mib);
+    admitted.image = layer3_adapter::released_image(release);
+    let plan = configuration(admitted);
+    let selected = f
+        .mongo
+        .resolve_writable_pool_for_shape(LANE, &plan)
+        .await
+        .unwrap();
+    let WritablePoolShape::Live {
+        pool_id,
+        active: true,
+    } = selected
+    else {
+        panic!("expected the new pool, got {selected:?}")
+    };
+    let now = now_ms();
+    let ctx = synthetic_op_ctx(
+        "sbx_fixture",
+        "create:sbx_fixture",
+        MEMBER,
+        now,
+        now + 60_000,
+    );
+    insert_provisioning_sandbox(&f.db, &ctx, "owner").await;
+    let receipt = f
+        .mongo
+        .tx_select_pool_and_guard_claim(&Op1BClaimGuardInput {
+            ctx,
+            owner_id: SubjectId::new("owner"),
+            pool_id,
+            allow_cold_fallback_activation: false,
+            now_ms: now,
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipt.pool_id, id);
+    assert_eq!(
+        f.store
+            .pool_target(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
+        1
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn restarted_admission_uses_last_selected_size_while_disabled() {
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    f.disable(&old).await;
+    let id = created(&f, 2500, "last-size").await;
+    f.reconcile(&id).await;
+    f.reconcile(&id).await;
+    f.disable(&id).await;
+    // agent() opens a new lifecycle store and facade using their process bootstrap size.
+    let (size, _) = f.agent("after-restart").await;
+    assert_eq!(
+        size,
+        capacity(2500),
+        "restart must preserve the last selected size with no enabled pool"
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_release_stages_selected_size_and_explicit_zero() {
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    f.disable(&old).await;
+    let id = created(&f, 2250, "last-size").await;
+    f.reconcile(&id).await;
+    f.reconcile(&id).await;
+    f.disable(&id).await;
+    let candidate = f.stage(2).await;
+    let row = f.store.pool_target(&candidate).await.unwrap().unwrap();
+    let planned = row.configuration.spec;
+    assert_eq!(
+        (
+            planned.cpu_millis,
+            planned.memory_mib,
+            row.target.target_replicas
+        ),
+        (2250, 4096, 0)
+    );
+    assert_eq!(planned.image.uri, image(LANE, 2));
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn concurrent_creates_serialize_and_both_get_a_receipt() {
+    let f = Fixture::start().await;
+    let original = f.seed_serving().await;
+    let before = f.rows("operation_claims").await.len();
+    let ((sa, a), (sb, b)) =
+        tokio::join!(f.create(2000, "contender-a"), f.create(3000, "contender-b"));
+    assert_eq!(sa, StatusCode::ACCEPTED, "{a}");
+    assert_eq!(sb, StatusCode::ACCEPTED, "{b}");
+    let (first, last) = if a["disabled_pool"]["id"] == original {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(first["disabled_pool"]["id"], original);
+    assert_eq!(last["disabled_pool"]["id"], first["id"]);
+    assert_eq!(
+        f.lane().await.active_default_pool_id.as_deref(),
+        last["id"].as_str()
+    );
+    assert_eq!(f.rows("operation_claims").await.len(), before + 2);
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn agent_racing_a_selection_captures_one_complete_size_and_image() {
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    f.disable(&old).await;
+    let initial = created(&f, 2250, "first").await;
+    f.reconcile(&initial).await;
+    f.reconcile(&initial).await;
+    f.disable(&initial).await;
+    // CD has prepared the next image at the old size. A fresh admission can
+    // observe either side of its switch or the subsequent operator create.
+    let candidate = f.stage(2).await;
+    f.reconcile(&candidate).await;
+    let commit_changes = async {
+        f.release_step(2).await;
+        assert_eq!(
+            f.lane().await.active_default_pool_id.as_deref(),
+            Some(candidate.as_str())
+        );
+        created(&f, 3500, "second").await;
+    };
+    let (agent, ()) = tokio::join!(f.agent("racing-agent"), commit_changes);
+    let old_image = Some(image(LANE, 1));
+    let new_image = Some(image(LANE, 2));
+    assert!(
+        [
+            (capacity(2250), old_image),
+            (capacity(2250), new_image.clone()),
+            (capacity(3500), new_image.clone())
+        ]
+        .contains(&agent),
+        "unexpected admission {agent:?}"
+    );
+    assert_eq!(
+        f.agent("after-selection").await,
+        (capacity(3500), new_image)
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_bound_legacy_definition_keeps_its_identity_across_replacement() {
+    use mongodb::bson::{doc, Document};
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    let prior = f.store.pool_target(&old).await.unwrap().unwrap();
+    let spec = &prior.configuration.spec;
+    assert!(prior.binding.is_some());
+    f.db.collection::<Document>(WARM_POOL_TARGETS_V2)
+        .update_one(doc! {"_id":&old}, doc! {"$unset":{"configuration":""}})
+        .await
+        .unwrap();
+    let next = created(&f, 2000, "new").await;
+    let (status,restored)=fixture::send(&f.admin, axum::http::Method::POST, fixture::POOLS,"reselect",
+        serde_json::json!({"cpu_millis":spec.cpu_millis,"memory_mib":spec.memory_mib,"target_replicas":2})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{restored}");
+    assert_eq!(restored["id"], old);
+    assert_eq!(restored["disabled_pool"]["id"], next);
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
+    use mongodb::{
+        bson::Document,
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    use std::sync::{Arc, Mutex};
+    let commands = Arc::new(Mutex::new(Vec::<Document>::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(e) = event {
+            if matches!(
+                e.command
+                    .get_str("find")
+                    .or_else(|_| e.command.get_str("aggregate"))
+                    .ok(),
+                Some(LANE_RELEASES | WARM_POOL_TARGETS_V2)
+            ) {
+                observed.lock().unwrap().push(e.command);
+            }
+        }
+    }));
+    let f = Fixture::with_client(mongodb::Client::with_options(options).unwrap()).await;
+    f.seed_serving().await;
+    let selected = created(&f, 2000, "second").await;
+    commands.lock().unwrap().clear();
+    let (status, list) = fixture::send(
+        &f.admin,
+        axum::http::Method::GET,
+        fixture::POOLS,
+        "list",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["default_selectable_pool_id"], selected);
+    assert_eq!(list["default_cpu_millis"], 2000);
+    assert_eq!(list["default_memory_mib"], 4096);
+    assert_eq!(list["default_config_sha256"], selected);
+    let reads = std::mem::take(&mut *commands.lock().unwrap());
+    assert_eq!(reads.len(), 2);
+    assert!(reads[0].contains_key("lsid"));
+    assert_eq!(
+        reads[0].get("lsid"),
+        reads[1].get("lsid"),
+        "the pointer and targets must share a snapshot session"
+    );
+    for read in &reads {
+        assert_eq!(
+            read.get_document("readConcern")
+                .unwrap()
+                .get_str("level")
+                .unwrap(),
+            "snapshot"
+        );
+    }
+    assert!(
+        reads[1]
+            .get_document("readConcern")
+            .unwrap()
+            .get_timestamp("atClusterTime")
+            .is_ok(),
+        "the second read must use the snapshot established by the first"
+    );
+    f.db.drop().await.unwrap();
+}
