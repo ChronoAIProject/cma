@@ -22,7 +22,7 @@ interface AgentPickerProps {
 
 export function UsageAgentPicker(props: AgentPickerProps) {
   return props.sandbox ? (
-    <AgentDisclosure
+    <AgentChoices
       key={JSON.stringify([props.sandbox, resourceScopeId(props.client.agents)])}
       {...props}
     />
@@ -31,30 +31,18 @@ export function UsageAgentPicker(props: AgentPickerProps) {
   );
 }
 
-function AgentDisclosure(props: AgentPickerProps) {
-  const [open, setOpen] = useState(false);
-  return props.authorized === false ? (
-    <p>Choose a Sandbox and apply filters to select an Agent.</p>
-  ) : (
-    <AgentChoices {...props} open={open} onToggle={() => setOpen((previous) => !previous)} />
-  );
-}
-
 function AgentChoices({
   client,
   sandbox,
   value,
   active,
+  authorized = true,
   onChange,
-  open,
-  onToggle,
-}: AgentPickerProps & {
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}) {
+}: AgentPickerProps) {
+  const [open, setOpen] = useState(false);
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const cursor = cursors[cursors.length - 1];
-  const visible = useUsageVisible(active && open);
+  const visible = useUsageVisible(active && authorized && open);
   const page = useUsageAgentPage(client.agents, sandbox, cursor, visible);
   const resolve = useCallback(
     async (signal: AbortSignal) => {
@@ -68,7 +56,7 @@ function AgentChoices({
   const selected = useSelectedResourceLabel({
     key: resourceLabelKey('agent', value, sandbox),
     load: resolve,
-    active: active && !!value,
+    active: active && authorized && !!value,
     scope: client.agents,
   });
   const name = !value
@@ -85,7 +73,7 @@ function AgentChoices({
         placement="usage-discovery-control"
         aria-label={`Agent: ${name}`}
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={() => setOpen((previous) => !previous)}
       >
         <span className="usage-discovery-value" title={name}>
           {name}
@@ -106,11 +94,15 @@ function AgentChoices({
         <>
           <p>Shared Sandbox usage. Selecting an Agent reports its Sandbox's shared resources.</p>
           <MetricsNotice failure={page.error} onRetry={page.retry} />
-          {page.loading && (
+          {!authorized && !page.data ? (
+            <AsyncStatus as="p" live="polite">
+              Refreshing usage report…
+            </AsyncStatus>
+          ) : page.loading ? (
             <AsyncStatus as="p" live="polite">
               Loading owned Sandbox Agents…
             </AsyncStatus>
-          )}
+          ) : null}
           {page.data && (
             <>
               <Picker

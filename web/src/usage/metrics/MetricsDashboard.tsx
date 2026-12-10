@@ -350,9 +350,13 @@ function MetricsDashboardContent({
                     candidate.query.filters.sandbox_id === draft.sandbox &&
                     Number(candidate.summary?.sandbox_count) > 0;
                   const authorized = ownsSelection(sandboxReport);
-                  // Keep only the disclosure state while the same report revalidates ownership.
+                  // state.report is the committed snapshot for the current report key.
+                  // Preserve its picker during revalidation, while the settled gate controls new reads.
                   const rechecking =
-                    !currentFailure && state.refreshing && ownsSelection(state.report);
+                    authority.ready &&
+                    !currentFailure &&
+                    state.refreshing &&
+                    ownsSelection(state.report);
                   return authorized || rechecking ? (
                     <Fragment
                       key={JSON.stringify([detailScope, resourceScopeId(api), authority.epoch])}

@@ -48,20 +48,27 @@ async function setup(expanded = true) {
     query = wanted;
     return refresh.promise;
   });
+  toggle.focus();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
   await waitFor(() => expect(usageMetrics.create).toHaveBeenCalledTimes(2));
-  expect(screen.queryByRole('button', { name: /^Agent:/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Usage Agent' })).not.toBeInTheDocument();
   expect(client.agents.list).toHaveBeenCalledTimes(expanded ? 1 : 0);
-  return { client, props, view, refresh, report: snapshot(query) };
+  return { client, props, view, refresh, report: snapshot(query), toggle };
 }
 
 it.each([true, false])(
-  'restores the Agent disclosure after a same-report refresh (expanded=%s)',
+  'keeps the focused Agent disclosure during a same-report refresh (expanded=%s)',
   async (expanded) => {
-    const { client, refresh, report } = await setup(expanded);
+    const { client, refresh, report, toggle } = await setup(expanded);
+    expect(toggle).toBeVisible();
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', String(!expanded));
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
     await act(async () => refresh.resolve(report));
-    const toggle = await screen.findByRole('button', { name: 'Agent: All Agents in this Sandbox' });
+    expect(screen.getByRole('button', { name: 'Agent: All Agents in this Sandbox' })).toBe(toggle);
+    expect(toggle).toHaveFocus();
     expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
     if (expanded) await screen.findByRole('button', { name: 'Usage Agent' });
     else expect(client.agents.list).not.toHaveBeenCalled();
