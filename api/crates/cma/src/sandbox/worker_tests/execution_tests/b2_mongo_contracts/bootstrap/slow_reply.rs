@@ -2,9 +2,17 @@ use super::super::super::create_receiver::with_receiver_during_bootstrap;
 use super::*;
 use crate::sandbox::credential::tests::RoutedCredentialProvider;
 
+#[path = "bootstrap_takeover.rs"]
+mod takeover;
+
+enum Delay {
+    Reply(Arc<AtomicBool>),
+    Takeover(Arc<takeover::Suspension>),
+}
+
 struct SlowBootstrap {
     inner: InMemoryHostedBackend,
-    held: Arc<AtomicBool>,
+    delay: Delay,
 }
 
 #[async_trait::async_trait]
@@ -43,13 +51,23 @@ impl HostedBackend for SlowBootstrap {
         handle: &RuntimeHandle,
         request: &HostedMutation,
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        let reply = self.inner.exchange_mutation(handle, request).await?;
-        if matches!(request, HostedMutation::Bootstrap(_)) {
-            self.held.store(true, Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_millis(1400)).await;
-            self.held.store(false, Ordering::SeqCst);
+        let HostedMutation::Bootstrap(envelope) = request else {
+            return self.inner.exchange_mutation(handle, request).await;
+        };
+        match &self.delay {
+            Delay::Reply(held) => {
+                let reply = self.inner.exchange_mutation(handle, request).await?;
+                held.store(true, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                held.store(false, Ordering::SeqCst);
+                Ok(reply)
+            }
+            Delay::Takeover(suspension) => {
+                suspension
+                    .exchange(&self.inner, handle, request, envelope.authority_fence)
+                    .await
+            }
         }
-        Ok(reply)
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.inner.teardown(handle).await
@@ -65,23 +83,13 @@ async fn slow_bootstrap_reply_publishes_the_first_committed_effect_once() {
     let credentials = RoutedCredentialProvider::new(custody.clone()).await;
     let at = layer2_core::now_rfc3339();
     let ctx = admit(&store, harness.create().await, &at).await;
-    store.begin_cold_create_allocation(&ctx).await.unwrap();
-    let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
-    let home = fixture_home(&ctx.sandbox_id);
-    let attachment = home.attachment().unwrap();
-    parent.lifecycle.home = Some(Box::new(home));
-    let revision = parent.revision;
-    parent.revision += 1;
-    store
-        .save_cold_create_progress(&ctx, revision, &parent)
-        .await
-        .unwrap();
+    let attachment = stage_home(&store, &ctx).await;
     let held = Arc::new(AtomicBool::new(false));
     let runtime = Arc::new(
         CodexAdapter::with_backend(
             SlowBootstrap {
                 inner: harness.backend.clone(),
-                held: held.clone(),
+                delay: Delay::Reply(held.clone()),
             },
             CodexSandboxSpec::default(),
         )
@@ -135,4 +143,22 @@ async fn slow_bootstrap_reply_publishes_the_first_committed_effect_once() {
         SandboxStatus::Active
     );
     database.drop().await.unwrap();
+}
+
+async fn stage_home(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+) -> layer3_adapter::HomeVolumeAttachment {
+    store.begin_cold_create_allocation(ctx).await.unwrap();
+    let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
+    let home = fixture_home(&ctx.sandbox_id);
+    let attachment = home.attachment().unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    let revision = parent.revision;
+    parent.revision += 1;
+    store
+        .save_cold_create_progress(ctx, revision, &parent)
+        .await
+        .unwrap();
+    attachment
 }
