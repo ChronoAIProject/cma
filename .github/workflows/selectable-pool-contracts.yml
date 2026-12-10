@@ -24,6 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: api
+          save-on-failure: true
       - name: Start disposable replica set
         run: |
           docker run -d --name pool-mongo -p 127.0.0.1:27017:27017 mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c --replSet rs0 --bind_ip_all
@@ -37,3 +38,9 @@ jobs:
         working-directory: api
         run: |
           cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
+      - name: Run ordinary pool and admission tests
+        working-directory: api
+        run: |
+          cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
+          cargo test --locked -p layer1-public warm_pool
+          cargo test --locked -p cma --bin cma release_admin_txn_tests:: -- --ignored --test-threads=1
