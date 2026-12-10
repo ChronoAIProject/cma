@@ -1,0 +1,24 @@
+name: Hosted warm pool page checks
+on:
+  push:
+    branches: [diag/one-pool-web-check]
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 8a5df1cdea
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - run: npm ci
+      - name: Verify the selectable pool invariant on the original page
+        run: npx vitest run src/operator/WarmPoolSelection.test.tsx
