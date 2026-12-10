@@ -130,11 +130,8 @@ pub(super) fn receiver_replacement(
     let lease = replacement_lease(row, sandbox)?;
     let (original, replacement) = committed_replacement(row, sandbox, &lease)?;
     let predecessor = original.provision_generation?;
-    let qualifies = match &replacement {
-        ReceiverReplacement::Revive(_) => captured > 0 && captured <= predecessor,
-        ReceiverReplacement::ImageUpdate(_) => captured == predecessor,
-    };
-    (original.runtime_id == runtime.as_str() && qualifies).then_some(replacement)
+    (original.runtime_id == runtime.as_str() && captured > 0 && captured <= predecessor)
+        .then_some(replacement)
 }
 
 fn committed_retirement(
