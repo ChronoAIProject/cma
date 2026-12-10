@@ -1,10 +1,12 @@
 """Real insert races, burned failures and final-tag separation regressions."""
+import base64
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
+from staging_cd_allocation_snapshot import AllocationSnapshot
 from staging_cd_common import Refusal
 from staging_cd_history import DevelopHistory
 from staging_cd_receipts_tests import fixture_receipt, fixture_tag
@@ -18,6 +20,23 @@ def allocate(finals, pending, source="a" * 40, run_id=1, level="patch"):
 
 
 class ReservationTests(unittest.TestCase):
+    def test_only_git_push_uses_the_release_writer_credential(self):
+        runner = Mock()
+        io = Mock(read=runner, write=runner)
+        api = Mock()
+        stores = (Reservations(api, "writer", Path.cwd(), runner, read_token="reader"),
+                  AllocationSnapshot(api, "writer", Path.cwd(), io, read_token="reader"))
+        for store in stores:
+            for command, expected in (("ls-remote", "reader"), ("mktag", "reader"), ("push", "writer")):
+                with self.subTest(writer=type(store).__name__, command=command):
+                    store.command(command)
+                    env = runner.call_args.kwargs["env"]
+                    header = env["GIT_CONFIG_VALUE_0"].removeprefix("AUTHORIZATION: basic ")
+                    self.assertEqual(base64.b64decode(header).decode(), "x-access-token:" + expected)
+                    self.assertNotIn("CD_TAG_PUSH_TOKEN", env)
+        with self.assertRaisesRegex(Refusal, "credential"):
+            Reservations(api, None, Path.cwd(), runner, read_token="reader")
+
     def test_two_concurrent_allocations_get_distinct_versions(self):
         pending, barrier, lock = [], threading.Barrier(2), threading.Lock()
         observed = threading.local()

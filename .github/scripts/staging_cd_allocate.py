@@ -460,7 +460,8 @@ def allocate_current(queue, env, io, mark):
     api = GitHub(env.get("GH_TOKEN"), io)
     while True:
         io.remaining()
-        reservations = Reservations(api, env.get("GH_TOKEN"), Path.cwd(), io, mark=mark)
+        reservations = Reservations(api, env.get("CD_TAG_PUSH_TOKEN"), Path.cwd(), io,
+                                    read_token=env["GH_TOKEN"], mark=mark)
         if not reservations.load(event_source=queue["event_source"]):
             mark("all", "stale-source")
             return {"include": []}

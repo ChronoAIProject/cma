@@ -97,19 +97,29 @@ def reserve(allocate, insert, refresh, *, attempts=5):
     raise Refusal("Version reservation collision limit exceeded")
 
 
+def auth_header(token):
+    require(isinstance(token, str) and token and not any(c.isspace() for c in token),
+            "Version reservation credential is invalid")
+    return "AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + token).encode()).decode()
+
+
 class Reservations:
-    def __init__(self, api, token, root, runner=subprocess.run, *, mark=lambda _stage: None, sleep=time.sleep):
+    def __init__(self, api, token, root, runner=subprocess.run, *, read_token=None, mark=lambda _stage: None,
+                 sleep=time.sleep):
         self.api, self.root, self.runner = api, root, runner
         self.mark, self.sleep = mark, sleep
         # The complete final inventory each cleanup verified, by component.
         self.settled = {}
-        require(isinstance(token, str) and token and not any(c.isspace() for c in token),
-                "Version reservation credential is invalid")
-        header = "AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + token).encode()).decode()
+        self.push_header = auth_header(token)
         self.env = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG", "LC_ALL")}
         self.env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
-                        GIT_CONFIG_VALUE_0=header)
+                        GIT_CONFIG_VALUE_0=self.push_header if read_token is None else auth_header(read_token))
+
+    def git_env(self, command):
+        if command == "push":
+            return dict(self.env, GIT_CONFIG_VALUE_0=self.push_header)
+        return self.env
 
     def list(self, component=None):
         require(component is None or component in DEPLOYABLES, "Unknown reservation component")
@@ -170,7 +180,7 @@ class Reservations:
         return pending, claims
 
     def command(self, *args, data=None, timeout=60):
-        return self.runner(["git", *args], cwd=self.root, env=self.env, input=data, text=True,
+        return self.runner(["git", *args], cwd=self.root, env=self.git_env(args[0]), input=data, text=True,
                            capture_output=True, timeout=timeout, check=False)
 
     def insert(self, value):
