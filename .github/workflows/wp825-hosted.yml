@@ -47,40 +47,40 @@ jobs:
           export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           python3 - <<'PYTRACE'
           from pathlib import Path
-              fixture = Path("crates/cma/src/sandbox/worker_tests/native_suspension_tests"
-                             "/nonexecuting_recovery_tests/fenced_native/steps.rs")
-              source = fixture.read_text()
-              start = "        let progressed = worker.run_one"
-              end = "        let stored = self.stored"
-              assert source.count(start) == source.count(end) == 1
-              source = source.replace(start, """        let _ = tracing_subscriber::fmt()
-                      .with_env_filter("cma::sandbox::worker::execute=debug")
-                      .with_test_writer().try_init();
-                  let due_before = self.retry_state(id).await;
-                  let db_before = self.store.outbox_debts().server_time_ms().await.unwrap();
-                  let start_calls = self.provider.backend.calls.snapshot().len();
+          fixture = Path("crates/cma/src/sandbox/worker_tests/native_suspension_tests"
+                         "/nonexecuting_recovery_tests/fenced_native/steps.rs")
+          source = fixture.read_text()
+          start = "        let progressed = worker.run_one"
+          end = "        let stored = self.stored"
+          assert source.count(start) == source.count(end) == 1
+          source = source.replace(start, """        let _ = tracing_subscriber::fmt()
+                  .with_env_filter("cma::sandbox::worker::execute=debug")
+                  .with_test_writer().try_init();
+              let due_before = self.retry_state(id).await;
+              let db_before = self.store.outbox_debts().server_time_ms().await.unwrap();
+              let start_calls = self.provider.backend.calls.snapshot().len();
           """ + start)
-              source = source.replace(end, """        if !progressed {
-                      let row = self.database.collection::<Document>("sandboxes")
-                          .find_one(doc! { "_id": id.as_str() })
-                          .projection(doc! { "owner_epoch": 1, "runtime_generation": 1, "op_attempt": 1,
-                              "op_retry_at_ms": 1, "op_lease": 1, "op_quiescence_target": 1,
-                              "op_runtime_transition_permit.operation_id": 1, "op_revive_dispatch.runtime_id": 1,
-                              "op_image_update_suspend_original.transition.operation_id": 1,
-                              "op_image_update_start_target.transition.operation_id": 1 })
-                          .await.unwrap().unwrap();
-                      let calls = self.provider.backend.calls.snapshot();
-                      if let Ok(Some(ctx)) = self.store.read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str())).await {
-                          eprintln!("B5 recovery majority read after step: revive_unlaunched={:?}, admits_unpublished_update={:?}",
-                              self.store.read_revive_unlaunched_source(&ctx).await.map(|o| o.is_some()),
-                              self.store.admits_unpublished_image_update_provider(&ctx).await);
-                      }
-                      eprintln!("B5 recovery id={id} mongo_before={db_before} host_now={:?} prior_retry={due_before:?} row={row:?} new_calls={:?} lose_suspend={} lose_resume={}",
-                          SystemTime::now(), &calls[start_calls..], self.provider.backend.lose_suspend.load(Ordering::SeqCst),
-                          self.provider.backend.lose_resume.load(Ordering::SeqCst));
+          source = source.replace(end, """        if !progressed {
+                  let row = self.database.collection::<Document>("sandboxes")
+                      .find_one(doc! { "_id": id.as_str() })
+                      .projection(doc! { "owner_epoch": 1, "runtime_generation": 1, "op_attempt": 1,
+                          "op_retry_at_ms": 1, "op_lease": 1, "op_quiescence_target": 1,
+                          "op_runtime_transition_permit.operation_id": 1, "op_revive_dispatch.runtime_id": 1,
+                          "op_image_update_suspend_original.transition.operation_id": 1,
+                          "op_image_update_start_target.transition.operation_id": 1 })
+                      .await.unwrap().unwrap();
+                  let calls = self.provider.backend.calls.snapshot();
+                  if let Ok(Some(ctx)) = self.store.read_admitted_sandbox_operation(id, layer2_core::sandbox_shard_id(id.as_str())).await {
+                      eprintln!("B5 recovery majority read after step: revive_unlaunched={:?}, admits_unpublished_update={:?}",
+                          self.store.read_revive_unlaunched_source(&ctx).await.map(|o| o.is_some()),
+                          self.store.admits_unpublished_image_update_provider(&ctx).await);
                   }
+                  eprintln!("B5 recovery id={id} mongo_before={db_before} host_now={:?} prior_retry={due_before:?} row={row:?} new_calls={:?} lose_suspend={} lose_resume={}",
+                      SystemTime::now(), &calls[start_calls..], self.provider.backend.lose_suspend.load(Ordering::SeqCst),
+                      self.provider.backend.lose_resume.load(Ordering::SeqCst));
+              }
           """ + end)
-              fixture.write_text(source)
+          fixture.write_text(source)
           base = Path('crates/cma/src')
           for file in [
               'sandbox/worker/scheduling/receiver_authority/acquire.rs', 'sandbox/worker/scheduling.rs',
