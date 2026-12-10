@@ -315,7 +315,9 @@ while [ ! -s held ]; do /bin/sleep 0.01; done
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "run the test binary as PID 1 in a fresh Linux PID namespace with private procfs"]
 async fn workspace_setup_finality_ignores_a_process_started_before_it() {
+    assert_eq!(std::process::id(), 1, "test requires its own PID namespace");
     let root = root("preexisting-setup");
     let config = crate::config::RuntimeConfig::for_test(root.clone());
     let operation = "7".repeat(64);
