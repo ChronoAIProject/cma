@@ -12,7 +12,7 @@ const clean = `<h1>Weekly operations report</h1>
 </svg>`;
 const filtered = `${clean}<a href="https://example.test/report">Full report</a>
 <script>/* Interactive report controls */</script>`;
-const warning = 'Some scripts or external links were removed from this static preview.';
+const warning = 'Some content was removed from this static preview.';
 
 for (const width of [390, 1440]) {
   for (const colorScheme of ['light', 'dark'] as const) {

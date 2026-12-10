@@ -4,26 +4,6 @@ import { renderStaticHtml } from './htmlPreviewPolicy';
 const generation = location.hash.slice(1);
 const parentOrigin = location.origin;
 
-function hadScriptOrExternalLink(source: string) {
-  // Inspect only inert template nodes. The sanitizer alone supplies the rendered DOM.
-  const template = document.createElement('template');
-  template.innerHTML = source;
-  for (const element of template.content.querySelectorAll('*')) {
-    if (
-      element.localName === 'script' ||
-      element
-        .getAttributeNames()
-        .some((attribute) => attribute.startsWith('on') && attribute in element)
-    ) {
-      return true;
-    }
-  }
-  return [...template.content.querySelectorAll('a, area[href], link[href]')].some((link) => {
-    const href = (link.getAttribute('href') ?? link.getAttribute('xlink:href'))?.trim();
-    return !!href && !href.startsWith('#');
-  });
-}
-
 if (parent !== window && /^[a-f0-9-]{36}$/.test(generation)) {
   const reply = (kind: string) => parent.postMessage([generation, kind], parentOrigin);
   const receive = (event: MessageEvent<unknown>) => {
@@ -43,13 +23,9 @@ if (parent !== window && /^[a-f0-9-]{36}$/.test(generation)) {
 
     window.removeEventListener('message', receive);
     try {
-      const result = renderStaticHtml(message[2]);
-      const blocked =
-        (result === 'filtered' || result === 'filtered-empty') &&
-        hadScriptOrExternalLink(message[2]);
-      parent.postMessage([generation, result, blocked], parentOrigin);
+      reply(renderStaticHtml(message[2]));
     } catch {
-      parent.postMessage([generation, 'failed', false], parentOrigin);
+      reply('failed');
     }
   };
   window.addEventListener('message', receive);

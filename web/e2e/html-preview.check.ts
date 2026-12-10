@@ -41,7 +41,7 @@ for (const [theme, width] of [
         0,
       );
       await expect(
-        preview.getByText('Some scripts or external links were removed from this static preview.'),
+        preview.getByText('Some content was removed from this static preview.'),
       ).toBeVisible();
       const iframe = preview.getByTitle(title + 'unsafe.html');
       await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
@@ -176,7 +176,7 @@ for (const [theme, width] of [
       const filename = preview.locator('.agent-files__file-header code');
       expect(await filename.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expect(
-        preview.getByText('Some scripts or external links were removed from this static preview.'),
+        preview.getByText('Some content was removed from this static preview.'),
       ).toBeVisible();
       if (width === 390) {
         expect((await iframe.boundingBox())?.height).toBeGreaterThanOrEqual(96);
@@ -217,7 +217,7 @@ for (const [theme, width] of [
       await preview.getByRole('tab', { name: 'Preview' }).click();
       await expect(frame.getByRole('heading', { name: 'Uncommitted preview' })).toBeVisible();
       await expect(
-        preview.getByText('Some scripts or external links were removed from this static preview.'),
+        preview.getByText('Some content was removed from this static preview.'),
       ).toHaveCount(0);
       const download = page.waitForEvent('download');
       await preview.getByRole('button', { name: `Download ${entry.name}` }).click();
@@ -236,9 +236,7 @@ for (const [theme, width] of [
       await page.keyboard.press('Escape');
       await expect(expand).toBeFocused();
       await expect(editor).toHaveValue(draft);
-      const removal = preview.getByText(
-        'Some scripts or external links were removed from this static preview.',
-      );
+      const removal = preview.getByText('Some content was removed from this static preview.');
       for (const { source, warned } of emptyPreviewCases) {
         await editor.fill(source);
         await preview.getByRole('tab', { name: 'Preview' }).click();

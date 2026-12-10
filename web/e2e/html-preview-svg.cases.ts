@@ -16,7 +16,11 @@ export const emptyPreviewCases = [
   { source: '', warned: false },
   { source: ' \n\t', warned: false },
   { source: '<script>/* removed */</script>', warned: true },
-  { source: `<svg>${'<g></g>'.repeat(2048)}</svg>`, warned: false },
+  { source: `<svg>${'<g></g>'.repeat(2048)}</svg>`, warned: true },
+  {
+    source: '<svg><defs><linearGradient id="loop" href="#loop"/></defs></svg>',
+    warned: true,
+  },
 ] as const;
 
 export function svgCases(sink: string) {

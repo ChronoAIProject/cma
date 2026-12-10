@@ -17,7 +17,7 @@ export function htmlPreviewEnabled(name: string) {
   return import.meta.env.VITE_HTML_PREVIEW_ENABLED === 'true' && /\.html?$/i.test(name);
 }
 
-const filteredNotice = 'Some scripts or external links were removed from this static preview.';
+const filteredNotice = 'Some content was removed from this static preview.';
 const statusText = {
   rendered: null,
   filtered: null,
@@ -85,7 +85,7 @@ function StaticFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const escape = useEffectEvent(onEscape);
-  const [result, setResult] = useState<{ kind: Result; blocked: boolean }>();
+  const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
   useLayoutEffect(() => {
     const element = frame.current!;
@@ -94,28 +94,26 @@ function StaticFrame({
     let phase: 'ready' | 'result' | 'settled' = 'ready';
     const deadline = window.setTimeout(() => {
       phase = 'settled';
-      setResult({ kind: 'failed', blocked: false });
+      setResult('failed');
     }, 5000);
     function receive(event: MessageEvent<unknown>) {
       if (event.source !== target || event.origin !== 'null') return;
       const data = event.data;
-      if (!Array.isArray(data) || data[0] !== generation) return;
+      if (!Array.isArray(data) || data.length !== 2 || data[0] !== generation) return;
       const kind = data[1];
-      if (data.length === 2 && kind === 'ready' && phase === 'ready') {
+      if (kind === 'ready' && phase === 'ready') {
         phase = 'result';
         target.postMessage([generation, 'render', source], '*');
-      } else if (data.length === 2 && phase !== 'ready' && kind === 'escape') {
+      } else if (phase !== 'ready' && kind === 'escape') {
         escape(element);
       } else if (
         phase === 'result' &&
-        data.length === 3 &&
         typeof kind === 'string' &&
-        Object.hasOwn(statusText, kind) &&
-        typeof data[2] === 'boolean'
+        Object.hasOwn(statusText, kind)
       ) {
         phase = 'settled';
         window.clearTimeout(deadline);
-        setResult({ kind: kind as Result, blocked: data[2] });
+        setResult(kind as Result);
       }
     }
     window.addEventListener('message', receive);
@@ -126,14 +124,15 @@ function StaticFrame({
     };
   }, [source, attempt]);
 
-  const message = result && statusText[result.kind];
+  const message = result && statusText[result];
+  const filtered = result === 'filtered' || result === 'filtered-empty';
   return (
     <>
       <AsyncStatus as="p" live="polite" hidden={!!result} className="html-preview__loading">
         {result ? null : 'Loading preview…'}
       </AsyncStatus>
-      <AsyncStatus as="p" live="polite" className="html-preview__notice" hidden={!result?.blocked}>
-        {result?.blocked ? (
+      <AsyncStatus as="p" live="polite" className="html-preview__notice" hidden={!filtered}>
+        {filtered ? (
           <>
             <span aria-hidden="true">
               <IconWarningOutline16 />
@@ -146,7 +145,7 @@ function StaticFrame({
         <HtmlPreviewMessage
           message={message}
           onRetry={
-            result.kind === 'failed'
+            result === 'failed'
               ? () => {
                   setResult(undefined);
                   retry(attempt + 1);
