@@ -2,7 +2,7 @@ import { rateLimitDelay } from './readRetry';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentV2Session } from './client';
 import type { QueuedInputIntent } from './queuedInputJournal';
-import { sendQueuedInputIntent } from './queuedInputs';
+import { queuedInputFeedback, sendQueuedInputIntent } from './queuedInputs';
 import { recoverQueuedCancellation } from './queuedCancellation';
 import { observeRead } from './readObserver';
 import { QueuedCommandTracker } from './queuedCommandTracker';
@@ -218,6 +218,7 @@ export function useQueuedInputs(
   ) => {
     if (!session || !tracker || !enabled || actions.current.has(item.responseId) || storageError)
       throw new Error('This queued message cannot be changed right now.');
+    const action = kind === 'recover' ? (item.pendingEdit === undefined ? 'remove' : 'edit') : kind;
     const request = new AbortController();
     actions.current.set(item.responseId, request);
     tracker.beginMutation(item);
@@ -263,10 +264,7 @@ export function useQueuedInputs(
     } catch (error) {
       if (!request.signal.aborted) tracker.finishMutation(item);
       if (!request.signal.aborted && !onIdentityChange(error))
-        errors.current.set(
-          item.responseId,
-          error instanceof Error ? error.message : 'The queued request could not be confirmed.',
-        );
+        errors.current.set(item.responseId, queuedInputFeedback[action].uncertain);
       throw error;
     } finally {
       if (actions.current.get(item.responseId) === request) {

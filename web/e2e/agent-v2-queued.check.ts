@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
-
 import './agent-v2-queued-ack.cases';
+import './agent-v2-queued-removal.cases';
 import './agent-v2-command-review.cases';
-
 test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
   page,
   baseURL,
@@ -59,7 +58,6 @@ test('LOCAL: a parked message still needs review after reload without replay or 
     await fixture.close(page);
   }
 });
-
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
     page,
@@ -152,7 +150,7 @@ for (const theme of ['light', 'dark']) {
         });
       }
       expect(edits).toHaveLength(1);
-      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
+      const recover = page.getByRole('button', { name: 'Retry edit', exact: true });
       await recover.click();
       await expect.poll(() => edits.length).toBe(2);
       await expect(saved).toHaveValue(text);
@@ -233,7 +231,7 @@ for (const theme of ['light', 'dark']) {
       }
       await cancel.focus();
       await page.keyboard.press('Enter');
-      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
+      const recover = page.getByRole('button', { name: 'Retry removal', exact: true });
       await expect(recover).toBeEnabled();
       await expect(field).toHaveValue('Keep this editable draft');
       await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
@@ -242,7 +240,9 @@ for (const theme of ['light', 'dark']) {
       await expect(recover).toBeEnabled();
       await recover.click();
       await expect(
-        page.getByRole('alert').filter({ hasText: 'Cancellation observation changed' }),
+        page.getByRole('alert').filter({
+          hasText: "We couldn't confirm that this message was removed. It may still be sent.",
+        }),
       ).toBeVisible();
       await expect(recover).toBeEnabled();
       fixture.queued.conflict = false;

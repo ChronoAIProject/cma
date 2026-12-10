@@ -67,7 +67,7 @@ for (const outcome of ['delivered', 'cancelled'] as const) {
       await expect(page.getByRole('button', { name: 'Steering mode: Interrupt' })).toBeVisible();
       await expect(row.getByText(input)).toBeVisible();
       await row.getByRole('button', { name: 'Remove queued message 1' }).click();
-      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
+      const recover = page.getByRole('button', { name: 'Retry removal', exact: true });
       await expect(recover).toBeEnabled();
       await composer.fill('Keep the draft');
 

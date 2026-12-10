@@ -1,3 +1,4 @@
+import { ApiError } from '@cma/client';
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { AsyncStatus } from '../ui/AsyncStatus';
@@ -9,6 +10,7 @@ import type { MessageUser } from './MessageIdentity';
 import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
+import { queuedInputFeedback } from './transport/queuedInputs';
 import './QueuedMessages.css';
 
 export interface QueuedMessageItem {
@@ -175,6 +177,9 @@ function QueueRow({
       onEditingChange(true);
     }
   };
+  const recovery = queuedInputFeedback[item.pendingEdit === undefined ? 'remove' : 'edit'];
+  const feedback =
+    error ?? item.error ?? (!unavailable && item.needsRecovery ? recovery.uncertain : undefined);
   async function run(kind: 'remove' | 'recover') {
     if (unavailable || active.current || busy || (kind === 'remove' && locked)) return;
     const action = kind === 'remove' ? onRemove : onRecover;
@@ -184,8 +189,8 @@ function QueueRow({
     try {
       await working.mutateAsync(action);
       if (kind === 'recover') close();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The request could not be confirmed.');
+    } catch {
+      setError(kind === 'remove' ? queuedInputFeedback.remove.uncertain : recovery.uncertain);
     } finally {
       active.current = false;
     }
@@ -233,8 +238,14 @@ function QueueRow({
                 onCancel={close}
                 onSave={async (input) => {
                   if (unavailable) throw new Error('This message is no longer queued.');
-                  await onEdit(editing, input);
-                  close();
+                  try {
+                    await onEdit(editing, input);
+                    close();
+                  } catch (cause) {
+                    if (cause instanceof ApiError && cause.code === 'queued_input_conflict')
+                      throw new Error(queuedInputFeedback.edit.uncertain, { cause });
+                    throw cause;
+                  }
                 }}
               />
             </div>
@@ -254,17 +265,22 @@ function QueueRow({
               onClick={() => void run('remove')}
             ></Button>
             {item.needsRecovery && onRecover ? (
-              <Button size="sm" disabled={busy} onClick={() => void run('recover')}>
+              <Button
+                size="sm"
+                disabled={busy}
+                title={recovery.description}
+                onClick={() => void run('recover')}
+              >
                 {working.isPending && working.variables === onRecover
-                  ? 'Recovering…'
-                  : 'Recover request'}
+                  ? recovery.retrying
+                  : recovery.retry}
               </Button>
             ) : null}
           </div>
         ) : null}
-        {error || item.error ? (
+        {feedback ? (
           <p className="queued-messages__error" role="alert">
-            {error ?? item.error}
+            {feedback}
           </p>
         ) : null}
       </div>
