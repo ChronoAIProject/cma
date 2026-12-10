@@ -13,20 +13,28 @@ use tokio::time::{timeout, Duration};
 #[derive(Default)]
 struct Barrier {
     reached: Notify,
+    joining: Notify,
     release: Notify,
 }
 static CHECKOUTS: LazyLock<Mutex<BTreeMap<PathBuf, Arc<Barrier>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 pub(in crate::workspace_source) async fn before_identity_marker(path: &Path) {
-    let barrier = CHECKOUTS.lock().unwrap().remove(path);
+    let barrier = CHECKOUTS.lock().unwrap().get(path).cloned();
     if let Some(barrier) = barrier {
         barrier.reached.notify_one();
         barrier.release.notified().await;
+        CHECKOUTS.lock().unwrap().remove(path);
     }
 }
 
-async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner {
+pub(crate) fn joining_writer(path: &Path) {
+    if let Some(barrier) = CHECKOUTS.lock().unwrap().get(path) {
+        barrier.joining.notify_one();
+    }
+}
+
+pub(super) async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner {
     let owner = SandboxTransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
         runtime: serde_json::from_value(
@@ -62,7 +70,7 @@ async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner
     owner
 }
 
-fn initialize(
+pub(super) fn initialize(
     fixture: &RecoveryFixture,
     envelope: &serde_json::Value,
     owner: &SandboxTransportOwner,
@@ -124,8 +132,15 @@ async fn incomplete_checkout_recovers_under_successor_after_materializer_joins()
     std::fs::write(checkout.join("foreign"), b"untouched").unwrap();
     let envelope = fixture_http.envelope(3, 2, &plan);
     let mut retry = tokio::spawn(initialize(&fixture_http, &envelope, &next).send());
-    let early = timeout(Duration::from_millis(100), &mut retry).await.ok();
-    let waiting_at_original = checkout.join("foreign").is_file();
+    let early = timeout(Duration::from_secs(15), async {
+        tokio::select! {
+            reply = &mut retry => Some(reply),
+            () = paused.joining.notified() => None,
+        }
+    })
+    .await
+    .expect("successor must reach the writer join or return a response");
+    let joined_before_isolation = early.is_none() && checkout.join("foreign").is_file();
     paused.release.notify_one();
     let reply = match early {
         Some(reply) => reply,
@@ -140,7 +155,7 @@ async fn incomplete_checkout_recovers_under_successor_after_materializer_joins()
         "successor must publish the interrupted Workspace: {status} {body}"
     );
     assert!(
-        waiting_at_original,
+        joined_before_isolation,
         "a predecessor writer was still unjoined"
     );
     let receipt: InitializeWorkspaceResponse = serde_json::from_str(&body).unwrap();
