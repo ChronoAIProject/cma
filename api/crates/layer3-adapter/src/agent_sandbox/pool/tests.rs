@@ -16,7 +16,7 @@ pub(in crate::agent_sandbox) fn spec() -> NativePoolSpec {
                 ),
                 (
                     crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-                    "1".into(),
+                    "2".into(),
                 ),
             ]),
         },

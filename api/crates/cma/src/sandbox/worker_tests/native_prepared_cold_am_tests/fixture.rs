@@ -342,7 +342,7 @@ fn fixture_deployment() -> HostedDeployment {
     deployment.image.uri = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     deployment.image.labels.insert(
         layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-        "1".into(),
+        "2".into(),
     );
     deployment.image.labels.insert(
         layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),

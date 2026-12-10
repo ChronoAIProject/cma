@@ -226,7 +226,7 @@ fn fenced_native_pool_worker(
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = image.into();
     spec.deployment.image.labels.extend([
-        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+        ("dev.chrono.cma.runtime-bootstrap".into(), "2".into()),
         ("dev.chrono.cma.home-layout".into(), "2".into()),
     ]);
     let adapter = Arc::new(

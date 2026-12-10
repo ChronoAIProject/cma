@@ -35,7 +35,7 @@ impl<S: SandboxStore + ReconciliationStore + 'static> NativeStartup<S> {
         config.deployment.image.uri = active.runtime.as_ref().unwrap().runtime_version.clone();
         config.deployment.image.labels.insert(
             layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-            "1".into(),
+            "2".into(),
         );
         config.deployment.image.labels.insert(
             layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),

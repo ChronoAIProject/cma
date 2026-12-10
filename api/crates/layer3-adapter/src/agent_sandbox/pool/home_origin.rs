@@ -76,25 +76,22 @@ impl NativePoolHomeOrigin {
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
     use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
 
-    if image
+    let contract = image
         .labels
         .get(crate::RUNTIME_CONTRACT_LABEL)
-        .map(String::as_str)
-        != Some("3")
-    {
-        return admit_pool_image(image);
-    }
-    if image
+        .map(String::as_str);
+    let bootstrap = image
         .labels
         .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some("1")
-    {
-        return Err(rejected(
+        .map(String::as_str);
+    // Old origins are evidence for retained-Home cleanup, never admission for new work.
+    match (contract, bootstrap) {
+        (Some("3" | "4"), Some("1")) => Ok(()),
+        (Some("3"), _) => Err(rejected(
             "recorded image does not support runtime pool assignment",
-        ));
+        )),
+        _ => admit_pool_image(image),
     }
-    Ok(())
 }
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
@@ -168,6 +165,10 @@ mod tests {
         spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
         spec.home.template_name.clear();
         spec.home.template_generation.clear();
+        spec.image.labels.insert(
+            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+            "1".into(),
+        );
         spec.image
             .labels
             .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
@@ -183,13 +184,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recorded_contract_three_claim_replays_without_admitting_a_replacement() {
+    async fn recorded_legacy_claim_replays_without_admitting_a_replacement() {
+        for contract in ["3", "4"] {
+            verify_recorded_claim(contract).await;
+        }
+    }
+
+    async fn verify_recorded_claim(contract: &str) {
         let fixture = fixture::Fixture::new().await;
         let config = &fixture.client.config;
         let mut spec = pool_tests::spec();
+        spec.image.labels.insert(
+            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+            "1".into(),
+        );
         spec.image
             .labels
-            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), contract.into());
         let policy = NativePoolPodPolicy::from(config);
         let original_digest =
             policy_digest(&config.namespace, &config.deployment, &policy, &spec).unwrap();

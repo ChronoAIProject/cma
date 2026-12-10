@@ -126,15 +126,15 @@ pub fn validate_reopen_batch_receipt(
 /// Pool templates require explicit assignment support in addition to the runtime contract.
 pub fn admit_pool_image(image: &crate::RuntimeImage) -> Result<()> {
     crate::RuntimeContract::admit(&image.uri, &image.labels)?;
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some(crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL)
-    {
-        return Err(AdapterError::Rejected(
-            "image does not support runtime pool assignment".into(),
-        ));
+    let found = image.labels.get(RUNTIME_BOOTSTRAP_LABEL);
+    let expected = crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL;
+    if found.map(String::as_str) != Some(expected) {
+        return Err(crate::RuntimeContractMismatch {
+            image: image.uri.clone(),
+            expected: format!("{RUNTIME_BOOTSTRAP_LABEL}={expected}"),
+            found: found.map(|value| format!("{RUNTIME_BOOTSTRAP_LABEL}={value}")),
+        }
+        .into());
     }
     Ok(())
 }

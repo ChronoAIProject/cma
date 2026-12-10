@@ -188,7 +188,7 @@ impl MongoNativeStartup {
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = active.runtime.as_ref().unwrap().runtime_version.clone();
         config.deployment.image.labels.extend([
-            (RUNTIME_BOOTSTRAP_LABEL.into(), "1".into()),
+            (RUNTIME_BOOTSTRAP_LABEL.into(), "2".into()),
             (RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into()),
         ]);
         let other = InMemoryHostedBackend::default();
