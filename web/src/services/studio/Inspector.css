@@ -43,7 +43,6 @@
 .channel-inspector__test > .button {
   margin-block: 12px;
 }
-.studio-send__reference,
 .studio-send .channel-field-hint {
   overflow-wrap: anywhere;
 }

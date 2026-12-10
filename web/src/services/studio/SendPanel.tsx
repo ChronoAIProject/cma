@@ -10,7 +10,6 @@ import { object, list, text, type ChannelSelection } from '../channelTopology';
 import { ServiceError, type Denied } from '../client';
 import { outboundPath, requestOutboundReceipt } from '../../data/services/outbound';
 import { useRelayCapabilities } from '../RelayCapabilities';
-import { routeAddressability } from './contracts/sources';
 import { useChannelWriteGuard } from '../useChannelWriteGuard';
 import { MediaFields, MediaReview } from './MediaFields';
 import {
@@ -102,8 +101,6 @@ function Composer({
   const routes = list(source.route_ids).filter(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
   );
-  // The saved route list carries identifiers only.
-  const addressability = routeAddressability();
   const selectedRoute =
     route === undefined ? (routes[0] ?? '') : (routes.find((id) => id === route) ?? '');
   // Run after the inspector's selection focus. Hidden or disabled controls
@@ -258,7 +255,7 @@ function Composer({
       <h3>Send a message</h3>
       <p>
         Review the message before sending it through a saved NyxID conversation.
-        {addressability === 'unknown' && routes.length > 0
+        {routes.length > 0
           ? " Destination not verified. The gateway hasn't confirmed that this destination accepts manual messages."
           : ''}
       </p>

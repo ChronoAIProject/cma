@@ -86,5 +86,5 @@ export function PreviousDeliveryReceipt({
 }
 
 export function DeliveryReference({ id }: { readonly id: string }) {
-  return <p className="channel-field-hint studio-send__reference">Delivery reference: {id}</p>;
+  return <p className="channel-field-hint">Delivery reference: {id}</p>;
 }
