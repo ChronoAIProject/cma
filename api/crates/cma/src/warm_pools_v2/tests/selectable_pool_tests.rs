@@ -62,7 +62,7 @@ async fn replacing_the_enabled_pool_disables_it_and_records_one_selection() {
     assert_eq!(events.len(), before + 1);
     assert!(events.iter().any(|e| e
         .get_document("disabled_pool")
-        .is_ok_and(|d| d.get_str("id") == Ok(old.as_str()))));
+        .is_ok_and(|d| d.get_str("id").ok() == Some(old.as_str()))));
     f.db.drop().await.unwrap();
 }
 
@@ -195,10 +195,10 @@ async fn replacing_the_pool_routes_the_next_agent_claim_to_the_new_size() {
     let f = Fixture::start().await;
     f.seed_serving().await;
     let id = created(&f, 2000, "next").await;
+    let (size, admitted_image) = f.agent("fresh-agent").await;
     f.reconcile(&id).await;
     f.control.set_ready(&id, 2);
     f.reconcile(&id).await;
-    let (size, admitted_image) = f.agent("fresh-agent").await;
     assert_eq!(
         size,
         capacity(2000),
