@@ -1,36 +1,52 @@
 //! Lifecycle startup admission and snapshot retry eligibility. No runtime effect is authorized here.
-use super::lifecycle::{MajorOpKind, OpExecPhase};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
     WorkspaceOrigin, WorkspaceStatus,
 };
 
 impl Sandbox {
-    /// Early profile reservation must not turn ordinary parent preparation into
-    /// a failed Workspace attempt while the Sandbox create operation publishes
-    /// its bootstrap result.
+    /// The cold parent's terminal transaction still owns its reserved Workspace during rollback.
     pub fn defers_lifecycle_workspace(&self, workspace: &Workspace) -> bool {
-        matches!(&self.origin, SandboxOrigin::Lifecycle { operation_id }
-            if self.accepts_lifecycle_bootstrap(operation_id))
-            && bootstrap_workspace(self, workspace)
+        let Some(lease) = self.lifecycle_create_lease() else {
+            return false;
+        };
+        bootstrap_workspace(self, workspace)
             && workspace.status == WorkspaceStatus::Preparing
             && workspace.work.prepare_recovery.is_none()
-            && (!self.credential.delivered || self.runtime.is_none())
+            && match lease.phase {
+                OpExecPhase::Executing => !self.credential.delivered || self.runtime.is_none(),
+                OpExecPhase::FencingRollback => {
+                    lease.op_kind == MajorOpKind::ProvisionSandbox
+                        && matches!(
+                            workspace.origin,
+                            WorkspaceOrigin::SandboxProfile { index: 0 }
+                        )
+                        && workspace.is_unclaimed_initial_prepare()
+                }
+            }
     }
 
     pub fn accepts_lifecycle_bootstrap(&self, operation_id: &str) -> bool {
         matches!(&self.origin, SandboxOrigin::Lifecycle { operation_id: original } if original == operation_id)
+            && self
+                .lifecycle_create_lease()
+                .is_some_and(|lease| lease.phase == OpExecPhase::Executing)
+    }
+
+    fn lifecycle_create_lease(&self) -> Option<&ActiveOpLease> {
+        let lease = self.operation_lease()?;
+        (matches!(self.origin, SandboxOrigin::Lifecycle { .. })
             && self.status == SandboxStatus::Provisioning
-            && self.operation_lease().is_some_and(|lease| {
-                matches!(
-                    lease.op_kind,
-                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-                ) && lease.phase == OpExecPhase::Executing
-                    && lease.op_id == format!("create:{}", self.id)
-            })
+            && matches!(
+                lease.op_kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            )
+            && lease.op_id == format!("create:{}", self.id)
             && self.lifecycle.suspended_runtime.is_none()
             && self.retired_at.is_none()
-            && self.failure.is_none()
+            && self.failure.is_none())
+        .then_some(lease)
     }
 }
 
@@ -133,7 +149,6 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::lifecycle::ActiveOpLease;
     use crate::sandbox::lifecycle_test_support::sandbox;
     use crate::sandbox::store::WorkspaceAdmissionKind;
 
