@@ -31,6 +31,8 @@ mod renewal;
 mod targets;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::home::native_home_with_bootstrap;
 
 pub(crate) use mongo::MongoOperationGrant;
 pub(crate) use renewal::RenewableSandboxReceiver;

@@ -60,6 +60,7 @@ mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
 mod reconciliation_tests;
+mod receiver_contract;
 mod retirement_checkpoint_tests;
 #[path = "worker_tests/reviewer_boundary_diagnostics.rs"]
 mod reviewer_boundary_diagnostics;

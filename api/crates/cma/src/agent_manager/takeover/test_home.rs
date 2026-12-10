@@ -1,6 +1,16 @@
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
 
 pub(in crate::agent_manager::takeover) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
+    native_home_with_bootstrap(
+        id,
+        "1",
+    )
+}
+
+pub(crate) fn native_home_with_bootstrap(
+    id: &layer2_core::SandboxId,
+    bootstrap: &str,
+) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
@@ -30,7 +40,7 @@ pub(in crate::agent_manager::takeover) fn native_home(id: &layer2_core::SandboxI
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
                         (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+                        ("dev.chrono.cma.runtime-bootstrap".into(), bootstrap.into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
                 },

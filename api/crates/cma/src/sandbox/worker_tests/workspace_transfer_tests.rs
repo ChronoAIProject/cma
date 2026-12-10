@@ -32,13 +32,19 @@ async fn owned(
     let pools = pools(harness, &[]);
     let receiver = adapter(harness, pools.clone());
     let mut prepared = reservation(harness).await;
+    let policy = layer3_adapter::HomeVolumePolicy {
+        mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
+        template_name: String::new(),
+        template_generation: String::new(),
+        ..home_tests::home_policy()
+    };
     let mut proof: Option<NativePreparedWorkspaceProof> = None;
     for _ in 0..20 {
         (prepared, proof) = crate::sandbox::native_prepared::prepare_step_with_proof(
             receiver.as_ref(),
             "test",
             &prepared,
-            &home_tests::home_policy(),
+            &policy,
             proof,
         )
         .await
