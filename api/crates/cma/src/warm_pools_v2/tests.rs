@@ -12,6 +12,7 @@ mod metrics_tests;
 mod reconciler_tests;
 mod release_controller_tests;
 mod scheduler_tests;
+mod selectable_pool_tests;
 mod startup_tests;
 mod terminating_template_tests;
 mod wake_tests;

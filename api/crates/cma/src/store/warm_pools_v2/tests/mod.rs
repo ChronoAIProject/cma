@@ -123,7 +123,7 @@ pub(crate) async fn migrate_test_db(db: &Database) {
     }
 }
 
-pub(super) fn synthetic_op_ctx(
+pub(crate) fn synthetic_op_ctx(
     sandbox_id: &str,
     op_id: &str,
     owner_member: &str,
@@ -157,7 +157,7 @@ pub(super) fn synthetic_op_ctx(
 }
 
 /// Insert the executing cold Create row with its plain allocation dispatch marker.
-pub(super) async fn insert_provisioning_sandbox(
+pub(crate) async fn insert_provisioning_sandbox(
     db: &Database,
     ctx: &OperationContext,
     owner: &str,
