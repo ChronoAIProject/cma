@@ -18,7 +18,8 @@ use layer3_adapter::{
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::provision_timing::ProvisionTiming;
-use super::support::{adapter_failure, credential_failure};
+use super::support::adapter_failure;
+pub(crate) use super::support::create_issuance_refusal;
 use super::{with_confirmed_sandbox_receiver, SandboxWorker};
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
@@ -175,18 +176,19 @@ impl SandboxWorker {
             Ok(())
         };
         let mint = async {
-            credentials
+            match credentials
                 .issue_for_create(custody, &parent, ctx, SystemTime::now())
                 .await
-                .map_err(|error| {
-                    if credential_failure(error).is_retryable() {
-                        retry(ctx)
-                    } else {
-                        PhaseBError::Fatal
-                    }
-                })
+            {
+                Ok(material) => Ok(material),
+                Err(error) => Err(create_issuance_refusal(store, ctx, error).await),
+            }
         };
         let (inspected, material) = tokio::join!(inspect, mint);
+        // A refused credential ends the Create whatever the runtime reports.
+        if matches!(material, Err(PhaseBError::Fatal)) {
+            return Err(PhaseBError::Fatal);
+        }
         inspected?;
         let material = material?;
         timing.completed("prepared_runtime_ready");
@@ -274,16 +276,13 @@ impl SandboxWorker {
             let _ = home_txn_rx.wait_for(|done| *done).await;
             if parent.credential.source.is_managed() {
                 let credentials = credentials.ok_or(PhaseBError::Fatal)?;
-                credentials
+                match credentials
                     .issue_for_create(custody, &parent, ctx, SystemTime::now())
                     .await
-                    .map_err(|error| {
-                        if credential_failure(error).is_retryable() {
-                            retry(ctx)
-                        } else {
-                            PhaseBError::Fatal
-                        }
-                    })
+                {
+                    Ok(material) => Ok(material),
+                    Err(error) => Err(create_issuance_refusal(store, ctx, error).await),
+                }
             } else {
                 // Provided keys are staged by admission and never cross the issuer boundary.
                 custody
@@ -298,6 +297,10 @@ impl SandboxWorker {
             self.bind_cold_runtime(store, ctx, parent.clone(), home_txn_barrier),
         );
         let (bound, material) = tokio::join!(allocate, mint);
+        // A refused credential ends the Create whatever allocation reports.
+        if matches!(material, Err(PhaseBError::Fatal)) {
+            return Err(PhaseBError::Fatal);
+        }
         let freshly_bound = bound?;
         let material = material?;
         timing.completed("cold_runtime_and_credential_ready");

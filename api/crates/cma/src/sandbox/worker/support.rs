@@ -16,6 +16,7 @@ use layer2_core::sandbox::{
 #[cfg(test)]
 use layer3_adapter::RuntimeHandle;
 
+use super::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 #[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
 use crate::sandbox::credential::CredentialError;
@@ -249,6 +250,34 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
         CredentialError::Security(_) => {
             WorkerFailure::terminal_security("credential authority was refused")
         }
+    }
+}
+
+/// This attempt's issuance call has returned, so no attempt still holds the
+/// Create's one credential dispatch. For an uncertain result the store rules in
+/// one transaction: a dispatch reserved without a result ends the Create now,
+/// and an accepted result keeps it Executing for the next attempt to replay.
+/// Every other failure keeps its own class.
+pub(crate) async fn create_issuance_refusal(
+    store: &crate::store::MongoSandboxStore,
+    ctx: &OperationContext,
+    error: CredentialError,
+) -> PhaseBError {
+    if error == CredentialError::Uncertain {
+        let phases = store.sandbox_phases("provisioning");
+        // Boxed: this rare ruling must not widen every Create's Phase B future.
+        let ruling = Box::pin(
+            phases.mark_lost_create_issuance_rollback(ctx, crate::store::LostIssuance::Settled),
+        )
+        .await;
+        if matches!(ruling, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_))) {
+            return PhaseBError::Fatal;
+        }
+    }
+    if credential_failure(error).is_retryable() {
+        super::native_create::retry(ctx)
+    } else {
+        PhaseBError::Fatal
     }
 }
 
