@@ -48,18 +48,34 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # "both" is the fix branch's head. "cycle-only" is its first commit: the
+        # import cycle removed, the canary's arguments unchanged. It shows what
+        # each image's supervisor does without a transfer root once the probe
+        # can run and wait for it.
         include:
           - name: cma-runtime
             profile: default
+            fix: both
+            ref: 3595e9bd116cd4f695518688aa68d730aa9d04c5
           - name: cma-runtime-omarchy
             profile: omarchy
+            fix: both
+            ref: 3595e9bd116cd4f695518688aa68d730aa9d04c5
+          - name: cma-runtime
+            profile: default
+            fix: cycle-only
+            ref: 7a65665a59b25abb97bb14a47633201c0541df72
+          - name: cma-runtime-omarchy
+            profile: omarchy
+            fix: cycle-only
+            ref: 7a65665a59b25abb97bb14a47633201c0541df72
     env:
       IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
       PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ${{ env.FIX }}
+          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
