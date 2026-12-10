@@ -54,6 +54,17 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
 
     let mut first_boot = captured.clone();
     first_boot.runtime_generation = Some(1);
+    // Both successful ImageUpdate and Revive use this physical successor check.
+    let fixture = Fixture::start(vec![
+        (200, member.clone()),
+        (200, pod(&first_boot.pod_uid, true)),
+    ])
+    .await;
+    assert!(fixture
+        .client
+        .observe_replacement_receiver(&handle, &first_boot, "logical-sandbox", 3)
+        .await
+        .is_err());
     first_boot.pod_name = "first-boot-pod".into();
     let mut captured_pod = pod(&first_boot.pod_uid, true);
     captured_pod["metadata"]["name"] = json!(first_boot.pod_name);

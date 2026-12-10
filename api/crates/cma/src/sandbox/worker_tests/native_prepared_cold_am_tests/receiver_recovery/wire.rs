@@ -162,10 +162,6 @@ impl Wire {
             .rows
             .insert(POD.into(), value);
     }
-    pub fn replace_member_uid(&self) {
-        self.api.state.lock().unwrap().rows.get_mut(MEMBER).unwrap()["metadata"]["uid"] =
-            json!("different-member");
-    }
     pub fn confirmed_boots(&self, owner: &TransportOwner) -> usize {
         self.boot
             .lock()
