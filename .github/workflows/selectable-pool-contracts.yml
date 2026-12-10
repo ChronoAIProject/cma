@@ -6,15 +6,7 @@ permissions:
   contents: read
 jobs:
   contracts:
-    name: Pool workers (${{ matrix.side }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - side: previous
-            source: 4e95315965547a7b8acac3d076530b5c203f34df
-          - side: replacement
-            source: 891a6999e1f6f5c22701d82c176c1163c53b477b
+    name: Reviewed pool workers
     runs-on: ubuntu-latest
     timeout-minutes: 80
     env:
@@ -28,7 +20,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: ${{ matrix.source }}
+          ref: b0e13c184fb05b2c30f9fee6a03317cd79b1d4b5
       - name: Prepare backend runner capacity
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
       # The monolithic AM test binary exceeded the runner's RAM and default swap.
@@ -64,7 +56,6 @@ jobs:
         run: |
           cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
       - name: Run ordinary pool and admission tests
-        if: matrix.side == 'replacement'
         working-directory: api
         run: |
           cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
