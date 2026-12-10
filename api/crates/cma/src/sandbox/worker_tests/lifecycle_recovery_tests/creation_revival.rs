@@ -268,7 +268,7 @@ pub(super) use retained_worker::RETAINED_AGENT_MEMBER;
 mod first_command;
 mod retained_worker;
 
-pub(super) async fn retained_agent_worker(
+pub(in crate::sandbox::worker_tests) async fn retained_agent_worker(
     fixture: &FencedNativeFixture,
     image: &str,
     skills: Arc<dyn AgentSkillResolver>,
