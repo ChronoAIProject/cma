@@ -146,6 +146,39 @@ async fn takeover_waits_for_effect_in_progress_and_rechecks_queued_input() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancelled_agent_takeover_preserves_unused_nonce_until_its_lease_expires() {
+    use futures_util::FutureExt as _;
+    for expire in [false, true] {
+        let fixture = Fixture::new();
+        let registry = fixture.registry();
+        confirm(&registry, owner(1)).await;
+        let first = registry.session("agent", Some(owner(1))).await.unwrap();
+        let permit = first.permit().await.unwrap();
+        let request = OwnerConfirmation {
+            owner: owner(2),
+            nonce: registry.challenge(owner(2)).await.unwrap().nonce,
+        };
+        // Drop the confirm while it waits for the original effect to drain.
+        assert!(registry.confirm(request.clone()).now_or_never().is_none());
+        assert!(first.is_superseded());
+        if expire {
+            tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
+        }
+        drop(permit);
+        assert_eq!(
+            registry.confirm(request.clone()).await.is_ok(),
+            !expire,
+            "an unused Agent nonce remains retryable until its issue-time deadline"
+        );
+        assert!(registry.confirm(request).await.is_err());
+        assert_eq!(
+            registry.session("agent", Some(owner(2))).await.is_ok(),
+            !expire
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn same_epoch_renewal_is_not_blocked_by_a_long_running_control_effect() {
     let fixture = Fixture::new();
     let registry = fixture.registry();
