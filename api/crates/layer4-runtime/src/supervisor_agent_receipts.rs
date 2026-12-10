@@ -525,13 +525,14 @@ pub(in crate::supervisor) async fn remove_slot_branch(
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn retained_directory_identity_rejects_equal_inode_on_another_filesystem() {
-    // Linux procfs and the /dev/shm tmpfs each number their root directory 1.
     let home = Path::new("/dev/shm");
     let other = Path::new("/proc");
-    let original = DirectoryIdentity::inspect(home, home).unwrap().unwrap();
-    let foreign = std::fs::metadata(other).unwrap();
-    assert_eq!(original.inode, foreign.ino());
-    assert_ne!(original.device, foreign.dev());
+    let foreign = DirectoryIdentity::inspect(other, other).unwrap().unwrap();
+    let original = DirectoryIdentity {
+        device: std::fs::metadata(home).unwrap().dev(),
+        inode: foreign.inode,
+    };
+    assert_ne!(original.device, foreign.device);
     assert_eq!(
         original.require(home, other).unwrap_err().code,
         "agent_slot_identity_changed"
