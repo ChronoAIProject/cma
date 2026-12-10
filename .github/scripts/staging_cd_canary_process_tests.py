@@ -81,9 +81,42 @@ class CanaryProcessTests(unittest.TestCase):
                 root = Path(temp)
                 with self.assertRaises(CanaryProcessFailure) as raised:
                     run(self.fixture(root, leader=code), dict(os.environ), 2, grace=0.05)
-                self.assertEqual(raised.exception.reason, "surviving_helper" if code == 0 else "abnormal_exit")
+                # A helper that had to be killed is interrupted work whatever the
+                # leader's status: it is never the leader's own abnormal exit.
+                self.assertEqual(raised.exception.reason, "surviving_helper")
+                self.assertIsNone(raised.exception.stderr)
                 self.assertTrue(raised.exception.quiesced)
                 self.assert_gone(root)
+
+    def test_abnormal_exit_alone_hands_over_a_bounded_tail_of_complete_stderr_lines(self):
+        cut = "import sys\nsys.stderr.write('private-cut-line ' * 400 + '\\nkept line\\nfinal line\\n')\n"
+        cases = ((cut + "print('private-stdout')\nsys.exit(7)\n", b"kept line\nfinal line\n"),
+                 ("import sys\nsys.stderr.write('only line\\n')\nsys.exit(1)\n", b"only line\n"),
+                 ("import sys\nsys.exit(3)\n", b""))
+        for program, tail in cases:
+            with self.subTest(tail=tail):
+                with self.assertRaises(CanaryProcessFailure) as raised:
+                    run([sys.executable, "-B", "-c", program], dict(os.environ), 10)
+                failure = raised.exception
+                self.assertEqual((failure.reason, failure.quiesced), ("abnormal_exit", True))
+                self.assertEqual(failure.stderr, tail)
+                self.assertNotIn("line", str(failure))
+
+    def test_only_an_abnormal_exit_hands_over_stderr(self):
+        noisy = "import sys, time\nsys.stderr.write('private-canary-value\\n')\nsys.stderr.flush()\n"
+        killed = noisy + "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
+        cases = (([sys.executable, "-B", "-c", noisy + "time.sleep(30)\n"], 0.5, "timeout"),
+                 # A leader killed by a signal did not end by itself.
+                 ([sys.executable, "-B", "-c", killed], 10, "terminated_by_signal"),
+                 (["/nonexistent-canary-helper"], 2, "interrupted_or_failed"))
+        for args, timeout, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaises(CanaryProcessFailure) as raised:
+                    run(args, dict(os.environ), timeout, grace=0.05)
+                self.assertEqual(raised.exception.reason, reason)
+                self.assertIsNone(raised.exception.stderr)
+        self.assertEqual(run([sys.executable, "-B", "-c", noisy + "print('public')\n"], dict(os.environ), 10),
+                         b"public\n")
 
     def test_sigterm_and_sigint_kill_descendants_and_restore_handlers(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
