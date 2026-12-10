@@ -309,3 +309,16 @@ class RuntimeSmokeTests(unittest.TestCase):
             release_set({"runtime": old})
         with self.assertRaises(Refusal):
             validate_smoke(None, source=receipt["source"], digest=receipt["digest"], archive=receipt["archive"])
+
+    def test_final_qualified_under_an_earlier_contract_stays_readable(self):
+        earlier = fixture_runtime_receipt()
+        earlier["compatibility"]["runtime_contract"] = "3"
+        earlier["runtime_smoke"]["scope"] = "local-contract-3-no-provider-or-model"
+        self.assertEqual(validate_receipt(earlier), earlier)
+        self.assertEqual(release_set({"runtime": earlier})["receipts"]["runtime"], earlier)
+        for scope in ("local-contract-0-no-provider-or-model", "local-contract-four-no-provider-or-model",
+                      "local-contract-3", "", None):
+            bad = copy.deepcopy(earlier)
+            bad["runtime_smoke"]["scope"] = scope
+            with self.assertRaises(Refusal):
+                validate_receipt(bad)

@@ -7,7 +7,7 @@ import subprocess
 import time
 import uuid
 
-from staging_cd_common import require
+from staging_cd_common import matches, require
 from staging_cd_canary_process import CanaryProcessFailure
 from staging_cd_common import Refusal
 from staging_cd_targets import RUNTIME_TARGETS
@@ -120,7 +120,9 @@ def validate_smoke(value, *, source, digest, archive):
     } and value["schema"] == "cma-runtime-smoke-v1"
         and value["source"] == source and value["digest"] == digest
         and value["archive"] == archive and value["passed"] is True
-        and value["scope"] == "local-contract-4-no-provider-or-model"
+        # The scope records the contract the image was qualified under, so a
+        # final published under an earlier contract stays readable.
+        and matches(r"local-contract-[1-9][0-9]{0,4}-no-provider-or-model", value["scope"])
         and isinstance(value["evidence"], str) and len(value["evidence"]) == 64
         and all(c in "0123456789abcdef" for c in value["evidence"]),
         "Runtime image smoke receipt is missing or differs")
