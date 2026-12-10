@@ -117,19 +117,75 @@ async fn child_state(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn failed_cold_parent_settles_its_existing_child_and_first_input() {
+    Box::pin(check_cold_rollback(false)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn workspace_worker_during_cold_rollback_leaves_the_reservation_for_parent_settlement() {
+    Box::pin(check_cold_rollback(true)).await;
+}
+
+async fn check_cold_rollback(interleave_workspace_worker: bool) {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::workspace_worker::{
+        WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
+    };
+
     let (fixture, parent, agent, hold) = Box::pin(admit()).await;
     let db = fixture.database();
-    let now = fixture
-        .store
-        .sandbox_phases("provisioning")
-        .server_time_ms()
-        .await
-        .unwrap();
+    let phases = fixture.store.sandbox_phases("provisioning");
+    let now = phases.server_time_ms().await.unwrap();
+    let mut timing = doc! {"$set": {"op_lease.deadline_at_ms": now - 1}};
+    if interleave_workspace_worker {
+        // Hold the current parent's write fence across the explicit rollback mark.
+        timing.insert("$max", doc! {"op_lease.lease_until_ms": now + 5_000});
+    }
     let expired = db.collection::<Document>("sandboxes").update_one(
         doc! {"_id": parent.id.as_str(), "op_lease.op_id": &parent.operation_lease().unwrap().op_id},
-        doc! {"$set": {"op_lease.deadline_at_ms": now - 1}},
+        timing,
     ).await.unwrap();
     assert_eq!(expired.matched_count, 1);
+    if interleave_workspace_worker {
+        let operation = fixture
+            .store
+            .read_admitted_sandbox_operation(
+                &parent.id,
+                layer2_core::sandbox_shard_id(parent.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&operation, Some(RollbackCause::Deadline))
+                .await
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::Deadline)
+        );
+
+        let worker = WorkspaceWorker::new(
+            WorkspaceWorkerDependencies {
+                store: fixture.store.clone(),
+                adapter: fixture.adapter(NATIVE_POOL_FIXTURE_IMAGE),
+            },
+            WorkspaceWorkerConfig::new("workspace-worker", "test"),
+        );
+        let ran = worker
+            .run_one(&agent.workspace_id, SystemTime::now())
+            .await
+            .unwrap();
+        let workspace = row(&db, "workspaces", agent.workspace_id.as_str()).await;
+        let claim = workspace.get_document("workspace_operation_claim").ok();
+        let owner = fixture.worker(NATIVE_POOL_FIXTURE_IMAGE);
+        let terminal = Box::pin(owner.run_one(&parent.id, SystemTime::now())).await;
+        let status = fixture.stored(&parent.id).await.status;
+        let children = child_state(&db, &agent, &hold).await;
+        assert!(
+            !ran && claim.is_none() && terminal.is_ok(),
+            "Workspace ran={ran}, claim={claim:?}, parent attempt={terminal:?}, parent={status:?}, children={children:?}"
+        );
+    }
     let failed =
         Box::pin(fixture.drive(&parent.id, SandboxStatus::Failed, NATIVE_POOL_FIXTURE_IMAGE)).await;
     assert_eq!(
