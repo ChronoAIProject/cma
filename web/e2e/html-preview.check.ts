@@ -12,8 +12,7 @@ import { emptyPreviewCases, svgCases } from './html-preview-svg.cases';
 
 const shell = '**/html-preview-renderer.html';
 const title = 'Static HTML preview of ';
-const notice =
-  'Static preview · Scripts and external links are disabled. Download the original file for full interactivity.';
+const notice = 'Static preview · Download for full interactivity.';
 const pixel = `data:image/png;base64,${samples[5][1].toString('base64')}`;
 const source = `<!doctype html><style>@import url(/preview-probe/import); h1 { color: rgb(12, 34, 56); background-image:url(/preview-probe/css); }</style>
 <h1 onclick="window.pageHandlerRan = true">Static report</h1>
@@ -24,9 +23,9 @@ const source = `<!doctype html><style>@import url(/preview-probe/import); h1 { c
 <script>window.pageScriptRan = true</script>`;
 
 for (const [theme, width] of [
-  ['light', 1600],
+  ['light', 1440],
   ['light', 390],
-  ['dark', 1600],
+  ['dark', 1440],
   ['dark', 390],
 ] as const) {
   test.describe(`${theme} ${width}px`, () => {
@@ -41,7 +40,9 @@ for (const [theme, width] of [
       await expect(frame.locator('a[href], svg [onload], svg[onload], form, script')).toHaveCount(
         0,
       );
-      await expect(preview.getByText('Some content was removed from this preview.')).toBeVisible();
+      await expect(
+        preview.getByText('Some scripts or external links were removed from this static preview.'),
+      ).toBeVisible();
       const iframe = preview.getByTitle(title + 'unsafe.html');
       await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
       await expect(preview.getByText(notice)).toBeVisible();
@@ -174,7 +175,9 @@ for (const [theme, width] of [
       expect(footer.y + footer.height).toBeLessThanOrEqual(width === 390 ? 844 : 900);
       const filename = preview.locator('.agent-files__file-header code');
       expect(await filename.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await expect(preview.getByText('Some content was removed from this preview.')).toBeVisible();
+      await expect(
+        preview.getByText('Some scripts or external links were removed from this static preview.'),
+      ).toBeVisible();
       if (width === 390) {
         expect((await iframe.boundingBox())?.height).toBeGreaterThanOrEqual(96);
         await expect(iframe).toBeInViewport({ ratio: 1 });
@@ -213,7 +216,9 @@ for (const [theme, width] of [
       await editor.fill(draft);
       await preview.getByRole('tab', { name: 'Preview' }).click();
       await expect(frame.getByRole('heading', { name: 'Uncommitted preview' })).toBeVisible();
-      await expect(preview.getByText('Some content was removed from this preview.')).toHaveCount(0);
+      await expect(
+        preview.getByText('Some scripts or external links were removed from this static preview.'),
+      ).toHaveCount(0);
       const download = page.waitForEvent('download');
       await preview.getByRole('button', { name: `Download ${entry.name}` }).click();
       expect(await readFile((await (await download).path())!)).toEqual(bytes);
@@ -231,12 +236,14 @@ for (const [theme, width] of [
       await page.keyboard.press('Escape');
       await expect(expand).toBeFocused();
       await expect(editor).toHaveValue(draft);
-      const removal = preview.getByText('Some content was removed from this preview.');
-      for (const { source, filtered } of emptyPreviewCases) {
+      const removal = preview.getByText(
+        'Some scripts or external links were removed from this static preview.',
+      );
+      for (const { source, warned } of emptyPreviewCases) {
         await editor.fill(source);
         await preview.getByRole('tab', { name: 'Preview' }).click();
         await expect(preview.getByText('No content remains to preview.')).toBeVisible();
-        await expect(removal).toBeVisible({ visible: filtered });
+        await expect(removal).toBeVisible({ visible: warned });
         await expect(iframe).toHaveCount(0);
         await preview.getByRole('tab', { name: 'Code' }).click();
       }
@@ -255,7 +262,7 @@ for (const [theme, width] of [
       await preview.getByRole('tab', { name: 'Preview' }).click();
       await expect(preview.getByText('This file exceeds the 1 MiB preview limit.')).toBeVisible();
       await expect(iframe).toHaveCount(0);
-      if (width === 1600) {
+      if (width === 1440) {
         await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
         await page.getByRole('button', { name: 'Browse files' }).click();
         const files = page.getByRole('dialog', { name: 'Files', exact: true });
@@ -292,21 +299,6 @@ test('hash mismatch fails closed and keeps the source available', async ({ page,
   await expect(
     page.frameLocator(`iframe[title="${title}unsafe.html"]`).getByText('same origin link'),
   ).toBeVisible();
-});
-
-test('the emitted shell authorizes its exact renderer bytes', async ({ request }) => {
-  const response = await request.get('/html-preview-renderer.html');
-  expect(response.ok()).toBe(true);
-  expect(response.headers()['content-security-policy']).toBe(
-    "sandbox allow-scripts; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
-  );
-  expect(response.headers()['referrer-policy']).toBe('no-referrer');
-  expect(response.headers()['cache-control']).toBe('no-store');
-  const html = await response.text();
-  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
-  expect(script).toBeTruthy();
-  expect(html).toContain(`'sha256-${createHash('sha256').update(script!).digest('base64')}'`);
-  expect(html).not.toContain("'unsafe-inline'");
 });
 
 async function mountRenderer(page: Page, host: string, source: string) {

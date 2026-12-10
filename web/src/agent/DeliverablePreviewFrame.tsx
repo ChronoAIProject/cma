@@ -1,4 +1,4 @@
-import { restoreOpenerFocus } from '../ui/focus';
+import { focusTarget, restoreOpenerFocus } from '../ui/focus';
 import {
   useCallback,
   useEffect,
@@ -29,7 +29,8 @@ export function DeliverablePreviewFrame({
     if (returnScroll.current?.element.isConnected)
       returnScroll.current.element.scrollTop = returnScroll.current.top;
     returnScroll.current = undefined;
-    restoreOpenerFocus(returnFocus.current);
+    focusTarget(returnFocus.current, { preventScroll: true });
+    if (document.activeElement !== returnFocus.current) restoreOpenerFocus(returnFocus.current);
     returnFocus.current = undefined;
   }, [selected]);
   const [scope, setScope] = useState(previewScope);

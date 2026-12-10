@@ -21,7 +21,10 @@ function tellRendererResult(kind: string) {
         new MessageEvent('message', {
           source: iframe.contentWindow,
           origin: 'null',
-          data: [generation, message],
+          data:
+            message === 'ready' || message === 'escape'
+              ? [generation, message]
+              : [generation, message, message.startsWith('filtered')],
         }),
       );
   });
@@ -42,7 +45,9 @@ it('keeps a partly filtered document between its notice and footer', async () =>
   await screen.findByRole('tab', { name: 'Preview' });
   const frame = tellRendererResult('filtered');
   const panel = screen.getByRole('tabpanel', { name: 'Preview' });
-  const notice = within(panel).getByText('Some content was removed from this preview.');
+  const notice = within(panel).getByText(
+    'Some scripts or external links were removed from this static preview.',
+  );
   const footer = within(panel).getByText(/^Static preview/);
   expect(panel).toContainElement(frame);
   expect(notice.compareDocumentPosition(frame)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

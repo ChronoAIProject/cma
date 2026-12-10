@@ -19,8 +19,12 @@ export function previewFileListing(path: string, sizeBytes: number) {
   }));
 }
 
-export async function setupHtmlPreview(page: Page, baseURL: string) {
-  const fixture = await previewBoundary(page, baseURL);
+export async function setupHtmlPreview(
+  page: Page,
+  baseURL: string,
+  deliveries?: Parameters<typeof previewBoundary>[2],
+) {
+  const fixture = await previewBoundary(page, baseURL, deliveries);
   await page.route(
     (url) => url.pathname === '/agents/agt_contract',
     async (route) =>

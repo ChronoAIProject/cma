@@ -13,10 +13,10 @@ interface SvgCase {
 }
 
 export const emptyPreviewCases = [
-  { source: '', filtered: false },
-  { source: ' \n\t', filtered: false },
-  { source: '<script>/* removed */</script>', filtered: true },
-  { source: `<svg>${'<g></g>'.repeat(2048)}</svg>`, filtered: true },
+  { source: '', warned: false },
+  { source: ' \n\t', warned: false },
+  { source: '<script>/* removed */</script>', warned: true },
+  { source: `<svg>${'<g></g>'.repeat(2048)}</svg>`, warned: false },
 ] as const;
 
 export function svgCases(sink: string) {

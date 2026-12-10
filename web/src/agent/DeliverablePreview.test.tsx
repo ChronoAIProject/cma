@@ -6,6 +6,7 @@ import { MessageStream } from './MessageStream';
 import type { AnswerDeliveryAccess } from './answerDeliveries';
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -87,6 +88,36 @@ function harness(
 const opaque = (body: string) =>
   new Response(body, { headers: { 'content-type': 'application/octet-stream' } });
 const panel = () => within(screen.getByRole('complementary', { name: 'Deliverable preview' }));
+
+it('keeps Retry and verification copy out of a loaded unchecked HTML preview', async () => {
+  vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
+  const body = '<h1>Weekly report</h1>';
+  const item = await delivery('weekly.html', body);
+  harness([item], async () => opaque(body));
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview weekly.html' }));
+  expect(await panel().findByTitle('Static HTML preview of weekly.html')).toBeInTheDocument();
+  expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
+  expect(panel().queryByText('Verify on download')).toBeNull();
+});
+
+it('puts Retry inside the HTML error card and recovers the live preview', async () => {
+  vi.stubEnv('VITE_HTML_PREVIEW_ENABLED', 'true');
+  const body = '<h1>Weekly report</h1>';
+  const item = await delivery('weekly.html', body);
+  let available = false;
+  harness([item], async () => {
+    if (!available) throw new Error('Preview read interrupted');
+    return opaque(body);
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview weekly.html' }));
+  const error = await panel().findByText('Preview couldn’t load.');
+  const retry = panel().getByRole('button', { name: 'Retry preview' });
+  expect(error.closest('.html-preview__message')).toContainElement(retry);
+  available = true;
+  fireEvent.click(retry);
+  expect(await panel().findByTitle('Static HTML preview of weekly.html')).toBeInTheDocument();
+  expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
+});
 
 it('uses the image viewer only after the live file bytes match the registered digest', async () => {
   const bytes = Uint8Array.from(
@@ -251,6 +282,8 @@ it('retries a failed body read independently and never renders mismatched bytes'
   correct = true;
   fireEvent.click(panel().getByRole('button', { name: 'Retry preview' }));
   expect(await panel().findByRole('textbox')).toHaveValue('abc');
+  expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
+  expect(panel().queryByText('Verify on download')).toBeNull();
 });
 
 it.each(['html', 'svg'])('keeps raw %s inert and read-only', async (extension) => {
@@ -286,7 +319,7 @@ it('labels a newer document revision while showing only the referenced revision'
   expect(panel().getByText('Document revision 1')).toBeVisible();
 });
 
-it('reopens the same card with fresh state after a failed download', async () => {
+it('offers another download after a failed download and reopens with fresh state', async () => {
   const item = await delivery('result.txt', 'abc');
   let downloads = 0;
   harness([item], async () => {
@@ -297,7 +330,9 @@ it('reopens the same card with fresh state after a failed download', async () =>
   fireEvent.click(card);
   expect(await panel().findByRole('textbox')).toHaveValue('abc');
   fireEvent.click(panel().getByRole('button', { name: 'Download result.txt' }));
-  expect(await panel().findByText('Preview failed; retry.')).toBeVisible();
+  expect(await panel().findByText('Download unavailable. Try downloading again.')).toBeVisible();
+  expect(panel().getByRole('button', { name: 'Download result.txt' })).toBeEnabled();
+  expect(panel().queryByRole('button', { name: 'Retry preview' })).toBeNull();
   fireEvent.click(card);
   expect(await panel().findByRole('textbox')).toHaveValue('abc');
 });
