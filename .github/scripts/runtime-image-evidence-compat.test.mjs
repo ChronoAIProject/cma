@@ -5,9 +5,10 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertPublicHomeSeed, qualifySlotControls, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { qualifySlotControls, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { assertPublicHomeSeed, sha256 } from './runtime-home-probe.mjs';
 import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
-import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
+import { pins, probeModules, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
 // original commit/image, with the eight original artifact fields. This frozen
@@ -175,8 +176,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     mkdirSync(scripts, { recursive: true });
     mkdirSync(join(directory, 'api/crates/layer4-runtime'), { recursive: true });
     copyFileSync(originalPins, join(directory, 'api/crates/layer4-runtime/Dockerfile'));
-    for (const name of ['runtime-image-evidence.mjs', 'runtime-image-probe.mjs',
-      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs']) {
+    for (const name of ['runtime-image-evidence.mjs', ...probeModules]) {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     const script = join(scripts, 'runtime-image-evidence.mjs');
