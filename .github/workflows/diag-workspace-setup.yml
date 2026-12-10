@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE: a7822021125a37e91333e1de7c37d57485d73c6c
+  CANDIDATE: 440aa1834947395ea3bcd033fccc43c971c4d168
   COMPILER: rust:1.96.1-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e04d3dda08a479
   BASE_TAG: manual-20261210-26fd80696b95
 
@@ -27,7 +27,7 @@ jobs:
           - version: before
             revision: d2c4a47340c59db4c057327d924ec08b121408ef
           - version: after
-            revision: a7822021125a37e91333e1de7c37d57485d73c6c
+            revision: 440aa1834947395ea3bcd033fccc43c971c4d168
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:

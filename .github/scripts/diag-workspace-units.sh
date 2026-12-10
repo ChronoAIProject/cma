@@ -40,6 +40,7 @@ else
         command::tests::workspace_setup_refuses_finality_for_a_detached_writer \
         command::tests::recovered_setup_without_join_proof_preserves_a_writer_outside_its_checkout \
         command::tests::recovered_setup_accepts_proven_exit_in_the_runtime_namespace \
+        git::tests::runtime_git_waits_for_maintenance_in_both_source_modes \
         writer_process::tests::setup_baseline_exempts_only_the_original_live_identity; do
         one "$selector" || failed=1
     done
