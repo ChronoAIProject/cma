@@ -19,8 +19,7 @@ use super::{
         admin_payload_digest, hex_to_32_bytes, insert_admin_claim_in_session, operation_claim_id,
     },
     documents::{
-        decode_lane_release, decode_opt_serde, decode_target, encode_serde, AdminSettledOutcome,
-        PendingAdminSettlement,
+        decode_opt_serde, decode_target, encode_serde, AdminSettledOutcome, PendingAdminSettlement,
     },
     lease_ops::clear_pool_lease_and_advance_fence,
     AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
@@ -125,14 +124,14 @@ impl MongoWarmPoolV2Store {
 
                 // 2. Apply domain mutation under revision CAS + 5-state concurrency matrix.
                 let mut disabled_pool = None;
-                let (target, immediate_settled) = match &req.kind {
+                let target = match &req.kind {
                     AdminPoolWriteKind::Create { .. } => match self
                         .create_selected(tx, req, pending_settlement.as_ref(), ready)
                         .await?
                     {
                         Ok((row, previous)) => {
                             disabled_pool = previous;
-                            (row, None)
+                            row
                         }
                         Err(refusal) => return Ok(refusal),
                     },
@@ -152,7 +151,7 @@ impl MongoWarmPoolV2Store {
                             )
                             .await?
                         {
-                            ExistingResizeOutcome::Updated(doc) => (*doc, None),
+                            ExistingResizeOutcome::Updated(doc) => *doc,
                             ExistingResizeOutcome::NotFound => {
                                 return Ok(AdminAdmitOutcome::NotFound)
                             }
@@ -161,87 +160,6 @@ impl MongoWarmPoolV2Store {
                             }
                             ExistingResizeOutcome::NotWritable(status) => {
                                 return Ok(AdminAdmitOutcome::PoolNotWritable { status });
-                            }
-                        }
-                    }
-                    AdminPoolWriteKind::Delete => {
-                        let Some(raw) = self
-                            .targets
-                            .find_one(doc! { "_id": &req.pool_id })
-                            .session(&mut *tx)
-                            .await?
-                        else {
-                            return Ok(AdminAdmitOutcome::NotFound);
-                        };
-                        let current = decode_target(&raw)?;
-                        let is_sole_active = self
-                            .is_sole_active_lane_default_in_session(tx, &current)
-                            .await?;
-                        let mut state =
-                            WarmPoolAdmissionState::new(current.target.status, current.target.mode);
-                        state.is_sole_active_lane_default = is_sole_active;
-                        state.active_claims = current.target.active_claims;
-
-                        match admit(state, WarmPoolAdmissionRequest::RetireOrDelete) {
-                            WarmPoolAdmissionDecision::Admit
-                            | WarmPoolAdmissionDecision::Preempt => {
-                                let pending_bson = match &pending_settlement {
-                                    Some(pending) => Bson::Document(encode_serde(
-                                        pending,
-                                        "pending_admin_settlement",
-                                    )?),
-                                    None => Bson::Null,
-                                };
-                                let extra_set = doc! {
-                                    "status": WarmPoolStatus::Draining.as_str(),
-                                    "target_replicas": 0_i64,
-                                    "retire_eligible_after_ms": req.now_ms,
-                                    "reconcile_requested": false,
-                                    "pending_admin_settlement": pending_bson,
-                                    "updated_at_ms": req.now_ms,
-                                };
-                                let outcome = clear_pool_lease_and_advance_fence(
-                                    &self.targets,
-                                    tx,
-                                    &current,
-                                    extra_set,
-                                    true,
-                                )
-                                .await?;
-                                match outcome {
-                                    PreemptionOutcome::Applied { .. } => {}
-                                    PreemptionOutcome::StaleFence => {
-                                        return Err(WarmPoolV2StoreError::StaleFence);
-                                    }
-                                    PreemptionOutcome::Superseded => {
-                                        return Err(WarmPoolV2StoreError::Superseded);
-                                    }
-                                }
-                                let updated = decode_target(
-                                    &self
-                                        .targets
-                                        .find_one(doc! { "_id": &req.pool_id })
-                                        .session(&mut *tx)
-                                        .await?
-                                        .ok_or(WarmPoolV2StoreError::NotFound)?,
-                                )?;
-                                (updated, None)
-                            }
-                            WarmPoolAdmissionDecision::Idempotent202 => (current, None),
-                            WarmPoolAdmissionDecision::Idempotent200 => {
-                                let outcome = AdminSettledOutcome {
-                                    pool_id: current.target.pool_id.clone(),
-                                    status_code: 200,
-                                    status: current.target.status,
-                                    target_replicas: current.target.target_replicas,
-                                    settled_at_ms: req.now_ms,
-                                };
-                                (current, Some(outcome))
-                            }
-                            _ => {
-                                return Ok(AdminAdmitOutcome::PoolNotWritable {
-                                    status: current.target.status,
-                                });
                             }
                         }
                     }
@@ -256,25 +174,17 @@ impl MongoWarmPoolV2Store {
                         req,
                         fp_ref,
                         digest_ref,
-                        immediate_settled.as_ref(),
                         matches!(req.kind, AdminPoolWriteKind::Create { .. }).then_some(&target),
                         disabled_pool.as_ref(),
                     )
                     .await?;
                 }
 
-                match immediate_settled {
-                    Some(outcome) => Ok(AdminAdmitOutcome::SettledReplay {
-                        target,
-                        outcome,
-                        disabled_pool,
-                    }),
-                    None => Ok(AdminAdmitOutcome::Accepted {
-                        target,
-                        is_replay: false,
-                        disabled_pool,
-                    }),
-                }
+                Ok(AdminAdmitOutcome::Accepted {
+                    target,
+                    is_replay: false,
+                    disabled_pool,
+                })
             })
         })
         .await
@@ -440,27 +350,5 @@ impl MongoWarmPoolV2Store {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),
             None => Err(WarmPoolV2StoreError::Superseded),
         }
-    }
-
-    async fn is_sole_active_lane_default_in_session(
-        &self,
-        tx: &mut ClientSession,
-        current: &WarmPoolTargetDoc,
-    ) -> Result<bool, WarmPoolV2StoreError> {
-        if current.target.mode != WarmPoolMode::LaneDefault
-            || current.target.status != WarmPoolStatus::Active
-        {
-            return Ok(false);
-        }
-        let Some(raw) = self
-            .lane_releases
-            .find_one(doc! { "_id": current.target.lane().as_str() })
-            .session(&mut *tx)
-            .await?
-        else {
-            return Ok(false);
-        };
-        let lane = decode_lane_release(&raw)?;
-        Ok(lane.release.active_default_pool_id.as_deref() == Some(current.target.pool_id.as_str()))
     }
 }

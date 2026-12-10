@@ -61,10 +61,11 @@ impl super::AdminPoolWrite {
                 target_replicas: self.target_replicas.unwrap_or(0),
             },
             RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
-            "admin.warm_pools.delete" => AdminPoolWriteKind::Delete,
-            _ => AdminPoolWriteKind::Resize {
-                target_replicas: self.target_replicas.unwrap_or(0),
-            },
+            _ => {
+                return Err(WarmPoolV2Error::Plan(
+                    "unknown warm pool admin operation".into(),
+                ))
+            }
         })
     }
 }

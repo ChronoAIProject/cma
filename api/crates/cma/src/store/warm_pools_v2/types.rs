@@ -175,7 +175,6 @@ pub(crate) enum AdminPoolWriteKind {
         target_replicas: u32,
     },
     Reconcile,
-    Delete,
 }
 
 /// Idempotent admin mutation request backed by `operation_claims`.

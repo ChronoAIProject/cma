@@ -21,27 +21,9 @@ pub(super) async fn insert_admin_claim_in_session(
     req: &AdminPoolWriteRequest,
     fingerprint: &[u8; 32],
     digest_hex: &str,
-    immediate_settled: Option<&AdminSettledOutcome>,
     selected: Option<&super::WarmPoolTargetDoc>,
     disabled: Option<&super::types::DisabledWarmPool>,
 ) -> Result<(), WarmPoolV2StoreError> {
-    let (outcome_bson, admin_state, expires_at) = match immediate_settled {
-        Some(settled) => {
-            let bytes = serde_json::to_vec(settled)
-                .map_err(|_| WarmPoolV2StoreError::Invalid("settled_outcome_json"))?;
-            (
-                Bson::Binary(Binary {
-                    subtype: BinarySubtype::Generic,
-                    bytes,
-                }),
-                "settled",
-                Bson::DateTime(DateTime::from_millis(
-                    req.now_ms.saturating_add(ADMIN_OUTCOME_RETENTION_MS),
-                )),
-            )
-        }
-        None => (Bson::Null, "accepted", Bson::Null),
-    };
     let mut claim = doc! {
         "_id": id_doc.clone(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -51,11 +33,11 @@ pub(super) async fn insert_admin_claim_in_session(
             bytes: fingerprint.to_vec(),
         },
         "payload_digest": digest_hex,
-        "outcome": outcome_bson,
+        "outcome": Bson::Null,
         "recovery_required": false,
-        "expires_at": expires_at,
+        "expires_at": Bson::Null,
         "pool_id": &req.pool_id,
-        "admin_state": admin_state,
+        "admin_state": "accepted",
         "created_at_ms": req.now_ms,
     };
     if let Some(row) = selected {
@@ -134,10 +116,6 @@ pub(super) fn admin_payload_digest(
         }),
         AdminPoolWriteKind::Reconcile => serde_json::json!({
             "kind": "reconcile",
-            "pool_id": req.pool_id,
-        }),
-        AdminPoolWriteKind::Delete => serde_json::json!({
-            "kind": "delete",
             "pool_id": req.pool_id,
         }),
     };

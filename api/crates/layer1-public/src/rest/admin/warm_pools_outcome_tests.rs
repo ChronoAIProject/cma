@@ -197,6 +197,11 @@ async fn resize_and_reconcile_keys_stay_optional_but_must_be_well_formed() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
     let document = crate::rest::openapi::document();
+    let list = document.paths.paths["/api/v1/admin/warm-pools"]
+        .get
+        .as_ref()
+        .unwrap();
+    assert!(list.responses.responses.contains_key("409"));
     let resize = document.paths.paths["/api/v1/admin/warm-pools/{id}"]
         .put
         .as_ref()

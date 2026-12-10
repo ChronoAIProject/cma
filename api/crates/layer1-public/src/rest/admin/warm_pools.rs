@@ -295,7 +295,8 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/warm-pools", tag = "administration",
-    responses((status = 200, body = WarmPoolList), (status = 403, body = crate::rest::ProblemDocument)))]
+    responses((status = 200, body = WarmPoolList), (status = 403, body = crate::rest::ProblemDocument),
+        (status = 409, description = "warm_pool_ambiguous: historical pool selections require operator resolution", body = crate::rest::ProblemDocument)))]
 pub(crate) async fn list(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
