@@ -26,7 +26,7 @@ jobs:
           workspaces: api
       - name: Start disposable replica set
         run: |
-          docker run -d --name pool-mongo -p 127.0.0.1:27017:27017 mongo:8.0.13 --replSet rs0 --bind_ip_all
+          docker run -d --name pool-mongo -p 127.0.0.1:27017:27017 mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c --replSet rs0 --bind_ip_all
           for i in {1..60}; do
             if docker exec pool-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' | grep -qx 1; then break; fi
             sleep 1
@@ -35,4 +35,5 @@ jobs:
           timeout 60 sh -c 'until docker exec pool-mongo mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -qx true; do sleep 1; done'
       - name: Run pool selection controls
         working-directory: api
-        run: cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
+        run: |
+          cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
