@@ -214,3 +214,35 @@ jobs:
             "local tags=$(docker image ls --quiet cma-runtime-qualification | wc -l)"
           [[ "$status" == 1 ]]
           grep -Eq '^FAIL publication stage=runtime_smoke reason=runtime_smoke_failed component=[a-z-]+ at=staging_cd_runtime_smoke\.py:[0-9]+ canary=[a-z0-9:-]+ cause=change$' "$RUNNER_TEMP/publication.log"
+
+  # Fourth pass: in the Omarchy canary the container was running and the probe's
+  # node process ended with status 13, Node's status for a top-level await that
+  # never settles. The probe's entry block awaits a dynamic import of the
+  # bootstrap probe, which statically imports the image probe back. This starts
+  # the probe as the entry module with each image's own node and no runtime at
+  # all, and prints only its exit status and whether Node's fixed warning appears.
+  probe-entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [cma-runtime, cma-runtime-omarchy]
+    env:
+      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Start the image probe as the entry module without a runtime
+        run: |
+          docker pull --quiet "$IMAGE"
+          docker run --rm --network none --entrypoint node "$IMAGE" --version
+          status=0
+          docker run --rm --network none --user 10001:10001 --entrypoint node \
+            --mount "type=bind,source=$PWD/.github/scripts,target=/opt/probe,readonly" \
+            "$IMAGE" /opt/probe/runtime-image-probe.mjs >"$RUNNER_TEMP/out" 2>"$RUNNER_TEMP/err" || status=$?
+          echo "DIAG probe entry status=$status stdout_bytes=$(wc -c <"$RUNNER_TEMP/out" | tr -d ' ')" \
+            "stderr_lines=$(wc -l <"$RUNNER_TEMP/err" | tr -d ' ')" \
+            "unsettled_top_level_await=$(grep -c -i 'unsettled top-level await' "$RUNNER_TEMP/err" || true)" \
+            "probe_stage_line=$(grep -c -E '^runtime image probe failed at [a-z0-9-]{1,64}; raw runtime data withheld$' "$RUNNER_TEMP/err" || true)"
