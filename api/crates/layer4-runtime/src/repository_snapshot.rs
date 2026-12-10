@@ -120,14 +120,14 @@ async fn prepare_source(
             if let Some(reference) = reference {
                 paths::validate_selector(reference, "repository ref")?;
             }
-            credentialed::archive(
+            crate::install::source_read(credentialed::archive(
                 config,
                 url,
                 reference,
                 request.repository_connection_id.as_deref(),
                 pinned_commit,
                 &operation_ref,
-            )
+            ))
             .await?
         }
         WorkspaceSource::PublicRepositorySnapshot { url, commit } => {
@@ -162,14 +162,14 @@ async fn prepare_source(
         request.source,
         WorkspaceSource::PublicRepositorySnapshot { .. }
     ) {
-        fetch_public_archive(archive).await?
+        crate::install::source_read(fetch_public_archive(archive)).await?
     } else {
-        fetch(
+        crate::install::source_read(fetch(
             archive,
             "repository_archive_unavailable",
             &operation_ref,
             ReadStage::Archive,
-        )
+        ))
         .await?
     };
     let extraction_path = path.clone();

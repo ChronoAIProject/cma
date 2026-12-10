@@ -46,18 +46,46 @@ impl Supervisor {
         let operation = &request.rt_op_id;
         let plan = &request.setup;
         let workspace_name = &request.workspace.name;
-        let stage = match staging::prepare_with(config, &request, |cwd| async move {
-            crate::install::run_workspace_setup_with_writers(
+        let recovery_request = &request;
+        let recovery_ledger = &ledger;
+        let stage = staging::begin(config, &request, |cwd| async move {
+            crate::install::join_workspace_setup_with_writers(
                 config,
                 operation,
                 &cwd,
-                plan,
                 self.workspace_setup_siblings(workspace_name),
             )
             .await
+            .map_err(|error| {
+                RuntimeError::unavailable("workspace_cleanup_unconfirmed", error.detail)
+            })?;
+            let config = config.clone();
+            let request = recovery_request.clone();
+            recovery_ledger
+                .publish_mutation(permit, move || {
+                    staging::isolate_incomplete(&config, &request)
+                })
+                .await
         })
-        .await
-        {
+        .await;
+        let prepared = match stage {
+            Ok(Ok(mut stage)) => stage
+                .setup(config, plan, |cwd| async move {
+                    crate::install::run_workspace_setup_with_writers(
+                        config,
+                        operation,
+                        &cwd,
+                        plan,
+                        self.workspace_setup_siblings(workspace_name),
+                    )
+                    .await
+                })
+                .await
+                .map(|()| stage),
+            Ok(Err(refusal)) => return Ok(Err(refusal)),
+            Err(error) => Err(error),
+        };
+        let stage = match prepared {
             Ok(stage) => stage,
             Err(error) if !error.retryable => {
                 // An uncertain script is never replayed. Only proven writer

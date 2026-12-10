@@ -231,6 +231,115 @@ mod workspace_setup {
         }
     }
 
+    tokio::task_local! {
+        static MATERIALIZATION_CANCEL: watch::Receiver<bool>;
+    }
+
+    pub(crate) fn is_materializing() -> bool {
+        MATERIALIZATION_CANCEL.try_with(|_| ()).is_ok()
+    }
+
+    pub(crate) fn check_materialization() -> Result<()> {
+        if MATERIALIZATION_CANCEL
+            .try_with(|stop| *stop.borrow())
+            .unwrap_or(false)
+        {
+            return Err(materialization_interrupted());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn source_read<T>(read: impl Future<Output = Result<T>>) -> Result<T> {
+        tokio::select! {
+            biased;
+            () = materialization_cancelled() => Err(materialization_interrupted()),
+            result = read => result,
+        }
+    }
+
+    pub(crate) async fn materialization_cancelled() {
+        match MATERIALIZATION_CANCEL.try_with(Clone::clone) {
+            Ok(mut stop) => {
+                let _ = stop.wait_for(|cancel| *cancel).await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    pub(crate) fn materialization_interrupted() -> RuntimeError {
+        RuntimeError::unavailable(
+            "workspace_cleanup_unconfirmed",
+            "private source writer was cancelled",
+        )
+    }
+
+    fn register_writer(
+        cwd: &Path,
+        has_commands: bool,
+    ) -> Result<(
+        CancelSetup,
+        watch::Receiver<bool>,
+        watch::Sender<Option<Result<()>>>,
+    )> {
+        let (cancel, cancelled) = watch::channel(false);
+        let (settle, joined) = watch::channel(None);
+        let caller = CancelSetup(cancel.clone());
+        let mut active = setups()?;
+        if active.contains_key(cwd) {
+            return Err(command_join_error());
+        }
+        active.insert(
+            cwd.to_owned(),
+            Setup {
+                cancel,
+                joined,
+                has_commands,
+            },
+        );
+        Ok((caller, cancelled, settle))
+    }
+
+    /// A cancelled HTTP effect can release its permit while its owned source
+    /// task finishes draining. The next owner joins this entry before a move.
+    pub(crate) async fn materialize(
+        config: &RuntimeConfig,
+        root: &Path,
+        request: layer3_adapter::WorkspaceRequest,
+    ) -> Result<layer3_adapter::WorkspaceReceipt> {
+        let cwd = root.join(&request.name);
+        validate_setup_directory(config, &request.operation_id, &cwd)?;
+        let (caller, cancelled, settled) = register_writer(&cwd, false)?;
+        let root = root.to_owned();
+        let config = config.clone();
+        let worker = tokio::spawn(MATERIALIZATION_CANCEL.scope(cancelled, async move {
+            use layer3_adapter::WorkspaceSource;
+            let result = match request.source {
+                WorkspaceSource::RepositorySnapshot { .. }
+                | WorkspaceSource::PublicRepositorySnapshot { .. } => {
+                    crate::repository_snapshot::prepare(&config, &root, &request).await
+                }
+                _ => {
+                    crate::workspace_source::prepare(&root, config.allow_local_git, &request).await
+                }
+            };
+            let finality = match &result {
+                Err(error) if error.code == "command_writer_unconfirmed" => Err(error.clone()),
+                _ => Ok(()),
+            };
+            settled.send_replace(Some(finality));
+            result
+        }));
+        let result = worker.await.map_err(|_| command_join_error())?;
+        drop(caller);
+        if !result
+            .as_ref()
+            .is_err_and(|error| error.code == "command_writer_unconfirmed")
+        {
+            setups()?.remove(&cwd);
+        }
+        result
+    }
+
     #[cfg(test)]
     pub(crate) async fn run_workspace_setup(
         config: &RuntimeConfig,
@@ -264,24 +373,8 @@ mod workspace_setup {
             plan.total_timeout_seconds,
             plan.output_limit_bytes,
         )?;
-        let (cancel, mut cancelled) = watch::channel(false);
-        let (settle, joined) = watch::channel(None);
-        let caller = CancelSetup(cancel.clone());
         let has_commands = !plan.commands.is_empty();
-        {
-            let mut active = setups()?;
-            if active.contains_key(cwd) {
-                return Err(command_join_error());
-            }
-            active.insert(
-                cwd.to_owned(),
-                Setup {
-                    cancel,
-                    joined,
-                    has_commands,
-                },
-            );
-        }
+        let (caller, mut cancelled, settle) = register_writer(cwd, has_commands)?;
 
         let commands = plan.commands.clone();
         let worker_dir = cwd.to_owned();
@@ -403,11 +496,13 @@ mod workspace_setup {
     }
 }
 
+pub(crate) use workspace_setup::{
+    check_materialization, is_materializing, join_workspace_setup_with_writers,
+    materialization_cancelled, materialization_interrupted, materialize,
+    run_workspace_setup_with_writers, source_read,
+};
 #[cfg(test)]
 pub(crate) use workspace_setup::{join_workspace_setup, run_workspace_setup};
-pub(crate) use workspace_setup::{
-    join_workspace_setup_with_writers, run_workspace_setup_with_writers,
-};
 
 #[cfg(test)]
 #[path = "install_tests.rs"]
