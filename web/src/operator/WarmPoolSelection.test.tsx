@@ -55,7 +55,11 @@ it('offers each known runtime independently and hides create when the inventory 
   render(<WarmPools client={client} />);
   await screen.findByText('Active pool unknown.');
   await userEvent.click(screen.getByText('Configure a warm pool'));
-  await userEvent.click(screen.getByRole('button', { name: /Runtime/i }));
+  await userEvent.click(
+    within(screen.getByLabelText('CPU (millicores)').closest('form')!).getByRole('button', {
+      name: /Runtime/i,
+    }),
+  );
   expect(screen.queryByRole('option', { name: 'Standard runtime' })).toBeNull();
   expect(screen.getByRole('option', { name: 'Shared desktop runtime' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -209,7 +213,11 @@ it('keeps a reselected Machine definition out of disabled history', async () => 
   client.admin.configureWarmPool.mockResolvedValue({ ...desktop, disabled_pool: null });
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));
-  await user.click(screen.getByRole('button', { name: /Runtime/i }));
+  await user.click(
+    within(screen.getByLabelText('CPU (millicores)').closest('form')!).getByRole('button', {
+      name: /Runtime/i,
+    }),
+  );
   await user.click(screen.getByRole('option', { name: 'Shared desktop runtime' }));
   await user.click(screen.getByRole('button', { name: 'Configure pool desktop' }));
   await waitFor(() => expect(client.admin.listWarmPools).toHaveBeenCalledTimes(2));
