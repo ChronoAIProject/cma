@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from ci_tracks.syntax import descendants
-from effective_config_reads import ENV_READS, compact
+from effective_config_scope import ENV_READS, compact
 
 from .source_index import COMMENTS, ancestry, semantic_item, text
 

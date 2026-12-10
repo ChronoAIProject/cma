@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from ci_tracks.syntax import descendants
-from effective_config_reads import ENV_READS, compact, tail
+from effective_config_scope import ENV_READS, compact, tail
 
 from .callback_flow import ENVIRONMENT, arguments
 

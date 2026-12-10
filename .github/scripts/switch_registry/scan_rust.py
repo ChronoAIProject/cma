@@ -6,8 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ci_tracks.syntax import descendants, string_value
-from effective_config_reads import compact, phase, tail
-from effective_config_scope import split_arguments, tokens
+from effective_config_scope import compact, phase, split_arguments, tail, tokens
 
 from .callback_evidence import dispatch_evidence
 from .callback_flow import References

@@ -3,7 +3,7 @@
 import re
 
 from ci_tracks.syntax import descendants
-from effective_config_reads import compact
+from effective_config_scope import compact
 
 from .model import Read, Site
 

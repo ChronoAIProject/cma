@@ -3,8 +3,7 @@
 import re
 
 from ci_tracks.syntax import descendants, string_value
-from effective_config_reads import compact, phase, tail
-from effective_config_scope import split_arguments, tokens
+from effective_config_scope import compact, phase, split_arguments, tail, tokens
 
 from .model import KEY, Read, Site
 

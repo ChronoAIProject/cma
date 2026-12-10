@@ -4,7 +4,7 @@ import json
 from dataclasses import astuple, replace
 
 from ci_tracks.syntax import descendants
-from effective_config_reads import compact
+from effective_config_scope import compact
 
 from .callback_flow import Analysis, Slot
 from .contract_inputs import guard_inputs

@@ -3,8 +3,7 @@
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
-from effective_config_reads import phase
-from effective_config_scope import attribute_items, crate_roots, source_edges
+from effective_config_scope import attribute_items, crate_roots, phase, source_edges
 
 from .source_inputs import discover
 

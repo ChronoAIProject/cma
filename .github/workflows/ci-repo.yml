@@ -26,8 +26,6 @@ jobs:
           python3 -B -m unittest discover -s .github/scripts/ci_tracks -p "test_*.py"
           ruby .github/scripts/ci-tracks-workflow-tests.rb
           python3 -B .github/scripts/omarchy-ci-scan-tests.py
-          python3 -B .github/scripts/effective_config_reads_tests.py
-          python3 -B .github/scripts/effective_config_reads.py
       -
         name: "Fetch the switch registry base"
         env:

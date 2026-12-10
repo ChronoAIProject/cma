@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 
 from ci_tracks.syntax import descendants
-from effective_config_reads import compact, phase, tail
+from effective_config_scope import compact, phase, tail
 
 from .defaults import absent_value
 from .model import KEY, Read, Site, symbol

@@ -15,6 +15,7 @@ from switch_registry.compatibility_tests import check_bundle_discard_scope
 from switch_registry.iteration_tests import check_loop_key_source
 from switch_registry.legacy_scope_tests import LegacyScopeTests
 from switch_registry.schema import CATALOG
+from switch_registry.source_scope_tests import SourceScopeTests
 from switch_registry.governance_tests import GovernanceTests
 from switch_registry.test_fixtures import row
 from switch_registry_scan import main

@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ci_tracks.syntax import descendants, string_value
-from effective_config_reads import compact, phase
+from effective_config_scope import compact, phase
 
 from .model import KEY
 

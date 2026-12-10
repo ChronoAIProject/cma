@@ -1,4 +1,4 @@
-"""Resolve file-module test ancestry for the effective configuration gate."""
+"""Resolve Rust source scopes and test ancestry for the switch registry."""
 
 from collections import defaultdict, deque
 import re
@@ -9,6 +9,7 @@ from ci_tracks.syntax import descendants, string_value
 
 # Rust module paths must be fixed source inputs for test-only classification.
 PATH = re.compile(r'path\s*=\s*"([^"\\]+)"\s*', re.S)
+ENV_READS = frozenset({"var", "var_os", "vars", "vars_os"})
 COMMENTS = {"line_comment", "block_comment"}
 # These helpers need Cargo binary targets so the tests can spawn them.
 # The Event Gateway image builds and ships only the cmaeg binary.
@@ -16,6 +17,14 @@ EG_TEST_BINARIES = {
     "cmaeg-admission-fixture": "tests/admission_fixture/fixture.rs",
     "cmaeg-media-probe": "tests/support/media_probe.rs",
 }
+
+
+def compact(node):
+    return re.sub(r"\s+", "", node.text.decode())
+
+
+def tail(node):
+    return compact(node).rsplit("::", 1)[-1]
 
 
 def attribute_items(node):
@@ -76,6 +85,23 @@ def test_only(node):
             if requires_test(compact[6:-2]):
                 return True
     return False
+
+
+def phase(node, kind, path):
+    if kind == "build_env" or path.endswith("/build.rs"):
+        return "build"
+    parent = node
+    while parent is not None:
+        if test_only(parent):
+            return "test"
+        if parent.type == "function_item":
+            attribute = parent.prev_named_sibling
+            while attribute is not None and attribute.type == "attribute_item":
+                if compact(attribute) in {"#[test]", "#[tokio::test]"} or compact(attribute).startswith("#[tokio::test("):
+                    return "test"
+                attribute = attribute.prev_named_sibling
+        parent = parent.parent
+    return "runtime"
 
 
 def enclosing_modules(node):
