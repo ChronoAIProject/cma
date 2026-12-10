@@ -34,4 +34,5 @@ jobs:
           exit 1
       - name: Run registered contracts
         working-directory: api
-        run: cargo test --locked -p cma --bin cma store::migrations::tests::binding_collections:: -- --ignored --test-threads=1
+        run: >-
+          cargo test --locked -p cma --bin cma store::migrations::tests::binding_collections:: -- --ignored --test-threads=1
