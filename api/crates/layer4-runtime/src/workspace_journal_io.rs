@@ -95,7 +95,7 @@ impl SharedMove {
         let private = self.private(root)?;
         let private_relative = private.strip_prefix(home).map_err(|_| trash_invalid())?;
         let metadata = checked_directory(home, private_relative)?;
-        if (metadata.dev(), metadata.ino()) != self.identity
+        if metadata.ino() != self.identity.1
             || self
                 .workspace
                 .as_ref()
@@ -113,7 +113,13 @@ impl SharedMove {
         let ancestor = existing_trash_source_ancestor(home, parent)?;
         if ancestor == home.join(parent) {
             match std::fs::symlink_metadata(home.join(&self.relative)) {
-                Ok(metadata) if (metadata.dev(), metadata.ino()) == self.identity => {
+                Ok(metadata)
+                    if metadata.ino() == self.identity.1
+                        && metadata.dev()
+                            == std::fs::symlink_metadata(home)
+                                .map_err(trash_io_error)?
+                                .dev() =>
+                {
                     return Err(trash_invalid())
                 }
                 Ok(_) => {}

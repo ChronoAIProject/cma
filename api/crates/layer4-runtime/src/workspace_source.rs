@@ -71,17 +71,21 @@ pub(crate) fn verified_discard_checkout(
 ) -> Result<trash::OwnedPath> {
     let verified = checked_checkout(checkout, workspace_id)
         .map_err(|error| discard_unconfirmed(error.detail))?;
-    if checkpoint.is_some_and(|expected| expected != (verified.dev(), verified.ino())) {
+    if checkpoint.is_some_and(|expected| expected.1 != verified.ino()) {
         return Err(discard_unconfirmed(
             "workspace checkout differs from its checkpoint",
         ));
     }
-    let owned = trash::OwnedPath::capture(home, checkout)
+    let mut owned = trash::OwnedPath::capture(home, checkout)
         .map_err(|error| discard_unconfirmed(error.detail))?;
     if !owned.matches(&verified) {
         return Err(discard_unconfirmed(
             "workspace checkout changed before isolation",
         ));
+    }
+    // A resumed discard must address the name admitted by the original writer.
+    if let Some((name_device, _)) = checkpoint {
+        owned.name_device = name_device;
     }
     Ok(owned)
 }
