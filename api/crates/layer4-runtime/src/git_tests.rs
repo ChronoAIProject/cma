@@ -39,6 +39,29 @@ impl Drop for Fixture {
     }
 }
 
+#[tokio::test]
+async fn runtime_git_waits_for_maintenance_in_both_source_modes() {
+    let fixture = Fixture::new();
+    let args = [
+        "-c",
+        r#"alias.cma-config=!printf '%s ' "$GIT_CONFIG_COUNT"; git config --get-regexp '^(gc[.]autodetach|maintenance[.]autodetach|protocol[.]file[.]allow)$'"#,
+        "cma-config",
+    ];
+    for (allow_local_sources, expected) in [
+        (false, "2 gc.autodetach false maintenance.autodetach false"),
+        (
+            true,
+            "3 protocol.file.allow always gc.autodetach false maintenance.autodetach false",
+        ),
+    ] {
+        let output = GitRunner::new(allow_local_sources)
+            .checked(&fixture.0, args, "inspect runtime Git configuration")
+            .await
+            .unwrap();
+        assert_eq!(output.stdout, expected);
+    }
+}
+
 struct RunningGit<T> {
     task: tokio::task::JoinHandle<Result<T>>,
     process_group_file: PathBuf,
