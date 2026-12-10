@@ -1,8 +1,10 @@
 name: Diagnose runtime canary stage
 
-# Throwaway diagnosis: Staging CD's runtime canary fails without naming its
-# stage. This runs the same contract campaign against the manual images built
-# from this branch's parent and shows only the campaign's public-safe stage line.
+# Throwaway diagnosis of Staging CD's runtime canary. It runs the same contract
+# campaign against the manual images built from this branch's base. Earlier
+# passes (kept in this branch's history) named the stage, verified the canary
+# reporting fix and found the probe's import cycle. This pass finds why the
+# default image's container stops before the probe starts.
 on:
   push:
     branches: [diag/runtime-canary-stage-1210]
@@ -37,11 +39,7 @@ jobs:
         with:
           node-version: 26
       - name: Pull the manual image
-        run: docker pull "$IMAGE"
-      - name: Show the image identity and labels
-        run: |
-          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
-          docker image inspect --format '{{json .Config.Labels}}' "$IMAGE" | jq -S .
+        run: docker pull --quiet "$IMAGE"
       - name: Run the runtime image contract campaign
         run: |
           reference="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
@@ -58,11 +56,12 @@ jobs:
           if [[ "$PROFILE" == omarchy ]]; then
             export CMA_RUNTIME_EVIDENCE_PROFILE=omarchy
           fi
-          # Third pass: the campaign names only "probe", which the probe itself
-          # never prints, so the probe's own handler did not run. A pass-through
-          # docker client records, around the image probe alone, facts that carry
-          # no runtime data: the container's state, the client's exit status and
-          # how many lines of its withheld stderr match fixed public phrases.
+          # A pass-through docker client records, around the image probe alone,
+          # the container's state and the client's exit status. When the
+          # container has already exited it also prints the last 30 lines of the
+          # container's stderr. This canary has no network and only synthetic
+          # random values; any run of 32 or more hex or base64url characters is
+          # masked all the same, and nothing else from the container is printed.
           DIAG_REAL_DOCKER="$(command -v docker)"
           export DIAG_REAL_DOCKER DIAG_PROBE_LOG="$RUNNER_TEMP/probe-diag.log"
           mkdir "$RUNNER_TEMP/shim"
@@ -77,7 +76,6 @@ jobs:
             "$real" inspect --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$1" 2>/dev/null \
               || echo 'status=unreadable'
           }
-          has() { grep -c -E -- "$1" "$err"; }
           out=$(mktemp)
           err=$(mktemp)
           before=$(state "$2")
@@ -87,12 +85,13 @@ jobs:
           {
             echo "DIAG probe container before exec: $before"
             echo "DIAG probe container after exec: $after"
-            echo "DIAG probe exec status=$status stdout_bytes=$(wc -c <"$out" | tr -d ' ')" \
-              "stdout_is_json=$(jq -e . "$out" >/dev/null 2>&1 && echo yes || echo no) stderr_lines=$(wc -l <"$err" | tr -d ' ')"
-            echo "DIAG probe stderr line counts: container_not_running=$(has 'is not running')" \
-              "probe_stage_line=$(has '^runtime image probe failed at [a-z0-9-]{1,64}; raw runtime data withheld$')" \
-              "module_not_found=$(has 'ERR_MODULE_NOT_FOUND') syntax_error=$(has 'SyntaxError')" \
-              "executable_not_found=$(has 'executable file not found')"
+            echo "DIAG probe exec status=$status stdout_bytes=$(wc -c <"$out" | tr -d ' ') stderr_lines=$(wc -l <"$err" | tr -d ' ')"
+            if [[ "$after" == status=exited* ]]; then
+              echo "DIAG exited container stderr, last 30 lines, long tokens masked:"
+              "$real" logs "$2" 2>&1 >/dev/null | tail -n 30 \
+                | sed -E -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/[A-Za-z0-9_-]{32,}/<masked>/g' \
+                | LC_ALL=C tr -cd '\11\12\40-\176' | cut -c1-400 | sed 's/^/DIAG stderr | /'
+            fi
           } >>"$DIAG_PROBE_LOG"
           cat "$out"
           cat "$err" >&2
@@ -116,133 +115,3 @@ jobs:
             echo "DIAG evidence file absent"
           fi
           exit "$status"
-
-  # Second pass: the proposed CD fix (branch fix/cd-canary-failure-named, pinned
-  # below) on the same runner image CD uses. Its script tests run on Linux, and
-  # the same manual images go through the real publication canary path. That
-  # path must refuse them as a smoke failure that names the campaign's stage.
-  fix-tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: 898755d7f414fbf644369866e3a6c21065cbe2b2
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 26
-      - name: Run the changed CD script tests
-        run: |
-          python3 --version
-          python3 -m venv "$RUNNER_TEMP/tests"
-          "$RUNNER_TEMP/tests/bin/python" -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
-          # Test fixtures must not write rows into this job's summary.
-          unset GITHUB_STEP_SUMMARY
-          status=0
-          for module in staging_cd_canary_process_tests staging_cd_canary_timeout_tests \
-              staging_cd_runtime_smoke_tests staging_cd_runtime_diagnostics_tests \
-              staging_cd_publication_diagnostics_tests staging_cd_outcome_tests; do
-            echo "DIAG test module $module"
-            "$RUNNER_TEMP/tests/bin/python" -B -m unittest discover -s .github/scripts -p "$module.py" || status=1
-          done
-          exit "$status"
-
-  fix-path:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: cma-runtime
-            component: runtime
-          - name: cma-runtime-omarchy
-            component: runtime-omarchy
-    env:
-      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
-      COMPONENT: ${{ matrix.component }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: 898755d7f414fbf644369866e3a6c21065cbe2b2
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 26
-      - name: Export the manual image as the OCI archive CD would publish
-        run: |
-          skopeo --version
-          skopeo copy --quiet "docker://$IMAGE" "oci-archive:$RUNNER_TEMP/image.oci.tar"
-      - name: Qualify the archive through the publication canary path
-        run: |
-          archive="oci-archive:$RUNNER_TEMP/image.oci.tar"
-          REVISION="$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "$archive")"
-          DIGEST="$(skopeo inspect --format '{{.Digest}}' "$archive")"
-          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          export REVISION DIGEST
-          mkdir "$RUNNER_TEMP/qualification"
-          started="$(date +%s)"
-          status=0
-          python3 -B - > "$RUNNER_TEMP/publication.log" <<'PY' || status=$?
-          import os
-          import sys
-          from pathlib import Path
-
-          sys.path.insert(0, str(Path(".github/scripts").resolve()))
-          from staging_cd_build import command
-          from staging_cd_publication_diagnostics import run_publication
-          from staging_cd_runtime_smoke import qualify
-
-          temp = Path(os.environ["RUNNER_TEMP"])
-          identity = {"component": os.environ["COMPONENT"], "source": os.environ["REVISION"]}
-
-
-          def operation(_masker, diagnostics):
-              diagnostics.mark("runtime_smoke")
-              qualify(temp / "image.oci.tar", identity, os.environ["DIGEST"], "0" * 64, temp / "qualification",
-                      command, source=Path.cwd())
-              return True
-
-
-          raise SystemExit(run_publication(operation, component=os.environ["COMPONENT"]))
-          PY
-          cat "$RUNNER_TEMP/publication.log"
-          echo "DIAG publication exit=$status seconds=$(( $(date +%s) - started ))"
-          echo "DIAG leftover containers=$(docker ps --all --quiet --filter label=dev.chrono.cma.evidence | wc -l)" \
-            "volumes=$(docker volume ls --quiet --filter label=dev.chrono.cma.evidence | wc -l)" \
-            "local tags=$(docker image ls --quiet cma-runtime-qualification | wc -l)"
-          [[ "$status" == 1 ]]
-          grep -Eq '^FAIL publication stage=runtime_smoke reason=runtime_smoke_failed component=[a-z-]+ at=staging_cd_runtime_smoke\.py:[0-9]+ canary=[a-z0-9:-]+ cause=change$' "$RUNNER_TEMP/publication.log"
-
-  # Fourth pass: in the Omarchy canary the container was running and the probe's
-  # node process ended with status 13, Node's status for a top-level await that
-  # never settles. The probe's entry block awaits a dynamic import of the
-  # bootstrap probe, which statically imports the image probe back. This starts
-  # the probe as the entry module with each image's own node and no runtime at
-  # all, and prints only its exit status and whether Node's fixed warning appears.
-  probe-entry:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        name: [cma-runtime, cma-runtime-omarchy]
-    env:
-      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - name: Start the image probe as the entry module without a runtime
-        run: |
-          docker pull --quiet "$IMAGE"
-          docker run --rm --network none --entrypoint node "$IMAGE" --version
-          status=0
-          docker run --rm --network none --user 10001:10001 --entrypoint node \
-            --mount "type=bind,source=$PWD/.github/scripts,target=/opt/probe,readonly" \
-            "$IMAGE" /opt/probe/runtime-image-probe.mjs >"$RUNNER_TEMP/out" 2>"$RUNNER_TEMP/err" || status=$?
-          echo "DIAG probe entry status=$status stdout_bytes=$(wc -c <"$RUNNER_TEMP/out" | tr -d ' ')" \
-            "stderr_lines=$(wc -l <"$RUNNER_TEMP/err" | tr -d ' ')" \
-            "unsettled_top_level_await=$(grep -c -i 'unsettled top-level await' "$RUNNER_TEMP/err" || true)" \
-            "probe_stage_line=$(grep -c -E '^runtime image probe failed at [a-z0-9-]{1,64}; raw runtime data withheld$' "$RUNNER_TEMP/err" || true)"
