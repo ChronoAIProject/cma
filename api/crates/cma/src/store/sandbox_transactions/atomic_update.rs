@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 mod admission;
 mod admission_write;
+pub(in crate::store) use admission_write::receiver_epoch;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
 mod followup;

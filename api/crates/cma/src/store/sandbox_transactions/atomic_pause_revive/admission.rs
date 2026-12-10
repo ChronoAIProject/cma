@@ -1,5 +1,5 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
@@ -87,6 +87,9 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
+        let observed = signed(request.owner_epoch, "owner epoch").map_err(corrupt)?;
+        let epoch = receiver_epoch(row, expected, request.owner_member, observed)?;
+        fields.insert("owner_epoch", epoch);
         fields.insert("runtime_generation", generation);
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
