@@ -143,51 +143,7 @@ env:
     test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
     | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
 jobs:
-  build:
-    name: Compile the 126-contract binary
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: c59abe6c4a89d861f35c81fbb684e79a84ed579a
-      - name: Add compiler swap
-        run: |
-          sudo fallocate -l 8G /b5.swap
-          sudo chmod 600 /b5.swap
-          sudo mkswap /b5.swap
-          sudo swapon /b5.swap
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: "1.96.1"
-      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
-        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: b5-numbered-workspace-deps-v1
-          fail-on-cache-miss: true
-          path: |
-            api/target/debug
-            ~/.cargo/registry
-            ~/.cargo/git
-      - name: Install pinned nextest
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
-        with:
-          tool: cargo-nextest@0.9.151
-          fallback: none
-      - name: Archive the immutable test binary
-        working-directory: api
-        run: /usr/bin/time -v cargo nextest archive --locked -p cma --bin cma --archive-file "$RUNNER_TEMP/b5.tar.zst"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: b5-test-binary
-          path: ${{ runner.temp }}/b5.tar.zst
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-  original-fixture:
+  trace:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -243,6 +199,27 @@ jobs:
           # Keep the file beside the original so BASH_SOURCE resolves the fixture's helpers.
           awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' \
             .github/scripts/authenticated-mongo-contract.sh > "$runner"
+          pair_runner=$(mktemp .github/scripts/b5-pair.XXXXXX)
+          cp "$runner" "$pair_runner"
+          cat >> "$pair_runner" <<'PAIR'
+          export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
+          export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
+          common=(--binaries-metadata "$PWD/target/nextest/binaries-metadata.json"
+                  --cargo-metadata "$PWD/target/nextest/cargo-metadata.json" --profile mongo-ordinary --run-ignored all)
+          target='package(=cma) and kind(bin) and binary(=cma)'
+          pair_rc=0
+          env LD_PRELOAD="$RUNNER_TEMP/b5-realtime.so" cargo nextest run "${common[@]}" --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$target and ($B5_PAIR)" \
+            > "$B5_OUT/pair-ahead120.log" 2>&1 || pair_rc=$?
+          printf '%s\n' "$pair_rc" > "$B5_OUT/pair-ahead120.exit"
+          cat "$B5_OUT/pair-ahead120.log"
+          exit "$pair_rc"
+          PAIR
+          pair_rc=0
+          bash "$pair_runner" am || pair_rc=$?
+          # The full roster opens hundreds of indexed collections, like the
+          # repository's tc070-control fixture. The two-case service stays at 2 GiB.
+          test "$(grep -cF -- '--memory 2g --memory-swap 2g' "$runner")" = 1
+          sed -i 's/--memory 2g --memory-swap 2g/--memory 4g --memory-swap 4g/' "$runner"
           cat >> "$runner" <<'CONTRACT'
           export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
@@ -256,11 +233,6 @@ jobs:
           common=(--binaries-metadata "$PWD/target/nextest/binaries-metadata.json"
                   --cargo-metadata "$PWD/target/nextest/cargo-metadata.json" --profile mongo-ordinary --run-ignored all)
           target='package(=cma) and kind(bin) and binary(=cma)'
-          pair_rc=0
-          env LD_PRELOAD="$RUNNER_TEMP/b5-realtime.so" cargo nextest run "${common[@]}" --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$target and ($B5_PAIR)" \
-            > "$B5_OUT/pair-ahead120.log" 2>&1 || pair_rc=$?
-          printf '%s\n' "$pair_rc" > "$B5_OUT/pair-ahead120.exit"
-          cat "$B5_OUT/pair-ahead120.log"
           cargo nextest list "${common[@]}" -E "$target and ($B5_FILTER)" --message-format json > "$B5_OUT/b5.list.json"
           python3 - "$B5_OUT" <<'PY'
           import json, os, pathlib, re, sys
@@ -306,10 +278,10 @@ jobs:
               sys.exit(f"expected 126 exact PASS records, observed {len(passed)}")
           PY
           fi
-          (( rc == 0 )) || exit "$rc"
-          exit "$pair_rc"
+          exit "$rc"
           CONTRACT
           bash "$runner" am
+          exit "$pair_rc"
       - name: Upload discovery and run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
