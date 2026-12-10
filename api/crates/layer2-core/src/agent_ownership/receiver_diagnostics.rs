@@ -16,27 +16,34 @@ pub(super) fn acquisition_refused(reason: &'static str) {
     let _ = ACQUISITION_REFUSAL.try_with(|refusal| refusal.set(Some(reason)));
 }
 
+pub(crate) async fn capture_acquisition_refusal<T>(
+    acquire: impl Future<Output = T>,
+) -> (T, Option<&'static str>) {
+    ACQUISITION_REFUSAL
+        .scope(Cell::new(None), async {
+            let result = acquire.await;
+            (result, ACQUISITION_REFUSAL.with(Cell::get))
+        })
+        .await
+}
+
 pub(super) async fn trace_acquisition<T>(
     token: &OwnershipToken,
     request_sha256: &str,
     acquire: impl Future<Output = T>,
 ) -> T {
-    ACQUISITION_REFUSAL
-        .scope(Cell::new(None), async {
-            let result = acquire.await;
-            if let Some(reason) = ACQUISITION_REFUSAL.with(Cell::get) {
-                let fields = Correlation::new(&token.agent_id, None, &token.instance_id);
-                with_root(|| {
-                    tracing::info!(target: TARGET, parent: None,
-                        agent_sha256 = %fields.agent_sha256, instance_sha256 = %fields.instance_sha256,
-                        epoch = token.epoch, protocol = token.protocol, request_sha256,
-                        stage = "peer_live_local_acquire", reason,
-                        "Agent peer live local authority acquisition refused");
-                });
-            }
-            result
-        })
-        .await
+    let (result, refusal) = capture_acquisition_refusal(acquire).await;
+    if let Some(reason) = refusal {
+        let fields = Correlation::new(&token.agent_id, None, &token.instance_id);
+        with_root(|| {
+            tracing::info!(target: TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, instance_sha256 = %fields.instance_sha256,
+                epoch = token.epoch, protocol = token.protocol, request_sha256,
+                stage = "peer_live_local_acquire", reason,
+                "Agent peer live local authority acquisition refused");
+        });
+    }
+    result
 }
 
 pub(super) fn challenge_lease_applied(token: &OwnershipToken, applied: bool) {

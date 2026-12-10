@@ -150,7 +150,7 @@ async fn paused_receiver_requires_complete_absence_of_captured_and_member_pods()
     .await;
     assert!(fixture
         .client
-        .verify_paused_receiver_absent(&handle, &binding, "logical-sandbox", 3)
+        .verify_paused_receiver_absent(&handle, &binding, "logical-sandbox", 1)
         .await
         .is_err());
     assert!(fixture.calls.lock().unwrap().is_empty());

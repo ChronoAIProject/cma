@@ -338,6 +338,10 @@ async fn acting_replica_repeats_exact_retirement_challenge_without_confirming() 
         NativeRuntimeTransport::KubernetesPortforward,
     ] {
         let f = Fixture::start(Mode::Persistent, mode).await;
+        f.transport
+            .bind_runtime(&handle(), "sandbox-one")
+            .await
+            .unwrap();
         let endpoint = f.endpoint().await;
         let (_, binding) = endpoint.native_binding().unwrap();
         let authority = TestAuthority::new(3);

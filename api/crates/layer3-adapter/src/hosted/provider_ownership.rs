@@ -131,12 +131,30 @@ impl ProviderHostedControlTransport {
         };
         let owner = authority.owner();
         owner.validate()?;
+        let native_stop = endpoint
+            .native_binding()
+            .map(|(_, pod)| {
+                let sandbox_id = endpoint
+                    .native_identity()
+                    .and_then(|id| id.sandbox_id.as_deref())
+                    .filter(|id| !id.is_empty());
+                match (sandbox_id, pod.runtime_generation) {
+                    (Some(id), Some(generation)) if generation > 0 => {
+                        Ok((id.to_owned(), generation))
+                    }
+                    _ => Err(AdapterError::Rejected(
+                        "native Agent receiver identity is incomplete".into(),
+                    )),
+                }
+            })
+            .transpose()?;
         let mut template = self.clone();
         template.state = Arc::new(Mutex::new(TransportState::default()));
         let identity = cache::receiver_identity(endpoint)?;
         let first_deadline = attempt_deadline(deadline)?;
         authority.register_receiver(Arc::new(ReceiverFence {
             identity: identity.clone(),
+            native_stop,
             template,
             state: Arc::downgrade(&self.state),
             endpoint: endpoint.clone(),
@@ -475,6 +493,7 @@ fn validate_acknowledgement(
 
 struct ReceiverFence {
     identity: String,
+    native_stop: Option<(String, u64)>,
     template: ProviderHostedControlTransport,
     state: std::sync::Weak<Mutex<TransportState>>,
     endpoint: RuntimeEndpoint,
