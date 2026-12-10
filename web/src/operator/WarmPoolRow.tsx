@@ -87,6 +87,7 @@ export function WarmPoolRow({
   pool,
   previousRuntime = false,
   currentDefault = false,
+  replacementNote,
   runtimeVersion,
   disambiguator,
   onChanged,
@@ -95,6 +96,7 @@ export function WarmPoolRow({
   readonly pool: WarmPoolView;
   readonly previousRuntime?: boolean;
   readonly currentDefault?: boolean;
+  readonly replacementNote?: string;
   readonly runtimeVersion?: string | undefined;
   readonly disambiguator?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
@@ -248,6 +250,7 @@ export function WarmPoolRow({
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
           <span className="warm-pool-size">{label}</span>
+          {replacementNote && <p className="operator-notice">{replacementNote}</p>}
           {previousRuntime ? (
             <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
           ) : null}

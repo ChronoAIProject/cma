@@ -23,7 +23,7 @@ export const warmPoolFailure = object({
 });
 export type WarmPoolFailure = Output<typeof warmPoolFailure>;
 
-export const warmPoolView = object({
+const poolFields = {
   id: text,
   revision: integer,
   image: text,
@@ -42,8 +42,19 @@ export const warmPoolView = object({
   /** The deployment-seeded shared desktop pool; older servers omit it. */
   machine: optional(boolean),
   current_runtime: optional(boolean),
-});
+} as const;
+export const warmPoolView = object(poolFields);
 export type WarmPoolView = Output<typeof warmPoolView>;
+
+const disabledPool = object({
+  id: text,
+  cpu_millis: integer,
+  memory_mib: integer,
+  target_replicas: integer,
+  ready_replicas: nullable(integer),
+});
+const configuredPool = object({ ...poolFields, disabled_pool: optional(nullable(disabledPool)) });
+export type ConfiguredWarmPool = Output<typeof configuredPool>;
 
 export const warmPoolList = object({
   items: array(warmPoolView),
@@ -128,7 +139,7 @@ export function configureWarmPool(
   options: OperationOptions & { readonly idempotencyKey: string },
 ) {
   validateWarmPoolTarget(body);
-  return read(config, '/api/v1/admin/warm-pools', warmPoolView, {
+  return read(config, '/api/v1/admin/warm-pools', configuredPool, {
     ...options,
     method: 'POST',
     expectedStatus: [200, 202],

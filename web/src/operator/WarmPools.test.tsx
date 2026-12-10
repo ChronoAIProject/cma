@@ -224,7 +224,7 @@ describe('native warm pool operations', () => {
       }),
     ).toHaveLength(1);
     expect(screen.queryByText(/Previous runtime pools/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Configure a warm pool')).toBeNull();
+    expect(screen.getByText('Configure a warm pool')).toBeVisible();
     expect(within(row).getByRole('button', { name: /^Disable pool/ })).toBeEnabled();
     fireEvent.change(within(row).getByLabelText(/^Ready Sandbox target/), {
       target: { value: '5' },
