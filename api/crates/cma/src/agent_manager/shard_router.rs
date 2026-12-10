@@ -238,6 +238,29 @@ impl ShardRouter {
 }
 
 impl DispatchRouting {
+    #[cfg(test)]
+    pub(crate) async fn register_test_member(
+        store: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
+        member_id: &str,
+    ) -> (Arc<OwnershipCoordinator>, Self) {
+        let member = Member {
+            instance_id: member_id.into(),
+            protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+            relay_address: "https://example.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        };
+        let coordinator = OwnershipCoordinator::register(store, member).await.unwrap();
+        let router = Arc::new(ShardRouter::new(member_id.into()));
+        router
+            .replace_membership(&coordinator.subscribe_membership().borrow(), Instant::now())
+            .unwrap();
+        let routing = Self::new(coordinator.clone(), router);
+        (coordinator, routing)
+    }
+
     pub(crate) fn subscribe_placement_revision(&self) -> watch::Receiver<u64> {
         self.router.revisions.subscribe()
     }
