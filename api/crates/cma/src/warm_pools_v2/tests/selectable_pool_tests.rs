@@ -1,6 +1,7 @@
 //! The API, lane controller, target reconciler and lifecycle worker lease use one replica set.
 //! Only the provider watch and its requests are simulated.
 mod fixture;
+mod stale_drain;
 
 use axum::http::StatusCode;
 use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, WARM_POOL_TARGETS_V2};
