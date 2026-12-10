@@ -156,7 +156,7 @@ function gap(
         title: live
           ? state.activeRunId === undefined
             ? 'Live updates interrupted'
-            : 'Refreshing live updates…'
+            : 'Live reply may be incomplete. Waiting for recorded output.'
           : 'Incomplete conversation history',
         detail,
         clearsOn: live
@@ -203,7 +203,7 @@ export function foldV2Frame(
       `live-gap:${state.cursor}`,
       state.activeRunId === undefined
         ? 'The live connection was interrupted. Recorded messages and tool activity are retained.'
-        : 'Recorded messages and tool activity are retained. The latest reply is being restored.',
+        : 'Recorded messages and tool activity are retained. Some live reply text may be missing. The visible text will be reconciled when recorded output or a turn outcome becomes available.',
       true,
     );
   }
