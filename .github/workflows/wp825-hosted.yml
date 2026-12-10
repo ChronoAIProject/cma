@@ -4,23 +4,22 @@ on:
     branches: [tmp/wp825-b5-trace-542572bb]
 permissions:
   contents: read
+env:
+  CI: "false"
+  RUST_MIN_STACK: "33554432"
+  RUST_BACKTRACE: "1"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  B5_FILTER: >-
+    test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
+    | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
 jobs:
   build:
+    name: Compile dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      CI: "false"
-      RUST_MIN_STACK: "33554432"
-      RUST_BACKTRACE: "1"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      B5_FILTER: >-
-        test(=sandbox::worker_tests::native_suspension_tests::recovery_tests::k1_mongo::process_loss_retains_object_home_and_conversations_across_every_worker_restart)
-        | test(=sandbox::worker_tests::native_suspension_tests::reserved_recovery_tests::k1_mongo::reserved_provider_generation_recovers_same_home_after_lost_suspend_and_upgrade_replies)
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Prepare runner disk
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: "1.96.1"
@@ -28,6 +27,58 @@ jobs:
         with:
           workspaces: api
           cache-on-failure: true
+      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
+        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
+      - name: Compile through the cma test binary dependencies
+        working-directory: api
+        run: |
+          cat > "$RUNNER_TEMP/skip-test-binary" <<'SH'
+          #!/usr/bin/env bash
+          if [[ " $* " == *" --crate-name cma "* && " $* " == *" --test "* ]]; then
+            touch "$RUNNER_TEMP/b5-root-reached"
+            exit 77
+          fi
+          exec "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/skip-test-binary"
+          rc=0
+          RUSTC_WRAPPER="$RUNNER_TEMP/skip-test-binary" cargo test --locked -p cma --bin cma --no-run >"$RUNNER_TEMP/build.log" 2>&1 || rc=$?
+          tail -20 "$RUNNER_TEMP/build.log"
+          [[ "$rc" == 101 && -e "$RUNNER_TEMP/b5-root-reached" ]]
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: b5-numbered-workspace-deps-v1
+          path: |
+            api/target/debug
+            ~/.cargo/registry
+            ~/.cargo/git
+  trace:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Add compiler swap
+        run: |
+          sudo fallocate -l 8G /b5.swap
+          sudo chmod 600 /b5.swap
+          sudo mkswap /b5.swap
+          sudo swapon /b5.swap
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.96.1"
+      - name: Normalize tracked Rust input times for cross-runner Cargo reuse
+        run: git ls-files -z api | xargs -0 touch -d @1500000000 --
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: b5-numbered-workspace-deps-v1
+          fail-on-cache-miss: true
+          path: |
+            api/target/debug
+            ~/.cargo/registry
+            ~/.cargo/git
       - name: Install pinned nextest
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
         with:
