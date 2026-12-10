@@ -170,6 +170,8 @@ async fn exercise(manual: bool) {
         reply = &mut exchange => panic!("Resources completed before its held reply: {reply:?}"),
         result = tokio::time::timeout(Duration::from_secs(10), resources) => result.unwrap().unwrap(),
     }
+    let (challenged, allow_renewal) = wire.hold_reply("challenge");
+    let (renewed, release_confirm) = wire.hold_reply("confirm");
     fixture
         .store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
@@ -180,7 +182,13 @@ async fn exercise(manual: bool) {
         ))
         .await
         .unwrap();
-    let (renewed, release_confirm) = wire.hold_reply("confirm");
+    // Gate the challenge reply as well: even on a slow host, the durable renewal
+    // cannot start until the accepting Pause transaction above has returned.
+    tokio::time::timeout(Duration::from_secs(8), challenged)
+        .await
+        .unwrap()
+        .unwrap();
+    allow_renewal.send(()).unwrap();
     // A Confirm on the wire proves the challenge and durable Agent lease renewal finished.
     tokio::time::timeout(Duration::from_secs(8), renewed)
         .await
