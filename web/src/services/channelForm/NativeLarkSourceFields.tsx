@@ -1,4 +1,4 @@
-import { larkIdentityMessage } from './connectorValidation';
+import { larkIdentityMessage } from '../studio/contracts/fields';
 import { nativeLarkUnavailable, useRelayCapabilities } from '../RelayCapabilities';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { Choice, Section, TextField, Toggle } from './Fields';

@@ -25,7 +25,7 @@ import {
   skillIdRequiredMessage,
   skillIdWhitespaceMessage,
   skillVersionError,
-} from './profileIdentifiers';
+} from '../studio/contracts/profile';
 
 const blankValues = ['', ' ', '   ', '\t\r\n', '\u0085', '\u00A0', '\u00A0\u3000', '\u2003\u202F'];
 const paddedValues = [

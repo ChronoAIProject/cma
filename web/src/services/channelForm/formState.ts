@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { setFormIssues } from '../../ui/forms/structuredResolver';
 import type { FormIssue } from '../../ui/forms/structuredValidation';
 import type { Channel } from '../channelTypes';
-import { fieldError } from './fieldErrors';
+import {
+  fieldError,
+  fieldPointer,
+  formWireFields,
+  issueMessage,
+  pointerSegments,
+  reconcileEntities,
+  valueAt,
+} from '../studio/fieldRegistry';
 import { channelDraft, newChannelDraft, object, type Fields } from './model';
-import { initialRouting } from './RoutingFields';
+import { initialRouting } from '../studio/contracts/routing';
 import type { NewChannelDraft } from './newChannelDraft';
 
-export type ChannelFormValues = {
-  draft: Fields;
-  routing: Fields;
-  credentials: Fields;
-};
+import { canonical } from '../studio/contracts/sources';
+import type { ChannelFormValues, EntityPaths, StudioIssue } from '../studio/types';
+export type { ChannelFormValues } from '../studio/types';
 
 export function channelFormPath(pointer: string) {
-  const parts = pointer
-    .split('/')
-    .slice(1)
-    .map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+  const parts = (pointerSegments(pointer) ?? []).map((part) =>
+    /^(?:0|[1-9]\d*)$/.test(part) ? Number(part) : part,
+  );
   return parts[0] === 'routing' || parts[0] === 'credentials' ? parts : ['draft', ...parts];
 }
 
@@ -36,6 +41,9 @@ export function useChannelForm(
   owner: string,
   restored?: NewChannelDraft,
 ) {
+  const [issues, setIssues] = useState<readonly StudioIssue[]>([]);
+  const [issueSummary, setIssueSummary] = useState<string>();
+  const paths = useRef<EntityPaths>(undefined);
   const [initialRestored] = useState(restored);
   const form = useForm<ChannelFormValues>({
     defaultValues: {
@@ -56,11 +64,38 @@ export function useChannelForm(
         { keepDefaultValues: true },
       );
   }, [form, initialRestored]);
+  function entities() {
+    return (paths.current ??= reconcileEntities(form.getValues()));
+  }
   function edit(field: keyof ChannelFormValues, value: Fields) {
+    const previous = form.getValues();
+    const before = entities();
+    const next = { ...previous, [field]: value };
+    const after = reconcileEntities(next, previous, before);
+    const retained = issues.filter(({ field }) => {
+      if (!field) return false;
+      const oldPath = fieldPointer(field, before);
+      const newPath = fieldPointer(field, after);
+      if (!oldPath) return false;
+      const prefix = fieldPointer({ ...field, field: '' }, before);
+      if (!newPath)
+        return prefix !== undefined && valueAt(formWireFields(next), prefix) === undefined;
+      // Re-evaluate field and cross-field errors after edits. A pure move
+      // keeps the same error attached to the same entity at its new path.
+      return (
+        oldPath !== newPath &&
+        canonical(valueAt(formWireFields(previous), oldPath)) ===
+          canonical(valueAt(formWireFields(next), newPath))
+      );
+    });
+    paths.current = after;
     form.setValue(field, value, { shouldDirty: true });
+    reportStudioIssues(retained);
   }
   function confirm(project: (values: ChannelFormValues) => ChannelFormValues, wholeForm: boolean) {
-    const values = project(form.getValues());
+    const previous = form.getValues();
+    const values = project(previous);
+    paths.current = reconcileEntities(values, previous, entities());
     if (wholeForm) {
       form.reset(values);
       return;
@@ -80,5 +115,24 @@ export function useChannelForm(
     form.clearErrors();
     setFormIssues(form, messages.map(channelIssue));
   }
-  return { form, draft, routing, credentials, errors, isDirty, edit, confirm, reportIssues };
+  function reportStudioIssues(next: readonly StudioIssue[]) {
+    setIssues(next);
+    const messages = next.map((issue) => issueMessage(issue, entities()));
+    setIssueSummary(messages[0]);
+    reportIssues(messages);
+  }
+  return {
+    form,
+    draft,
+    routing,
+    credentials,
+    errors,
+    isDirty,
+    edit,
+    confirm,
+    reportIssues,
+    reportStudioIssues,
+    issueSummary,
+    entities,
+  };
 }

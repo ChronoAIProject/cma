@@ -1,5 +1,8 @@
-import { canonical } from './relayAuthoring';
-import { object, records, text, type Fields } from './model';
+import { hasCustomSource } from '../../channelForm/customExecution';
+import { canonical } from './sources';
+import { object, records, text, type Fields } from '../../channelForm/model';
+
+export const synchronousReplyUnavailable = 'Synchronous response requires a Custom event producer.';
 
 export const maxAckDelay = 60_000;
 export const ackDelayHint =
@@ -24,6 +27,15 @@ export function supportsVerifiedThreads(value: Fields) {
 export function validateReplyFields(next: Fields, previous?: Fields) {
   const reply = object(next.reply);
   const old = object(previous?.reply);
+  const sinks = records(reply.sinks);
+  const sync = sinks.findIndex((sink) => sink.type === 'sync');
+  if (
+    sync !== -1 &&
+    !hasCustomSource(next) &&
+    (canonical(sinks) !== canonical(old.sinks) ||
+      canonical(next.sources) !== canonical(previous?.sources))
+  )
+    throw new Error(`/reply/sinks/${sync}: ${synchronousReplyUnavailable}`);
   const message = ackDelayMessage(reply.ack_after_ms ?? 0, old.ack_after_ms);
   if (message) throw new Error(`/reply/ack_after_ms: ${message}`);
   if (

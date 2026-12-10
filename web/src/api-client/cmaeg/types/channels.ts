@@ -469,7 +469,7 @@ export const ChannelPageSchema = object({
 });
 export type ChannelPage = Output<typeof ChannelPageSchema>;
 
-export const ChannelUpdateRequestSchema = object({
+const channelUpdateFields = {
   durable_custom_execution: optional(nullable(boolean)),
   connection_ref: optional(nullable(text)),
   connection_admission: optional(nullable(AdmissionPolicySchema)),
@@ -482,5 +482,17 @@ export const ChannelUpdateRequestSchema = object({
   reply: ReplyPolicySchema,
   schema_version: integer,
   sources: array(SourceRequestSchema),
-});
+} as const;
+export const ChannelUpdateRequestSchema = object(channelUpdateFields);
+
+export function validateChannelUpdateProjection(
+  value: Record<string, unknown>,
+  changed: readonly string[],
+) {
+  for (const key of changed) {
+    if (Object.hasOwn(channelUpdateFields, key)) {
+      channelUpdateFields[key as keyof typeof channelUpdateFields](value[key]);
+    }
+  }
+}
 export type ChannelUpdateRequest = Output<typeof ChannelUpdateRequestSchema>;

@@ -7,10 +7,11 @@ import {
   nativeWhatsappUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFields, nodeCredentials } from './NodeFields';
+import { NodeFields } from './NodeFields';
+import { nodeCredentials } from '../studio/contracts/credentials';
 import { SourceFields } from './SourceFields';
 import { channelRequest, credentialsPatch, defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const available: RelayDiscovery = {
   status: 'ready',

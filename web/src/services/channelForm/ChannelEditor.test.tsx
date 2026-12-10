@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
 import { channelDraft, channelRequest, newChannelDraft, object } from './model';
-import { routingRequest } from './RoutingFields';
+import { routingRequest } from '../studio/contracts/routing';
 const reply = (v: unknown) => new Response(JSON.stringify(v));
 afterEach(() => vi.unstubAllGlobals());
 it.each([undefined, '', 'Connection_Retained.Exact-123'])(

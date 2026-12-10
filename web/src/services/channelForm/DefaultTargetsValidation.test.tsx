@@ -10,7 +10,7 @@ import {
   maxTargetsOverflowMessage,
   pendingTargetErrorMessage,
   unknownTargetErrorMessage,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 
 const reviewerId = 'csm_0123456789ab';
 const triageId = 'csm_0123456789cd';

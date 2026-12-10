@@ -13,7 +13,7 @@ import {
   ruleIdErrorMessage,
   ruleIdPattern,
   unknownTargetErrorMessage,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 
 const reviewerId = 'csm_0123456789ab';
 const nyxId = 'csm_abcdef012345';
@@ -467,7 +467,7 @@ it('locates a refused reply display name and saves the corrected value', async (
   const field = screen.getByRole('textbox', { name: 'Reply display name' });
   const save = screen.getByRole('button', { name: 'Save consumer policy' });
   const maximum = 'a'.repeat(64);
-  fireEvent.change(field, { target: { value: maximum + 'b' } });
+  fireEvent.change(field, { target: { value: 'initial label' } });
   await userEvent.click(save);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Reply display name: must be 1 to 64 printable characters',

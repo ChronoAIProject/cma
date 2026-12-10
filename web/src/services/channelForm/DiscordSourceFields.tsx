@@ -1,4 +1,4 @@
-import { botIdMessage } from './connectorValidation';
+import { botIdMessage } from '../studio/contracts/fields';
 import { nativeDiscordUnavailable, useRelayCapabilities } from '../RelayCapabilities';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { Section, TextField, Toggle } from './Fields';

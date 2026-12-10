@@ -1,3 +1,4 @@
+import { agentId } from '../studio/contracts/fields';
 import type { ReactNode } from 'react';
 import { AdmissionFields } from './AdmissionFields';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
@@ -11,7 +12,7 @@ import {
   hasCustomSource,
   requiresAutomaticReplies,
 } from './customExecution';
-import { synchronousReplyUnavailable } from './authoringRules';
+import { synchronousReplyUnavailable } from '../studio/contracts/replies';
 import { object, records, strings, text, type Fields } from './model';
 
 export function SetupSection({
@@ -131,7 +132,7 @@ export function SetupReview({ value }: { value: Fields }) {
           <dt>Agent destination</dt>
           <dd>
             {target.type === 'existing_agent'
-              ? `Existing Agent: ${text(target.agent_id).trim() || 'ID required'}`
+              ? `Existing Agent: ${agentId(target.agent_id) || 'ID required'}`
               : 'Conversation Agents created from these settings'}
           </dd>
         </div>

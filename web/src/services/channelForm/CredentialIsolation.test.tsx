@@ -4,7 +4,7 @@ import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEdito
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelCredentials, channelRequest, defaultSource } from './model';
 import { enterChannelField } from './fields.test-support';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const available: RelayDiscovery = {
   status: 'ready',

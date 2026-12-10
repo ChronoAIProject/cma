@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fieldError } from './fieldErrors';
+import { fieldError } from '../studio/fieldRegistry';
 import {
   activityKindError,
   activityKindErrorMessage,
@@ -21,7 +21,7 @@ import {
   ruleIdError,
   ruleIdErrorMessage,
   unknownTargetErrorMessage,
-} from './routingValidation';
+} from '../studio/contracts/routing';
 
 const reviewerId = 'csm_0123456789ab';
 const nyxId = 'csm_abcdef012345';

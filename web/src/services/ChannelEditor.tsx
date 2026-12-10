@@ -10,8 +10,8 @@ import {
   writeNewChannelDraft,
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
-import { providerSlugMessage } from './channelForm/connectorValidation';
-import { hasInvalidProfile } from './channelForm/profileIdentifiers';
+import { providerSlugMessage } from './studio/contracts/fields';
+import { hasInvalidProfile } from './studio/contracts/profile';
 import { revealInvalidField } from './channelForm/AdvancedFields';
 import { ChannelSaveFeedback, type PendingChannelSave } from './channelForm/ChannelSaveFeedback';
 import { ValidationError } from './channelForm/ValidationError';
@@ -21,19 +21,19 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { Form } from '../ui/Form';
 import { focusElement } from '../ui/focus/focusElement';
 import { useChannelForm, type ChannelFormValues } from './channelForm/formState';
-import { prepareChannelSave } from './channelForm/prepareSave';
+import { submissionIssue } from './studio/fieldRegistry';
+import { prepareChannelSave } from './studio/compile';
 import { useChannelSave, useChannelRecoveryCheck } from '../data/services/channels/save';
 import { ServiceError, type Denied } from './client';
 import { useRelayCapabilities } from './RelayCapabilities';
 import { NodeFields } from './channelForm/NodeFields';
+import { ConsumerPolicyFields, RoutingFields } from './channelForm/RoutingFields';
 import {
   consumerNameError,
-  ConsumerPolicyFields,
-  RoutingFields,
+  hasInvalidRouting,
   routingLimitErrors,
   selectedConsumer,
-} from './channelForm/RoutingFields';
-import { hasInvalidRouting } from './channelForm/routingValidation';
+} from './studio/contracts/routing';
 import {
   channelDraft,
   confirmedDraft,
@@ -135,9 +135,8 @@ export function ChannelEditor({
         );
     },
   );
-  const retainedDraft = (active || !create) && (edited || pending !== undefined);
   const navigation = useChannelDraftGuard(
-    retainedDraft,
+    (active || !create) && (edited || pending !== undefined),
     pending !== undefined,
     active && resumeDraftOnOpen,
   );
@@ -147,8 +146,6 @@ export function ChannelEditor({
   function editDraft(next: Fields) {
     if (!canEdit() || pending || activeRequest.current) return;
     navigation.protect();
-    setError(undefined);
-    form.clearErrors();
     setSavedProducer(undefined);
     channelForm.edit('draft', next);
     if (create && recoverDraft)
@@ -161,16 +158,12 @@ export function ChannelEditor({
   function editCredentials(next: Fields) {
     if (!canEdit() || pending || activeRequest.current) return;
     navigation.protect();
-    setError(undefined);
-    form.clearErrors();
     channelForm.edit('credentials', next);
     if (create && recoverDraft) writeNewChannelDraft(ownerSubject, draft, true);
   }
   function editRouting(next: Fields | ((current: Fields) => Fields)) {
     if (!canEdit() || pending || activeRequest.current) return;
     navigation.protect();
-    setError(undefined);
-    form.clearErrors();
     channelForm.edit(
       'routing',
       typeof next === 'function' ? next(form.getValues('routing')) : next,
@@ -194,7 +187,7 @@ export function ChannelEditor({
     activeRequest.current = true;
     setBusy(true);
     setError(undefined);
-    form.clearErrors();
+    channelForm.reportStudioIssues([]);
     setNotice(undefined);
     setSavedProducer(undefined);
     try {
@@ -276,8 +269,7 @@ export function ChannelEditor({
         e instanceof Error
           ? e.message
           : 'The result is unknown. Retry the same request to confirm it.';
-      channelForm.reportIssues([message]);
-      setError(message);
+      channelForm.reportStudioIssues([submissionIssue(message, request)]);
     } finally {
       activeRequest.current = false;
       setBusy(false);
@@ -290,10 +282,16 @@ export function ChannelEditor({
       return;
     }
     if (kind === 'routing' && invalidRouting) return;
-    const prepared = prepareChannelSave({ kind, values, baseline, section, discovery });
+    const prepared = prepareChannelSave({
+      kind,
+      values,
+      baseline,
+      section,
+      discovery,
+      entities: channelForm.entities(),
+    });
     if (!prepared.valid) {
-      channelForm.reportIssues(prepared.messages);
-      setError(prepared.messages[0]);
+      channelForm.reportStudioIssues(prepared.issues);
       return;
     }
     const { request } = prepared;
@@ -311,6 +309,7 @@ export function ChannelEditor({
     if (!active || !pending || activeRequest.current) return;
     activeRequest.current = true;
     setBusy(true);
+    channelForm.reportStudioIssues([]);
     try {
       const current = await recoveryCheck.run(pending.record);
       if (!isMounted()) return;
@@ -465,7 +464,13 @@ export function ChannelEditor({
           ) : null}
         </Form>
       ) : null}
-      {error ? <ValidationError error={error} canEdit={!pending && !busy} root={editor} /> : null}
+      {channelForm.issueSummary || error ? (
+        <ValidationError
+          error={channelForm.issueSummary ?? error!}
+          canEdit={!pending && !busy}
+          root={editor}
+        />
+      ) : null}
       <ChannelSaveFeedback
         notice={notice}
         activation={baseline?.native_discord_activation?.detail}

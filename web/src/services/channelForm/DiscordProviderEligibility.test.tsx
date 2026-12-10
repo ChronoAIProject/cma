@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { NodeFields } from './NodeFields';
 import { defaultSource } from './model';
-import { validateRelayAuthoring } from './relayAuthoring';
+import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
 const discovery: RelayDiscovery = {
   status: 'ready',

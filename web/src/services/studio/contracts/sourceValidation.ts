@@ -5,17 +5,23 @@ import {
   nativeLarkUnavailable,
   nativeWhatsappUnavailable,
   type RelayDiscovery,
-} from '../RelayCapabilities';
-import { credentialsPatch, object, records, strings, text, without, type Fields } from './model';
-import { telegramMemberJoinGroupIds, telegramRelayJoinIdentityReady } from './telegramMemberJoins';
+} from '../../RelayCapabilities';
+import {
+  credentialsPatch,
+  object,
+  records,
+  strings,
+  text,
+  without,
+  type Fields,
+} from '../../channelForm/model';
+import {
+  canonical,
+  sourceListIssue,
+  telegramMemberJoinGroupIds,
+  telegramRelayJoinIdentityReady,
+} from './sources';
 
-export function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    item !== null && typeof item === 'object' && !Array.isArray(item)
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-      : item,
-  );
-}
 /** Block new unsupported selections, never rewrite saved records or uncertain retries. */
 export function validateRelayAuthoring(
   discovery: RelayDiscovery,
@@ -23,9 +29,9 @@ export function validateRelayAuthoring(
   previous?: Fields,
   credentials: Fields = {},
 ) {
+  const issue = sourceListIssue(discovery, next, previous);
+  if (issue) throw new Error(`${issue.path}: ${issue.message}`);
   const oldSources = records(previous?.sources);
-  if (records(next.sources).filter((source) => source.type === 'native_lark').length > 1)
-    throw new Error('A channel can have only one direct Lark / Feishu producer.');
   for (const [index, source] of records(next.sources).entries()) {
     const unchanged = oldSources.some((old) => canonical(old) === canonical(source));
     if (source.type === 'native_lark') {
