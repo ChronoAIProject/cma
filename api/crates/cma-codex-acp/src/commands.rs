@@ -46,20 +46,18 @@ pub async fn fetch_enabled_skills(
     codex: &CodexProc,
     cwd: &str,
     force_reload: bool,
-) -> Vec<SkillDescriptor> {
-    let Ok(resp) = codex
+) -> Result<Vec<SkillDescriptor>, RpcError> {
+    let resp = codex
         .send_request(
             "skills/list",
             json!({ "cwds": [cwd], "forceReload": force_reload }),
         )
-        .await
-    else {
-        return Vec::new();
-    };
+        .await?;
+    let entries = resp
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| RpcError::internal_error("skills/list response missing data"))?;
     let mut result = Vec::new();
-    let Some(entries) = resp.get("data").and_then(Value::as_array) else {
-        return result;
-    };
     for entry in entries {
         let Some(skills) = entry.get("skills").and_then(Value::as_array) else {
             continue;
@@ -88,7 +86,7 @@ pub async fn fetch_enabled_skills(
             });
         }
     }
-    result
+    Ok(result)
 }
 
 pub async fn publish_available_commands(
@@ -103,7 +101,9 @@ pub async fn publish_available_commands(
     if !is_current() {
         return;
     }
-    let skills = fetch_enabled_skills(codex, cwd, force_reload).await;
+    let skills = fetch_enabled_skills(codex, cwd, force_reload)
+        .await
+        .unwrap_or_default();
     if !is_current() {
         return;
     }
@@ -207,7 +207,9 @@ pub async fn handle_slash_command(
             Ok(SlashAction::TogglePlan)
         }
         "/skills" => {
-            let skills = fetch_enabled_skills(codex, cwd, true).await;
+            let skills = fetch_enabled_skills(codex, cwd, true)
+                .await
+                .unwrap_or_default();
             let available = build_available_commands(&skills, account_type);
             let _ = client.send_notification(
                 "session/update",
