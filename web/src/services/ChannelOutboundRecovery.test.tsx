@@ -254,6 +254,36 @@ it('shows a retained receipt on its producer and keeps channel recovery when the
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBeNull();
 });
 
+it.each([
+  ['cancelled', null, false],
+  ['prepared', null, false],
+  ['committed', { outcome: 'unknown' }, true],
+] as const)(
+  'keeps a %s outbound receipt out of consumer inspectors',
+  (status, delivery, uncertain) => {
+    storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+      draft: intent.draft,
+      receipt: { delivery_id: 'delivery', route_id: 'route', status, delivery },
+      uncertain,
+    });
+    const inspector = (selection: ChannelSelection) => (
+      <ChannelOutboundMessage
+        owner="alice"
+        channel={channel}
+        selection={selection}
+        denied={vi.fn()}
+      />
+    );
+    const composer = () => screen.queryByRole('region', { name: 'Send to saved destination' });
+    const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+    expect(composer()).toBeVisible();
+    rerender(inspector({ kind: 'consumer', id: 'reviewer' }));
+    expect(composer()).toBeNull();
+    rerender(inspector({ kind: 'channel' }));
+    expect(composer()).toBeVisible();
+  },
+);
+
 it('opens the receipt’s saved producer when starting a new message from channel settings', () => {
   const key = outboundStorageKey('alice', 'record');
   storeOutboundIntent(key, {

@@ -121,8 +121,8 @@ for (const width of [390, 1600]) {
           .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
           .click();
         await page
-          .getByRole('navigation', { name: 'Configuration sections' })
-          .getByRole('button', { name: 'Send message', exact: true })
+          .getByRole('complementary', { name: 'Telegram', exact: true })
+          .getByRole('tab', { name: 'Send Message', exact: true })
           .click();
       }
       await openProducer();
@@ -318,16 +318,11 @@ for (const width of [390, 1600]) {
       await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(composer.getByText('Cancelled before sending.')).toBeVisible();
       await page
-        .getByRole('dialog', { name: 'Telegram' })
+        .getByRole('complementary', { name: 'Telegram' })
         .getByRole('button', { name: 'Close' })
         .click();
       await page.getByRole('button', { name: 'Add producer', exact: true }).click();
-      const newProducer = page.getByRole('dialog', { name: 'New producer' });
-      await expect(
-        newProducer.getByText(
-          'Configure and save this producer before checking its delivery settings.',
-        ),
-      ).toBeVisible();
+      const newProducer = page.getByRole('complementary', { name: 'New producer' });
       const producerType = newProducer.getByRole('button', {
         name: 'Producer 3 connection type',
         exact: true,
@@ -335,6 +330,10 @@ for (const width of [390, 1600]) {
       await producerType.click();
       await page.getByRole('option', { name: 'Custom event', exact: true }).click();
       await expect(producerType).toHaveText('Custom event');
+      await newProducer.getByRole('tab', { name: 'Send Message', exact: true }).click();
+      await expect(
+        newProducer.getByText('Save this source before sending a message.'),
+      ).toBeVisible();
       await expect(
         newProducer.getByRole('button', { name: 'Send message', exact: true }),
       ).toHaveCount(0);
@@ -342,32 +341,49 @@ for (const width of [390, 1600]) {
       await newProducer.getByRole('button', { name: 'Close' }).click();
       const map = page.getByRole('region', { name: 'Delivery map' });
       await map.getByRole('button', { name: 'Producer: WhatsApp, NyxID relay' }).click();
+      await page
+        .getByRole('complementary', { name: 'WhatsApp' })
+        .getByRole('tab', { name: 'Send Message', exact: true })
+        .click();
       await expect(composer).toHaveCount(0);
       await page
-        .getByRole('dialog', { name: 'WhatsApp' })
+        .getByRole('complementary', { name: 'WhatsApp' })
         .getByRole('button', { name: 'Close' })
         .click();
       await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
+      await page
+        .getByRole('complementary', { name: 'Telegram', exact: true })
+        .getByRole('tab', { name: 'Send Message', exact: true })
+        .click();
       await expect(composer.getByText('Cancelled before sending.')).toBeVisible();
       await expect(composer.getByText('Synthetic expiring message')).toBeVisible();
       await expect(previous).toContainText('Synthetic original message');
       expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${base}/expired-delivery` });
       expect(calls).toHaveLength(10);
       await page
-        .getByRole('dialog', { name: 'Telegram' })
+        .getByRole('complementary', { name: 'Telegram' })
         .getByRole('button', { name: 'Close' })
         .click();
-      await map.getByRole('button', { name: 'Activity', exact: true }).click();
-      const channelSettings = page.getByRole('dialog', { name: 'Channel settings' });
-      await channelSettings
-        .getByRole('navigation', { name: 'Configuration sections' })
-        .getByRole('button', { name: 'Send message', exact: true })
-        .click();
+      await map.getByRole('button', { name: /^Consumer: Nyxbot reviewer,/ }).click();
+      const consumer = page.getByRole('complementary', { name: 'Nyxbot reviewer', exact: true });
+      await consumer.getByRole('tab', { name: 'Send Message', exact: true }).click();
+      const consumerSend = consumer.getByRole('tabpanel', { name: 'Send Message', exact: true });
+      await expect(consumerSend).toBeVisible();
+      await expect
+        .soft(consumerSend.getByRole('region', { name: 'Send to saved destination' }))
+        .toHaveCount(0);
+      await expect
+        .soft(consumerSend.getByRole('region', { name: 'Previous unconfirmed delivery' }))
+        .toHaveCount(0);
+      await consumer.getByRole('button', { name: 'Close' }).click();
+      await map.getByRole('button', { name: /^Channel: Team workspace/ }).click();
+      const channelSettings = page.getByRole('complementary', { name: 'Channel settings' });
+      await channelSettings.getByRole('tab', { name: 'Send Message', exact: true }).click();
       const newMessage = composer.getByRole('button', { name: 'New message', exact: true });
       await newMessage.press('Enter');
-      const producerDialog = page.getByRole('dialog', { name: 'Telegram', exact: true });
+      const producerDialog = page.getByRole('complementary', { name: 'Telegram', exact: true });
       await expect(
-        producerDialog.getByRole('region', { name: 'Send message', exact: true }),
+        producerDialog.getByRole('heading', { name: 'Telegram', exact: true }),
       ).toBeFocused();
       await expect(composer.getByLabel('Message text')).toBeEditable();
       await expect(composer.getByLabel('Message text')).toHaveValue('');

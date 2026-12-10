@@ -64,11 +64,11 @@ function Composer({
           );
         });
   const source = object(channel.definition.sources[producerIndex]);
-  const relay = source.type === 'nyxid_relay';
+  const selectedRelay = selection.kind === 'producer' && source.type === 'nyxid_relay';
   const sourceId = `relay_${text(source.platform)}`;
   // The channel view also recovers deliveries after their producer is removed.
   const visibleIntent = (intent?: OutboundIntent) =>
-    selection.kind === 'channel' || (relay && intent?.draft.body.source_id === sourceId)
+    selection.kind === 'channel' || (selectedRelay && intent?.draft.body.source_id === sourceId)
       ? intent
       : undefined;
   const intent = visibleIntent(journal.intent);
@@ -103,8 +103,7 @@ function Composer({
   const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
   const base = outboundPath(channel.channel_id);
   const enabled = capabilities.authoring?.outbound_messages_writes_enabled === true;
-  const canStart =
-    enabled && selection.kind === 'producer' && relay && (!journal.intent || Boolean(intent));
+  const canStart = enabled && selectedRelay && (!journal.intent || Boolean(intent));
   const canCompose = canStart && routes.length > 0;
   const openComposer =
     selection.kind === 'channel' && writable && enabled && routes.length > 0 && onOpenProducer;
