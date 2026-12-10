@@ -19,7 +19,7 @@ use layer3_adapter::RuntimeHandle;
 use super::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 #[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
-use crate::sandbox::credential::CredentialError;
+use crate::sandbox::credential::{CredentialError, CredentialMaterial};
 use crate::sandbox::funding::FundingError;
 mod adapter_failure;
 mod credential_policy;
@@ -250,6 +250,44 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
         CredentialError::Security(_) => {
             WorkerFailure::terminal_security("credential authority was refused")
         }
+    }
+}
+
+/// The Create's one credential dispatch.
+pub(super) async fn issue_create_credential(
+    credentials: &crate::sandbox::credential::ManagedSandboxCredentials,
+    custody: &crate::store::MongoSandboxCredentialStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    ctx: &OperationContext,
+) -> Result<CredentialMaterial, CredentialError> {
+    credentials
+        .issue_for_create(custody, parent, ctx, std::time::SystemTime::now())
+        .await
+}
+
+/// Settles the Create's credential against the step that ran beside it. An
+/// attempt that lost custody there rules on nothing. With custody, a refused
+/// credential ends the Create whatever else that step reports.
+pub(crate) async fn settle_create_credential<T>(
+    store: &crate::store::MongoSandboxStore,
+    ctx: &OperationContext,
+    beside: Result<T, PhaseBError>,
+    material: Result<Result<CredentialMaterial, CredentialError>, PhaseBError>,
+) -> Result<(T, CredentialMaterial), PhaseBError> {
+    let error = match material {
+        Ok(Ok(material)) => return Ok((beside?, material)),
+        Ok(Err(error)) => error,
+        Err(failure) => {
+            beside?;
+            return Err(failure);
+        }
+    };
+    if matches!(beside, Err(PhaseBError::CustodyLost)) {
+        return Err(PhaseBError::CustodyLost);
+    }
+    match create_issuance_refusal(store, ctx, error).await {
+        PhaseBError::Fatal => Err(PhaseBError::Fatal),
+        refusal => Err(beside.err().unwrap_or(refusal)),
     }
 }
 
