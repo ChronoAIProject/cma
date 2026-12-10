@@ -61,7 +61,6 @@ it('exposes the same runtime recovery entry in the task header without issuing a
     <AgentHeader
       title="Task"
       status="ready"
-      breadcrumb={[]}
 
       moreActions={agentHeaderMenu('ready', permissions, { sandbox, viewerId: 'owner' })}
       onMoreAction={agentHeaderActionHandler('agt_1', false, onAction, openSandbox)}

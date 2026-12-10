@@ -26,7 +26,6 @@ function header(
         busy={false}
         title="Task"
         status="ready"
-        breadcrumb={[]}
       />
     </CmaClientProvider>
   );

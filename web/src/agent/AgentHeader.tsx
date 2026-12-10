@@ -10,7 +10,6 @@ import { Badge, toneDot } from '../ui/Badge';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
-import type { Crumb } from '../ui/PageHeader';
 import { elapsedTime } from './workspaceTime';
 import {
   IconBranchOutline16,
@@ -67,7 +66,6 @@ export function AgentHeader({
   readonly taskAcceptance?: TaskAcceptance;
   readonly activeRunStartedAt?: string;
   readonly repository?: string;
-  readonly breadcrumb?: readonly Crumb[];
   readonly branch?: string;
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly viewerId?: string;

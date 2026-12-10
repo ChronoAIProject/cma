@@ -41,7 +41,6 @@ it.each([
         busy={false}
         title="Synthetic"
         status="ready"
-        breadcrumb={[]}
       />
     </CmaClientProvider>
   );

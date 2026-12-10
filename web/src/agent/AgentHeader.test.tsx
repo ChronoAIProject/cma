@@ -23,7 +23,6 @@ function draw(overrides: Partial<Parameters<typeof AgentHeader>[0]> = {}) {
     <AgentHeader
       title="Prove lemma 4.2"
       status="ready"
-      breadcrumb={[]}
 
       {...overrides}
     />
