@@ -1,0 +1,38 @@
+name: "Selectable pool contracts"
+on:
+  push:
+    branches: [diag/selectable-pool-contracts]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      RUST_MIN_STACK: '33554432'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CHRONO_TEST_MONGODB_URI: 'mongodb://127.0.0.1:27017/?directConnection=true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.96.1'
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: api
+      - name: Start disposable replica set
+        run: |
+          docker run -d --name pool-mongo -p 127.0.0.1:27017:27017 mongo:8.0.13 --replSet rs0 --bind_ip_all
+          for i in {1..60}; do
+            if docker exec pool-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' | grep -qx 1; then break; fi
+            sleep 1
+          done
+          docker exec pool-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
+          timeout 60 sh -c 'until docker exec pool-mongo mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -qx true; do sleep 1; done'
+      - name: Run pool selection controls
+        working-directory: api
+        run: cargo test --locked -p cma --bin cma selectable_pool_tests:: -- --ignored --test-threads=1
