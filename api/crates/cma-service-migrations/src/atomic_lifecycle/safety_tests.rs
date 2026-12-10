@@ -214,7 +214,6 @@ async fn ambiguous_provisioning_allocation_blocks_completion_without_consuming_e
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt() {
     let db = crate::tests::fixture().await;
-    crate::tests::grant_fixture_operator(&db, LEDGER).await;
     let previous = wave_one::MANIFEST;
     let previous_runner = Runner::new(&db, LEDGER, SERVICE, &[previous]);
     previous_runner

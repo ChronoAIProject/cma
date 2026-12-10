@@ -146,7 +146,6 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
     use crate::Release;
 
     let db = crate::tests::fixture().await;
-    crate::tests::grant_fixture_operator(&db, super::LEDGER).await;
     let sandboxes = db.collection::<Document>(super::convergence::SANDBOXES);
     let numbered = doc! {"op_id":"fixture-revive", "op_kind":"revive_sandbox", "op_fence":17_i64};
     sandboxes.insert_many([
@@ -266,13 +265,12 @@ async fn numbered_revive_drain_refuses_missing_admission_evidence() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
 async fn revive_drain_bootstrap_resumes_active_index_receipts() {
-    use super::{runner, LEDGER};
+    use super::runner;
     use crate::Release;
     use mongodb::bson::DateTime;
 
     for uncertain in [false, true] {
         let db = crate::tests::fixture().await;
-        crate::tests::grant_fixture_operator(&db, LEDGER).await;
         let runner = runner(&db).await.unwrap();
         runner
             .activate("fixture cutover drained writers")

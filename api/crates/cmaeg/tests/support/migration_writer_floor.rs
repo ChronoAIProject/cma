@@ -29,26 +29,21 @@ async fn cli(db: &Database, uri: &url::Url, args: &[&str]) -> Output {
 }
 
 async fn activate(db: &Database, uri: &url::Url) {
-    db.run_command(cma_service_migrations::operator_role(db.name(), LEDGER))
-        .await
-        .unwrap();
-    let status = db.run_command(doc! {"connectionStatus":1}).await.unwrap();
-    let user = status
-        .get_document("authInfo")
-        .unwrap()
-        .get_array("authenticatedUsers")
-        .unwrap()[0]
-        .as_document()
-        .unwrap();
-    db.client()
-        .database(user.get_str("db").unwrap())
-        .run_command(doc! {
-            "grantRolesToUser":user.get_str("user").unwrap(),
-            "roles":[{"role":format!("{LEDGER}_operator"),"db":db.name()}]
-        })
-        .await
-        .unwrap();
-    let activated = cli(db, uri, &["--migration-activate", "synthetic writer drain"]).await;
+    let operator = super::activity_history_backfill::user(
+        uri.as_str(),
+        db,
+        "operator",
+        vec![doc! {"role":"readWrite","db":db.name()}],
+    )
+    .await
+    .unwrap();
+    let operator = url::Url::parse(&operator).unwrap();
+    let activated = cli(
+        db,
+        &operator,
+        &["--migration-activate", "synthetic writer drain"],
+    )
+    .await;
     assert!(
         activated.status.success(),
         "{}",
