@@ -116,7 +116,7 @@ async fn prepare_native_fixture(
     sandbox.runtime.as_mut().unwrap().runtime_version = deployment.image.uri.clone();
     deployment.image.labels.insert(
         layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-        "1".into(),
+        "2".into(),
     );
     deployment.image.labels.insert(
         layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),

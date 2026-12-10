@@ -46,7 +46,7 @@ pub fn released_image(uri: String) -> crate::RuntimeImage {
             ),
             (
                 crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-                "1".into(),
+                crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL.into(),
             ),
             (
                 crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),

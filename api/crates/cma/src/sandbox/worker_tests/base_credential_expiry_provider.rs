@@ -175,7 +175,7 @@ impl Provider {
                             ),
                             (
                                 layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-                                "1".into(),
+                                "2".into(),
                             ),
                         ]
                         .into(),

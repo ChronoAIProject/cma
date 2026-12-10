@@ -30,7 +30,7 @@ export function assignmentDigest(request) {
 }
 
 export function assertAssignmentReceipt(receipt, request) {
-  assert.deepEqual(receipt, { version: 1, pod_uid: request.pod_uid, request_sha256: assignmentDigest(request) });
+  assert.deepEqual(receipt, { version: 2, pod_uid: request.pod_uid, request_sha256: assignmentDigest(request) });
 }
 
 // A pool process starts without any tenant identity or credential in its environment.
@@ -357,7 +357,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     assertPublicHomeSeed(join(volume, 'home', 'cma'));
     assert.deepEqual(readdirSync(join(volume, 'state')), []);
     assert.deepEqual(readdirSync(join(volume, 'transfer')), []);
-    const request = { version: 1, pod_uid: firstEnvironment.CHRONO_RUNTIME_POD_UID, environment: {
+    const request = { version: 2, pod_uid: firstEnvironment.CHRONO_RUNTIME_POD_UID, environment: {
       CHRONO_SANDBOX_ID: 'release-smoke-sandbox', CHRONO_RUNTIME_GENERATION: '1',
       CHRONO_RUNTIME_HOME_IDENTITY: randomBytes(32).toString('base64url'),
       CHRONO_RUNTIME_CONTROL_TOKEN: randomBytes(32).toString('hex'),

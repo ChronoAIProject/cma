@@ -174,11 +174,16 @@ fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
     assert!(admit_pool_image(&image).is_err());
     image
         .labels
-        .insert(RUNTIME_BOOTSTRAP_LABEL.into(), "2".into());
-    assert!(admit_pool_image(&image).is_err());
-    image
-        .labels
         .insert(RUNTIME_BOOTSTRAP_LABEL.into(), "1".into());
+    assert!(
+        matches!(admit_pool_image(&image), Err(AdapterError::RuntimeContractMismatch(mismatch))
+        if mismatch.expected == "dev.chrono.cma.runtime-bootstrap=2"
+            && mismatch.found.as_deref() == Some("dev.chrono.cma.runtime-bootstrap=1"))
+    );
+    image.labels.insert(
+        RUNTIME_BOOTSTRAP_LABEL.into(),
+        crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL.into(),
+    );
     admit_pool_image(&image).unwrap();
     image
         .labels
