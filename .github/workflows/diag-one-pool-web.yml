@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: c57ed72140d6f246feef91f6f9af4039fc5e852a
+          ref: 59ad472c95a94b6d679947c6e70ec1b1f0991869
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -22,3 +22,30 @@ jobs:
       - run: npm ci
       - name: Warm pool page and client unit tests
         run: npx vitest run src/operator/WarmPool src/api-client/tests/warm-pools.test.ts
+      - name: Type check
+        if: always() && !cancelled()
+        run: npm run typecheck
+      - name: Lint page and client
+        if: always() && !cancelled()
+        run: npx eslint src/operator/WarmPool*.ts* src/operator/testFixtures.ts src/data/operator.ts src/api-client/admin/warm-pools.ts src/api-client/tests/warm-pools.test.ts e2e/warm-pools-ux.check.ts e2e/operations-a11y-copy*ts e2e/operator-small-fixes.check.ts --max-warnings=0
+      - name: Production build
+        id: build
+        if: always() && !cancelled()
+        env:
+          CHRONO_BUILD: git-59ad472c95a9
+          CHRONO_BUILD_SHA: 59ad472c95a94b6d679947c6e70ec1b1f0991869
+          CHRONO_BUILD_ARTIFACT: promotable
+        run: npm run build
+      - name: Install pinned browser
+        id: browser
+        if: always() && steps.build.outcome == 'success'
+        run: npx playwright install chromium
+      - name: Pool browser controls
+        if: always() && steps.browser.outcome == 'success'
+        run: npx playwright test --config e2e/warm-pools-ux.config.ts
+      - name: Operation validation and confirmation
+        if: always() && steps.browser.outcome == 'success'
+        run: npx playwright test --config e2e/operator-small-fixes.config.ts operator-small-fixes.check.ts
+      - name: Accessible pool actions
+        if: always() && steps.browser.outcome == 'success'
+        run: npx playwright test --config e2e/operations-a11y-copy.config.ts operations-a11y-copy.check.ts operations-refresh-a11y-copy.check.ts --project chromium
