@@ -31,12 +31,12 @@ impl Allocation {
         Self {
             running,
             cpu_millis: if running {
-                sandbox.profile.content.cpu_millis
+                sandbox.runtime_capacity().cpu_millis
             } else {
                 0
             },
             memory_mib: if running {
-                sandbox.profile.content.memory_mib
+                sandbox.runtime_capacity().memory_mib
             } else {
                 0
             },

@@ -15,9 +15,19 @@ use utoipa::ToSchema;
 use super::{AdminState, CollectionProblem};
 use crate::AuthenticatedCaller;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WarmPoolRuntime {
+    #[default]
+    Standard,
+    Machine,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigureWarmPoolBody {
+    #[serde(default)]
+    pub runtime: WarmPoolRuntime,
     pub cpu_millis: u32,
     pub memory_mib: u32,
     pub target_replicas: u32,
@@ -81,6 +91,11 @@ pub struct WarmPoolView {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolList {
     pub items: Vec<WarmPoolView>,
+    /// The enabled selection for each runtime, independent of provider readiness.
+    #[serde(default)]
+    pub default_selectable_pool_id: Option<String>,
+    #[serde(default)]
+    pub machine_selectable_pool_id: Option<String>,
     pub default_image: String,
     pub default_cpu_millis: u32,
     pub default_memory_mib: u32,
@@ -186,6 +201,8 @@ pub enum WarmPoolError {
     Forbidden,
     Invalid,
     Conflict,
+    Active,
+    Ambiguous,
     NotFound,
     Unavailable,
     ProviderConfigurationDrift,
@@ -197,6 +214,8 @@ impl From<WarmPoolError> for CollectionProblem {
             WarmPoolError::Forbidden => Self::NotAnOperator,
             WarmPoolError::Invalid => Self::InvalidRequest,
             WarmPoolError::Conflict => Self::Conflict,
+            WarmPoolError::Active => Self::WarmPoolActive,
+            WarmPoolError::Ambiguous => Self::WarmPoolAmbiguous,
             WarmPoolError::NotFound => Self::NotFound,
             WarmPoolError::Unavailable | WarmPoolError::ProviderConfigurationDrift => {
                 Self::Unavailable

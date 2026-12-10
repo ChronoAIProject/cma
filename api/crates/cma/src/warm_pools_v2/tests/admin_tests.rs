@@ -18,6 +18,7 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     harness.source.release(WarmPoolLane::Agent, 1, 2);
     let admin = harness.admin();
     let body = ConfigureWarmPoolBody {
+        runtime: Default::default(),
         cpu_millis: 2_000,
         memory_mib: 4_096,
         target_replicas: 3,
@@ -32,9 +33,12 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     assert_eq!(fresh.pool.target_replicas, 3);
     assert_eq!(fresh.pool.status, "pending");
     assert!(!fresh.pool.machine);
-    assert_eq!(harness.wake.take(), [Wake::Pool(pool_id.clone())]);
+    assert_eq!(
+        harness.wake.take(),
+        [Wake::Pool(pool_id.clone()), Wake::Lane(WarmPoolLane::Agent)]
+    );
     let record = harness.store.target(&pool_id);
-    assert_eq!(record.target.mode, WarmPoolMode::OperatorCustom);
+    assert_eq!(record.target.mode, WarmPoolMode::LaneDefault);
     // Admin admission does not install a foreign HTTP-pod op_lease; the shard
     // owner acquires the lease immediately without a 5s busy stall.
     assert_eq!(record.target.op_lease, None);
@@ -51,7 +55,12 @@ async fn a_keyed_create_is_accepted_replayed_settled_and_refused_when_reused() {
     let record = harness.store.target(&pool_id);
     let step = harness
         .reconciler()
-        .reconcile(&record, &[], "other-shard-owner", NOW)
+        .reconcile(
+            &record,
+            &[harness.store.lane(WarmPoolLane::Agent)],
+            "other-shard-owner",
+            NOW,
+        )
         .await
         .unwrap();
     assert_eq!(step, PoolStep::Converged);

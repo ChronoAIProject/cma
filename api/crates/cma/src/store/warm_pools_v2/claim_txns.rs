@@ -237,6 +237,18 @@ impl MongoWarmPoolV2Store {
             .ok_or(WarmPoolV2StoreError::NotFound)?;
         let target_doc = decode_target(&target_raw)?;
 
+        // Replay above retains original custody. Only enabled defaults and exact-shape
+        // cold definitions can grant a new lease, and a cold definition never refills.
+        let writable = match target_doc.target.mode {
+            WarmPoolMode::LaneDefault => target_doc.target.target_replicas > 0,
+            WarmPoolMode::OnDemandCold => !params.is_prepared_refill,
+            WarmPoolMode::OperatorCustom => false,
+        };
+        if !writable {
+            return Err(WarmPoolV2StoreError::NotWritable {
+                status: target_doc.target.status,
+            });
+        }
         let mut state =
             WarmPoolAdmissionState::new(target_doc.target.status, target_doc.target.mode);
         state.active_claims = target_doc.target.active_claims;

@@ -163,8 +163,8 @@ impl DesktopCreationService {
         }
         let capacity = parent
             .map(|sandbox| SandboxCapacity {
-                cpu_millis: sandbox.profile.content.cpu_millis,
-                memory_mib: sandbox.profile.content.memory_mib,
+                cpu_millis: sandbox.runtime_capacity().cpu_millis,
+                memory_mib: sandbox.runtime_capacity().memory_mib,
             })
             .unwrap_or(capacity);
         if capacity.cpu_millis < result.min_cpu_millis

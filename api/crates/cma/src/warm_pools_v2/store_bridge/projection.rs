@@ -1,5 +1,4 @@
 //! Projection of a stored target row into the controller's record.
-use layer3_adapter::agent_sandbox::NativePoolSpec;
 
 use super::WarmPoolV2StoreBridge;
 use crate::store::warm_pools_v2::WarmPoolTargetDoc;
@@ -13,15 +12,19 @@ impl WarmPoolV2StoreBridge {
         let configuration = match doc.configuration {
             Some(config) => config,
             None => {
-                let spec = NativePoolSpec {
-                    cold_canary: false,
-                    generation: 0,
-                    image: layer3_adapter::released_image(doc.image.clone()),
-                    cpu_millis: self.default_capacity.cpu_millis,
-                    memory_mib: self.default_capacity.memory_mib,
-                    home: self.default_home.clone(),
-                };
-                self.planner.plan(&spec)?.configuration
+                let binding = doc.binding.as_ref().ok_or_else(|| {
+                    WarmPoolV2Error::Store("pool has no stored configuration or binding".into())
+                })?;
+                let config = self.planner.plan(&binding.spec)?.configuration;
+                if config.config_sha256 != doc.target.pool_id
+                    || binding.config_sha256 != doc.target.pool_id
+                    || config.pod_policy != binding.pod_policy
+                {
+                    return Err(WarmPoolV2Error::Store(
+                        "stored pool binding differs from its configuration".into(),
+                    ));
+                }
+                config
             }
         };
         Ok(PoolTargetRecord {

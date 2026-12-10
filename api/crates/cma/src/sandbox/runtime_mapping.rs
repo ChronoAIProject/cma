@@ -79,6 +79,7 @@ pub(crate) fn sandbox_spec(
         ),
         deployment_id,
     );
+    spec.capacity = sandbox.runtime_capacity();
     if let layer2_core::sandbox::SandboxCredentialSource::Binding { tool_endpoint, .. } =
         &sandbox.credential.source
     {

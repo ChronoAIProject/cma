@@ -211,6 +211,8 @@ pub struct Launch {
     /// Stored beside the legacy aggregate; never accepted from public JSON.
     #[serde(skip)]
     pub initiation: Option<super::LaunchInitiation>,
+    #[serde(skip)]
+    pub pool_allocation: Option<crate::sandbox::TriggerPoolAllocation>,
     /// Persisted sidecar, never accepted from a serialized legacy aggregate.
     #[serde(skip)]
     pub input_protocol: Option<super::LaunchInputProtocol>,

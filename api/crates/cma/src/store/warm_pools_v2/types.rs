@@ -3,8 +3,7 @@
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::{
     warm_pool::{
-        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
-        WarmPoolTransitionError,
+        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolStatus, WarmPoolTransitionError,
     },
     SandboxId, SubjectId,
 };
@@ -165,7 +164,7 @@ pub(crate) struct ReconcileObservation {
 /// Admin write intent evaluated against the 5-state concurrency matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminPoolWriteKind {
-    CreateOrUpdate {
+    Create {
         image: String,
         lane: WarmPoolLane,
         target_replicas: u32,
@@ -193,13 +192,15 @@ pub(crate) struct AdminPoolWriteRequest {
     pub kind: AdminPoolWriteKind,
     pub expected_revision: Option<u64>,
     pub configuration: Option<NativePoolConfiguration>,
-    pub mode_override: Option<WarmPoolMode>,
+
     pub now_ms: i64,
 }
 
 /// Outcome of 3-state admin idempotency admission (`operation_claims`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminAdmitOutcome {
+    Active,
+    Ambiguous,
     Accepted {
         target: WarmPoolTargetDoc,
         is_replay: bool,

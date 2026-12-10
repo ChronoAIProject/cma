@@ -18,6 +18,7 @@ impl Launch {
         };
         let mut launch = Self {
             initiation: None,
+            pool_allocation: None,
             input_protocol: None,
             input_binding_sha256: None,
             first_message_command: None,

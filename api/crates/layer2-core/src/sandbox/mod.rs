@@ -376,7 +376,7 @@ pub use inactivity::{
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
-pub use lifecycle_metadata::SandboxLifecycleMetadata;
+pub use lifecycle_metadata::{SandboxLifecycleMetadata, TriggerPoolAllocation};
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
 pub use queued_message::{

@@ -274,6 +274,30 @@ where
     .await?;
     global::admit(store, admission, &ceilings, session).await?;
     let mut sandbox = admission.sandbox.clone();
+    if let SandboxOrigin::Trigger { launch_id } = &sandbox.origin {
+        if let Some(value) = database
+            .collection::<mongodb::bson::Document>(super::trigger_definitions::LAUNCHES)
+            .find_one(doc! {"_id":launch_id, "owner":owner})
+            .projection(doc! {"pool_allocation":1})
+            .session(&mut *session)
+            .await
+            .map_err(AdmissionError::Driver)?
+            .and_then(|mut row| row.remove("pool_allocation"))
+        {
+            let allocation: layer2_core::sandbox::TriggerPoolAllocation =
+                mongodb::bson::deserialize_from_bson(value).map_err(|error| {
+                    AdmissionError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                })?;
+            if allocation.profile.id != sandbox.profile.id
+                || allocation.profile.revision != sandbox.profile.revision
+            {
+                return Err(AdmissionError::Domain(
+                    SandboxStoreError::SandboxOriginConflict,
+                ));
+            }
+            sandbox.lifecycle.trigger_pool = Some(allocation);
+        }
+    }
     image_admission
         .record_origin(store, &mut sandbox, session)
         .await?;
