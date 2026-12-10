@@ -151,7 +151,7 @@ impl Fixture {
             &self.admin,
             Method::PUT,
             &format!("{POOLS}/{id}"),
-            "disable",
+            &format!("disable-{id}-{revision}"),
             json!({"expected_revision":revision,"target_replicas":0}),
         )
         .await;

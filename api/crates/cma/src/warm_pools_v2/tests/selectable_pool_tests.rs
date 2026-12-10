@@ -198,17 +198,33 @@ async fn agent_racing_a_selection_captures_one_complete_size_and_image() {
     f.reconcile(&initial).await;
     f.reconcile(&initial).await;
     f.disable(&initial).await;
-    let (agent, next) = tokio::join!(f.agent("racing-agent"), f.create(3500, "second"));
-    assert_eq!(next.0, StatusCode::ACCEPTED, "{:?}", next.1);
-    let pinned = Some(image(LANE, 1));
+    // CD has prepared the next image at the old size. A fresh admission can
+    // observe either side of its switch or the subsequent operator create.
+    let candidate = f.stage(2).await;
+    f.reconcile(&candidate).await;
+    let commit_changes = async {
+        f.release_step(2).await;
+        assert_eq!(
+            f.lane().await.active_default_pool_id.as_deref(),
+            Some(candidate.as_str())
+        );
+        created(&f, 3500, "second").await;
+    };
+    let (agent, ()) = tokio::join!(f.agent("racing-agent"), commit_changes);
+    let old_image = Some(image(LANE, 1));
+    let new_image = Some(image(LANE, 2));
     assert!(
         [
-            (capacity(2250), pinned.clone()),
-            (capacity(3500), pinned.clone())
+            (capacity(2250), old_image),
+            (capacity(2250), new_image.clone()),
+            (capacity(3500), new_image.clone())
         ]
         .contains(&agent),
         "unexpected admission {agent:?}"
     );
-    assert_eq!(f.agent("after-selection").await, (capacity(3500), pinned));
+    assert_eq!(
+        f.agent("after-selection").await,
+        (capacity(3500), new_image)
+    );
     f.db.drop().await.unwrap();
 }
