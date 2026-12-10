@@ -129,12 +129,21 @@ impl GitRunner {
         })?;
         let managed = spawn.register(child.id());
         let session = child.id().and_then(|pid| i32::try_from(pid).ok());
-        let stdout = child.stdout.take().ok_or_else(|| {
-            RuntimeError::unavailable("git_io_failed", "git stdout was not piped")
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            RuntimeError::unavailable("git_io_failed", "git stderr was not piped")
-        })?;
+        let pipe_error = |detail| {
+            if crate::install::is_materializing() {
+                crate::command::command_join_error()
+            } else {
+                RuntimeError::unavailable("git_io_failed", detail)
+            }
+        };
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| pipe_error("git stdout was not piped"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| pipe_error("git stderr was not piped"))?;
         let stdout = tokio::spawn(read_bounded(stdout));
         let stderr = tokio::spawn(read_bounded(stderr));
 
@@ -148,7 +157,11 @@ impl GitRunner {
             }
             status = tokio::time::timeout(timeout, child.wait()) => match status {
                 Ok(status) => status.map_err(|error| {
-                    RuntimeError::unavailable("git_wait_failed", format!("wait for git {operation}: {error}"))
+                    if crate::install::is_materializing() {
+                        crate::command::command_join_error()
+                    } else {
+                        RuntimeError::unavailable("git_wait_failed", format!("wait for git {operation}: {error}"))
+                    }
                 })?,
                 Err(_) => {
                     if crate::install::is_materializing() {
