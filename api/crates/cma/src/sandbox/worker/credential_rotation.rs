@@ -356,10 +356,7 @@ impl SandboxWorker {
     }
 }
 
-/// Send an active rotation as the Sandbox owner the runtime acknowledged,
-/// bounded by its receiver lease. An expired acknowledgement, one for another
-/// receiver, or a rotation still pending when the lease passes sends nothing
-/// further; the delivery is retried under fresh custody.
+/// Send the rotation under the acknowledged owner of this runtime incarnation.
 pub(crate) async fn rotate_as_sandbox_owner(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
