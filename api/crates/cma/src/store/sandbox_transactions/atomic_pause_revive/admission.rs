@@ -421,6 +421,9 @@ impl MongoSandboxStore {
         request: SameImageRevive<'_>,
         lease: &ActiveOpLease,
     ) -> Result<Sandbox, ApplyError> {
+        expected
+            .require_sandbox_epoch_receiver()
+            .map_err(ApplyError::Domain)?;
         let image = expected
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())

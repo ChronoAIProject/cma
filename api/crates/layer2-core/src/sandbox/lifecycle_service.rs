@@ -13,6 +13,8 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SandboxLifecycleCommandError {
+    #[error("sandbox_receiver_contract_mismatch")]
+    SandboxReceiverContractMismatch,
     #[error("forbidden")]
     Forbidden,
     #[error("sandbox not found")]
@@ -43,6 +45,7 @@ pub enum SandboxLifecycleCommandError {
 impl SandboxLifecycleCommandError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::SandboxReceiverContractMismatch => "sandbox_receiver_contract_mismatch",
             Self::Forbidden => "forbidden",
             Self::NotFound => "sandbox_not_found",
             Self::CredentialSetupRequired => "sandbox_credential_setup_required",
@@ -304,6 +307,9 @@ fn require_owner_authority(caller: &Caller) -> Result<(), SandboxLifecycleComman
 
 fn lifecycle_store_error(error: SandboxStoreError) -> SandboxLifecycleCommandError {
     match error {
+        SandboxStoreError::SandboxReceiverContractMismatch => {
+            SandboxLifecycleCommandError::SandboxReceiverContractMismatch
+        }
         SandboxStoreError::NotFound => SandboxLifecycleCommandError::NotFound,
         SandboxStoreError::LifecycleBusy { status, reason } => {
             SandboxLifecycleCommandError::SandboxBusy { status, reason }

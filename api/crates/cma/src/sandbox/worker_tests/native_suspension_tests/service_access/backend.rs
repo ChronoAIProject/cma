@@ -331,6 +331,7 @@ impl SandboxReceiverCustody for Receiver {
         };
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&expected.0),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {
@@ -340,7 +341,6 @@ impl SandboxReceiverCustody for Receiver {
                         instance_id: claim.lease.owner_member.clone(),
                     },
                 },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
             },
         )))
     }
@@ -393,6 +393,7 @@ impl SandboxReceiverCustody for Receiver {
             runtime: runtime.clone(),
             owner_epoch,
             receiver: ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {
@@ -402,7 +403,6 @@ impl SandboxReceiverCustody for Receiver {
                         instance_id: scope.member_instance_id.to_owned(),
                     },
                 },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
             },
         }))
     }

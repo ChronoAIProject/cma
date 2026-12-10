@@ -10,6 +10,8 @@ use crate::{released_runtime::ReleasedLane, Caller, Capability, SandboxId, Subje
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxRuntimeUpdateError {
+    #[error("sandbox_receiver_contract_mismatch")]
+    SandboxReceiverContractMismatch,
     #[error("forbidden")]
     Forbidden,
     #[error("sandbox not found")]
@@ -284,6 +286,9 @@ impl SandboxRuntimeUpdateService {
                 .map_err(store_error)?
                 .filter(|sandbox| owner.is_none_or(|owner| sandbox.owner == *owner))
                 .ok_or(SandboxRuntimeUpdateError::NotFound)?;
+            sandbox
+                .require_sandbox_epoch_receiver()
+                .map_err(store_error)?;
             // Custom authority is admitted only by the operator migration path,
             // including recovery. The ordinary latest-image route cannot select
             // a target before the custom model's stronger admission runs.
@@ -429,6 +434,9 @@ fn scoped_explicit_retry(sandbox: &Sandbox) -> bool {
 
 fn store_error(error: SandboxStoreError) -> SandboxRuntimeUpdateError {
     match error {
+        SandboxStoreError::SandboxReceiverContractMismatch => {
+            SandboxRuntimeUpdateError::SandboxReceiverContractMismatch
+        }
         SandboxStoreError::NotFound => SandboxRuntimeUpdateError::NotFound,
         SandboxStoreError::InvalidTransaction(_) => SandboxRuntimeUpdateError::NotAvailable,
         _ => SandboxRuntimeUpdateError::Unavailable,

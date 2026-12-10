@@ -26,6 +26,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if !admission.kind.accepts(sandbox) {
             return Err(SandboxStoreError::SandboxNotReady);
         }
+        sandbox.require_sandbox_epoch_receiver()?;
         workspace
             .validate_for_admission(sandbox, sandbox.status)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -225,6 +226,9 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
         if parent.owner != *owner {
             return Err(SandboxStoreError::SandboxNotReady);
+        }
+        if parent.status == SandboxStatus::Active {
+            parent.require_sandbox_epoch_receiver()?;
         }
         if parent.status == SandboxStatus::Pausing {
             return Err(SandboxStoreError::WorkspaceRemovalSandboxPaused);

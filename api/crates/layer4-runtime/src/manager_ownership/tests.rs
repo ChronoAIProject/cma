@@ -146,6 +146,39 @@ async fn takeover_waits_for_effect_in_progress_and_rechecks_queued_input() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancelled_agent_takeover_preserves_unused_nonce_until_its_lease_expires() {
+    use futures_util::FutureExt as _;
+    for expire in [false, true] {
+        let fixture = Fixture::new();
+        let registry = fixture.registry();
+        confirm(&registry, owner(1)).await;
+        let first = registry.session("agent", Some(owner(1))).await.unwrap();
+        let permit = first.permit().await.unwrap();
+        let request = OwnerConfirmation {
+            owner: owner(2),
+            nonce: registry.challenge(owner(2)).await.unwrap().nonce,
+        };
+        // Drop the confirm while it waits for the original effect to drain.
+        assert!(registry.confirm(request.clone()).now_or_never().is_none());
+        assert!(first.is_superseded());
+        if expire {
+            tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
+        }
+        drop(permit);
+        assert_eq!(
+            registry.confirm(request.clone()).await.is_ok(),
+            !expire,
+            "an unused Agent nonce remains retryable until its issue-time deadline"
+        );
+        assert!(registry.confirm(request).await.is_err());
+        assert_eq!(
+            registry.session("agent", Some(owner(2))).await.is_ok(),
+            !expire
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn same_epoch_renewal_is_not_blocked_by_a_long_running_control_effect() {
     let fixture = Fixture::new();
     let registry = fixture.registry();
@@ -239,8 +272,8 @@ async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
         epoch: 9,
     };
     let expired = registry.challenge_sandbox(owner.clone()).await.unwrap();
-    assert_eq!(expired.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
-    tokio::time::advance(Duration::from_millis(expired.valid_for_ms)).await;
+    assert_eq!(expired.nonce_valid_for_ms, SANDBOX_OWNER_CHALLENGE_TTL_MS);
+    tokio::time::advance(Duration::from_millis(expired.nonce_valid_for_ms)).await;
     assert!(registry
         .confirm_sandbox(SandboxOwnerConfirmation {
             owner: owner.clone(),
@@ -267,6 +300,84 @@ async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
         ..owner
     };
     assert!(registry.challenge_sandbox(alternate).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn confirmed_sandbox_survives_delay_but_never_reuses_unconfirmed_custody() {
+    let fixture = Fixture::new();
+    let registry = fixture.registry();
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+            sandbox_id: "sandbox".into(),
+            generation: 1,
+            home_identity: "a".repeat(43),
+            boot_id: "test-boot".into(),
+        },
+        instance_id: "member".into(),
+        epoch: 1,
+    };
+    async fn bind(registry: &ManagerOwnership, owner: &SandboxTransportOwner) -> Result<()> {
+        let challenge = registry.challenge_sandbox(owner.clone()).await?;
+        registry
+            .confirm_sandbox(SandboxOwnerConfirmation {
+                owner: owner.clone(),
+                nonce: challenge.nonce,
+            })
+            .await?;
+        Ok(())
+    }
+    bind(&registry, &owner).await.unwrap();
+    let old = registry
+        .sandbox_session("sandbox", Some(owner.clone()))
+        .await
+        .unwrap();
+    let permit = old.permit().await.unwrap();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    old.check_current()
+        .await
+        .expect("delayed result is still owned");
+    drop(permit);
+    old.permit()
+        .await
+        .expect("same receiver still admits queued work");
+
+    let next = SandboxTransportOwner {
+        epoch: 2,
+        instance_id: "successor".into(),
+        ..owner.clone()
+    };
+    let staging_path = fixture.0.join("sandbox.json.staging");
+    std::fs::create_dir(&staging_path).unwrap();
+    assert_eq!(
+        bind(&registry, &next).await.unwrap_err().code,
+        "manager_ownership_record_invalid"
+    );
+    assert!(old.permit().await.is_err());
+    assert!(registry
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
+    std::fs::remove_dir(staging_path).unwrap();
+    bind(&registry, &next).await.unwrap();
+    assert!(registry
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_ok());
+    assert!(old.permit().await.is_err());
+    let restarted = fixture.registry();
+    assert!(restarted
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
+    assert!(restarted.sandbox_session("sandbox", None).await.is_err());
+    bind(&restarted, &next).await.unwrap();
+    restarted.revoke_sandbox(next.clone()).await.unwrap();
+    assert!(restarted
+        .sandbox_session("sandbox", Some(next.clone()))
+        .await
+        .is_err());
+    assert!(restarted.challenge_sandbox(next).await.is_err());
 }
 
 #[tokio::test]

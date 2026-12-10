@@ -19,6 +19,12 @@ impl WorkspaceWorker {
         .await
         .map_err(|_| SandboxStoreError::Conflict)??
         .ok_or(SandboxStoreError::NotFound)?;
+        if matches!(
+            parent.status,
+            SandboxStatus::Active | SandboxStatus::Provisioning
+        ) {
+            parent.require_sandbox_epoch_receiver()?;
+        }
         let parent_fence = parent.work.lease.as_ref().map(|lease| lease.fence);
         let authority = WorkAuthority::new(
             ClaimedWork::Workspace(Box::new(workspace.clone())),

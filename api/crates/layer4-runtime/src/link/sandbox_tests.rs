@@ -61,6 +61,12 @@ async fn sandbox_ownership_takeover_fences_slotless_receipts_after_restart() {
         instance_id: "member-one".into(),
         epoch: 4,
     };
+    let refused = prepared(&fixture, Some(&owner), 1).await;
+    assert_eq!(refused.status(), 400);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["code"],
+        "manager_ownership_stale"
+    );
     confirm_sandbox(&fixture, &owner).await;
     let response = prepared(&fixture, Some(&owner), 1).await;
     assert_eq!(response.status(), 200);

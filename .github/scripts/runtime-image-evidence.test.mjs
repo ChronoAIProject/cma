@@ -18,7 +18,7 @@ const image = {
     'org.opencontainers.image.source': source,
     'org.opencontainers.image.version': 'test-build',
     'dev.chrono.cma.runtime-contract': '4',
-    'dev.chrono.cma.runtime-bootstrap': '1',
+    'dev.chrono.cma.runtime-bootstrap': '2',
     'dev.chrono.cma.home-layout': '2',
   } },
 };
@@ -166,18 +166,18 @@ test('probe failure diagnostics emit only known static stages', () => {
   ]) assert.equal(safeFailureStage('bootstrap-probe', { stderr }), 'bootstrap-probe');
 });
 
-const assignment = () => ({ version: 1, pod_uid: 'original-pod', environment: {
+const assignment = () => ({ version: 2, pod_uid: 'original-pod', environment: {
   CHRONO_SANDBOX_ID: 'sbx_original', CHRONO_RUNTIME_GENERATION: '1',
   CHRONO_RUNTIME_HOME_IDENTITY: 'a'.repeat(43), CHRONO_RUNTIME_CONTROL_TOKEN: 'b'.repeat(64),
   CHRONO_RUNTIME_HOME: '/volume/home', CHRONO_RUNTIME_STATE_ROOT: '/volume/state', TMPDIR: '/volume/transfer',
 } });
-const assignmentReceipt = (request) => ({ version: 1, pod_uid: request.pod_uid, request_sha256: assignmentDigest(request) });
+const assignmentReceipt = (request) => ({ version: 2, pod_uid: request.pod_uid, request_sha256: assignmentDigest(request) });
 
 test('bootstrap receipt binds canonical assignment, Pod identity and every environment value', () => {
   const request = assignment();
   const receipt = assignmentReceipt(request);
   // Fixed vector for the Rust serde field order, sorted environment and domain prefix.
-  assert.equal(receipt.request_sha256, '16252bf0b874804890d33e014e105b62e7291ec458c0a19339d8a667325a26c1');
+  assert.equal(receipt.request_sha256, 'd1d0fe1ebb3d9ce23706c673647542412eef1dfb3dfb081b093f8f5eb0a56665');
   assertAssignmentReceipt(receipt, request);
   assert.equal(assignmentDigest({ ...request, environment: Object.fromEntries(Object.entries(request.environment).reverse()) }), receipt.request_sha256);
   for (const mutate of [
@@ -190,7 +190,7 @@ test('bootstrap receipt binds canonical assignment, Pod identity and every envir
     assert.throws(() => assertAssignmentReceipt(receipt, changed));
   }
   for (const changed of [
-    { ...receipt, version: 2 }, { ...receipt, pod_uid: 'other' },
+    { ...receipt, version: 1 }, { ...receipt, pod_uid: 'other' },
     { ...receipt, request_sha256: '0'.repeat(64) }, { ...receipt, untrusted: true },
     { pod_uid: receipt.pod_uid, request_sha256: receipt.request_sha256 },
   ]) assert.throws(() => assertAssignmentReceipt(changed, request));
@@ -351,7 +351,7 @@ test('release evidence binds declared and negotiated contract to the exact build
   for (const mutate of [
     v => { v.declaredVersions.runtime_contract = '3'; },
     v => { v.proof.contract.negotiated = '3'; },
-    v => { v.declaredVersions.bootstrap = '2'; },
+    v => { v.declaredVersions.bootstrap = '1'; },
     v => { v.declaredVersions.home_layout = '3'; },
     v => { v.proof.contract.buildInfo.source_sha = 'a'.repeat(40); },
     v => { v.proof.contract.buildInfo.version = 'other-build'; },

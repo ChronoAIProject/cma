@@ -103,7 +103,9 @@ pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
 pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
-pub use sandbox_owner::{matching_sandbox_owner, with_acknowledged_sandbox_owner};
+pub use sandbox_owner::{
+    matching_sandbox_owner, with_acknowledged_sandbox_owner, with_tracked_sandbox_owner,
+};
 pub use subscriptions::{HostedSubscriptionCredential, HostedSubscriptionSource};
 
 #[cfg(test)]

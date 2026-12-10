@@ -420,6 +420,21 @@ impl SandboxWorker {
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         use layer2_core::sandbox::store::SandboxStore;
 
+        if !matches!(
+            ctx.lease.op_kind,
+            MajorOpKind::ReviveSandbox
+                | MajorOpKind::PauseSandbox
+                | MajorOpKind::UpdateSandboxImage
+        ) {
+            return Ok(ctx.clone());
+        }
+        // A predecessor may have admitted this operation before the wire changed.
+        // Qualify the source before any provider action, including starting a Pod.
+        let sandbox = store
+            .get_sandbox(&ctx.sandbox_id)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        sandbox.require_sandbox_epoch_receiver()?;
         if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
             || ctx.lease.phase != OpExecPhase::Executing
             || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
@@ -435,10 +450,6 @@ impl SandboxWorker {
         {
             return Ok(ctx.clone());
         }
-        let sandbox = store
-            .get_sandbox(&ctx.sandbox_id)
-            .await?
-            .ok_or(SandboxStoreError::Conflict)?;
         let binding = sandbox
             .runtime
             .as_ref()

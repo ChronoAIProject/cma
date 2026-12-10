@@ -35,7 +35,7 @@ mod tests {
             source.replace("\"4\"", "\"4\\n\""),
             source.replace("versions-v1", "versions-v2"),
             source.replace("\"home_layout\":", "\"unknown\":"),
-            source.replace("\"bootstrap\": \"1\",", ""),
+            source.replace("\"bootstrap\": \"2\",", ""),
             source.replace(
                 "\"home_layout\": \"2\"",
                 "\"home_layout\": \"2\", \"home_layout\": \"3\"",

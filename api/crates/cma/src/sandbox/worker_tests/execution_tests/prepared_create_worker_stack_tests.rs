@@ -131,9 +131,9 @@ impl SandboxReceiverCustody for PreparedCreateReceiver {
         };
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement { owner },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(1),
             },
         )))
     }

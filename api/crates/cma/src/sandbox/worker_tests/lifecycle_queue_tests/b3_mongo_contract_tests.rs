@@ -397,24 +397,17 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
         else {
             panic!("Pause must retain its exact runtime, boot and Home");
         };
-        let observed_at = tokio::time::Instant::now();
         let now_ms = self
             .store
             .sandbox_phases("pausing")
             .server_time_ms()
             .await?;
-        let Some(remaining) = claim
-            .lease
-            .lease_until_ms
-            .min(claim.lease.deadline_at_ms)
-            .checked_sub(now_ms)
-            .filter(|remaining| *remaining > 0)
-            .and_then(|remaining| u64::try_from(remaining).ok())
-        else {
+        if claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms) <= now_ms {
             return Ok(None);
-        };
+        }
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {
@@ -429,7 +422,6 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
                         epoch: claim.owner_epoch,
                     },
                 },
-                valid_until: observed_at + Duration::from_millis(remaining),
             },
         )))
     }

@@ -442,42 +442,48 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         .await
         .unwrap();
 
-    // Fresh claim with runtime-contract="3" MUST be rejected before any K8s HTTP call.
-    let mut bad_binding = status.binding.clone();
-    bad_binding
-        .spec
-        .image
-        .labels
-        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
-    let bad_req = request(bad_binding);
+    let claim_req = request(status.binding.clone());
     let claim_name = v2_claim_name(
         &fixture.client.config.deployment,
-        &bad_req.home.sandbox_id,
-        bad_req.runtime_generation,
+        &claim_req.home.sandbox_id,
+        claim_req.runtime_generation,
     );
     let claim_key = "b".repeat(64);
-    let before_bad = fixture.state.lock().unwrap().calls.len();
-    assert!(matches!(
-        fixture
-            .client
-            .claim_and_adopt_once(&V2ClaimRequest {
-                wait_for_member_ready: true,
-                claim: bad_req,
-                fence: V2ClaimFence {
-                    op_id: "op-bad".into(),
-                    op_fence: 1,
-                    claim_key: claim_key.clone(),
-                    claim_name: claim_name.clone(),
-                },
-                bind_timeout: Duration::from_secs(1),
-            })
-            .await,
-        Err(AdapterError::RuntimeContractMismatch(_))
-    ));
-    assert_eq!(fixture.state.lock().unwrap().calls.len(), before_bad);
+    // Both deployed predecessors are refused before any Kubernetes request.
+    for contract in ["3", "4"] {
+        let mut bad_binding = status.binding.clone();
+        bad_binding
+            .spec
+            .image
+            .labels
+            .insert(crate::RUNTIME_CONTRACT_LABEL.into(), contract.into());
+        bad_binding.spec.image.labels.insert(
+            crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+            "1".into(),
+        );
+        let bad_req = request(bad_binding);
+        let before_bad = fixture.state.lock().unwrap().calls.len();
+        assert!(matches!(
+            fixture
+                .client
+                .claim_and_adopt_once(&V2ClaimRequest {
+                    wait_for_member_ready: true,
+                    claim: bad_req,
+                    fence: V2ClaimFence {
+                        op_id: "op-bad".into(),
+                        op_fence: 1,
+                        claim_key: claim_key.clone(),
+                        claim_name: claim_name.clone(),
+                    },
+                    bind_timeout: Duration::from_secs(1),
+                })
+                .await,
+            Err(AdapterError::RuntimeContractMismatch(_))
+        ));
+        assert_eq!(fixture.state.lock().unwrap().calls.len(), before_bad);
+    }
 
     // Prepare Sandbox + PVC and spawn background upstream ClaimController binding after claim POST.
-    let claim_req = request(status.binding.clone());
     let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
     let mut blueprint = model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
     blueprint["operatingMode"] = json!("Running");

@@ -167,6 +167,9 @@ impl MongoSandboxStore {
         fields.remove("pending_followup_update");
         let runtime = next.retained_runtime_binding().ok_or_else(conflict)?;
         fields.insert("runtime_image", &runtime.runtime_version);
+        if next.status == SandboxStatus::Active && publication.dispatch.is_some() {
+            fields.insert("confirmed_epoch_receiver_image", &runtime.runtime_version);
+        }
         fields.insert(
             "runtime_generation",
             super::signed(generation, "image update terminal generation").map_err(corrupt)?,

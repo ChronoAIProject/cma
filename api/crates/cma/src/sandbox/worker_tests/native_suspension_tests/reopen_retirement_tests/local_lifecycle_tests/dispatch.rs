@@ -5,9 +5,7 @@ use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
 use crate::sandbox::worker::SandboxWorker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::bind_reopen_fixture;
-use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
-    retained_dispatch_fixture_scope, retained_dispatch_fixture_scope_with_validity,
-};
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use crate::store::MongoSandboxStore;
 use futures_util::future::LocalBoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -68,10 +66,9 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
         SandboxWorker::bound_reopen_fixture_batch(&ctx, runtime, &agent, tombstones, now_ms);
     // Both race operands are boxed in synchronous frames before the boxed
     // timeout/join phase takes them, so this scenario keeps only pointers.
-    let dispatch = dispatch_placed_for(
+    let dispatch = dispatch_placed(
         &store,
         &ctx,
-        Duration::from_secs(10),
         reopen_dispatch(&worker, &store, &ctx, &reviving, &handle, &observed, batch),
     );
     let renewal = boxed(|| {
@@ -259,17 +256,6 @@ fn dispatch_placed<'a, T: 'a>(
     effect: LocalBoxFuture<'a, T>,
 ) -> LocalBoxFuture<'a, T> {
     Box::pin(retained_dispatch_fixture_scope(store, ctx, effect))
-}
-
-fn dispatch_placed_for<'a, T: 'a>(
-    store: &'a MongoSandboxStore,
-    ctx: &'a OperationContext,
-    valid_for: Duration,
-    effect: LocalBoxFuture<'a, T>,
-) -> LocalBoxFuture<'a, T> {
-    Box::pin(retained_dispatch_fixture_scope_with_validity(
-        store, ctx, valid_for, effect,
-    ))
 }
 
 fn delete_sandbox<'a>(

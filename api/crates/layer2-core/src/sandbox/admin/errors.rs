@@ -23,6 +23,7 @@ impl OperatorError {
             | SandboxStoreError::CaptureAdvanced
             | SandboxStoreError::SequenceConflict
             | SandboxStoreError::LimitReached { .. }
+            | SandboxStoreError::SandboxReceiverContractMismatch
             | SandboxStoreError::SandboxNotReady
             | SandboxStoreError::WorkspaceRemovalSandboxPaused
             | SandboxStoreError::WorkspaceNameConflict

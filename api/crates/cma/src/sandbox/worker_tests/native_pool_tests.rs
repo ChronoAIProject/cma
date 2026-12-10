@@ -86,7 +86,7 @@ impl Pools {
                     uri: NATIVE_POOL_FIXTURE_IMAGE.into(),
                     labels: BTreeMap::from([
                         (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+                        ("dev.chrono.cma.runtime-bootstrap".into(), "2".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
                 },

@@ -50,7 +50,10 @@ impl SandboxWorker {
     }
 }
 
-struct CreateFixtureReceiver(MongoSandboxStore);
+struct CreateFixtureReceiver {
+    store: MongoSandboxStore,
+    slow_reply: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for CreateFixtureReceiver {
@@ -60,7 +63,16 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         assert_eq!(scope.member_instance_id, claim.lease.owner_member);
-        let Some(parent) = self.0.read_executing_create(claim).await? else {
+        // The data reply can be healthy even when a concurrent ownership
+        // exchange cannot finish. The numbered operation remains live in Mongo.
+        if self
+            .slow_reply
+            .as_ref()
+            .is_some_and(|held| held.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Ok(None);
+        }
+        let Some(parent) = self.store.read_executing_create(claim).await? else {
             return Ok(None);
         };
         let Some(binding) = parent.runtime.as_ref() else {
@@ -91,9 +103,9 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
         };
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement { owner },
-                valid_until: Instant::now() + Duration::from_secs(1),
             },
         )))
     }
@@ -102,6 +114,15 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
 async fn with_create_fixture_receiver<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
+    effect: F,
+) -> F::Output {
+    with_receiver_during_bootstrap(store, claim, None, effect).await
+}
+
+pub(super) async fn with_receiver_during_bootstrap<F: Future>(
+    store: &MongoSandboxStore,
+    claim: &OperationContext,
+    slow_reply: Option<Arc<std::sync::atomic::AtomicBool>>,
     effect: F,
 ) -> F::Output {
     let member = claim.lease.owner_member.clone();
@@ -135,7 +156,10 @@ async fn with_create_fixture_receiver<F: Future>(
         Arc::new(store.clone()),
         claim,
         routing,
-        Arc::new(CreateFixtureReceiver(store.clone())),
+        Arc::new(CreateFixtureReceiver {
+            store: store.clone(),
+            slow_reply,
+        }),
         None,
         effect,
     )

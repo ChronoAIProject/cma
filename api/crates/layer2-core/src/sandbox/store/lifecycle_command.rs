@@ -234,6 +234,7 @@ fn apply_pause(
     if current.status != SandboxStatus::Active {
         return Ok(SandboxLifecycleCommandApplication::NotEligible(current));
     }
+    current.require_sandbox_epoch_receiver()?;
     let expected_revision = current.revision;
     let previous = current.status;
     let mut sandbox = current.clone();
@@ -336,6 +337,7 @@ fn apply_revive(
     if current.status != SandboxStatus::Paused {
         return Ok(SandboxLifecycleCommandApplication::NotEligible(current));
     }
+    current.require_sandbox_epoch_receiver()?;
     let expected_revision = current.revision;
     let previous = current.status;
     let mut sandbox = current.clone();

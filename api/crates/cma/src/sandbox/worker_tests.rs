@@ -59,6 +59,7 @@ pub(crate) use native_suspension_tests::sealed_retirement_worker;
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
+mod receiver_contract;
 mod reconciliation_tests;
 mod retirement_checkpoint_tests;
 #[path = "worker_tests/reviewer_boundary_diagnostics.rs"]

@@ -12,7 +12,7 @@ use layer2_core::DeterministicKeyTree;
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_RECEIVER_LEASE_MS,
+    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_TTL_MS,
 };
 use layer3_adapter::{HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use std::sync::Mutex;
@@ -114,7 +114,7 @@ impl SandboxEpochReceiver for Receiver {
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: "fixture-challenge".into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: SANDBOX_OWNER_CHALLENGE_TTL_MS,
         })
     }
 

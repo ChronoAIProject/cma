@@ -24,13 +24,6 @@ enum ClaimPolicy {
     Unclaimed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OwnedLeaseRenewal {
-    Renewed(Box<OperationContext>),
-    AtDeadline,
-    Mismatch,
-}
-
 impl MongoSandboxPhases<'_> {
     pub(crate) async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
         Ok(self
@@ -112,54 +105,6 @@ impl MongoSandboxPhases<'_> {
             .await
             .map_err(unavailable)?;
         Ok(row.is_some())
-    }
-
-    /// Extend the local owner's still-live operation lease without bumping fence
-    /// or epoch, and accept readback ONLY for the exact same operation, member,
-    /// epoch, write fence, and phase with the proved renewal.
-    pub(crate) async fn renew_owned_operation_lease(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<OwnedLeaseRenewal, SandboxStoreError> {
-        let now = self.server_time_ms().await?;
-        let Some(mut renewed) = ctx.lease.renew(now) else {
-            return Ok(OwnedLeaseRenewal::Mismatch);
-        };
-        if ctx.lease.phase == OpExecPhase::Executing {
-            renewed.lease_until_ms = renewed.lease_until_ms.min(ctx.lease.deadline_at_ms);
-        }
-        if renewed.lease_until_ms <= ctx.lease.lease_until_ms {
-            return Ok(OwnedLeaseRenewal::AtDeadline);
-        }
-        let mut filter = self.filters(ctx, ctx.lease.phase, true)?;
-        filter.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-        let updated = self
-            .store
-            .sandboxes
-            .update_one(
-                filter,
-                doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
-            )
-            .write_concern(WriteConcern::majority())
-            .await
-            .map_err(unavailable)?;
-        if updated.matched_count != 1 {
-            return Ok(OwnedLeaseRenewal::Mismatch);
-        }
-        let shard = layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str());
-        let Some(readback) = self
-            .store
-            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-            .await?
-        else {
-            return Ok(OwnedLeaseRenewal::Mismatch);
-        };
-        let mut expected = ctx.clone();
-        expected.lease.lease_until_ms = readback.lease.lease_until_ms;
-        if readback != expected || readback.lease.lease_until_ms < renewed.lease_until_ms {
-            return Ok(OwnedLeaseRenewal::Mismatch);
-        }
-        Ok(OwnedLeaseRenewal::Renewed(Box::new(readback)))
     }
 
     /// Expire the local member's still-live operation lease after placement

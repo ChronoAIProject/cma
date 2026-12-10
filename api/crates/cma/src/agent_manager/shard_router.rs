@@ -238,6 +238,29 @@ impl ShardRouter {
 }
 
 impl DispatchRouting {
+    #[cfg(test)]
+    pub(crate) async fn register_test_member(
+        store: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
+        member_id: &str,
+    ) -> (Arc<OwnershipCoordinator>, Self) {
+        let member = Member {
+            instance_id: member_id.into(),
+            protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+            relay_address: "https://example.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        };
+        let coordinator = OwnershipCoordinator::register(store, member).await.unwrap();
+        let router = Arc::new(ShardRouter::new(member_id.into()));
+        router
+            .replace_membership(&coordinator.subscribe_membership().borrow(), Instant::now())
+            .unwrap();
+        let routing = Self::new(coordinator.clone(), router);
+        (coordinator, routing)
+    }
+
     pub(crate) fn subscribe_placement_revision(&self) -> watch::Receiver<u64> {
         self.router.revisions.subscribe()
     }
@@ -282,16 +305,39 @@ impl DispatchRouting {
         dispatch_current(updates, now, || coordinator.is_ready(), select)
     }
 
-    pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
-        let DispatchMembership::Coordinator { coordinator, .. } = &self.source else {
-            return false;
-        };
-        let Ok(fresh) = coordinator.refresh_placement_for_grant(min_remaining).await else {
-            return false;
-        };
-        self.router
-            .replace_membership(&MembershipUpdate::Confirmed(fresh), Instant::now())
-            .is_ok()
+    /// Re-sample committed membership before replacing an Active Sandbox's owner.
+    pub(crate) async fn confirm_receiver_placement(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &SandboxId,
+    ) -> bool {
+        if let DispatchMembership::Coordinator {
+            coordinator,
+            updates,
+        } = &self.source
+        {
+            if coordinator.refresh_membership_view().await.is_err() {
+                return false;
+            }
+            if self
+                .router
+                .replace_membership(&updates.borrow(), Instant::now())
+                .is_err()
+            {
+                return false;
+            }
+        }
+        self.snapshot(Instant::now()).is_some_and(|view| {
+            view.work_scope().is_some_and(|current| {
+                current.member_instance_id == scope.member_instance_id
+                    && current.protocol == scope.protocol
+                    && current.placement_revision == scope.placement_revision
+                    && current
+                        .buckets
+                        .binary_search(&sandbox_shard_id(sandbox.as_str()))
+                        .is_ok()
+            })
+        })
     }
 }
 

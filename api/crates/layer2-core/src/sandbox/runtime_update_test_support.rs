@@ -8,6 +8,7 @@ pub(super) fn native() -> Sandbox {
     sandbox.lifecycle.runtime_generation_high_water = 1;
     let binding = sandbox.runtime.as_mut().unwrap();
     binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    binding.runtime_version = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     binding.provision_generation = Some(1);
     binding.boot_id = Some("b".repeat(32));
     sandbox.validate().unwrap();
@@ -43,7 +44,7 @@ pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
                             RUNTIME_CONTRACT_LABEL.into(),
                             RUNTIME_CONTRACT_VERSION.to_string(),
                         ),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+                        ("dev.chrono.cma.runtime-bootstrap".into(), "2".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
                 },

@@ -11,10 +11,6 @@ use layer2_core::agent_ownership::{
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 
-mod renewal;
-
-const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
-
 /// The Sandbox-owned effect an Active receiver grant authorizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveReceiverPurpose {
@@ -28,8 +24,6 @@ pub(crate) enum ActiveReceiverPurpose {
 pub(crate) struct ActiveCredentialReceiverGrant {
     pub(crate) owner_epoch: u64,
     pub(crate) write_fence: u64,
-    pub(crate) server_now_ms: i64,
-    pub(crate) expires_at_ms: i64,
 }
 
 pub(crate) type DueKey = (i64, SandboxId);
@@ -241,73 +235,98 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        if observed_epoch > 0 {
-            if let Some(grant) = self
-                .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
-                .await?
-            {
-                if grant.expires_at_ms - grant.server_now_ms > ACTIVE_RECEIVER_GRANT_MS / 2 {
-                    return Ok(Some(grant));
-                }
-                if let Some(renewed) = self
-                    .renew_active_receiver(scope, sandbox, observed_epoch, purpose)
-                    .await?
-                {
-                    return Ok(Some(renewed));
-                }
-            }
-        }
-        let epoch = observed_epoch
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let epoch_bson =
-            signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
-        let observed = if observed_epoch == 0 {
+        let observed =
+            signed(observed_epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+        let expected = if observed == 0 {
             doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
         } else {
-            doc! { "$and": [
-                exact_integer("$owner_epoch"),
-                { "$eq": ["$owner_epoch",
-                    signed(observed_epoch, "observed receiver epoch").map_err(SandboxStoreError::Corrupt)?,
-                ] },
-            ] }
+            doc! { "$and": [exact_integer("$owner_epoch"), { "$eq": ["$owner_epoch", observed] }] }
         };
-        filter.insert("$and", [doc! { "$expr": { "$and": [
-            observed,
-            { "$or": [
-                { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null"]] },
-                { "$and": [
+        let receiver_absent =
+            doc! { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null"]] };
+        filter.insert(
+            "$and",
+            [doc! { "$expr": { "$and": [
+                expected,
+                { "$or": [receiver_absent.clone(), { "$and": [
                     { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
                     { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
                     exact_integer("$active_credential_receiver.epoch"),
-                    exact_integer("$active_credential_receiver.expires_at_ms"),
-                    { "$or": [
-                        { "$lte": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
-                        { "$ne": ["$active_credential_receiver.runtime", "$record.runtime"] },
-                    ] },
+                    { "$gt": ["$active_credential_receiver.epoch", 0_i64] },
+                    { "$lte": ["$active_credential_receiver.epoch", observed] },
+                ] }] },
+            ] } }],
+        );
+        // A newer numbered operation can have installed this member before
+        // Active work begins. Its receiver epoch is the same durable watermark.
+        let same_owner = doc! { "$and": [
+            { "$gt": [observed, 0_i64] },
+            { "$cond": [
+                { "$eq": ["$active_credential_receiver.epoch", observed] },
+                { "$and": [
+                    { "$eq": ["$active_credential_receiver.member", { "$literal": scope.member_instance_id }] },
+                    { "$eq": ["$active_credential_receiver.runtime.runtime_id", "$record.runtime.runtime_id"] },
+                    { "$eq": ["$active_credential_receiver.runtime.boot_id", "$record.runtime.boot_id"] },
+                    { "$eq": ["$active_credential_receiver.runtime.provision_generation", generation] },
+                ] },
+                { "$and": [
+                    { "$eq": ["$sandbox_receiver_owner.epoch", observed] },
+                    { "$eq": ["$sandbox_receiver_owner.instance_id", { "$literal": scope.member_instance_id }] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.sandbox_id", "$_id"] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.generation", generation] },
+                    { "$eq": ["$sandbox_receiver_owner.runtime.boot_id", "$record.runtime.boot_id"] },
+                    { "$eq": ["$op_lease.owner_member", { "$literal": scope.member_instance_id }] },
                 ] },
             ] },
-        ] } }]);
-        let write = self.sandboxes.update_one(filter, vec![doc! { "$set": {
-            "owner_epoch": epoch_bson,
-            "runtime_generation": generation,
-            "active_credential_receiver": {
-                "member": { "$literal": scope.member_instance_id },
-                "epoch": epoch_bson,
-                "revision": "$revision",
-                "write_fence": fence,
-                "runtime": "$record.runtime",
-                "lease": { "$ifNull": ["$op_lease", null] },
-                "expires_at_ms": { "$add": [{ "$toLong": "$$NOW" }, ACTIVE_RECEIVER_GRANT_MS] },
-            },
-        } }]).await;
-
-        match self
-            .read_active_credential_receiver(scope, sandbox, epoch, purpose)
-            .await?
-        {
-            Some(grant) => Ok(Some(grant)),
-            None => write.map(|_| None).map_err(discovery_unavailable),
+        ] };
+        let next = observed.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+        let epoch = doc! { "$cond": [same_owner, observed, next] };
+        let write = self
+            .sandboxes
+            .find_one_and_update(
+                filter,
+                vec![doc! { "$set": {
+                    "owner_epoch": epoch.clone(),
+                    "runtime_generation": generation,
+                    "active_credential_receiver": {
+                        "member": { "$literal": scope.member_instance_id },
+                        "epoch": epoch,
+                        "revision": "$revision",
+                        "write_fence": fence,
+                        "runtime": "$record.runtime",
+                        "lease": { "$ifNull": ["$op_lease", null] },
+                    },
+                } }],
+            )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .write_concern(mongodb::options::WriteConcern::majority())
+            .projection(doc! {"owner_epoch": 1})
+            .await;
+        match write {
+            Ok(Some(row)) => {
+                let epoch = row.get_i64("owner_epoch").map_err(discovery_unavailable)?;
+                self.read_active_credential_receiver(
+                    scope,
+                    sandbox,
+                    u64::try_from(epoch).map_err(discovery_unavailable)?,
+                    purpose,
+                )
+                .await
+            }
+            Ok(None) => Ok(None),
+            Err(error) => {
+                // The reply can be lost after commit. Only the same member,
+                // exact runtime and original CAS alternatives can establish it.
+                for epoch in [observed_epoch, next as u64] {
+                    if let Some(grant) = self
+                        .read_active_credential_receiver(scope, sandbox, epoch, purpose)
+                        .await?
+                    {
+                        return Ok(Some(grant));
+                    }
+                }
+                Err(discovery_unavailable(error))
+            }
         }
     }
 
@@ -320,7 +339,7 @@ impl MongoSandboxStore {
         epoch: u64,
         purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some(filter) = renewal::live_receiver_filter(scope, sandbox, epoch, purpose)? else {
+        let Some(filter) = live_receiver_filter(scope, sandbox, epoch, purpose)? else {
             return Ok(None);
         };
         self.sandboxes
@@ -330,10 +349,9 @@ impl MongoSandboxStore {
                     "_id": 0,
                     "owner_epoch": 1,
                     "write_fence": "$active_credential_receiver.write_fence",
-                    "server_now_ms": { "$toLong": "$$NOW" },
-                    "expires_at_ms": "$active_credential_receiver.expires_at_ms",
                 } },
             ])
+            .read_concern(mongodb::options::ReadConcern::majority())
             .with_type::<ActiveCredentialReceiverGrant>()
             .await
             .map_err(discovery_unavailable)?
@@ -403,6 +421,8 @@ fn active_receiver_snapshot(
     };
     let runtime = mongodb::bson::serialize_to_document(runtime)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let home = mongodb::bson::serialize_to_bson(&sandbox.lifecycle.home)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let credential = mongodb::bson::serialize_to_document(&sandbox.credential)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let purpose_match = match purpose {
@@ -421,11 +441,59 @@ fn active_receiver_snapshot(
             lease_match,
             { "$eq": [{ "$ifNull": ["$runtime_generation", generation] }, generation] },
             { "$eq": ["$record.runtime", { "$literal": runtime }] },
+            { "$eq": ["$record.lifecycle.home", { "$literal": home }] },
             { "$eq": ["$record.credential", { "$literal": credential }] },
             purpose_match,
         ] },
     });
     Ok(Some((filter, generation, fence)))
+}
+
+/// The exact live grant of `epoch` held by this member on the unchanged
+/// Active snapshot: its runtime, credential, fence and (for delivery) revision.
+fn live_receiver_filter(
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+    epoch: u64,
+    purpose: ActiveReceiverPurpose,
+) -> Result<Option<Document>, SandboxStoreError> {
+    let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox, purpose)?
+    else {
+        return Ok(None);
+    };
+    if epoch == 0 {
+        return Ok(None);
+    }
+    let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+    filter.insert("runtime_generation", generation);
+    filter.insert("owner_epoch", epoch);
+    filter.insert("active_credential_receiver.epoch", epoch);
+    filter.insert(
+        "active_credential_receiver.member",
+        scope.member_instance_id,
+    );
+    filter.insert("active_credential_receiver.write_fence", fence);
+    let revision_match = match purpose {
+        ActiveReceiverPurpose::CredentialDelivery => {
+            doc! { "$eq": ["$active_credential_receiver.revision", "$revision"] }
+        }
+        ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
+    };
+    filter.insert(
+        "$and",
+        [doc! { "$expr": { "$and": [
+            { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
+            { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
+            exact_integer("$owner_epoch"),
+            exact_integer("$runtime_generation"),
+            exact_integer("$active_credential_receiver.epoch"),
+            exact_integer("$active_credential_receiver.write_fence"),
+            revision_match,
+            { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
+            { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
+        ] } }],
+    );
+    Ok(Some(filter))
 }
 
 fn credential_delivery_due() -> Result<Document, SandboxStoreError> {

@@ -1,5 +1,30 @@
 use super::*;
 
+/// Process-local authority. The persisted record alone is only a high-water mark.
+#[derive(Clone, Copy)]
+pub(super) enum Confirmation {
+    Closed,
+    Sandbox,
+    AgentUntil(Instant),
+}
+
+impl Confirmation {
+    pub(super) fn is_live(self) -> bool {
+        match self {
+            Self::Closed => false,
+            Self::Sandbox => true,
+            Self::AgentUntil(until) => Instant::now() < until,
+        }
+    }
+
+    pub(super) fn agent_deadline(self) -> Option<Instant> {
+        match self {
+            Self::AgentUntil(until) => Some(until),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct OwnerSession {
     pub(super) gate: Arc<Gate>,
@@ -18,21 +43,10 @@ impl OwnerSession {
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
         let effect = self.gate.effects.clone().read_owned().await;
         let state = self.gate.state.lock().await;
-        let current = match &self.owner {
-            None => !state.record.required && state.record.revision == self.revision,
-            Some(owner) => {
-                state.record.required
-                    && !state.record.retired
-                    && state.record.owner.as_ref() == Some(owner)
-                    && state
-                        .deadline
-                        .is_some_and(|deadline| deadline > Instant::now())
-            }
-        };
-        if current {
+        if self.is_current(&state) {
             Ok(OwnershipPermit {
                 _effect: effect,
-                deadline: state.deadline,
+                deadline: state.confirmation.agent_deadline(),
             })
         } else {
             Err(refused())
@@ -41,21 +55,22 @@ impl OwnerSession {
 
     pub(crate) async fn check_current(&self) -> Result<()> {
         let state = self.gate.state.lock().await;
-        let current = match &self.owner {
+        if self.is_current(&state) {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
+    fn is_current(&self, state: &GateState) -> bool {
+        match &self.owner {
             None => !state.record.required && state.record.revision == self.revision,
             Some(owner) => {
                 state.record.required
                     && !state.record.retired
                     && state.record.owner.as_ref() == Some(owner)
-                    && state
-                        .deadline
-                        .is_some_and(|deadline| deadline > Instant::now())
+                    && state.confirmation.is_live()
             }
-        };
-        if current {
-            Ok(())
-        } else {
-            Err(refused())
         }
     }
 

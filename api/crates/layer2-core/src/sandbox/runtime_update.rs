@@ -108,6 +108,42 @@ impl Sandbox {
             .or(self.lifecycle.suspended_runtime.as_deref())
     }
 
+    /// An original native image records its bootstrap in the Home claim. An
+    /// image replacement establishes its own evidence on verified publication.
+    pub fn require_sandbox_epoch_receiver(&self) -> Result<(), super::store::SandboxStoreError> {
+        let Some(home) = self.lifecycle.home.as_deref() else {
+            return Ok(());
+        };
+        let image = if let Some(pool) = home.native_pool.as_deref() {
+            &pool.request.pool.spec.image
+        } else if let Some(claim) = home.retained_native_claim() {
+            &claim.request.pool.spec.image
+        } else if home.request.policy.is_native_vct() {
+            return Err(super::store::SandboxStoreError::SandboxReceiverContractMismatch);
+        } else {
+            return Ok(());
+        };
+        let current = self
+            .retained_runtime_binding()
+            .map_or(image.uri.as_str(), |binding| {
+                binding.runtime_version.as_str()
+            });
+        if current == image.uri {
+            if image
+                .labels
+                .get(layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL)
+                .is_some_and(|label| {
+                    label == layer3_adapter::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL
+                })
+            {
+                return Ok(());
+            }
+        } else if self.lifecycle.confirmed_epoch_receiver_image.as_deref() == Some(current) {
+            return Ok(());
+        }
+        Err(super::store::SandboxStoreError::SandboxReceiverContractMismatch)
+    }
+
     pub fn supports_retained_runtime_update(&self) -> bool {
         self.has_managed_runtime_image()
             && self.lifecycle.home.as_ref().is_some_and(|home| {

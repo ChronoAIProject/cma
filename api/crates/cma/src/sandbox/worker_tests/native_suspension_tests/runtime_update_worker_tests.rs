@@ -95,6 +95,7 @@ impl SandboxReceiverCustody for UpdateFixtureReceiver {
         };
         Ok(observed.map(|(id, runtime)| {
             SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: RuntimeHandle::new(id),
                 acknowledgement: SandboxOwnerAcknowledgement {
                     owner: SandboxTransportOwner {
@@ -104,7 +105,6 @@ impl SandboxReceiverCustody for UpdateFixtureReceiver {
                         epoch: claim.owner_epoch,
                     },
                 },
-                valid_until: Instant::now() + Duration::from_secs(1),
             })
         }))
     }

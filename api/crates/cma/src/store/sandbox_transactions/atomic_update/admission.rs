@@ -261,6 +261,9 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
+        current
+            .require_sandbox_epoch_receiver()
+            .map_err(ApplyError::Domain)?;
         // Credential delivery can acquire a grant without changing the
         // aggregate revision. Read its custody in the parent write transaction.
         let idle = self

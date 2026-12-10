@@ -62,9 +62,9 @@ impl SandboxReceiverCustody for ActiveCredentialReceiver {
             runtime,
             owner_epoch: 2,
             receiver: ConfirmedSandboxReceiver {
+                refused: Default::default(),
                 handle: layer3_adapter::RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement,
-                valid_until: tokio::time::Instant::now() + std::time::Duration::from_secs(5),
             },
         }))
     }

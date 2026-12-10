@@ -276,7 +276,10 @@ The supervisor is provider-neutral. It receives process and home plans and
 carries conversation data without interpreting a provider's transcript format.
 The current runtime contract is version **4**, identified by the image label
 `dev.chrono.cma.runtime-contract`. The control plane refuses unsupported or
-missing versions. The supervisor uses fenced operations for runtime bootstrap,
+missing versions. Pool images require bootstrap version **2**. The supervisor
+confirms the Sandbox owner for the current boot and fences commands by the
+installed owner and epoch until revocation or takeover.
+The supervisor uses fenced operations for runtime bootstrap,
 workspace and Agent preparation, batch restore and reopen, and Agent lifecycle
 control.
 

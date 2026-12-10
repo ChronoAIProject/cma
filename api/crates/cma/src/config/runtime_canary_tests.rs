@@ -16,7 +16,7 @@ fn release(key: &str, lane: &str, name: &str, digit: &str, desktop: &str) -> Val
             "labels": {
                 "org.opencontainers.image.revision": source,
                 "dev.chrono.cma.runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
-                "dev.chrono.cma.runtime-bootstrap": "1",
+                "dev.chrono.cma.runtime-bootstrap": "2",
                 "dev.chrono.cma.home-layout": "2",
                 "dev.chrono.cma.runtime-desktop": desktop
             }

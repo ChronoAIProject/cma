@@ -2,7 +2,7 @@ use super::*;
 use crate::agent_manager::takeover::SandboxEpochReceiver;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+    SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_TTL_MS,
 };
 
 pub(super) struct Receiver {
@@ -76,7 +76,7 @@ impl SandboxEpochReceiver for Receiver {
         let challenge = SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: uuid::Uuid::new_v4().to_string(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            nonce_valid_for_ms: SANDBOX_OWNER_CHALLENGE_TTL_MS,
         };
         *self.challenge.lock().unwrap() = Some((handle.clone(), challenge.clone()));
         Ok(challenge)

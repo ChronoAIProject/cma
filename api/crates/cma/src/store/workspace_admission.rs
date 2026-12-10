@@ -129,6 +129,9 @@ async fn apply_admission(
     if !admission.kind.accepts(&sandbox) {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
+    sandbox
+        .require_sandbox_epoch_receiver()
+        .map_err(ApplyError::Domain)?;
     candidate
         .validate_for_admission(&sandbox, sandbox.status)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;

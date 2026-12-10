@@ -63,6 +63,9 @@ pub struct SandboxLifecycleMetadata {
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,
+    /// Image whose epoch receiver acknowledged the replacement's reopen.
+    #[serde(skip)]
+    pub confirmed_epoch_receiver_image: Option<String>,
     /// Hydrated from the store's original image pin for an admitted update.
     #[serde(skip)]
     pub rollback_image: Option<String>,
@@ -117,6 +120,7 @@ impl Default for SandboxLifecycleMetadata {
             pending_followup_update: None,
             op_lease: None,
             owner_slot_released: false,
+            confirmed_epoch_receiver_image: None,
             rollback_image: None,
             settled_rollback_update: false,
             runtime_image_origin: None,

@@ -117,6 +117,9 @@ pub(super) fn profile_error(error: ProfileStoreError) -> WorkspaceServiceError {
 
 pub(super) fn store_error(error: SandboxStoreError) -> WorkspaceServiceError {
     match error {
+        SandboxStoreError::SandboxReceiverContractMismatch => {
+            WorkspaceServiceError::SandboxReceiverContractMismatch
+        }
         SandboxStoreError::NotFound => WorkspaceServiceError::NotFound,
         SandboxStoreError::SandboxNotReady => WorkspaceServiceError::SandboxNotReady,
         SandboxStoreError::WorkspaceRemovalSandboxPaused => {

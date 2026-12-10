@@ -98,6 +98,9 @@ impl HierarchyProblem {
     pub(crate) fn workspace(error: WorkspaceServiceError) -> Self {
         match error {
             WorkspaceServiceError::Connection(error) => Self::connection(error),
+            WorkspaceServiceError::SandboxReceiverContractMismatch => {
+                Self::Conflict("sandbox_receiver_contract_mismatch")
+            }
             WorkspaceServiceError::Forbidden => Self::Forbidden,
             WorkspaceServiceError::ProfileNotFound => Self::ProfileNotFound("workspace"),
             WorkspaceServiceError::NotFound => Self::WorkspaceNotFound,
@@ -133,6 +136,9 @@ impl HierarchyProblem {
 
     pub(crate) fn sandbox_lifecycle(error: SandboxLifecycleCommandError) -> Self {
         match error {
+            SandboxLifecycleCommandError::SandboxReceiverContractMismatch => {
+                Self::Conflict("sandbox_receiver_contract_mismatch")
+            }
             SandboxLifecycleCommandError::Forbidden => Self::Forbidden,
             SandboxLifecycleCommandError::NotFound => Self::SandboxNotFound,
             SandboxLifecycleCommandError::CredentialSetupRequired => Self::CredentialSetupRequired,
