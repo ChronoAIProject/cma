@@ -80,7 +80,9 @@ function Composer({
   const [acknowledged, setAcknowledged] = useState(false);
   const [message, setMessage] = useState('');
   const [media, setMedia] = useState<OutboundMediaDraft[]>([]);
-  const [route, setRoute] = useState('');
+  const [route, setRoute] = useState<string>();
+  const composer = useRef<HTMLFieldSetElement>(null);
+  const focusProducer = useRef<number>(undefined);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const active = useRef<AbortController | undefined>(undefined);
@@ -102,7 +104,25 @@ function Composer({
   );
   // The saved route list carries identifiers only.
   const addressability = routeAddressability();
-  const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
+  const selectedRoute =
+    route === undefined ? (routes[0] ?? '') : (routes.find((id) => id === route) ?? '');
+  // Run after the inspector's selection focus. Hidden or disabled controls
+  // cannot receive the one-shot request.
+  useEffect(() => {
+    const target = focusProducer.current;
+    focusProducer.current = undefined;
+    if (
+      target === undefined ||
+      target !== producerIndex ||
+      selection.kind !== 'producer' ||
+      !writable ||
+      draft
+    )
+      return;
+    recoverFocus(
+      composer.current?.querySelector<HTMLElement>(selectedRoute ? 'textarea' : 'button'),
+    );
+  }, [draft, producerIndex, selectedRoute, selection.kind, writable]);
   const base = outboundPath(channel.channel_id);
   const canStart = enabled && selectedRelay && (!journal.intent || Boolean(intent));
   const canCompose = canStart && routes.length > 0;
@@ -122,6 +142,7 @@ function Composer({
   const messageError = outboundTextError(message);
   const canReview =
     canCompose &&
+    !!selectedRoute &&
     (!!message.trim() || media.length > 0) &&
     !messageError &&
     !invalidMedia &&
@@ -224,6 +245,14 @@ function Composer({
     setError('');
     setAcknowledged(false);
   }
+  function startNewMessage() {
+    if (!journal.retain()) return;
+    resetComposer();
+    if (!canWrite() || (!canCompose && !openComposer)) return;
+    setRoute(routes.find((id) => id === draft?.body.route_id) ?? '');
+    focusProducer.current = producerIndex;
+    openComposer?.(producerIndex);
+  }
   return (
     <section className="studio-send" aria-label="Send to saved destination">
       <h3>Send a message</h3>
@@ -241,6 +270,7 @@ function Composer({
       ) : null}
       {!receipt && !draft && canCompose ? (
         <fieldset
+          ref={composer}
           disabled={!writable || pending || !!journal.error}
           className="channel-form-section"
         >
@@ -329,14 +359,7 @@ function Composer({
           </Button>
         ) : null}
         {status?.newMessage ? (
-          <Button
-            disabled={!!journal.error}
-            onClick={() => {
-              if (!journal.retain()) return;
-              resetComposer();
-              if (openComposer) openComposer(producerIndex);
-            }}
-          >
+          <Button disabled={pending || !!journal.error} onClick={startNewMessage}>
             {canCompose || openComposer ? 'New message' : 'Dismiss receipt'}
           </Button>
         ) : null}

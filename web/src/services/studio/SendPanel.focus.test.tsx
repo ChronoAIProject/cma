@@ -54,26 +54,27 @@ function deferred() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
-async function reviewMessage() {
+async function reviewMessage(removeRoute = false) {
   vi.stubEnv('VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED', 'false');
   const user = userEvent.setup({ delay: null });
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json(prepared, 201));
   vi.stubGlobal('fetch', fetcher);
   const denied = vi.fn();
   const selection = { kind: 'producer', index: 0 } as const;
-  render(
+  const inspector = (current: Channel) => (
     <RelayCapabilitiesContext value={capabilities}>
       <Inspector
-        channel={channel}
+        channel={current}
         id="outbound-focus"
         selection={selection}
         renderSend={(onConfigureRoutes) => (
           <SendPanel
             onConfigureRoutes={onConfigureRoutes}
             owner="synthetic-owner"
-            channel={channel}
+            channel={current}
             selection={selection}
             denied={denied}
           />
@@ -81,8 +82,9 @@ async function reviewMessage() {
       >
         {null}
       </Inspector>
-    </RelayCapabilitiesContext>,
+    </RelayCapabilitiesContext>
   );
+  const view = render(inspector(channel));
   const close = screen.getByRole('button', { name: 'Close' });
   const nav = within(screen.getByRole('tablist', { name: 'Channel inspector' }));
   const sendTab = nav.getByRole('tab', { name: 'Send Message' });
@@ -105,6 +107,15 @@ async function reviewMessage() {
   expect(status).toHaveFocus();
   expect(status).toHaveTextContent('Review the destination, then send when ready.');
   expect(fetcher).toHaveBeenCalledTimes(1);
+  if (removeRoute) {
+    const updated = structuredClone(channel);
+    updated.definition.sources[0] = {
+      type: 'nyxid_relay',
+      platform: 'telegram',
+      route_ids: ['replacement'],
+    };
+    view.rerender(inspector(updated));
+  }
   return { user, fetcher, denied, region, review, status, close };
 }
 
@@ -187,20 +198,34 @@ it.each([
     message: 'Sending failed. The provider reported an error.',
     next: 'Check delivery status',
   },
-  {
-    name: 'cancelled',
+  ...(['saved', 'removed', 'refused'] as const).map((handoff) => ({
+    name: `cancelled (${handoff})`,
+    handoff,
     reads: 1,
     receipt: { ...prepared, status: 'cancelled' },
     message: 'Cancelled before sending.',
     next: 'New message',
-  },
+  })),
 ])('keeps focus and forward Tab in the review after a $name read (#5329)', async (result) => {
-  const view = await reviewMessage();
+  const handoff = 'handoff' in result ? result.handoff : undefined;
+  const view = await reviewMessage(handoff === 'removed');
   for (let attempt = 0; attempt < result.reads; attempt++) {
     const response = await startRead(view);
     await act(async () => response.resolve(json(result.receipt)));
     expect(view.status).toHaveTextContent(result.message);
     await expectNextReviewAction(view, result.next);
+  }
+  if (handoff === 'refused')
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('Synthetic journal refusal');
+    });
+  if (handoff) {
+    await view.user.keyboard('{Enter}');
+    if (handoff === 'refused') expect(view.status).toHaveTextContent('Cancelled before sending.');
+    else
+      expect(
+        view.review.getByLabelText(handoff === 'removed' ? 'Saved destination' : 'Message text'),
+      ).toHaveFocus();
   }
   expect(view.fetcher.mock.calls.map((call) => call[1]?.method)).toEqual([
     'POST',
