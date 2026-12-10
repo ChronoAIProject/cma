@@ -1,6 +1,31 @@
 use super::*;
 
 impl FencedNativeFixture {
+    // The caller's requested instant is on the host. Mongo alone decides when
+    // the persisted retry is eligible for the numbered operation.
+    pub(super) async fn wait_for_step(&self, id: &SandboxId, now: SystemTime) {
+        let host_delay = now.duration_since(SystemTime::now()).unwrap_or_default();
+        let wait = self.remaining_retry_delay(id).await.max(host_delay);
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    pub(super) async fn remaining_retry_delay(&self, id: &SandboxId) -> Duration {
+        let row = self
+            .database
+            .collection::<Document>("sandboxes")
+            .find_one(doc! { "_id": id.as_str() })
+            .projection(doc! { "op_retry_at_ms": 1, "server_now": "$$NOW" })
+            .await
+            .unwrap()
+            .unwrap();
+        let now = row.get_datetime("server_now").unwrap().to_system_time();
+        fixture_retry_due(&row)
+            .and_then(|due| due.duration_since(now).ok())
+            .unwrap_or_default()
+    }
+
     pub(in crate::sandbox::worker_tests) async fn step_with_worker(
         &self,
         id: &SandboxId,
@@ -9,18 +34,11 @@ impl FencedNativeFixture {
     ) {
         let inline = super::production_workers::ProductionWorkers::armed().is_none();
         assert!(inline, "an inline step while the 2 MiB witness is armed");
-        let due = self.retry_at(id).await.map_or(now, |retry| retry.max(now));
-        if let Ok(wait) = due.duration_since(SystemTime::now()) {
-            tokio::time::sleep(wait).await;
-        }
+        self.wait_for_step(id, now).await;
         let progressed = worker.run_one(id, SystemTime::now()).await.unwrap();
         let stored = self.stored(id).await;
         assert!(
-            progressed
-                || self
-                    .retry_at(id)
-                    .await
-                    .is_some_and(|retry| retry > SystemTime::now()),
+            progressed || !self.remaining_retry_delay(id).await.is_zero(),
             "numbered operation did not run: {stored:?}"
         );
     }
