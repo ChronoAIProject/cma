@@ -307,23 +307,28 @@ impl ManagerOwnership {
     }
 
     async fn confirm_owner(gate: &Gate, owner: Owner, nonce: &str) -> Result<()> {
-        let (refresh, challenge) = {
+        let refresh = {
             let mut state = gate.state.lock().await;
-            let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
-            if challenge.owner != owner || challenge.deadline <= Instant::now() {
-                return Err(refused());
-            }
-            admissible(&state.record, &owner)?;
-            let challenge = state.challenges.remove(nonce).ok_or_else(refused)?;
             let refresh = state.record.owner.as_ref() == Some(&owner)
                 && state.record.required
                 && !state.record.retired
                 && !matches!(state.confirmation, Confirmation::Closed);
+            if !refresh || matches!(owner, Owner::Sandbox(_)) {
+                let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
+                if challenge.owner != owner || challenge.deadline <= Instant::now() {
+                    return Err(refused());
+                }
+                admissible(&state.record, &owner)?;
+            }
+            if matches!(owner, Owner::Sandbox(_)) {
+                // An accepted Sandbox nonce does not bound the time to drain old effects.
+                state.challenges.remove(nonce);
+            }
             if !refresh {
                 gate.supersession
                     .send_if_modified(|current| current.advance(owner.clone(), false));
             }
-            (refresh, challenge)
+            refresh
         };
         // Renewals may proceed during an already-authorized long control call.
         // A different epoch waits for prior effects to finish; signaling
@@ -334,11 +339,22 @@ impl ManagerOwnership {
             Some(gate.effects.clone().write_owned().await)
         };
         let mut state = gate.state.lock().await;
-        // An Agent lease starts at issue. A Sandbox nonce was consumed before
-        // taking the write lock and does not bound the drain of prior effects.
-        if matches!(owner, Owner::Agent(_)) && challenge.deadline <= Instant::now() {
-            return Err(refused());
-        }
+        let confirmation = match &owner {
+            Owner::Sandbox(_) => Confirmation::Sandbox,
+            Owner::Agent(_) => {
+                let challenge = state.challenges.remove(nonce).ok_or_else(refused)?;
+                if challenge.owner != owner || challenge.deadline <= Instant::now() {
+                    return Err(refused());
+                }
+                Confirmation::AgentUntil(
+                    state
+                        .confirmation
+                        .agent_deadline()
+                        .filter(|_| refresh)
+                        .map_or(challenge.deadline, |until| until.max(challenge.deadline)),
+                )
+            }
+        };
         admissible(&state.record, &owner)?;
         let mut next = state.record.clone();
         if next.owner.as_ref() != Some(&owner) || !next.required {
@@ -351,16 +367,7 @@ impl ManagerOwnership {
             publish(gate, &mut state, &next)?;
         }
         state.record = next;
-        state.confirmation = match owner {
-            Owner::Sandbox(_) => Confirmation::Sandbox,
-            Owner::Agent(_) => Confirmation::AgentUntil(
-                state
-                    .confirmation
-                    .agent_deadline()
-                    .filter(|_| refresh)
-                    .map_or(challenge.deadline, |until| until.max(challenge.deadline)),
-            ),
-        };
+        state.confirmation = confirmation;
         gate.changed.send_replace(());
         Ok(())
     }
