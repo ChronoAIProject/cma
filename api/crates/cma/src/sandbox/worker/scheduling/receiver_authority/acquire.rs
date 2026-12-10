@@ -7,7 +7,7 @@ use super::reuse::resolve_server_clock;
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
-use crate::store::OwnedLeaseRenewal;
+use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
 fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
     persisted.lease.renews(&expected.lease)
@@ -220,7 +220,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 return Ok(None);
             }
             if matches!(
-                phases.mark_lost_prepared_issuance_rollback(claim).await?,
+                phases
+                    .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
+                    .await?,
                 Confirmed::Applied(_) | Confirmed::Replayed(_)
             ) {
                 claim.lease.phase = OpExecPhase::FencingRollback;

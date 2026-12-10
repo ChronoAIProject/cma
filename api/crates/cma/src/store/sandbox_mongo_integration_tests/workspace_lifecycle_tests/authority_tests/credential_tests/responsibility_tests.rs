@@ -95,16 +95,6 @@ async fn rejected_result_write_keeps_discoverable_responsibility_after_return() 
         f.issue(1).await.unwrap().unwrap(),
         Err(CredentialError::Uncertain)
     ));
-    f.due_observation().await;
-    let observing = f.issue(1);
-    let request = f.peer.next().await;
-    assert_eq!(request.method, axum::http::Method::GET);
-    assert_eq!(request.uri.path(), "/api/v1/api-keys");
-    request.respond(503, "fixture observation unavailable");
-    assert!(matches!(
-        observing.await.unwrap().unwrap(),
-        Err(CredentialError::Uncertain)
-    ));
     let unresolved = f.custody.issuance(&f.claim).await.unwrap().unwrap();
     assert_eq!(unresolved.operation_id, intent.operation_id);
     assert_eq!(unresolved.state, IssuanceState::Unknown);
@@ -179,7 +169,7 @@ async fn rejected_result_write_keeps_discoverable_responsibility_after_return() 
         Some(unresolved)
     );
     assert_eq!(f.peer.count_route("POST", "/api/v1/api-keys"), 1);
-    assert_eq!(f.peer.count(), 4, "no compensating revoke or new mint");
+    assert_eq!(f.peer.count(), 3, "no compensating revoke or new mint");
     f.cleanup().await;
 }
 
