@@ -1,36 +1,20 @@
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } = require('node:fs');
+const { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { test } = require('node:test');
 const { processRpc, stop } = require('./native_tools_fixture.cjs');
+const { commandPlan, operationId, supervisorFixture } = require('./supervisor_fixture.cjs');
 
-function number(value, width = 4) {
-  const bytes = Buffer.alloc(width);
-  if (width === 8) bytes.writeBigUInt64BE(BigInt(value));
-  else bytes.writeUInt32BE(value);
-  return bytes;
-}
-
-function field(value) {
-  const bytes = Buffer.from(value);
-  return Buffer.concat([number(bytes.length), bytes]);
-}
-
-function digest(...values) {
-  return createHash('sha256').update(Buffer.concat(values)).digest('hex');
-}
-
-function prepareRequest(operation, identity, name, reference = 'proof/fixed') {
-  const url = 'https://github.com/example/project';
-  return { t: 'prepare_workspace', operation_id: operation, workspace_id: identity, name,
-    clone_depth: 50, source: { type: 'repository_snapshot', url, reference },
-    request_sha256: digest(Buffer.from('chrono.workspace.prepare.v2\0'), number(50), field(identity),
-      field(name), Buffer.from([3]), field(url), Buffer.from([1]), field(reference)) };
+function prepareRequest(identity, name) {
+  return { rt_op_id: operationId('initialize-' + identity),
+    workspace: { workspace_id: identity, name, clone_depth: 50,
+      source: { type: 'repository_snapshot', url: 'https://github.com/example/project', reference: 'proof/fixed' } },
+    setup: commandPlan };
 }
 
 test('candidate runtime pins repository ref and native first task reads that checkout after recovery', {
@@ -69,6 +53,7 @@ test('candidate runtime pins repository ref and native first task reads that che
   let boundaryError;
   let checkoutCommit;
   let sourceBehavior = 'ready';
+  const sourceRequests = [];
   let partialArchiveRequested = false;
   const task = 'Read proof.txt and HEAD, then write first-task.txt with TASK_EXECUTED_04.';
   const server = createServer(async (request, response) => {
@@ -76,6 +61,7 @@ test('candidate runtime pins repository ref and native first task reads that che
       const url = new URL(request.url, 'http://localhost');
       if (url.pathname.startsWith('/api/v1/proxy/s/api-github/')) {
         assert.equal(request.headers.authorization, 'Bearer repository-proof-local');
+        sourceRequests.push(url.pathname.split('/repos/example/project')[1]);
         if (sourceBehavior === 'inaccessible') { response.writeHead(404).end(); return; }
         if (url.pathname.endsWith('/repos/example/project')) {
           response.setHeader('content-type', 'application/json');
@@ -145,60 +131,75 @@ test('candidate runtime pins repository ref and native first task reads that che
   const controlOrigin = 'http://127.0.0.1:19404';
   let runtime;
   let bridge;
-  const control = async (frame) => {
-    const response = await fetch(controlOrigin + '/runtime/control', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(frame),
-      signal: AbortSignal.timeout(30000), redirect: 'error',
-    });
-    const result = await response.json();
-    assert.equal(response.status, 200, JSON.stringify(result));
-    return result;
-  };
-  const start = async () => {
+  const supervisor = supervisorFixture(controlOrigin, 'repository-proof');
+  const initialize = (request, originFence, status = 200) =>
+    supervisor.post('/runtime/workspaces/initialize', supervisor.envelope(request, { origin: originFence }), status);
+  async function start(first = false) {
     runtime = spawn(process.env.CMA_RUNTIME_TEST_BINARY, [], { detached: true, stdio: 'ignore',
       env: { PATH: process.env.PATH, TMPDIR: directory, CHRONO_RUNTIME_HOME: home,
         CHRONO_RUNTIME_STATE_ROOT: join(directory, 'state'), CHRONO_SANDBOX_ID: 'repository-proof',
-        CHRONO_RUNTIME_GENERATION: '1', CHRONO_RUNTIME_BIND: '127.0.0.1:19404',
+        CHRONO_RUNTIME_HOME_IDENTITY: supervisor.homeIdentity, CHRONO_RUNTIME_GENERATION: '1', CHRONO_RUNTIME_BIND: '127.0.0.1:19404',
         CHRONO_PLATFORM_BASE_URL: origin, CHRONO_PLATFORM_PROXY_BIND: '127.0.0.1:19405',
         CHRONO_SANDBOX_REACHES: 'api-github' } });
-    for (let attempt = 0; ; attempt++) {
-      try { const response = await fetch(controlOrigin + '/ready'); assert(response.ok); break; }
-      catch { assert(attempt < 60, 'runtime did not start'); await delay(100); }
-    }
-    const installDigest = digest(Buffer.from('chrono.install.request.v2\0'), number(30, 8), number(60, 8), number(4096), number(0));
-    assert.equal((await control({ t: 'install', operation_id: 'repository-install', request_sha256: installDigest,
-      commands: [], timeout_s: 30, total_timeout_s: 60, output_limit: 4096 })).t, 'install');
-    assert.equal((await control({ t: 'credential', operation_id: 'repository-credential',
-      value: 'repository-proof-local', custody_generation: 1 })).installed, true);
-  };
+    await supervisor.ready();
+    if (first) await supervisor.bootstrap('repository-proof-local');
+    else await supervisor.restore('repository-proof-local');
+  }
   try {
-    await start();
-    const request = prepareRequest('workspace:wks_fixed:prepare:v1', 'wks_fixed', 'repository');
-    const prepared = await control(request);
-    assert.equal(prepared.t, 'prepare_workspace', JSON.stringify(prepared));
-    assert.equal(prepared.source_commit, sourceCommit);
-    checkoutCommit = prepared.resolved_commit;
+    await start(true);
+    const request = prepareRequest('wks_fixed', 'repository');
+    const { receipt: prepared } = await initialize(request, 1);
+    assert.equal(prepared.rt_op_id, request.rt_op_id);
+    assert.equal(prepared.workspace.source_commit, sourceCommit);
+    checkoutCommit = prepared.workspace.resolved_commit;
     assert.match(checkoutCommit, /^[a-f0-9]{40}$/);
     await stop(runtime);
     await start();
-    assert.deepEqual(await control(request), prepared);
+    assert.deepEqual((await initialize(request, 1)).receipt, prepared);
     assert.equal(resolutions, 1);
     assert.equal(archives, 1);
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
-    const conflict = await control(prepareRequest('workspace:wks_other:prepare:v1', 'wks_other', 'repository'));
-    assert.equal(conflict.t, 'failure');
+    const unpublished = async (request, originFence) => {
+      // The supervisor is a child of the image test runner. Without a completed
+      // checkout or setup writer record it cannot attest PID-namespace finality.
+      const failure = await initialize(request, originFence, 503);
+      assert.equal(failure.t, 'failure');
+      assert.equal(failure.code, 'command_writer_unconfirmed', JSON.stringify(failure));
+      assert.equal(failure.retryable, true);
+      return failure;
+    };
+    const conflict = await initialize(prepareRequest('wks_other', 'repository'), 2, 503);
+    assert.equal(conflict.code, 'workspace_cleanup_unconfirmed');
+    assert.equal(conflict.retryable, true);
     assert.equal(readFileSync(join(home, 'repository/proof.txt'), 'utf8'), 'FIXED_SOURCE_04\n');
-    const worktree = await control({ t: 'add_worktree', authority_fence: 1, request: {
-      operation_id: 'worktree:repository:wt-1:add:v1', workspace: 'repository', name: 'wt-1', base: checkoutCommit,
-      request_sha256: digest(Buffer.from('chrono.worktree.add.v1\0'), field('repository'), field('wt-1'), field(checkoutCommit)),
-    } });
-    assert.equal(worktree.t, 'add_worktree', JSON.stringify(worktree));
-    const cwd = worktree.receipt.path;
-    assert.equal(worktree.receipt.base_commit, checkoutCommit);
-    writeFileSync(join(agentHome, 'config.toml'), ['model = "gpt-5.6-sol"', 'model_provider = "proof"',
+    const config = ['model = "gpt-5.6-sol"', 'model_provider = "proof"',
       'web_search = "disabled"', 'approval_policy = "never"', 'sandbox_mode = "danger-full-access"',
       '[model_providers.proof]', 'name = "Repository proof"', 'base_url = "' + origin + '/v1"',
-      'wire_api = "responses"', 'requires_openai_auth = false'].join('\n'));
+      'wire_api = "responses"', 'requires_openai_auth = false'].join('\n');
+    const slot = 'wt-1';
+    const slotHome = join(home, '.cma/agents', slot, 'home');
+    const open = { rt_op_id: operationId('open-' + slot),
+      resources: { agent_id: slot, worktree: { workspace: 'repository', name: slot }, base: checkoutCommit,
+        files: [{ path: 'config.toml', bytes: [...Buffer.from(config)] }] },
+      launch: { program: process.env.CMA_ACP_TEST_BRIDGE,
+        env: { CODEX_HOME: slotHome, CODEX_PATH: process.env.CMA_CODEX_TEST_BINARY } } };
+    const { receipt: opened } = await supervisor.post('/runtime/agents/open-complete',
+      supervisor.envelope(open, { workspaceId: 'wks_fixed' }));
+    assert.equal(opened.rt_op_id, open.rt_op_id);
+    // PrepareAgentResources adopts a previously opened slot and its seeded conversation.
+    const adoption = { rt_op_id: operationId('adopt-' + slot),
+      resources: open.resources, launch: open.launch, conversation_id: opened.conversation_id,
+      credential: { value: 'repository-proof-local', custody_generation: 2 } };
+    const adopted = await supervisor.post('/runtime/control', { t: 'prepare_agent_resources_v4',
+      d: supervisor.envelope(adoption, { workspaceId: 'wks_fixed' }) });
+    assert.equal(adopted.t, 'prepare_agent_resources_v4');
+    const { receipt } = adopted.d;
+    assert.equal(receipt.rt_op_id, adoption.rt_op_id);
+    assert.equal(receipt.conversation_id, opened.conversation_id);
+    assert.deepEqual(receipt.resources, opened.resources);
+    assert.equal(receipt.resources.base_commit, checkoutCommit);
+    const cwd = receipt.resources.worktree_path;
+    writeFileSync(join(agentHome, 'config.toml'), config);
     bridge = processRpc(process.execPath, [process.env.CMA_ACP_TEST_BRIDGE], { cwd,
       env: { PATH: process.env.PATH, CODEX_HOME: agentHome, CODEX_PATH: process.env.CMA_CODEX_TEST_BINARY } });
     await bridge.call('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -212,33 +213,45 @@ test('candidate runtime pins repository ref and native first task reads that che
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
     assert.equal(modelRound, 2);
     console.log(JSON.stringify({ sourceCommit, checkoutCommit, movedCommit, resolutions, archives, firstTaskExecuted: true }));
-    for (const [behavior, code] of [['inaccessible', 'repository_unavailable'], ['missing-ref', 'repository_ref_not_found'], ['unsafe', 'repository_source_invalid']]) {
+    for (const [behavior, calls] of [
+      ['inaccessible', ['']], ['missing-ref', ['', '/commits']], ['unsafe', ['', '/commits', '/zipball/' + unsafeCommit]],
+    ]) {
       sourceBehavior = behavior;
       const identity = 'wks_' + behavior.replaceAll('-', '_');
-      const rejectedRequest = prepareRequest('workspace:' + identity + ':prepare:v1', identity, identity);
-      const failure = await control(rejectedRequest);
-      assert.equal(failure.t, 'failure', JSON.stringify(failure));
-      assert.equal(failure.code, code, JSON.stringify(failure));
+      const rejectedRequest = prepareRequest(identity, identity);
+      const before = sourceRequests.length;
+      await unpublished(rejectedRequest, 2);
+      assert.deepEqual(sourceRequests.slice(before), calls);
+      assert.equal(existsSync(join(home, identity)), false);
+      const staging = join(home, '.cma/staging', rejectedRequest.rt_op_id, 'checkout', identity);
+      if (behavior === 'unsafe') {
+        assert.equal(readFileSync(join(staging, '.cma-source-pin'), 'utf8'), unsafeCommit);
+        assert.equal(lstatSync(join(staging, 'escape'), { throwIfNoEntry: false }), undefined);
+      } else {
+        assert.equal(existsSync(staging), false);
+      }
       assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
       assert.equal(readFileSync(join(cwd, 'proof.txt'), 'utf8'), 'FIXED_SOURCE_04\n');
-      assert.equal((await control(request)).resolved_commit, checkoutCommit);
+      assert.equal((await initialize(request, 1)).receipt.workspace.resolved_commit, checkoutCommit);
     }
     sourceBehavior = 'partial';
-    const partial = prepareRequest('workspace:wks_partial:prepare:v1', 'wks_partial', 'partial');
-    const interrupted = control(partial).catch(() => undefined);
+    const partial = prepareRequest('wks_partial', 'partial');
+    const interrupted = initialize(partial, 2).catch(() => undefined);
     for (let attempt = 0; !partialArchiveRequested; attempt++) {
       assert(attempt < 100, 'runtime did not request the pinned archive');
       await delay(20);
     }
     const resolutionsBeforeRestart = resolutions;
+    const readsBeforeRestart = sourceRequests.length;
     await stop(runtime);
     await interrupted;
     await start();
-    const recovery = await control(partial);
-    assert.equal(recovery.t, 'failure');
-    assert.equal(recovery.code, 'workspace_prepare_outcome_unknown');
+    const recovery = await unpublished(partial, 2);
+    assert.equal(existsSync(join(home, 'partial')), false);
+    assert.equal(readFileSync(join(home, '.cma/staging', partial.rt_op_id, 'checkout/partial/.cma-source-pin'), 'utf8'), sourceCommit);
     assert.equal(resolutions, resolutionsBeforeRestart);
-    assert.deepEqual(await control(request), prepared);
+    assert.equal(sourceRequests.length, readsBeforeRestart);
+    assert.deepEqual((await initialize(request, 1)).receipt, prepared);
     assert.equal(readFileSync(join(home, 'existing.txt'), 'utf8'), 'PRESERVE_EXISTING_04');
     console.log(JSON.stringify({ interruptedPreparation: recovery.code, reResolvedAfterRestart: false }));
   } finally {
