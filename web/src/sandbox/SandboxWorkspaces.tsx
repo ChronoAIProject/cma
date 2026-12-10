@@ -113,14 +113,29 @@ export function SandboxWorkspaces({
                           {workspace.source.type === 'empty' ? null : (
                             <div className="sandbox-page__hint">
                               <span>{workspace.source.url}</span>
-                              {workspace.source.reference ? (
+                              {workspace.source.type === 'repository_snapshot' ? (
+                                <dl>
+                                  <div>
+                                    <dt>Requested ref</dt>
+                                    <dd>{workspace.source.reference ?? 'Default branch'}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Source commit</dt>
+                                    <dd>
+                                      <code>
+                                        {workspace.source.source_commit ?? 'Not prepared yet'}
+                                      </code>
+                                    </dd>
+                                  </div>
+                                  <div>
+                                    <dt>Checkout commit</dt>
+                                    <dd>
+                                      <code>{workspace.resolvedCommit ?? 'Not prepared yet'}</code>
+                                    </dd>
+                                  </div>
+                                </dl>
+                              ) : workspace.source.reference ? (
                                 <> · {workspace.source.reference}</>
-                              ) : null}
-                              {workspace.resolvedCommit ? (
-                                <>
-                                  {' '}
-                                  · <code>{workspace.resolvedCommit}</code>
-                                </>
                               ) : null}
                             </div>
                           )}
