@@ -4,14 +4,9 @@ impl FencedNativeFixture {
     // The caller's requested instant is on the host. Mongo alone decides when
     // the persisted retry is eligible for the numbered operation.
     pub(super) async fn wait_for_step(&self, id: &SandboxId, now: SystemTime) {
-        if let Ok(wait) = now.duration_since(SystemTime::now()) {
-            tokio::time::sleep(wait).await;
-        }
-        loop {
-            let wait = self.remaining_retry_delay(id).await;
-            if wait.is_zero() {
-                return;
-            }
+        let host_delay = now.duration_since(SystemTime::now()).unwrap_or_default();
+        let wait = self.remaining_retry_delay(id).await.max(host_delay);
+        if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
     }
