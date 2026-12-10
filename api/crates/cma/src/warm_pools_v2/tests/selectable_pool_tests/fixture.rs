@@ -204,14 +204,21 @@ impl Fixture {
 
 fn source(version: u32, db: &Database) -> Arc<ReleasedRuntimeDesiredSource> {
     Arc::new(ReleasedRuntimeDesiredSource::new(
-        Arc::new(PinnedReleasedRuntime::new(image(LANE, version), None)),
+        Arc::new(PinnedReleasedRuntime::new(
+            image(LANE, version),
+            Some(image(WarmPoolLane::Machine, version)),
+        )),
         Arc::new(FakePlanner),
         LaneDefaults {
             capacity: SandboxCapacity::default(),
             home: spec(&image(LANE, version), 1000, 1024).home,
             replicas: 2,
         },
-        None,
+        Some(LaneDefaults {
+            capacity: SandboxCapacity::default(),
+            home: spec(&image(WarmPoolLane::Machine, version), 1000, 1024).home,
+            replicas: 2,
+        }),
         Arc::new(Notify::new()),
         Some(db.clone()),
     ))

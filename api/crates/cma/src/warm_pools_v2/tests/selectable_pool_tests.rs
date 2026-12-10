@@ -33,30 +33,167 @@ async fn created(f: &Fixture, cpu: u32, key: &str) -> String {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn enabled_pool_refuses_create_without_writing_anything() {
+async fn replacing_the_enabled_pool_disables_it_and_records_one_selection() {
+    let f = Fixture::start().await;
+    let old = f.seed_serving().await;
+    let before = f.rows("operation_claims").await.len();
+    let (status, selected) = f.create(2000, "replace").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{selected}");
+    let disabled = &selected["disabled_pool"];
+    assert_eq!(disabled["id"], old);
+    assert_eq!(disabled["target_replicas"], 2);
+    assert_eq!(disabled["ready_replicas"], 2);
+    let previous = f.store.pool_target(&old).await.unwrap().unwrap();
+    assert_eq!(
+        disabled["cpu_millis"],
+        previous.configuration.spec.cpu_millis
+    );
+    assert_eq!(
+        disabled["memory_mib"],
+        previous.configuration.spec.memory_mib
+    );
+    assert_eq!(previous.target.target_replicas, 0);
+    assert_eq!(previous.target.operator_replicas, Some(0));
+    assert_eq!(
+        f.lane().await.active_default_pool_id.as_deref(),
+        selected["id"].as_str()
+    );
+    let events = f.rows("operation_claims").await;
+    assert_eq!(events.len(), before + 1);
+    assert!(events.iter().any(|e| e
+        .get_document("disabled_pool")
+        .is_ok_and(|d| d.get_str("id") == Ok(old.as_str()))));
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_target_insert_aborts_the_preceding_disable_and_receipt() {
+    use mongodb::bson::doc;
     let f = Fixture::start().await;
     f.seed_serving().await;
+    // Reject only the submitted target, after the predecessor's zero-target write.
+    f.db.run_command(
+        doc! {"collMod":WARM_POOL_TARGETS_V2,"validator":{"target_replicas":{"$ne":7}}},
+    )
+    .await
+    .unwrap();
     let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
     let mut before = Vec::new();
-    for collection in collections {
-        before.push(f.rows(collection).await);
+    for name in collections {
+        before.push(f.rows(name).await);
     }
-    let (status, body) = f.create(2000, "refused").await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "warm_pool_active");
-    assert_eq!(body["detail"], "Disable the current pool first.");
-    for (collection, snapshot) in collections.into_iter().zip(before) {
-        assert_eq!(f.rows(collection).await, snapshot, "{collection}");
+    let (status, body) = fixture::send(
+        &f.admin,
+        axum::http::Method::POST,
+        fixture::POOLS,
+        "fault",
+        serde_json::json!({"cpu_millis":2000,"memory_mib":4096,"target_replicas":7}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    for (name, snapshot) in collections.into_iter().zip(before) {
+        assert_eq!(f.rows(name).await, snapshot, "{name}");
     }
     f.db.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn disabling_then_creating_a_size_routes_the_next_agent_claim_to_that_pool() {
+async fn selection_replay_returns_its_original_result_after_a_later_replacement() {
     let f = Fixture::start().await;
-    let old = f.seed_serving().await;
-    f.disable(&old).await;
+    f.seed_serving().await;
+    let (status, first) = f.create(2050, "first").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let second = created(&f, 3000, "second").await;
+    let collections = [LANE_RELEASES, WARM_POOL_TARGETS_V2, "operation_claims"];
+    let mut before = Vec::new();
+    for name in collections {
+        before.push(f.rows(name).await);
+    }
+    let (status, replay) = f.create(2050, "first").await;
+    assert!(
+        matches!(status, StatusCode::OK | StatusCode::ACCEPTED),
+        "{replay}"
+    );
+    assert_eq!(replay, first);
+    assert_eq!(
+        f.lane().await.active_default_pool_id.as_deref(),
+        Some(second.as_str())
+    );
+    for (name, snapshot) in collections.into_iter().zip(before) {
+        assert_eq!(f.rows(name).await, snapshot);
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn selecting_an_earlier_disabled_definition_reuses_its_record() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
+    let a = created(&f, 2500, "a").await;
+    let b = created(&f, 3500, "b").await;
+    let count = f.rows(WARM_POOL_TARGETS_V2).await.len();
+    let (status, again) = f.create(2500, "a-again").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(again["id"], a);
+    assert_eq!(again["disabled_pool"]["id"], b);
+    let (status, same) = f.create(2500, "a-same").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{same}");
+    assert_eq!(same["id"], a);
+    assert!(same["disabled_pool"].is_null());
+    assert_eq!(f.rows(WARM_POOL_TARGETS_V2).await.len(), count);
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn machine_replacement_disables_only_its_own_runtime() {
+    let f = Fixture::start().await;
+    let standard = f.seed_serving().await;
+    let machine = |cpu, key| {
+        fixture::send(
+            &f.admin,
+            axum::http::Method::POST,
+            fixture::POOLS,
+            key,
+            serde_json::json!({"runtime":"machine","cpu_millis":cpu,"memory_mib":4096,"target_replicas":2}),
+        )
+    };
+    let (status, old) = machine(3000, "machine-a").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{old}");
+    let (status, new) = machine(4000, "machine-b").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{new}");
+    assert_eq!(new["disabled_pool"]["id"], old["id"]);
+    let (_, list) = fixture::send(
+        &f.admin,
+        axum::http::Method::GET,
+        fixture::POOLS,
+        "list",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(list["default_selectable_pool_id"], standard);
+    assert_eq!(list["machine_selectable_pool_id"], new["id"]);
+    assert_eq!(
+        f.store
+            .pool_target(old["id"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .target_replicas,
+        0
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn replacing_the_pool_routes_the_next_agent_claim_to_the_new_size() {
+    let f = Fixture::start().await;
+    f.seed_serving().await;
     let id = created(&f, 2000, "next").await;
     f.reconcile(&id).await;
     f.control.set_ready(&id, 2);
@@ -164,27 +301,26 @@ async fn image_release_stages_selected_size_and_explicit_zero() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn simultaneous_creates_commit_one_slot_and_one_receipt() {
+async fn concurrent_creates_serialize_and_both_get_a_receipt() {
     let f = Fixture::start().await;
-    let old = f.seed_serving().await;
-    f.disable(&old).await;
+    let original = f.seed_serving().await;
     let before = f.rows("operation_claims").await.len();
-    let (a, b) = tokio::join!(f.create(2000, "contender-a"), f.create(3000, "contender-b"));
-    let attempts = [a, b];
-    let winners: Vec<&Value> = attempts
-        .iter()
-        .filter(|(s, _)| *s == StatusCode::ACCEPTED)
-        .map(|(_, b)| b)
-        .collect();
-    assert_eq!(winners.len(), 1, "{attempts:?}");
-    assert!(attempts
-        .iter()
-        .any(|(s, b)| *s == StatusCode::CONFLICT && b["code"] == "warm_pool_active"));
+    let ((sa, a), (sb, b)) =
+        tokio::join!(f.create(2000, "contender-a"), f.create(3000, "contender-b"));
+    assert_eq!(sa, StatusCode::ACCEPTED, "{a}");
+    assert_eq!(sb, StatusCode::ACCEPTED, "{b}");
+    let (first, last) = if a["disabled_pool"]["id"] == original {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(first["disabled_pool"]["id"], original);
+    assert_eq!(last["disabled_pool"]["id"], first["id"]);
     assert_eq!(
         f.lane().await.active_default_pool_id.as_deref(),
-        winners[0]["id"].as_str()
+        last["id"].as_str()
     );
-    assert_eq!(f.rows("operation_claims").await.len(), before + 1);
+    assert_eq!(f.rows("operation_claims").await.len(), before + 2);
     f.db.drop().await.unwrap();
 }
 
