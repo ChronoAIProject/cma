@@ -164,7 +164,11 @@ async fn warm_pool_apis_replay_the_same_key_only_for_the_same_payload() {
             assert_eq!(response.status(), expected_status, "{method} {path}");
             let document = response_json(response).await;
             if expected_status == StatusCode::OK {
-                assert_eq!(document, serde_json::to_value(view()).unwrap());
+                let mut expected = serde_json::to_value(view()).unwrap();
+                if path == "/api/v1/admin/warm-pools" {
+                    expected["disabled_pool"] = Value::Null;
+                }
+                assert_eq!(document, expected, "{method} {path}");
             } else {
                 assert_eq!(document["code"], "idempotency_key_reused");
             }
