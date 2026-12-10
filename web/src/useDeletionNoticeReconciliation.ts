@@ -4,16 +4,14 @@ import type { AgentDetail } from './api/types';
 import { coalesceDetailReads } from './api/detailReads';
 import { agentDetail } from './api/rest/hierarchy';
 import type { DeleteAction, DeletionRequest } from './deletion';
-import { forgetDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
+import {
+  deletionTargetId,
+  forgetDeletion,
+  restoreDeletions,
+  sameDeletionRequest,
+} from './deletionRecovery';
+import type { DeletionCheckOptions } from './data/acceptedDeletionChecks';
 import type { NavigationState } from './shell/navigation';
-
-function targetId(action: DeleteAction) {
-  return action.kind === 'delete_sandbox'
-    ? action.sandboxId
-    : action.kind === 'remove_workspace'
-      ? action.workspaceId
-      : action.agentId;
-}
 
 const completedRequests = new WeakMap<CmaWebClient, DeletionRequest[]>();
 
@@ -110,12 +108,31 @@ function observeAcceptedDeletions(
   const latestAgentReads = new Map<string, object>();
   const matching = (kind: DeleteAction['kind'], id: string) =>
     restoreDeletions(viewerId).filter(
-      (request) => request.action.kind === kind && targetId(request.action) === id,
+      (request) => request.action.kind === kind && deletionTargetId(request.action) === id,
     );
-  const isCurrent = (permission: ReadAuthority | undefined, options?: ReadOptions) =>
-    active && permission?.authorized && authority === permission && !options?.signal?.aborted;
+  const isCurrent = (permission: ReadAuthority | undefined, options?: DeletionCheckOptions) =>
+    active &&
+    permission?.authorized === true &&
+    authority === permission &&
+    !options?.signal?.aborted &&
+    (options?.deletionCheck?.canStart() ?? true);
+  const checkStart = (request: DeletionRequest | undefined, options?: DeletionCheckOptions) => {
+    const check = options?.deletionCheck;
+    if (
+      check &&
+      (!isCurrent(authority, options) ||
+        document.hidden ||
+        authority?.viewerId !== check.viewerId ||
+        authority.authEpoch !== check.authEpoch ||
+        authority.source !== source ||
+        check.client !== reads.client ||
+        !request ||
+        !sameDeletionRequest(request, check.request))
+    )
+      throw new DOMException('Deletion check no longer authorized', 'AbortError');
+  };
   const settle = (request: DeletionRequest) => {
-    const current = matching(request.action.kind, targetId(request.action));
+    const current = matching(request.action.kind, deletionTargetId(request.action));
     if (current.length === 1 && current[0]?.accepted && sameDeletionRequest(current[0], request)) {
       completed.push(request);
       forgetDeletion(viewerId, request.key);
@@ -128,11 +145,12 @@ function observeAcceptedDeletions(
       read: (id: string, options?: ReadOptions) => Promise<T>,
       complete: (value: T, id: string) => boolean,
     ) =>
-    async (id: string, options?: ReadOptions): Promise<T> => {
+    async (id: string, options?: DeletionCheckOptions): Promise<T> => {
       const permission = authority;
       const before = matching(kind, id);
       const request = before.length === 1 && before[0]?.accepted ? before[0] : undefined;
-      const value = await read(id, options);
+      checkStart(request, options);
+      const value = await read(id, options?.deletionCheck ? { signal: options.signal } : options);
       if (request && isCurrent(permission, options) && complete(value, id)) settle(request);
       return value;
     };
@@ -142,14 +160,20 @@ function observeAcceptedDeletions(
       project: (value: T) => AgentDetail | undefined,
       settleAgent = false,
     ) =>
-    async (id: string, options?: ReadOptions): Promise<T> => {
+    async (id: string, options?: DeletionCheckOptions): Promise<T> => {
       const permission = authority;
       const before = restoreDeletions(viewerId);
+      const agent = before.filter(
+        (request) =>
+          request.action.kind === 'delete_agent' && deletionTargetId(request.action) === id,
+      );
+      const request = agent.length === 1 && agent[0]?.accepted ? agent[0] : undefined;
+      checkStart(request, options);
       const token = {};
       latestAgentReads.set(id, token);
       const current = () => isCurrent(permission, options) && latestAgentReads.get(id) === token;
       try {
-        const value = await read(id, options);
+        const value = await read(id, options?.deletionCheck ? { signal: options.signal } : options);
         if (current()) {
           const detail = project(value);
           const retired = detail !== undefined && hasRetiredParent(detail, id);
@@ -157,13 +181,10 @@ function observeAcceptedDeletions(
           const parent = before.filter(
             (request) =>
               request.action.kind === 'delete_sandbox' &&
-              targetId(request.action) === detail?.sandbox.id,
+              deletionTargetId(request.action) === detail?.sandbox.id,
           );
-          if (retired && parent.length === 1 && parent[0]?.accepted) settle(parent[0]);
-          const agent = before.filter(
-            (request) => request.action.kind === 'delete_agent' && targetId(request.action) === id,
-          );
-          const request = agent.length === 1 && agent[0]?.accepted ? agent[0] : undefined;
+          if (!options?.deletionCheck && retired && parent.length === 1 && parent[0]?.accepted)
+            settle(parent[0]);
           if (
             settleAgent &&
             request &&

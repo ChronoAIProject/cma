@@ -27,6 +27,7 @@ import { useHistoryExport } from './agent/useHistoryExport';
 import type { AppRoute } from './routing/routes';
 import { SandboxActionStatus, type SandboxActionRequest } from './sandbox/SandboxActionStatus';
 import { useAcceptedDeletionChecks } from './data/acceptedDeletionChecks';
+import { useIdentityUncertain } from './auth/context';
 
 export type CreateAction =
   | Extract<TreeAction, { kind: 'new_agent' | 'new_workspace' }>
@@ -67,7 +68,13 @@ export function useResourceActions(
     return request === undefined || request.accepted ? undefined : { request, restored: true };
   });
   const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
-  useAcceptedDeletionChecks(client, viewerId, recheckEpoch, enabled, deletionRequests);
+  useAcceptedDeletionChecks(
+    client,
+    viewerId,
+    recheckEpoch,
+    !useIdentityUncertain(),
+    deletionRequests,
+  );
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
   const deletionStatusRef = useRef<HTMLButtonElement>(null);
   const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
