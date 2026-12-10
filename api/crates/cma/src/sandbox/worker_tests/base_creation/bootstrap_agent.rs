@@ -30,6 +30,11 @@ async fn admit() -> (FencedNativeFixture, Sandbox, Agent, String) {
     crate::store::agent_log_segments::startup_failure::tests::configure_funding(&db, &parent.owner)
         .await;
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "cold_bootstrap");
+    input.capabilities = layer2_core::RuntimeCapabilities::new([
+        layer2_core::RuntimeCapability::Conversation,
+        layer2_core::RuntimeCapability::Usage,
+        layer2_core::RuntimeCapability::Interrupt,
+    ]);
     input.origin = AgentOrigin::Lifecycle {
         operation_id: operation.into(),
     };
