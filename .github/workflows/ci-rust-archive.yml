@@ -7,7 +7,10 @@ jobs:
   build:
     name: "Build shared Rust test archive"
     runs-on: "ubuntu-latest"
-    timeout-minutes: 45
+    # A cold build of every workspace test binary took 32 and 38 minutes in the
+    # two runs that finished on 10 Dec 2026; seven others reached a 45-minute
+    # limit, so no test of those runs started.
+    timeout-minutes: 90
     env:
       BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -37,7 +40,9 @@ jobs:
         uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
         with:
           workspaces: "api"
-          save-if: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}"
+          # Any completed develop run seeds the cache. Push runs alone never did:
+          # a later push or the job limit cancelled them before the save step.
+          save-if: "${{ github.ref == 'refs/heads/develop' }}"
       -
         name: "Install pinned nextest"
         uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
