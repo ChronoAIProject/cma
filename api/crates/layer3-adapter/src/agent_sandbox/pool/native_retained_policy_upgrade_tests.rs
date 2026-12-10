@@ -47,6 +47,10 @@ async fn historical_fixture() -> Resume {
         .image
         .labels
         .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+    pool.spec.image.labels.insert(
+        crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
+        "1".into(),
+    );
     let config = &fixture.fixture.client.config;
     let template = model::template(config, &pool.spec).unwrap();
     pool.config_sha256 = model::recorded_digest(config, &pool.spec).unwrap();
