@@ -1,8 +1,8 @@
 import { useRef } from 'react';
-import { Button } from '../ui/Button';
-import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
-import { usePresenceExiting } from '../ui/Presence';
-import { Choice, Section, TextField } from './studio/FieldControls';
+import { Button } from '../../ui/Button';
+import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
+import { usePresenceExiting } from '../../ui/Presence';
+import { Choice, Section, TextField } from './FieldControls';
 import {
   maxOutboundMedia,
   outboundMediaKinds,
@@ -10,9 +10,9 @@ import {
   type OutboundMediaDraft,
   type OutboundMediaKind,
   type OutboundNativeAttachment,
-} from './outboundMedia';
+} from '../outboundMedia';
 
-export function OutboundMediaFields({
+export function MediaFields({
   items,
   errors,
   onChange,
@@ -113,11 +113,7 @@ export function OutboundMediaFields({
 }
 
 /** Review text only: remote content is never fetched by opening the inspector. */
-export function OutboundMediaReview({
-  items,
-}: {
-  readonly items: readonly OutboundNativeAttachment[];
-}) {
+export function MediaReview({ items }: { readonly items: readonly OutboundNativeAttachment[] }) {
   return items.length ? (
     <Section title={`Media attachments (${items.length})`}>
       {items.map((item, index) => (

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelStudio } from './studio/ChannelStudio';
 import type { Channel } from './channelTypes';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import { Inspector } from './studio/Inspector';
 import { outboundRecoveryKey, outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
@@ -41,7 +41,7 @@ afterEach(() => {
 function view(owner = 'alice', current = channel, denied = vi.fn(), discovery = capabilities) {
   return render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelOutboundMessage
+      <SendPanel
         owner={owner}
         channel={current}
         selection={{ kind: 'producer', index: 0 }}
@@ -96,7 +96,7 @@ it.each([{ routeIds: undefined }, { routeIds: ['', '  '] }])(
           id="relay-inspector"
           selection={selection}
           renderSend={(onConfigureRoutes) => (
-            <ChannelOutboundMessage
+            <SendPanel
               onConfigureRoutes={onConfigureRoutes}
               owner="alice"
               channel={current}
@@ -340,7 +340,7 @@ it('retains ambiguous commits and offers status checks without a resend action',
 });
 it('does not offer initiated sends without capability confirmation', () => {
   render(
-    <ChannelOutboundMessage
+    <SendPanel
       owner="alice"
       channel={channel}
       selection={{ kind: 'producer', index: 0 }}

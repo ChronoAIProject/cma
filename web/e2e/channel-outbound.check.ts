@@ -47,15 +47,17 @@ for (const width of [390, 1600]) {
             body: request.postDataJSON(),
           });
           if (path === base && method === 'POST') {
-            const id = ['original-delivery', 'separate-delivery', 'expired-delivery'][
-              calls.filter((call) => call.path === base).length - 1
-            ];
+            const id = [
+              'original-delivery',
+              'separate-delivery',
+              'expired-delivery',
+              'keyboard-delivery',
+            ][calls.filter((call) => call.path === base).length - 1];
             if (!id) throw new Error('Unexpected new delivery');
             return route.fulfill({ status: 201, json: receipt(id, 'prepared') });
           }
           const id = path.slice(base.length + 1).split('/')[0]!;
-          if (id === 'expired-delivery' && method === 'DELETE')
-            return route.fulfill({ json: receipt(id, 'cancelled') });
+          if (method === 'DELETE') return route.fulfill({ json: receipt(id, 'cancelled') });
           if (id === 'expired-delivery' && method === 'POST' && path.endsWith('/send'))
             return route.fulfill({ status: 410, json: { detail: 'outbound_preparation_expired' } });
           if (
@@ -382,11 +384,10 @@ for (const width of [390, 1600]) {
       const newMessage = composer.getByRole('button', { name: 'New message', exact: true });
       await newMessage.press('Enter');
       const producerDialog = page.getByRole('complementary', { name: 'Telegram', exact: true });
-      await expect(
-        producerDialog.getByRole('heading', { name: 'Telegram', exact: true }),
-      ).toBeFocused();
-      await expect(composer.getByLabel('Message text')).toBeEditable();
-      await expect(composer.getByLabel('Message text')).toHaveValue('');
+      const message = producerDialog.getByRole('textbox', { name: 'Message text' });
+      await expect(message).toBeFocused();
+      await expect(message).toBeEditable();
+      await expect(message).toHaveValue('');
       await expect(composer.getByRole('button', { name: 'Saved destination' })).toHaveText(
         'telegram-team-route',
       );
@@ -394,7 +395,26 @@ for (const width of [390, 1600]) {
       await expect(composer.getByRole('group', { name: 'Attachment 1', exact: true })).toHaveCount(
         0,
       );
-      expect(calls).toHaveLength(10);
+      await message.fill('Synthetic cancelled keyboard preview');
+      await composer.getByRole('button', { name: 'Review message' }).click();
+      await composer.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+      await expect(composer.getByText('Cancelled before sending.')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(newMessage).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(message).toBeFocused();
+      await expect(message).toBeInViewport();
+      await expect(message).toHaveValue('');
+      await page.keyboard.press('Tab');
+      await expect(addAttachment).toBeFocused();
+      expect(calls.slice(10)).toMatchObject([
+        {
+          method: 'POST',
+          path: base,
+          body: { source_id: 'relay_telegram', route_id: 'telegram-team-route' },
+        },
+        { method: 'DELETE', path: `${base}/keyboard-delivery` },
+      ]);
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
     });

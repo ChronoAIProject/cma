@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { channelCapabilities, teamChannel } from '../../build/fixtures/eventGateway';
 import { ChannelStudio } from './studio/ChannelStudio';
 import { Inspector } from './studio/Inspector';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 import { newChannelDraft, type Fields } from './channelForm/model';
 import { fixtureProfile } from './channelForm/model.fixtures';
@@ -127,7 +127,7 @@ it.each([true, false])(
             id="review-drawer"
             sendAvailable={available}
             renderSend={(onConfigureRoutes) => (
-              <ChannelOutboundMessage
+              <SendPanel
                 onConfigureRoutes={onConfigureRoutes}
                 owner="fixture-owner"
                 channel={relay}

@@ -7,7 +7,7 @@ import type { Channel } from './channelTypes';
 import { ChannelMap } from './ChannelMap';
 import { Inspector } from './studio/Inspector';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import {
   channelNodes,
   currentSelection,
@@ -120,7 +120,7 @@ export function AddressedChannel({
       renderSend={
         editable
           ? (onConfigureRoutes) => (
-              <ChannelOutboundMessage
+              <SendPanel
                 onConfigureRoutes={onConfigureRoutes}
                 writable={writable}
                 owner={session.subject}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Channel } from './channelTypes';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import { SendPanel } from './studio/SendPanel';
 import type { ChannelSelection } from './channelTopology';
 import {
   outboundRecoveryKey,
@@ -44,7 +44,7 @@ function view(owner = 'alice', record = 'record', enabled = true, denied = vi.fn
         } as RelayDiscovery
       }
     >
-      <ChannelOutboundMessage
+      <SendPanel
         owner={owner}
         channel={{ ...channel, record_id: record }}
         selection={{ kind: 'producer', index: 0 }}
@@ -196,6 +196,31 @@ it('isolates previous receipts across owners and channel records and keeps reads
   ).toBe(true);
 });
 
+it.each([
+  ['cancelled', null, false],
+  ['prepared', null, false],
+  ['committed', { outcome: 'unknown' }, true],
+] as const)(
+  'keeps a %s outbound receipt out of consumer inspectors',
+  (status, delivery, uncertain) => {
+    storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+      draft: intent.draft,
+      receipt: { delivery_id: 'delivery', route_id: 'route', status, delivery },
+      uncertain,
+    });
+    const inspector = (selection: ChannelSelection) => (
+      <SendPanel owner="alice" channel={channel} selection={selection} denied={vi.fn()} />
+    );
+    const composer = () => screen.queryByRole('region', { name: 'Send to saved destination' });
+    const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+    expect(composer()).toBeVisible();
+    rerender(inspector({ kind: 'consumer', id: 'reviewer' }));
+    expect(composer()).toBeNull();
+    rerender(inspector({ kind: 'channel' }));
+    expect(composer()).toBeVisible();
+  },
+);
+
 it('shows a retained receipt on its producer and keeps channel recovery when the producer is removed', () => {
   const onOpenProducer = vi.fn();
   storeOutboundIntent(outboundStorageKey('alice', 'record'), {
@@ -219,7 +244,7 @@ it('shows a retained receipt on its producer and keeps channel recovery when the
         { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
       }
     >
-      <ChannelOutboundMessage
+      <SendPanel
         owner="alice"
         channel={selectedChannel}
         selection={selection}
@@ -254,36 +279,6 @@ it('shows a retained receipt on its producer and keeps channel recovery when the
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBeNull();
 });
 
-it.each([
-  ['cancelled', null, false],
-  ['prepared', null, false],
-  ['committed', { outcome: 'unknown' }, true],
-] as const)(
-  'keeps a %s outbound receipt out of consumer inspectors',
-  (status, delivery, uncertain) => {
-    storeOutboundIntent(outboundStorageKey('alice', 'record'), {
-      draft: intent.draft,
-      receipt: { delivery_id: 'delivery', route_id: 'route', status, delivery },
-      uncertain,
-    });
-    const inspector = (selection: ChannelSelection) => (
-      <ChannelOutboundMessage
-        owner="alice"
-        channel={channel}
-        selection={selection}
-        denied={vi.fn()}
-      />
-    );
-    const composer = () => screen.queryByRole('region', { name: 'Send to saved destination' });
-    const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
-    expect(composer()).toBeVisible();
-    rerender(inspector({ kind: 'consumer', id: 'reviewer' }));
-    expect(composer()).toBeNull();
-    rerender(inspector({ kind: 'channel' }));
-    expect(composer()).toBeVisible();
-  },
-);
-
 it('opens the receipt’s saved producer when starting a new message from channel settings', () => {
   const key = outboundStorageKey('alice', 'record');
   storeOutboundIntent(key, {
@@ -298,7 +293,7 @@ it('opens the receipt’s saved producer when starting a new message from channe
         { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
       }
     >
-      <ChannelOutboundMessage
+      <SendPanel
         owner="alice"
         channel={channel}
         selection={{ kind: 'channel' }}

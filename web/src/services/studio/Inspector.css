@@ -3,7 +3,8 @@
   scroll-margin-top: 24px;
   outline: none;
 }
-.channel-inspector__test > p {
+.channel-inspector__test > p,
+.studio-send > p {
   margin: 8px 0 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
@@ -33,7 +34,8 @@
 .channel-inspector__ids {
   list-style-position: inside;
 }
-.channel-inspector__test {
+.channel-inspector__test,
+.studio-send {
   margin-top: 24px;
   padding-top: 20px;
   border-top: 1px solid var(--dsw-alias-border-l2);
@@ -41,7 +43,10 @@
 .channel-inspector__test > .button {
   margin-block: 12px;
 }
-.channel-outbound-preview {
+.studio-send .channel-field-hint {
+  overflow-wrap: anywhere;
+}
+.studio-send__preview {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

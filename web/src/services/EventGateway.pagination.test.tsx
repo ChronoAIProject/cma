@@ -12,7 +12,7 @@ vi.mock('./DeliveryFlow', async () => ({
 // Keep the selected channel's map and editor. Omit auxiliary panels in this fixture.
 vi.mock('./GatewayWelcome', () => ({ GatewayWelcome: () => null }));
 vi.mock('./ChannelActivity', () => ({ ChannelActivityView: () => null }));
-vi.mock('./ChannelOutboundMessage', () => ({ ChannelOutboundMessage: () => null }));
+vi.mock('./studio/SendPanel', () => ({ SendPanel: () => null }));
 vi.mock('./ProfileRevisionPanel', () => ({ ProfileRevisionPanel: () => null }));
 
 const session = {
