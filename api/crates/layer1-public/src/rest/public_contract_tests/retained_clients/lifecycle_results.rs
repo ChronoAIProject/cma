@@ -112,16 +112,20 @@ pub(super) fn apply(release: &str, file: &str, corpus: &mut Corpus) -> usize {
                 .is_none());
             continue;
         }
-        if id == "sandbox-pause" {
-            case.response.body["lifecycle"]["operation"] = json!({
-                "op_id": "sbx_route:revision:1",
-                "op_kind": "pause_sandbox",
-                "phase": "executing"
-            });
-        }
+        // Admission records the provisioning lease, so creation reports that operation.
+        let (op_id, op_kind) = if id == "sandbox-create" {
+            ("create:$sandbox_id", "provision_sandbox")
+        } else {
+            ("sbx_route:revision:1", "pause_sandbox")
+        };
+        case.response.body["lifecycle"]["operation"] = json!({
+            "op_id": op_id,
+            "op_kind": op_kind,
+            "phase": "executing"
+        });
         case.response.body["lifecycle"]["result"] = json!({
             "state": "in_progress",
-            "operation_id": if id == "sandbox-create" { "$sandbox_id:create:$sandbox_created" } else { "sbx_route:revision:1" },
+            "operation_id": op_id,
             "started_at": "2026-09-05T00:00:00Z",
             "result_due_at": "2026-09-05T00:01:30Z",
             "continuing": true, "actions": ["observe"], "retry_after_seconds": 5
@@ -160,8 +164,8 @@ fn retained_addition_preserves_all_frozen_fields_and_refuses_changed_lifecycle()
             ) {
                 let lifecycle = case.response.body["lifecycle"].as_object_mut().unwrap();
                 lifecycle.remove("result").unwrap();
+                lifecycle.remove("operation").unwrap();
                 if case.id == "sandbox-delete" {
-                    lifecycle.remove("operation").unwrap();
                     case.captures.remove("retire_due").unwrap();
                     case.captures.remove("retire_operation_id").unwrap();
                 } else {
