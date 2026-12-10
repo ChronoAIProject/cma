@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { openDelivery, setupHtmlPreview } from './html-preview-fixtures';
 
@@ -85,4 +86,98 @@ test('the emitted shell authorizes its exact renderer bytes', async ({ request }
   expect(script).toBeTruthy();
   expect(html).toContain(`'sha256-${createHash('sha256').update(script!).digest('base64')}'`);
   expect(html).not.toContain("'unsafe-inline'");
+});
+
+test('names the SVG graphic and blocks requests from matching role selectors', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  let requests = 0;
+  const receiver = createServer((_request, response) => {
+    requests++;
+    response.writeHead(204).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    receiver.once('error', reject);
+    receiver.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = receiver.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback receiver.');
+    const probe = `http://127.0.0.1:${address.port}/chart`;
+    const chart = `<svg role="img" width="80" height="60">
+      <title>Revenue</title><desc>Revenue by quarter</desc>
+      <circle cx="40" cy="30" r="20" fill="#167e61"/>
+    </svg>`;
+    const filteredChart = `<style>
+      svg[role="img"] { background-image: url(${probe}); color: rgb(12, 34, 56); }
+      svg[role="img"] circle { fill: url(${probe}#paint) #167e61; }
+      </style>
+      ${chart.replace('<svg role="img"', '<svg role="img" onload="document.body.dataset.chartHandlerRan = true"')}`;
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (event) => {
+        if (event.effectiveDirective === 'img-src')
+          document.documentElement.setAttribute('data-chart-img-blocked', 'true');
+      });
+    });
+    await setupHtmlPreview(page, baseURL!, [
+      [
+        'chart.html',
+        Buffer.from(
+          `<style>svg { display: block; }</style>${chart}${chart.replace(' role="img"', '')}`,
+        ),
+      ],
+      ['filtered-chart.html', Buffer.from(filteredChart)],
+    ]);
+    await page.goto('/agents/agt_contract');
+    await openDelivery(page, 'chart.html');
+    const panel = page.getByRole('complementary', { name: 'Deliverable preview' });
+    const frame = panel.frameLocator('iframe');
+    const graphic = frame
+      .getByRole('img', { name: 'Revenue' })
+      .and(frame.locator('svg[role="img"]'));
+    await expect(graphic).toBeVisible();
+    await expect(graphic.locator('desc')).toHaveText('Revenue by quarter');
+    const centers = await frame.locator('svg').evaluateAll((charts) =>
+      charts.map((chart) => {
+        const { x, y, width, height } = chart.getBoundingClientRect();
+        return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+      }),
+    );
+    const png = (await panel.locator('iframe').screenshot({ scale: 'css' })).toString('base64');
+    const pixels = await page.evaluate(
+      async ({ png, centers }) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        return centers.map(({ x, y }) =>
+          [...context.getImageData(x + 1, y + 1, 1, 1).data].slice(0, 3),
+        );
+      },
+      { png, centers },
+    );
+    expect(pixels).toEqual([
+      [22, 126, 97],
+      [22, 126, 97],
+    ]);
+    await expect(panel.getByText(warning)).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Close preview' }).click();
+
+    await openDelivery(page, 'filtered-chart.html');
+    await expect(graphic).toBeVisible();
+    await expect(graphic).toHaveCSS('color', 'rgb(12, 34, 56)');
+    if (browserName === 'chromium')
+      await expect(frame.locator('html')).toHaveAttribute('data-chart-img-blocked', 'true');
+    await expect(frame.locator('[onload], [data-chart-handler-ran]')).toHaveCount(0);
+    await expect(panel.getByText(warning)).toBeVisible();
+    expect(requests).toBe(0);
+  } finally {
+    await new Promise<void>((resolve) => receiver.close(() => resolve()));
+  }
 });

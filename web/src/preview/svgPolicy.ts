@@ -10,7 +10,7 @@ const text =
   'x y dx dy font-family font-size font-style font-weight text-anchor dominant-baseline textLength lengthAdjust letter-spacing word-spacing';
 const inheritance = 'gradientUnits gradientTransform spreadMethod href xlink:href';
 const extras = {
-  svg: 'x y width height viewBox preserveAspectRatio',
+  svg: 'x y width height viewBox preserveAspectRatio role',
   g: '',
   path: 'd',
   rect: 'x y width height rx ry',
