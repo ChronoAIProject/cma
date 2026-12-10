@@ -99,6 +99,10 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
         ));
         let sibling_sentinel = fixture.live_sentinel("agent-sibling").await;
         let target_sentinel = fixture.live_sentinel("agent-target").await;
+        let sibling_worktree =
+            crate::worktree::expected_path(&fixture.config.home, "sibling", "agent-sibling");
+        let target_worktree =
+            crate::worktree::expected_path(&fixture.config.home, "target", "agent-target");
 
         if restart {
             // Simulate process loss with no durable Stop receipt.
@@ -123,6 +127,7 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
             WorkspaceBegin::Started(_)
         ));
         assert_eq!(std::fs::read(target_sentinel).unwrap(), b"writer alive");
+        assert!(target_worktree.is_dir());
         assert!(fixture
             .supervisor()
             .ensure_historical_workspace_removal_idle("target_id", "target")
@@ -141,6 +146,7 @@ async fn workspace_remove_recovery_preserves_open_agents_until_exact_close() {
         assert_eq!(receipt.request_sha256, request.request_sha256);
         assert_eq!(receipt.workspace_id, request.workspace_id);
         assert_eq!(std::fs::read(sibling_sentinel).unwrap(), b"writer alive");
+        assert!(sibling_worktree.is_dir());
         assert!(fixture
             .supervisor()
             .ensure_historical_workspace_removal_idle("sibling_id", "sibling")
@@ -415,12 +421,15 @@ impl WorkspaceFixture {
         );
     }
 
+    /// A fresh open spawns the Agent in its home while the worktree is still being
+    /// staged, so the writer's sentinel is in the home; the worktree must also exist.
     #[cfg(target_os = "linux")]
     async fn live_sentinel(&self, slot: &str) -> PathBuf {
         let agents = self.supervisor().agents.read().await;
         let process = agents.get(&AgentSlot::new(slot)).unwrap();
         assert!(!process.bridge.is_ended());
-        let sentinel = PathBuf::from(&process.launch.cwd).join("sentinel");
+        assert!(std::path::Path::new(&process.launch.cwd).is_dir());
+        let sentinel = PathBuf::from(&process.launch.home).join("sentinel");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"writer alive");
         sentinel
     }
@@ -465,8 +474,12 @@ pub(super) async fn exercise_linux_writer_boundary() {
     let sibling = fixture.initialize(2, '9', "sibling_id", "sibling").await;
     fixture.open(3, 'c', &target, "agent-target").await;
     fixture.open(3, 'd', &sibling, "agent-sibling").await;
-    let target_sentinel = fixture.live_sentinel("agent-target").await;
+    fixture.live_sentinel("agent-target").await;
     let sibling_sentinel = fixture.live_sentinel("agent-sibling").await;
+    let target_worktree =
+        crate::worktree::expected_path(&fixture.config.home, "target", "agent-target");
+    let sibling_worktree =
+        crate::worktree::expected_path(&fixture.config.home, "sibling", "agent-sibling");
     let (target_pid, sibling_pid) = {
         let agents = fixture.supervisor().agents.read().await;
         let pid = |slot| {
@@ -485,11 +498,13 @@ pub(super) async fn exercise_linux_writer_boundary() {
     assert_eq!(receipt.receipt.rt_op_id, "e".repeat(64));
     assert_eq!(receipt.receipt.workspace_id, "target_id");
     assert!(!fixture.config.home.join("target").exists());
-    assert!(!target_sentinel.exists());
+    // The Agent home is outside the workspace; removal deletes the target worktree.
+    assert!(!target_worktree.exists());
     assert!(fixture.supervisor().bridge("agent-target").await.is_none());
     let replay: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, request).await;
     assert_eq!(replay, receipt);
     assert_eq!(std::fs::read(sibling_sentinel).unwrap(), b"writer alive");
+    assert!(sibling_worktree.is_dir());
     fixture.live_sentinel("agent-sibling").await;
     let table = crate::writer_process::process_table().unwrap();
     assert!(!table.contains_key(&target_pid));
