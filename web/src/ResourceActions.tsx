@@ -68,13 +68,8 @@ export function useResourceActions(
     return request === undefined || request.accepted ? undefined : { request, restored: true };
   });
   const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
-  useAcceptedDeletionChecks(
-    client,
-    viewerId,
-    recheckEpoch,
-    !useIdentityUncertain(),
-    deletionRequests,
-  );
+  const verifiedEpoch = useIdentityUncertain() ? undefined : recheckEpoch;
+  useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests);
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
   const deletionStatusRef = useRef<HTMLButtonElement>(null);
   const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);

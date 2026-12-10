@@ -9,27 +9,29 @@ export function detailReadSource(client: CmaWebClient): CmaWebClient {
 }
 
 /** Share only pending reads inside one mounted identity scope; never cache authority. */
-export function coalesceDetailReads(client: CmaWebClient) {
+export function coalesceDetailReads(
+  client: CmaWebClient,
+  currentAuthority?: () => object | undefined,
+) {
   const controllers = new Set<AbortController>();
   const wrap = <T>(read: (id: string, options?: ReadOptions) => Promise<T>) => {
     const pending = new Map<
       string | symbol,
-      { controller: AbortController; result: Promise<T>; subscribers: number }
+      { authority?: object; controller: AbortController; result: Promise<T>; subscribers: number }
     >();
     return (id: string, options?: ReadOptions): Promise<T> => {
       const signal = options?.signal;
       if (signal?.aborted) return Promise.reject(signal.reason);
       // Bounds/cache options belong to this caller; only plain detail reads coalesce.
       const key = Object.keys(options ?? {}).some((field) => field !== 'signal') ? Symbol(id) : id;
+      const authority = currentAuthority?.();
       let entry = pending.get(key);
-      if (!entry) {
+      if (!entry || entry.authority !== authority) {
         const controller = createRequestCancellation();
         controllers.add(controller);
-        const result = Promise.resolve().then(() => {
-          controller.signal.throwIfAborted();
-          return read(id, { ...options, signal: controller.signal });
-        });
-        entry = { controller, result, subscribers: 0 };
+        // Capture the initiating caller's authority before yielding to another reader.
+        const result = (async () => read(id, { ...options, signal: controller.signal }))();
+        entry = { authority, controller, result, subscribers: 0 };
         pending.set(key, entry);
         const settled = entry;
         const clear = () => {

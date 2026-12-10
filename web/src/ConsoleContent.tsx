@@ -45,10 +45,7 @@ import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
-import {
-  withoutRetiredSandboxes,
-  type useDeletionNoticeReconciliation,
-} from './useDeletionNoticeReconciliation';
+import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
@@ -106,8 +103,8 @@ export function ConsoleContent({
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
   const usagePrincipal = useReportOwner(user.id, user.capabilities, authEpoch);
-  const { refresh: refreshNavigation, ...snapshot } = useNavigation(client);
-  const navigation = withoutRetiredSandboxes(snapshot, settlements);
+  const navigation = useNavigation(client);
+  const refreshNavigation = navigation.refresh;
   useEffect(refreshNavigation, [hierarchyRevision, refreshNavigation, settlements]);
   const refresh = useCallback(() => {
     refreshNavigation();
@@ -424,7 +421,8 @@ export function ConsoleContent({
                 onScope={setNavigationScope}
                 route={route}
                 viewerId={user.id}
-                navigation={{ ...navigation, refresh: refreshNavigation }}
+                navigation={navigation}
+                settledDeletions={settlements?.requests}
                 currentAgent={ready?.detail}
                 currentActivity={ready?.activityStatus}
                 currentTurnId={historyIncomplete ? undefined : ready?.conversation.latestTurnId}

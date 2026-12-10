@@ -1,14 +1,4 @@
-import type { DeleteAction, DeletionRequest } from './deletion';
-
-export function deletionTargetId(action: DeleteAction): string {
-  if (action.kind === 'delete_sandbox') return action.sandboxId;
-  if (action.kind === 'remove_workspace') return action.workspaceId;
-  return action.agentId;
-}
-
-export function deletionTargetKey(action: DeleteAction): string {
-  return `${action.kind}:${deletionTargetId(action)}`;
-}
+import type { DeletionRequest } from './deletion';
 
 export function deletionStorageKey(viewerId: string): string {
   return `cma:deletion:${viewerId}`;

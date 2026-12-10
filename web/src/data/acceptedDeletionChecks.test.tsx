@@ -31,7 +31,12 @@ function setup(
   const hook = renderHook(
     ({ viewerId, authEpoch, authorized, requests, source }) => {
       const observed = useDeletionNoticeReconciliation(source, viewerId, authEpoch, authorized);
-      useAcceptedDeletionChecks(observed.client, viewerId, authEpoch, authorized, requests);
+      useAcceptedDeletionChecks(
+        observed.client,
+        viewerId,
+        authorized ? authEpoch : undefined,
+        requests,
+      );
       return observed;
     },
     { initialProps: props, reactStrictMode },
@@ -60,29 +65,15 @@ it.each([
   { name: 'empty queue', requests: [] },
   { name: 'unconfirmed receipt', requests: [{ ...request, accepted: false }] },
 ])('starts no timers or reads with $name', async ({ requests }) => {
+  persistDeletion('other-owner', request);
   const { readSandbox } = setup(requests);
+  window.dispatchEvent(new Event('storage'));
   visibility(true);
   visibility(false);
   expect(vi.getTimerCount()).toBe(0);
   await advance(60_000);
   expect(readSandbox).not.toHaveBeenCalled();
-});
-
-it('retains a receipt on 404 and caps the retry delay until an authoritative read settles it', async () => {
-  const { readSandbox, result } = setup();
-  readSandbox.mockRejectedValue(new ApiError(404, 'Synthetic missing detail'));
-  for (const [index, delay] of [2000, 3000, 5000, 8000, 10_000, 10_000].entries()) {
-    await advance(delay - 1);
-    expect(readSandbox).toHaveBeenCalledTimes(index);
-    await advance(1);
-    expect(readSandbox).toHaveBeenCalledTimes(index + 1);
-    expect(restoreDeletions('owner')).toEqual([request]);
-  }
-  readSandbox.mockResolvedValue(sandboxFixture('retired'));
-  await advance(10_000);
-  expect(result.current.settlements?.requests).toEqual([request]);
-  expect(restoreDeletions('owner')).toEqual([]);
-  expect(vi.getTimerCount()).toBe(0);
+  expect(restoreDeletions('other-owner')).toEqual([request]);
 });
 
 it('pauses while hidden, cancels an in-flight check and wakes on visibility', async () => {
@@ -109,7 +100,7 @@ it('pauses while hidden, cancels an in-flight check and wakes on visibility', as
   expect(readSandbox).toHaveBeenCalledTimes(1);
   expect(restoreDeletions('owner')).toEqual([request]);
   visibility(false);
-  await advance(1);
+  await advance(3000);
   expect(readSandbox).toHaveBeenCalledTimes(2);
 });
 
@@ -136,17 +127,34 @@ it.each([401, 403])('stops further checks on a %i response', async (status) => {
   expect(result.current.settlements?.requests).toEqual([request]);
 });
 
-it('exhausts its retry budget even across visibility changes and fresh request arrays', async () => {
-  const { readSandbox, props, rerender } = setup();
-  for (let second = 0; second < 100; second++) {
+it('uses the exact five delays across rerenders and gives a replacement receipt a new check', async () => {
+  const { readSandbox, props, rerender, result } = setup();
+  readSandbox.mockRejectedValue(new ApiError(404, 'Synthetic missing detail'));
+  for (const [index, delay] of [2000, 3000, 5000, 8000, 10_000].entries()) {
     visibility(true);
     visibility(false);
     rerender({ ...props, requests: [request] });
-    await advance(1000);
+    await advance(delay - 1);
+    expect(readSandbox).toHaveBeenCalledTimes(index);
+    await advance(1);
+    expect(readSandbox).toHaveBeenCalledTimes(index + 1);
   }
-  expect(readSandbox).toHaveBeenCalledTimes(7);
-  expect(vi.getTimerCount()).toBe(0);
+  await advance(60_000);
+  expect(readSandbox).toHaveBeenCalledTimes(5);
+  expect(result.current.revision).toBe(0);
   expect(restoreDeletions('owner')).toEqual([request]);
+  expect(vi.getTimerCount()).toBe(0);
+
+  forgetDeletion('owner', request.key);
+  const replacement = { ...request, key: 'replacement-after-exhaustion' };
+  persistDeletion('owner', replacement);
+  readSandbox.mockResolvedValue(sandboxFixture('retired'));
+  rerender({ ...props, requests: [replacement] });
+  await advance(2000);
+  expect(result.current.settlements?.requests).toEqual([replacement]);
+  expect(restoreDeletions('owner')).toEqual([]);
+  expect(readSandbox).toHaveBeenCalledTimes(6);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('checks visibility again in the queued read before calling the source client', async () => {
@@ -194,19 +202,6 @@ it.each(['authorization', 'epoch', 'viewer', 'session', 'source', 'unmount'] as 
   },
 );
 
-it('ignores another viewer’s receipts across visibility and storage events', async () => {
-  persistDeletion('other-owner', request);
-  const { readSandbox } = setup([]);
-  visibility(true);
-  visibility(false);
-  window.dispatchEvent(new Event('storage'));
-  window.dispatchEvent(new Event('focus'));
-  await advance(60_000);
-  expect(readSandbox).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
-  expect(restoreDeletions('other-owner')).toEqual([request]);
-});
-
 it('starts no reads without authorization, even just before a queued send', async () => {
   const { readSandbox, props, rerender } = setup([request], {}, false);
   await advance(5000);
@@ -238,16 +233,6 @@ it.each(['epoch', 'source', 'viewer', 'authorization'] as const)(
     expect(otherRead).not.toHaveBeenCalled();
   },
 );
-
-it('keeps a 404 unsettled for the current viewer and leaves an identical foreign receipt alone', async () => {
-  persistDeletion('other-owner', request);
-  const { result, readSandbox } = setup();
-  readSandbox.mockRejectedValue(new ApiError(404, 'Synthetic detail unavailable'));
-  await advance(2000);
-  expect(result.current.revision).toBe(0);
-  expect(restoreDeletions('owner')).toEqual([request]);
-  expect(restoreDeletions('other-owner')).toEqual([request]);
-});
 
 it('requires exact terminal evidence for each of the three target kinds', async () => {
   const workspaceRequest: DeletionRequest = {
@@ -358,7 +343,7 @@ it('starts a fresh worker read after an epoch change with two UI subscribers sti
   const a = new AbortController();
   const first = client.readSandbox('sbx_1', { signal: a.signal }).catch(() => undefined);
   const second = client.readSandbox('sbx_1');
-  await act(async () => {});
+  await advance(2000);
   expect(readSandbox).toHaveBeenCalledOnce();
   const signal = readSandbox.mock.calls[0]?.[1]?.signal;
   rerender({ ...props, authEpoch: 2 });
@@ -419,44 +404,43 @@ it('stops before fetch if authority is revoked while the SDK awaits headers', as
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('bounds a large worklist and skips ambiguous, malformed and duplicated targets', async () => {
-  const large = Array.from({ length: 30 }, (_, index): DeletionRequest => ({
+it('checks a large worklist serially, skips invalid receipts and reaches the retired ninth target', async () => {
+  const receipts = Array.from({ length: 10 }, (_, index): DeletionRequest => ({
     ...request,
     key: `receipt-${index}`,
     action: { kind: 'delete_sandbox', sandboxId: `sbx_${index}` },
   }));
-  const { readSandbox, props, rerender } = setup([
-    { ...large[0]!, key: 'conflicting' },
+  const { readSandbox, props, rerender, result } = setup([
+    { ...receipts[0]!, key: 'conflicting' },
     { ...request, key: 'malformed', action: { kind: 'delete_sandbox', sandboxId: '../invalid' } },
-    ...large,
+    ...receipts,
   ]);
-  rerender({ ...props, requests: [...props.requests, ...large] });
-  await advance(2001);
-  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_2']);
-  await advance(100);
+  rerender({ ...props, requests: [...props.requests, ...receipts] });
+  const pending = deferred<ReturnType<typeof sandboxFixture>>();
+  readSandbox.mockImplementation(async (id) => ({
+    ...sandboxFixture(id === 'sbx_9' ? 'retired' : 'retiring'),
+    id,
+  }));
+  readSandbox.mockReturnValueOnce(pending.promise);
+  await advance(2200);
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1']);
+  await act(async () => pending.resolve(sandboxFixture('retiring')));
   expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(
-    large.slice(1, 9).map(({ key }) => key.replace('receipt-', 'sbx_')),
+    Array.from({ length: 9 }, (_, index) => `sbx_${index + 1}`),
   );
-  expect(restoreDeletions('owner')).toHaveLength(31);
+  expect(result.current.settlements?.requests).toEqual([receipts[9]]);
 });
 
-it('drops the last timer when its receipt is removed and starts for a newly accepted receipt', async () => {
-  const { readSandbox, props, rerender } = setup();
-  await advance(1000);
-  forgetDeletion('owner', request.key);
-  window.dispatchEvent(new Event('storage'));
-  expect(vi.getTimerCount()).toBe(0);
-  await advance(60_000);
-  expect(readSandbox).not.toHaveBeenCalled();
-  const next: DeletionRequest = {
-    ...request,
-    key: 'new-receipt',
-    action: { kind: 'delete_sandbox', sandboxId: 'sbx_new' },
-  };
-  persistDeletion('owner', next);
-  rerender({ ...props, requests: [next] });
+it('starts on first acceptance after mount and ignores a receipt removed during a wait', async () => {
+  const { readSandbox, props, rerender } = setup([]);
+  persistDeletion('owner', request);
+  rerender({ ...props, requests: [request] });
   await advance(2000);
-  expect(readSandbox).toHaveBeenCalledExactlyOnceWith('sbx_new', expect.any(Object));
+  expect(readSandbox).toHaveBeenCalledOnce();
+  forgetDeletion('owner', request.key);
+  await advance(60_000);
+  expect(readSandbox).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('keeps one worker across StrictMode and rerenders, then cancels it on unmount', async () => {
