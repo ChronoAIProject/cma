@@ -1,0 +1,66 @@
+name: "Cold bootstrap controls"
+on:
+  push:
+    branches: ["diag/cold-bootstrap-controls*"]
+permissions:
+  contents: "read"
+jobs:
+  tests:
+    name: "Cold parent and Agent contracts"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    defaults:
+      run:
+        shell: "bash"
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          persist-credentials: false
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        run: "sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo \"::warning::Backend capacity preparation unavailable\""
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          save-if: "false"
+      -
+        name: "Install pinned nextest"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+
+      -
+        name: "Cold publication and rollback"
+        env:
+          CI: "false"
+        working-directory: "."
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          script = Path(".github/scripts/mongo-contract-tests.sh")
+          source = script.read_text()
+          start = source.index("test_started=$SECONDS")
+          source = source[:start] + """cd "$repo_root/api"
+          cargo nextest run --locked -p cma --bin cma --run-ignored only --retries 0 --test-threads 1 --no-fail-fast -E 'test(~base_creation::bootstrap_agent::) or test(~b2_mongo_contracts::phase_c_identity::)' --success-output final
+          """
+          script.with_name("cold-bootstrap-proof.sh").write_text(source)
+          PYTHON
+          bash .github/scripts/cold-bootstrap-proof.sh --availability
