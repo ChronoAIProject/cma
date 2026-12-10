@@ -114,7 +114,7 @@ it('summarises service access read-only beside skills without duplicating compos
   }
   expect(panel.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_1?tab=access',
+    '/sandboxes/sbx_1?tab=tools',
   );
   expect(panel.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
     'Details',
@@ -221,7 +221,7 @@ describe('reaching the Sandbox page', () => {
         <AgentDetails detail={AGENT_DETAIL} open onOpenSandbox={onOpenSandbox} />
       </CmaClientProvider>,
     );
-  const address = () => window.location.pathname + window.location.search;
+  const address = () => window.location.pathname + window.location.search + window.location.hash;
   // Console's navigation pushes the bare Sandbox path, as the router does.
   const navigate = vi.fn(() => window.history.pushState(null, '', '/sandboxes/sbx_1'));
 
@@ -229,13 +229,13 @@ describe('reaching the Sandbox page', () => {
     draw(navigate);
     await userEvent.click(screen.getByRole('link', { name: 'Manage on Sandbox' }));
     expect(navigate).toHaveBeenCalledOnce();
-    expect(address()).toBe('/sandboxes/sbx_1?tab=access');
+    expect(address()).toBe('/sandboxes/sbx_1?tab=tools');
   });
 
   it('opens the Activity tab from Sandbox operation progress', async () => {
     draw(navigate);
     await userEvent.click(screen.getByRole('button', { name: 'Sandbox operation progress' }));
-    expect(address()).toBe('/sandboxes/sbx_1?tab=activity');
+    expect(address()).toBe('/sandboxes/sbx_1#progress');
   });
 
   it('leaves a modified click, or a drawer without navigation, to the browser', () => {

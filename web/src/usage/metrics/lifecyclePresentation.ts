@@ -1,5 +1,10 @@
 import type { UsageMetricLifecycle, UsageMetricRow, UsageMetricStatus } from '@cma/client';
 import { sandboxStatusPresentation } from '../../sandbox/presentation';
+import {
+  environmentOperationWord,
+  environmentStatusWord,
+  sandboxProgressCopy,
+} from '../../vocabulary/sandboxProgress';
 import type { StatusTone } from '../../vocabulary/status';
 
 const TRANSITIONAL_STATUSES: ReadonlySet<UsageMetricStatus> = new Set([
@@ -10,10 +15,8 @@ const TRANSITIONAL_STATUSES: ReadonlySet<UsageMetricStatus> = new Set([
   'retiring',
 ]);
 
-const UNAVAILABLE_NOTICE = 'Current lifecycle status could not be verified.';
-const STALE_NOTICE =
-  'Lifecycle status is from an earlier snapshot. Refresh to verify current state.';
-const PARKED_RUNTIME_UPDATE_NOTICE = 'A runtime update did not finish and needs attention.';
+const UNAVAILABLE_NOTICE = 'We couldn’t confirm the environment’s status. Refresh to check again.';
+const STALE_NOTICE = 'This is the last confirmed status. Refresh to check again.';
 
 export interface UsageRowStatusPresentation {
   readonly status?: UsageMetricStatus;
@@ -27,9 +30,9 @@ export interface UsageRowStatusPresentation {
 }
 
 const operationStatus = {
-  pause: 'pausing',
-  revive: 'reviving',
-  image_rotation: 'rotating',
+  pause: ['pausing', 'pause_sandbox'],
+  revive: ['reviving', 'revive_sandbox'],
+  image_rotation: ['rotating', 'update_sandbox_image'],
 } as const;
 
 function authoritativeStatus(status: UsageMetricStatus, lifecycle: UsageMetricLifecycle) {
@@ -39,7 +42,7 @@ function authoritativeStatus(status: UsageMetricStatus, lifecycle: UsageMetricLi
     status === 'retiring' ||
     status === 'retired'
     ? status
-    : operationStatus[purpose];
+    : operationStatus[purpose][0];
 }
 
 function unavailablePresentation(): UsageRowStatusPresentation {
@@ -64,25 +67,29 @@ export function usageRowStatusPresentation(
   const { lifecycle } = row;
   if (lifecycle?.availability === 'unavailable') return unavailablePresentation();
   if (lifecycle?.availability === 'authoritative') {
-    const status = authoritativeStatus(lifecycle.status ?? row.status, lifecycle);
+    const reportedStatus = lifecycle.status ?? row.status;
+    const status = authoritativeStatus(reportedStatus, lifecycle);
+    const purpose = lifecycle.operation_purpose;
     if (
       lifecycle.parked_runtime_update === true &&
-      (status === 'rotating' || status === 'reviving')
+      (reportedStatus === 'rotating' ||
+        reportedStatus === 'reviving' ||
+        (purpose === undefined && (status === 'active' || status === 'paused')))
     )
       return {
         status,
         group: 'needs_attention',
-        label: 'Runtime update needs attention',
+        label: sandboxProgressCopy.parkedStage,
         tone: 'error',
         available: true,
         stale: false,
-        detailNotice: PARKED_RUNTIME_UPDATE_NOTICE,
+        detailNotice: sandboxProgressCopy.parked,
       };
     const base = sandboxStatusPresentation({ status });
     if (options?.reportStale && base.group === 'changing') {
       return {
         ...base,
-        label: 'Status stale',
+        label: 'Last known status',
         tone: 'warning',
         available: true,
         stale: true,
@@ -91,6 +98,10 @@ export function usageRowStatusPresentation(
     }
     return {
       ...base,
+      label:
+        purpose !== undefined && base.group === 'changing'
+          ? environmentOperationWord(operationStatus[purpose][1])
+          : environmentStatusWord(status),
       available: true,
       stale: false,
     };
@@ -98,6 +109,7 @@ export function usageRowStatusPresentation(
   if (TRANSITIONAL_STATUSES.has(row.status)) return unavailablePresentation();
   return {
     ...sandboxStatusPresentation({ status: row.status }),
+    label: environmentStatusWord(row.status),
     available: true,
     stale: false,
   };

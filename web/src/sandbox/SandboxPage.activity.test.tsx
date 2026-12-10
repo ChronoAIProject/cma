@@ -16,11 +16,6 @@ const permissions: TreePermissions = {
   exportHistory: true,
 };
 
-/** A More actions row; its accessible name also carries any unavailable reason. */
-function menuItem(name: string) {
-  return screen.getByRole('menuitem', { name: new RegExp(`^${name}`) });
-}
-
 it.each(['active', 'paused'] as const)(
   'identifies simultaneous Agent transitions in a %s Sandbox',
   async (status) => {
@@ -54,7 +49,7 @@ it.each(['active', 'paused'] as const)(
       />,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+    if (status === 'active') fireEvent.click(await screen.findByText('Progress and history'));
     const rows = within(await screen.findByRole('region', { name: 'Recorded activity' }));
     expect(await rows.findByText('Agent one (agt_1): Paused')).toBeVisible();
     expect(rows.getByText('Agent two (agt_2): Paused')).toBeVisible();
@@ -63,7 +58,7 @@ it.each(['active', 'paused'] as const)(
 );
 
 it.each(['pausing', 'reviving', 'retiring'] as const)(
-  'reads %s activity only once the Activity tab is opened',
+  'reads %s activity in Overview and keeps a single observer on Machine',
   async (status) => {
     const readSandboxEvents = vi.fn(async () => []);
     render(
@@ -77,12 +72,10 @@ it.each(['pausing', 'reviving', 'retiring'] as const)(
         onNavigate={vi.fn()}
       />,
     );
-    const tab = await screen.findByRole('tab', { name: 'Activity' });
-    expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
-    expect(readSandboxEvents).not.toHaveBeenCalled();
-    fireEvent.click(tab);
-    expect(await screen.findByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
-    expect(readSandboxEvents).toHaveBeenCalled();
+    expect(await screen.findByRole('region', { name: 'Sandbox progress' })).toBeVisible();
+    expect(readSandboxEvents).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'Machine' }));
+    expect(readSandboxEvents).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -112,12 +105,11 @@ it('pages the complete Sandbox event timeline before displaying it', async () =>
       onNavigate={vi.fn()}
     />,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  const technical = menuItem('Technical details');
+  const progress = await screen.findByText('Progress and history');
   expect(readSandboxEvents).not.toHaveBeenCalled();
-  fireEvent.click(technical);
-  expect(await screen.findByText('Workspace created')).toBeInTheDocument();
-  expect(screen.getByText('Sandbox created')).toBeInTheDocument();
+  fireEvent.click(progress);
+  expect(await screen.findByText('Workspace added')).toBeInTheDocument();
+  expect(screen.getByText('Environment created')).toBeInTheDocument();
   expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1, 2]);
 });
 
@@ -138,13 +130,10 @@ it('fails closed for a nonadvancing Sandbox event page', async () => {
       onNavigate={vi.fn()}
     />,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-  fireEvent.click(menuItem('Technical details'));
-  const technical = await screen.findByRole('dialog', { name: 'Technical details' });
-  expect(await within(technical).findByRole('alert')).toHaveTextContent(
-    'Sandbox events did not advance.',
-  );
-  fireEvent.click(within(technical).getByRole('button', { name: 'Close' }));
+  const progress = await screen.findByText('Progress and history');
+  fireEvent.click(progress);
+  expect(await screen.findByText('Activity updates interrupted. Reconnecting.')).toBeVisible();
+  fireEvent.click(progress);
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(readSandboxEvents).toHaveBeenCalledTimes(2);
 });

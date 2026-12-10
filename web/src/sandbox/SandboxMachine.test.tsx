@@ -5,11 +5,11 @@ import { createRestWebClient } from '../api/rest';
 import { WIRE_SANDBOX_DETAIL, wireRevision } from '../test/rest';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
-import { SandboxOverview } from './SandboxOverview';
+import { SandboxMachine } from './SandboxMachine';
 import { useSandboxContents } from './useSandboxContents';
 import { sandboxFixture } from '../test/hierarchy';
 
-/** The Overview tab as the Sandbox page feeds it: from the shared contents read. */
+/** The Machine tab as the Sandbox page feeds it: from the shared contents read. */
 function Overview({
   client,
   sandbox,
@@ -23,7 +23,9 @@ function Overview({
     readEnabled: true,
   });
   return (
-    <SandboxOverview
+    <SandboxMachine
+      visible
+      directories={null}
       sandbox={sandbox}
       contents={contents}
       settings={settings}
@@ -104,7 +106,9 @@ it('retains the pinned revision fallback for older Sandbox detail responses', as
 it.each([undefined, false])('offers no enable action when Always on is %s', (alwaysOn) => {
   const change = vi.fn();
   render(
-    <SandboxOverview
+    <SandboxMachine
+      visible
+      directories={null}
       sandbox={{ ...sandboxFixture(), alwaysOn }}
       settingsLoaded
       busy={false}
@@ -124,7 +128,12 @@ it('only relinquishes an existing exception and shows the resulting state', asyn
   const change = vi.fn(async () => {});
   const props = { settingsLoaded: true, busy: false, onRetry: vi.fn(), onAlwaysOnChange: change };
   const view = render(
-    <SandboxOverview {...props} sandbox={{ ...sandboxFixture(), alwaysOn: true }} />,
+    <SandboxMachine
+      visible
+      directories={null}
+      {...props}
+      sandbox={{ ...sandboxFixture(), alwaysOn: true }}
+    />,
   );
   expect(
     screen.getByText(/An administrator approved Always on, so automatic pause skips this Sandbox/),
@@ -133,7 +142,14 @@ it('only relinquishes an existing exception and shows the resulting state', asyn
     fireEvent.click(screen.getByRole('button', { name: 'Turn off Always on' })),
   );
   expect(change).toHaveBeenCalledExactlyOnceWith(false);
-  view.rerender(<SandboxOverview {...props} sandbox={{ ...sandboxFixture(), alwaysOn: false }} />);
+  view.rerender(
+    <SandboxMachine
+      visible
+      directories={null}
+      {...props}
+      sandbox={{ ...sandboxFixture(), alwaysOn: false }}
+    />,
+  );
   expect(screen.queryByRole('button', { name: /Always on/ })).not.toBeInTheDocument();
 });
 
@@ -141,7 +157,9 @@ it.each([{ busy: true }, { stale: true }])(
   'blocks relinquishment while unavailable: %j',
   (state) => {
     render(
-      <SandboxOverview
+      <SandboxMachine
+        visible
+        directories={null}
         sandbox={{ ...sandboxFixture(), alwaysOn: true }}
         settingsLoaded
         busy={false}
@@ -156,7 +174,9 @@ it.each([{ busy: true }, { stale: true }])(
 
 it('keeps the exception visible and reports a failed relinquishment', async () => {
   render(
-    <SandboxOverview
+    <SandboxMachine
+      visible
+      directories={null}
       sandbox={{ ...sandboxFixture(), alwaysOn: true }}
       settingsLoaded
       busy={false}
@@ -180,7 +200,9 @@ it.each([
   'does not invite a new Agent to obtain live resources in a %s environment',
   (status, message) => {
     render(
-      <SandboxOverview
+      <SandboxMachine
+        visible
+        directories={null}
         sandbox={sandboxFixture(status)}
         settingsLoaded
         busy={false}

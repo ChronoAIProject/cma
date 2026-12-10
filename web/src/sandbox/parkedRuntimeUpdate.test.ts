@@ -163,7 +163,7 @@ it('groups a fresh inventory result without fetching details and preserves task 
   const base = parkedRuntimeResultFixture('paused');
   const groups = sandboxNavigation([base], (value) => value, 'all').groups;
   expect(groups.find((group) => group.id === 'needs_attention')?.items).toEqual([base]);
-  expect(groups.find((group) => group.id === 'changing')?.items).toEqual([]);
+  expect(groups.find((group) => group.id === 'changing')?.items).toBeUndefined();
   expect(sandboxNavigation([base], (value) => value, 'failed').visible).toEqual([base]);
   for (const [taskStatus, presentedStatus, label] of [
     ['completed', 'completed', 'Turn ended'],

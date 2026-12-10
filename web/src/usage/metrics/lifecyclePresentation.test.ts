@@ -12,7 +12,7 @@ function rowWith(status: UsageMetricStatus, lifecycle?: UsageMetricLifecycle): U
 }
 
 describe('usageRowStatusPresentation', () => {
-  it('maps parked image_rotation and parked revive to Runtime update needs attention', () => {
+  it('maps parked image_rotation and parked revive to Update needs attention', () => {
     const parkedRotation = usageRowStatusPresentation(
       rowWith('rotating', {
         availability: 'authoritative',
@@ -24,12 +24,12 @@ describe('usageRowStatusPresentation', () => {
     expect(parkedRotation).toMatchObject({
       status: 'rotating',
       group: 'needs_attention',
-      label: 'Runtime update needs attention',
+      label: 'Update needs attention',
       tone: 'error',
       available: true,
       stale: false,
     });
-    expect(parkedRotation.label).not.toBe('Updating runtime');
+    expect(parkedRotation.label).not.toBe('Updating environment');
     expect(parkedRotation.detailNotice).toBeTruthy();
 
     const parkedRevive = usageRowStatusPresentation(
@@ -43,13 +43,37 @@ describe('usageRowStatusPresentation', () => {
     expect(parkedRevive).toMatchObject({
       status: 'reviving',
       group: 'needs_attention',
-      label: 'Runtime update needs attention',
+      label: 'Update needs attention',
       tone: 'error',
       available: true,
       stale: false,
     });
     expect(parkedRevive.detailNotice).toBeTruthy();
   });
+
+  it.each(['active', 'paused'] as const)(
+    'keeps a settled parked %s update in attention',
+    (status) => {
+      const parked = {
+        availability: 'authoritative',
+        status,
+        parked_runtime_update: true,
+      } as const;
+      expect(usageRowStatusPresentation(rowWith(status, parked))).toMatchObject({
+        group: 'needs_attention',
+        label: 'Update needs attention',
+        tone: 'error',
+      });
+      expect(
+        usageRowStatusPresentation(
+          rowWith(status, {
+            ...parked,
+            operation_purpose: 'revive',
+          }),
+        ),
+      ).toMatchObject({ group: 'changing', label: 'Resuming environment', tone: 'active' });
+    },
+  );
 
   it('prefers authoritative lifecycle status over stale snapshot status', () => {
     const recovered = usageRowStatusPresentation(
@@ -61,7 +85,7 @@ describe('usageRowStatusPresentation', () => {
     expect(recovered).toMatchObject({
       status: 'active',
       group: 'live',
-      label: 'Live',
+      label: 'Running',
       tone: 'neutral',
       available: true,
       stale: false,
@@ -78,14 +102,14 @@ describe('usageRowStatusPresentation', () => {
     expect(parkedOverActive).toMatchObject({
       status: 'rotating',
       group: 'needs_attention',
-      label: 'Runtime update needs attention',
+      label: 'Update needs attention',
       tone: 'error',
       available: true,
       stale: false,
     });
   });
 
-  it('shows Updating runtime only for fresh authoritative active updates', () => {
+  it('shows Updating environment only for fresh authoritative active updates', () => {
     const activeUpdate = usageRowStatusPresentation(
       rowWith('rotating', {
         availability: 'authoritative',
@@ -97,7 +121,7 @@ describe('usageRowStatusPresentation', () => {
     expect(activeUpdate).toMatchObject({
       status: 'rotating',
       group: 'changing',
-      label: 'Updating runtime',
+      label: 'Updating environment',
       tone: 'active',
       available: true,
       stale: false,
@@ -133,7 +157,7 @@ describe('usageRowStatusPresentation', () => {
         tone: 'muted',
         available: false,
         stale: false,
-        detailNotice: 'Current lifecycle status could not be verified.',
+        detailNotice: 'We couldn’t confirm the environment’s status. Refresh to check again.',
       });
     }
   });
@@ -148,13 +172,13 @@ describe('usageRowStatusPresentation', () => {
         tone: 'muted',
         available: false,
         stale: false,
-        detailNotice: 'Current lifecycle status could not be verified.',
+        detailNotice: 'We couldn’t confirm the environment’s status. Refresh to check again.',
       });
     },
   );
 
   it.each([
-    ['active', 'Live', 'neutral', 'live'],
+    ['active', 'Running', 'neutral', 'live'],
     ['paused', 'Paused', 'muted', 'paused'],
     ['failed', 'Needs attention', 'error', 'needs_attention'],
     ['retired', 'Deleted', 'muted', 'hidden'],
@@ -172,7 +196,7 @@ describe('usageRowStatusPresentation', () => {
     },
   );
 
-  it('downgrades stale active transitions to Status stale while preserving settled states', () => {
+  it('downgrades stale active transitions to Last known status while preserving settled states', () => {
     const staleUpdate = usageRowStatusPresentation(
       rowWith('rotating', {
         availability: 'authoritative',
@@ -185,12 +209,11 @@ describe('usageRowStatusPresentation', () => {
     expect(staleUpdate).toMatchObject({
       status: 'rotating',
       group: 'changing',
-      label: 'Status stale',
+      label: 'Last known status',
       tone: 'warning',
       available: true,
       stale: true,
-      detailNotice:
-        'Lifecycle status is from an earlier snapshot. Refresh to verify current state.',
+      detailNotice: 'This is the last confirmed status. Refresh to check again.',
     });
 
     const staleParked = usageRowStatusPresentation(
@@ -202,14 +225,14 @@ describe('usageRowStatusPresentation', () => {
       }),
       { reportStale: true },
     );
-    expect(staleParked.label).toBe('Runtime update needs attention');
+    expect(staleParked.label).toBe('Update needs attention');
     expect(staleParked.stale).toBe(false);
 
     const staleActive = usageRowStatusPresentation(
       rowWith('active', { availability: 'authoritative', status: 'active' }),
       { reportStale: true },
     );
-    expect(staleActive.label).toBe('Live');
+    expect(staleActive.label).toBe('Running');
     expect(staleActive.stale).toBe(false);
   });
 });

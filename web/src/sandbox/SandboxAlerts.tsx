@@ -22,7 +22,7 @@ export function SandboxAlerts({
   readonly pollError: boolean;
   readonly stale: boolean;
   readonly heading: RefObject<HTMLHeadingElement | null>;
-  /** Opens the Activity tab; omitted while it is already open. */
+  /** Opens the Overview progress disclosure. */
   readonly onViewProgress?: () => void;
 }) {
   const progressButton = useCallback(
@@ -57,7 +57,7 @@ export function SandboxAlerts({
         <Presence>
           {failed && !sandboxRecoveryFailed(sandbox) ? (
             <Alert tone="error" title="Your sandbox needs attention.">
-              {sandbox.failure?.remediation ?? 'Open Technical details for the reported failure.'}
+              {sandbox.failure?.remediation ?? 'Review the environment details for the next step.'}
             </Alert>
           ) : null}
         </Presence>

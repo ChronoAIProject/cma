@@ -4,12 +4,16 @@ import type { SandboxDetail } from '../api/types';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient } from '../api/context';
 import { SandboxActivity } from './SandboxActivity';
-import { sandboxCheckpointCaptureHeld, sandboxLifecycleLabel } from './lifecycle';
+import { sandboxCheckpointCaptureHeld } from './lifecycle';
 import {
   sandboxCurrentOperationResult,
   sandboxHasParkedRuntimeUpdate,
 } from './parkedRuntimeUpdate';
-import { lifecycleStageCopy, sandboxProgressCopy as copy } from '../vocabulary/sandboxProgress';
+import {
+  environmentActivityLabel,
+  lifecycleStageCopy,
+  sandboxProgressCopy as copy,
+} from '../vocabulary/sandboxProgress';
 import './LifecycleProgress.css';
 
 export function elapsedDuration(startedAt: string, now: number): string | undefined {
@@ -28,12 +32,14 @@ export function LifecycleProgress({
   agentNames,
   stale = false,
   client: suppliedClient,
+  summaryRef,
 }: {
   readonly sandbox: SandboxDetail;
   readonly observedAt?: string;
   readonly agentNames?: ReadonlyMap<string, string>;
   readonly stale?: boolean;
   readonly client?: CmaWebClient;
+  readonly summaryRef?: (element: HTMLElement | null) => void;
 }) {
   const contextClient = useCmaClient();
   const client = suppliedClient ?? contextClient;
@@ -63,7 +69,14 @@ export function LifecycleProgress({
     if (sandbox.status === 'active' && !hasProviderPersistence) return null;
     return (
       <section className="lifecycle-progress" aria-label="Sandbox progress">
-        <p className="lifecycle-progress__stage">{sandboxLifecycleLabel(sandbox)}</p>
+        <p
+          id={summaryRef ? 'progress' : undefined}
+          ref={summaryRef}
+          tabIndex={summaryRef ? -1 : undefined}
+          className="lifecycle-progress__stage"
+        >
+          {environmentActivityLabel(sandbox)}
+        </p>
         {hasProviderPersistence ? <p>{copy.savedHome}</p> : null}
         <SandboxActivity
           client={client}
@@ -79,7 +92,7 @@ export function LifecycleProgress({
   return (
     <section className="lifecycle-progress" aria-label="Sandbox progress">
       <p className="lifecycle-progress__stage" aria-live="polite">
-        {sandboxLifecycleLabel(sandbox)}
+        {environmentActivityLabel(sandbox)}
       </p>
       <p>{parked ? copy.parked : stage?.detail}</p>
       <div className="lifecycle-progress__readings">
@@ -104,7 +117,9 @@ export function LifecycleProgress({
         parked={parked}
       />
       <details>
-        <summary>{copy.activity}</summary>
+        <summary id={summaryRef ? 'progress' : undefined} ref={summaryRef}>
+          {copy.activity}
+        </summary>
         {startedAt === undefined || !Number.isFinite(Date.parse(startedAt)) ? null : (
           <p>
             {copy.started}: <time dateTime={startedAt}>{new Date(startedAt).toLocaleString()}</time>

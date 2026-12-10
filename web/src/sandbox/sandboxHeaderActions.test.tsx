@@ -169,7 +169,7 @@ it('orders routine rows first and Delete Sandbox last behind a separator', () =>
     'new_agent',
     'new_workspace',
     'sharing',
-    'technical_details',
+    'machine',
     'separator',
     'delete_sandbox',
   ]);
@@ -188,7 +188,7 @@ it('lists Sharing only with current sharing authority and omits rows without per
         false,
       ),
     ),
-  ).toEqual(['technical_details']);
+  ).toEqual(['machine']);
 });
 
 it('keeps unavailable rows in place with the reason they are unavailable', () => {
@@ -198,7 +198,7 @@ it('keeps unavailable rows in place with the reason they are unavailable', () =>
       disabled: true,
       reason: 'Wait for the current Sandbox operation to finish.',
     });
-  expect(row(menu, 'technical_details')?.disabled).toBeUndefined();
+  expect(row(menu, 'machine')?.disabled).toBeUndefined();
   expect(
     row(
       sandboxHeaderMenu(sandboxFixture('retiring'), permissions, settled, false),

@@ -1,5 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { AgentDetail, SandboxDetail, SandboxProfileSettings } from '../api/types';
+import { SkillsSettings } from '../agent/SkillsSettings';
+import { agentDisplayTitle } from '../agent/presentation';
+import { REQUIRED_AGENT_SCOPES } from '../agent/requiredScopes';
+import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
+import type { ConnectionTarget } from '../connections/client';
 import { ScopeSettings } from '../agent/ScopeSettings';
 import { loadScopeUpdate } from '../agent/scopeUpdateStorage';
 import { Button } from '../ui/Button';
@@ -65,6 +70,12 @@ export function SandboxServiceReach({
   );
 }
 
+export function optionalSandboxServices(sandbox: SandboxDetail, contents?: SandboxContents) {
+  return (sandbox.nyxidServices ?? contents?.agents[0]?.reach)?.filter(
+    (id) => !isCodexConnection(id) && !REQUIRED_AGENT_SCOPES.some((required) => required === id),
+  );
+}
+
 const RUNNING = ['starting', 'ready', 'working', 'waiting_approval', 'paused'];
 
 /**
@@ -91,18 +102,18 @@ function scopeAgent(agents: readonly AgentDetail[], owner: string): AgentDetail 
 export function SandboxAccess({
   sandbox,
   contents,
-  settings,
   owner,
   active,
+  busy,
   onRetry,
 }: {
   readonly sandbox: SandboxDetail;
   readonly contents?: SandboxContents;
-  readonly settings?: SandboxProfileSettings;
   /** The signed-in viewer, when they own this Sandbox. */
   readonly owner?: string;
   /** Whether the tab is on screen; the editor checks connections only then. */
   readonly active: boolean;
+  readonly busy?: boolean;
   readonly onRetry: () => void;
 }) {
   const candidate =
@@ -117,34 +128,113 @@ export function SandboxAccess({
   const hasAgents = contents?.workspaces.some((workspace) =>
     workspace.agents.some((row) => row.status !== 'deleted'),
   );
+  const optional = optionalSandboxServices(sandbox, contents);
+  const [showGitHub, setShowGitHub] = useState(false);
+  const githubTarget = useMemo<ConnectionTarget | undefined>(
+    () =>
+      agent === undefined
+        ? undefined
+        : {
+            type: 'agent_service_access',
+            id: agent.id,
+            services: [
+              ...new Set([
+                ...REQUIRED_AGENT_SCOPES,
+                ...agent.reach.filter((id) => !isCodexConnection(id)),
+              ]),
+            ],
+          },
+    [agent],
+  );
+  const canInspectGitHub = owner && githubTarget && optional?.includes('api-github');
   return (
-    <section className="sandbox-page__band" aria-label="Service access">
-      <h2>Service access</h2>
-      {owner !== undefined && agent !== undefined ? (
-        <div data-scope-editor="">
-          <ScopeSettings
-            key={`scope:${owner}:${agent.id}`}
-            detail={agent}
-            owner={owner}
-            active={active}
-          />
-        </div>
-      ) : (
-        <>
-          <p>These services are shared by all Agents in this Sandbox.</p>
-          <SandboxServiceReach sandbox={sandbox} contents={contents} settings={settings} />
-          {owner === undefined || contents === undefined ? null : contents.failed ? (
-            <p>
-              Service access could not be loaded.{' '}
-              <Button size="sm" onClick={onRetry}>
-                Try again
-              </Button>
-            </p>
-          ) : hasAgents ? null : (
-            <p>Service access can be changed once this Sandbox has an Agent.</p>
-          )}
-        </>
-      )}
-    </section>
+    <>
+      <section className="sandbox-page__band" aria-label="Authorized tools">
+        <h2>Authorized tools</h2>
+        {optional === undefined ? (
+          <p>Access not yet confirmed</p>
+        ) : optional.length ? (
+          <ul className="sandbox-page__references">
+            {optional.map((id) => (
+              <li key={id}>
+                <ReferenceLink kind="service" id={id} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No optional tools</p>
+        )}
+        {owner && agent ? (
+          <details className="sandbox-runtime-details" data-scope-editor="">
+            <summary>Add or remove tools</summary>
+            <ScopeSettings
+              key={`scope:${owner}:${agent.id}`}
+              detail={agent}
+              owner={owner}
+              active={active}
+            />
+          </details>
+        ) : owner && contents?.failed ? (
+          <p>
+            Service access could not be loaded.{' '}
+            <Button size="sm" onClick={onRetry}>
+              Try again
+            </Button>
+          </p>
+        ) : owner && contents && !hasAgents ? (
+          <p>Tool access can be changed once this environment has a task.</p>
+        ) : null}
+        {canInspectGitHub ? (
+          <>
+            <Button
+              size="sm"
+              aria-expanded={showGitHub}
+              onClick={() => setShowGitHub((open) => !open)}
+            >
+              {showGitHub ? 'Hide GitHub connections' : 'View GitHub connections'}
+            </Button>
+            {showGitHub && active ? (
+              <GitHubConnectionCard owner={owner} target={githubTarget} currentId={null} />
+            ) : null}
+          </>
+        ) : null}
+      </section>
+      <section className="sandbox-page__band" aria-label="Skills by workspace">
+        <h2>Skills by Workspace</h2>
+        {owner && contents === undefined ? <p>Loading workspaces…</p> : null}
+        {owner && contents?.failed ? <p>Some workspaces or tasks could not be loaded.</p> : null}
+        {!owner || (contents && !hasAgents && !contents.failed) ? (
+          <p>Skills are available for tasks in this environment.</p>
+        ) : null}
+        {owner
+          ? contents?.workspaces.map((workspace) => {
+              const tasks = contents.agents.filter(
+                (agent) => agent.workspace.id === workspace.id && agent.status !== 'deleted',
+              );
+              if (tasks.length === 0) return null;
+              return (
+                <section key={workspace.id} className="sandbox-page__workspace">
+                  <h3>{workspace.name}</h3>
+                  {tasks.map((agent) => {
+                    const title = agentDisplayTitle(agent);
+                    return (
+                      <section key={agent.id} aria-label={`Skills for ${title}`}>
+                        <h4>{title}</h4>
+                        <SkillsSettings
+                          agentId={agent.id}
+                          viewerId={owner}
+                          active={active}
+                          busy={!!busy || agent.status !== 'ready'}
+                          catalogDrawerFor={title}
+                        />
+                      </section>
+                    );
+                  })}
+                </section>
+              );
+            })
+          : null}
+      </section>
+    </>
   );
 }

@@ -64,7 +64,7 @@ it('uses the recorded start across remounts and clears preparation after activat
   first.unmount();
   const second = render(<LifecycleProgress sandbox={restoring('fencing_rollback')} />);
   expect(screen.getByText('Elapsed: 3m 0s')).toBeInTheDocument();
-  expect(screen.getByText('Rolling back the operation')).toBeInTheDocument();
+  expect(screen.getAllByText('Recovering environment')[0]).toBeInTheDocument();
   expect(screen.queryByText('Done')).not.toBeInTheDocument();
   second.rerender(<LifecycleProgress sandbox={sandboxFixture()} />);
   expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
@@ -92,9 +92,9 @@ it('does not leak unknown phases or infer completed stages from an unknown phase
 });
 
 it.each([
-  ['pausing', 'pause_sandbox', 'Pausing'],
-  ['provisioning', undefined, 'Provisioning'],
-  ['reviving', 'revive_sandbox', 'Resuming'],
+  ['pausing', 'pause_sandbox', 'Pausing environment'],
+  ['provisioning', undefined, 'Starting'],
+  ['reviving', 'revive_sandbox', 'Resuming environment'],
 ] as const)('describes background progress accurately when %s', (status, opKind, label) => {
   const sandbox = sandboxFixture(status);
   render(
@@ -110,7 +110,7 @@ it.each([
     />,
   );
   expect(screen.getAllByText(label)[0]).toBeVisible();
-  const background = screen.queryByText('This operation continues if you close this page.');
+  const background = screen.queryByText('This continues if you leave this page.');
   if (opKind) expect(background).toBeVisible();
   else expect(background).not.toBeInTheDocument();
   expect(
@@ -133,8 +133,8 @@ it('shows rollback without falsely completing the normal pause stages', async ()
       }}
     />,
   );
-  expect(screen.getByText('Rolling back the operation')).toBeInTheDocument();
-  expect(screen.getByText(/securing its retained state/)).toBeInTheDocument();
+  expect(screen.getAllByText('Recovering environment')[0]).toBeInTheDocument();
+  expect(screen.getByText(/returning to a safe state/)).toBeInTheDocument();
   expect(screen.queryByText('Done')).not.toBeInTheDocument();
   expect(screen.getAllByText('In progress')).toHaveLength(1);
   await act(async () => {});
@@ -168,7 +168,7 @@ it('retains the last stage during an outage, recovers and aborts on unmount', as
   expect(
     screen.queryByText(/Status updates interrupted/, { selector: ':not([aria-hidden="true"])' }),
   ).not.toBeInTheDocument();
-  expect(screen.getByText('Rolling back the operation')).toBeInTheDocument();
+  expect(screen.getAllByText('Recovering environment')[0]).toBeInTheDocument();
   expect(screen.queryByText('Done')).not.toBeInTheDocument();
   const signal = readSandbox.mock.calls.at(-1)?.[1].signal as AbortSignal;
   view.unmount();

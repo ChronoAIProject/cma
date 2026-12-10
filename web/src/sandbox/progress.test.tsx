@@ -63,7 +63,7 @@ it('renders server-provided remediation and keeps a fallback for older failure r
     />,
   );
   expect(screen.getByRole('alert')).toHaveTextContent(
-    'Review the selected profile before creating a replacement.',
+    'Review the environment details for the next step.',
   );
 });
 
@@ -148,22 +148,20 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   });
   expect(readSandboxEvents.mock.calls.map((call) => call[1].cursor)).toEqual([0, 1]);
   expect(
-    within(screen.getByRole('region', { name: 'Live activity' })).getByText('Sandbox created'),
+    within(screen.getByRole('region', { name: 'Live activity' })).getByText('Environment created'),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-  await act(async () =>
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Technical details' })),
-  );
+  await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Machine details' })));
+  expect(screen.getByRole('tabpanel', { name: 'Machine' })).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(
-    within(screen.getByRole('region', { name: 'Sandbox preparation' })).getByText(
-      'Preparing the Sandbox',
-    ),
-  ).toBeInTheDocument();
+    within(screen.getByRole('region', { name: 'Sandbox progress' })).getByText('Starting'),
+  ).toBeVisible();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1500);
   });
   expect(screen.getByText('Progress could not be refreshed. Reconnecting.')).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Sandbox preparation' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
@@ -174,7 +172,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   });
   expect(readSandbox).toHaveBeenCalledTimes(5);
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
-  expect(screen.queryByRole('region', { name: 'Sandbox preparation' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
   view.unmount();
 });
 

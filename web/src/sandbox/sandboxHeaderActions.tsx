@@ -46,7 +46,7 @@ export function sandboxCreateReason(
 }
 
 export type SandboxMenuAction =
-  'new_agent' | 'new_workspace' | 'sharing' | 'technical_details' | 'delete_sandbox';
+  'new_agent' | 'new_workspace' | 'sharing' | 'machine' | 'delete_sandbox';
 
 /**
  * The Sandbox header's More actions — the shared style contracts
@@ -86,8 +86,8 @@ export function sandboxHeaderMenu(
   if (sharingAllowed)
     entries.push({ id: 'sharing', label: 'Sharing', icon: <IconShareOutline16 /> });
   entries.push({
-    id: 'technical_details',
-    label: 'Technical details',
+    id: 'machine',
+    label: 'Machine details',
     icon: <IconSettingsOutline16 />,
   });
   if (permissions.deleteSandbox) {

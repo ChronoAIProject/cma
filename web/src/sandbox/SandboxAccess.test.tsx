@@ -65,6 +65,7 @@ it('edits the Sandbox-wide scope with the required services locked and saves thr
     agents: [{ ...AGENT_DETAIL, reach: [...baseline, 'storage'] }],
     failed: false,
   });
+  await userEvent.click(screen.getByText('Add or remove tools'));
   expect(screen.getByRole('group', { name: 'Agent key scope' })).toBeVisible();
   expect(
     screen.getByText('These services are shared by all Agents in this Sandbox.'),
@@ -88,6 +89,7 @@ it('edits the Sandbox-wide scope with the required services locked and saves thr
 
 it('matches the same Sandbox services with or without surrounding search whitespace', async () => {
   show({ workspaces: [workspaceFixture()], agents: [AGENT_DETAIL], failed: false });
+  await userEvent.click(screen.getByText('Add or remove tools'));
   await screen.findByRole('checkbox', { name: 'GitHub' });
 
   const search = screen.getByRole('textbox', { name: 'Search services' });
@@ -137,9 +139,9 @@ it('prefers a running Agent when none holds an update', async () => {
 it('lists effective access read-only and says how to enable changes without an Agent', () => {
   show({ workspaces: [{ ...workspaceFixture(), agents: [] }], agents: [], failed: false });
   expect(screen.queryByRole('group', { name: 'Agent key scope' })).not.toBeInTheDocument();
-  expect(screen.getByText('NyxID services')).toBeInTheDocument();
+  expect(screen.getByText('Authorized tools')).toBeInTheDocument();
   expect(
-    screen.getByText('Service access can be changed once this Sandbox has an Agent.'),
+    screen.getByText('Tool access can be changed once this environment has a task.'),
   ).toBeInTheDocument();
 });
 
@@ -161,7 +163,7 @@ it('waits quietly while Agents are still being read, and offers no editor to a n
     { notOwner: true },
   );
   expect(screen.queryByRole('group', { name: 'Agent key scope' })).not.toBeInTheDocument();
-  expect(screen.getByText('NyxID services')).toBeInTheDocument();
+  expect(screen.getByText('Authorized tools')).toBeInTheDocument();
 });
 
 it('keeps scope controls constrained to narrow containers while preserving paused Sandbox scope editing', async () => {
@@ -184,6 +186,7 @@ it('keeps scope controls constrained to narrow containers while preserving pause
     ],
     failed: false,
   });
+  await userEvent.click(screen.getByText('Add or remove tools'));
   expect(
     screen.getByText('The Sandbox is paused. Saved access will be applied when you resume it.'),
   ).toBeVisible();

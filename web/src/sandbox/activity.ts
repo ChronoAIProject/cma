@@ -1,4 +1,5 @@
 import type { AgentEvent, SandboxEvent } from '../api/types';
+import { environmentStatusWord } from '../vocabulary/sandboxProgress';
 import { eventLabel, statusLabel } from '../vocabulary/status';
 
 export const activityLimit = 100;
@@ -30,25 +31,6 @@ const statuses: Readonly<Record<string, string>> = {
   deleting: statusLabel('deleting'),
   deleted: 'Deleted',
 };
-const sandboxKinds = new Set([
-  'created',
-  'workspace_created',
-  'workspace_ready',
-  'workspace_failed',
-  'workspace_removed',
-  'worktree_created',
-  'worktree_removed',
-  'agent_created',
-  'agent_deleted',
-  'credential_changed',
-  'runtime_recovery_admitted',
-  'runtime_recovery_quiesced',
-  'revived',
-  'home_restored',
-  'rotated',
-  'failed',
-]);
-
 function known(values: Readonly<Record<string, string>>, key: unknown): string | undefined {
   return typeof key === 'string' && Object.hasOwn(values, key) ? values[key] : undefined;
 }
@@ -66,15 +48,22 @@ export function activityEntry(
     kind.type === 'status_changed' ||
     (source === 'sandbox' && kind.type === 'agent_status_changed')
   ) {
-    const label = known(statuses, kind.to);
+    const agentTransition = source === 'sandbox' && kind.type === 'agent_status_changed';
+    if (agentTransition && typeof kind.agent_id === 'string')
+      agentId = kind.agent_id.trim() || undefined;
+    const label =
+      source === 'sandbox' && !agentTransition
+        ? environmentStatusWord(kind.to)
+        : known(statuses, kind.to);
     if (label !== undefined) {
-      const agentTransition = source === 'sandbox' && kind.type === 'agent_status_changed';
-      if (agentTransition && typeof kind.agent_id === 'string')
-        agentId = kind.agent_id.trim() || undefined;
-      const subject = source === 'agent' || agentTransition ? 'Agent' : 'Sandbox';
-      message = agentId === undefined ? `${subject}: ${label}` : label;
-    }
-  } else if (source === 'sandbox' && sandboxKinds.has(kind.type)) {
+      message =
+        agentId !== undefined
+          ? label
+          : source === 'sandbox'
+            ? `${eventLabel(kind.type)} · ${label}`
+            : `Agent: ${label}`;
+    } else if (source === 'sandbox') message = eventLabel(kind.type);
+  } else if (source === 'sandbox') {
     message = eventLabel(kind.type);
   } else if (source === 'agent' && kind.type === 'deleted') {
     message = 'Agent deleted';
