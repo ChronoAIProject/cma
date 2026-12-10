@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readlinkSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+// One direction only: no module imported here imports this one back. An import
+// back would leave this entry module's top-level await unsettled, and Node
+// would end the probe before its handler ran.
+import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
+  requestHttp, responseJson } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
+import { assertPublicHomeSeed, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
 export const historicalChecks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization', 'credential-before-install-refused',
@@ -34,7 +40,6 @@ export const diagnosticStages = [
   'agent-home-helper-process', 'agent-home-helper-layout', 'agent-home-helper-targets',
   'agent-home-helper-target-read', 'agent-home-helper-target-mismatch',
 ];
-export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Repository harnesses call these by name: ps answers lock-owner liveness and
 // jq filters GitHub CLI output. Every runtime variant ships both on PATH.
@@ -88,36 +93,6 @@ export async function waitForWriterProgress(read, { timeoutMs = 5000, intervalMs
     await delay(intervalMs);
   }
   assert.fail('background writer did not advance before the deadline');
-}
-
-function homeSnapshot(root) {
-  const entries = [];
-  const visit = (relative) => {
-    const path = join(root, relative);
-    const stat = lstatSync(path);
-    const entry = { path: relative, mode: stat.mode };
-    if (stat.isDirectory()) {
-      entries.push({ ...entry, kind: 'directory' });
-      for (const child of readdirSync(path).sort()) visit(join(relative, child));
-    } else if (stat.isFile()) entries.push({ ...entry, kind: 'file', sha256: sha256(readFileSync(path)) });
-    else if (stat.isSymbolicLink()) entries.push({ ...entry, kind: 'symlink', target: readlinkSync(path) });
-    else assert.fail('sandbox home has an unsupported entry');
-  };
-  visit('');
-  return sha256(JSON.stringify(entries));
-}
-
-export function assertPublicHomeSeed(source) {
-  const pending = [source];
-  while (pending.length) {
-    const path = pending.pop();
-    const stat = lstatSync(path);
-    assert.ok(stat.isDirectory() || stat.isFile(), 'public home seed must contain only ordinary entries');
-    if (stat.isDirectory()) for (const child of readdirSync(path)) pending.push(join(path, child));
-  }
-  const skill = join(source, '.codex', 'skills', 'nyxid');
-  assert.deepEqual(readFileSync(join(skill, 'POST_INSTALL.md')), readFileSync(join(skill, 'references', 'post-install.md')));
-  assert.equal(homeSnapshot(join(skill, 'tools')), homeSnapshot(join(skill, 'scripts')));
 }
 
 function initializeEmptyVolume(onStage, fullHome = false) {
@@ -228,7 +203,7 @@ const operation = {
   restart: 'f6733c934d6213049fbdf30c1306344af45c5cf2e7c73d7140ddd07da906c715',
 };
 
-async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
+async function workspaceProof(base, token, runtime) {
   const envelope = { authority_fence: 2, provenance: { originating_fence: 2, runtime },
     request: { rt_op_id: operation.workspace,
       workspace: { workspace_id: 'release-probe-workspace', name: 'ci-batch',
@@ -273,7 +248,7 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   complete('slot-restart-retains-conversation');
 }
 
-async function slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete) {
+async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
   const shell = [
@@ -351,8 +326,6 @@ export async function probe(onStage = () => {}) {
   const token = process.env.CHRONO_RUNTIME_CONTROL_TOKEN;
   const homeIdentity = process.env.CHRONO_RUNTIME_HOME_IDENTITY;
   const base = 'http://127.0.0.1:9090';
-  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, assertReadiness, negotiatedStatus,
-    requestHttp, responseJson } = await import('./runtime-bootstrap-probe.mjs');
   assert.match(token, /^[0-9a-f]{64}$/);
   assert.match(homeIdentity, /^[A-Za-z0-9_-]{43}$/);
   let ready;
@@ -425,9 +398,9 @@ export async function probe(onStage = () => {}) {
   assertInstallReceipt(installed, request);
   assert.deepEqual(await bootstrap(), installed);
   complete('fenced-bootstrap-replay');
-  const workspace = await workspaceProof(base, token, runtime, requestHttp, responseJson);
+  const workspace = await workspaceProof(base, token, runtime);
   complete('workspace-replay-retains-files');
-  const slot = await slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete);
+  const slot = await slotProof(base, token, runtime, workspace, credential, complete);
   await githubProxyProbe(credential, async (fixture) => {
     const generation = fixture.custody_generation;
     const fence = generation + 1;

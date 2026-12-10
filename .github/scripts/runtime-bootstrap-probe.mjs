@@ -6,7 +6,7 @@ import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { assertPublicHomeSeed, sha256 } from './runtime-image-probe.mjs';
+import { assertPublicHomeSeed, sha256 } from './runtime-home-probe.mjs';
 
 const executable = '/usr/local/bin/layer4-runtime';
 export const historicalBootstrapChecks = [

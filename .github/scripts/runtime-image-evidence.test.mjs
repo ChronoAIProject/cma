@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './runtime-image-evidence-compat.test.mjs';
+import './runtime-image-probe-modules.test.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, symlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertAgentShellPath, checks as imageChecks, diagnosticStages, installedCodexVersion, localToolRunner, runtimeToolVersions, sha256 } from './runtime-image-probe.mjs';
-import { campaign, checks, combineProofs, evidenceSchema, evidenceScope, runtimeVersions, pins, profilePins, safeFailureStage, source, validateEvidence, validateImage } from './runtime-image-evidence.mjs';
+import { assertAgentShellPath, checks as imageChecks, diagnosticStages, installedCodexVersion, localToolRunner, runtimeToolVersions } from './runtime-image-probe.mjs';
+import { sha256 } from './runtime-home-probe.mjs';
+import { campaign, checks, combineProofs, evidenceSchema, evidenceScope, runtimeVersions, pins, probeModules, profilePins, safeFailureStage, source, validateEvidence, validateImage } from './runtime-image-evidence.mjs';
 import { assignmentDigest, assertAssignmentReceipt, assignRuntime, assertReadiness, validateLedgerStatus, bootstrapChecks, bootstrapStages, statusRequest, waitingEnvironment } from './runtime-bootstrap-probe.mjs';
 
 const commit = 'c'.repeat(40);
@@ -446,7 +448,7 @@ test('Omarchy profile uses the same native producer and its distinct image probe
       if (args[0] === 'create') {
         created = args;
         assert.ok(args.includes('--read-only'));
-        assert.ok(args.some(value => value.endsWith('/.github/scripts/runtime-image-probe.mjs,target=/opt/runtime-image-probe.mjs,readonly')));
+        for (const name of probeModules) assert.ok(args.some(value => value.endsWith(`/.github/scripts/${name},target=/opt/${name},readonly`)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_CONTROL_TOKEN=[a-f0-9]{64}$/.test(value)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_HOME_IDENTITY=[A-Za-z0-9_-]{43}$/.test(value)));
         return 'a'.repeat(64);
