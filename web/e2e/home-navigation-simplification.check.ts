@@ -50,11 +50,10 @@ function parked() {
   const boundary = new LocalStartup();
   boundary.sandbox = {
     ...boundary.sandbox,
-    status: 'rotating',
+    status: 'active',
     lifecycle: {
       pause: { allowed: false },
       revive: { allowed: false },
-      operation: { purpose: 'image_rotation', phase: 'conversation_reopen', started_at: localTime },
       result: {
         state: 'failed',
         code: 'runtime_update_parked',

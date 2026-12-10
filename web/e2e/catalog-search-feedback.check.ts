@@ -60,9 +60,9 @@ test('Operations shows consistent failure categories and keeps refresh focus', a
           seq: 1,
           appended_at: now,
           kind: {
-            type: 'work_step_failed',
-            step: { kind: 'run_install' },
-            failure: { class: 'retryable_transient', detail: 'Work step diagnostic' },
+            type: 'workspace_failed',
+            workspace_id: 'wks_route',
+            failure: { class: 'retryable_transient', detail: 'Workspace diagnostic' },
           },
         },
         {
@@ -84,7 +84,7 @@ test('Operations shows consistent failure categories and keeps refresh focus', a
   const modal = page.getByRole('dialog', { name: 'Sandbox details' });
   await expect(modal.getByText('Retryable failure', { exact: true })).toHaveCount(2);
   await expect(modal.getByText('Unknown failure category')).toBeVisible();
-  await expect(modal.getByText('Work step diagnostic')).toBeVisible();
+  await expect(modal.getByText('Workspace diagnostic')).toBeVisible();
   const ax = (await chromiumAXTree(page)).map((node) => node.name?.value);
   expect(ax).toContain('Retryable failure');
   expect(ax).toContain('Unknown failure category');

@@ -328,7 +328,9 @@ it('only checks receipts after the explicitly retried admission becomes uncertai
 
 it('keeps the submitted key and input pending when Responses reports a key conflict', async () => {
   const code = 'agent_command_key_conflict';
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(admissionConflict(code, 422));
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(admissionConflict(code, 422));
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
   journal.select(true);
   const onAccepted = vi.fn();

@@ -19,6 +19,14 @@ export async function newAgentRequestFixture(
     },
   };
   fixture.sandbox = { ...fixture.sandbox, status };
+  if (initial === 'fresh' && status === 'provisioning') {
+    // The fresh task can open during provisioning once its Sandbox reports admission.
+    fixture.sandbox.lifecycle = {
+      pause: { allowed: false },
+      revive: { allowed: false },
+      operation: { op_id: 'old-operation', op_kind: 'provision_sandbox', phase: 'executing' },
+    };
+  }
   await fixture.route(page, baseURL);
   await page.route(`${baseURL}/api/v2/ui/task-experience`, (route) =>
     route.fulfill({
