@@ -110,7 +110,7 @@ test('hides effective configuration from operators without settings capability',
   });
   await page.goto('/operations?tab=effective_config');
   await expect(page.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Effective configuration' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Platform settings' })).toHaveCount(0);
   await expect(page.getByText('No records to show in the retained history.')).toBeVisible();
   expect(snapshotRequests).toBe(0);
 });

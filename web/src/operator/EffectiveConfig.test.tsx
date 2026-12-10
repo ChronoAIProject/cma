@@ -18,7 +18,7 @@ describe('Effective configuration', () => {
     window.history.replaceState(null, '', '/operations?tab=effective_config');
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByRole('tab', { name: 'Activity', selected: true });
-    expect(screen.queryByRole('tab', { name: 'Effective configuration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
     expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
   });
 
