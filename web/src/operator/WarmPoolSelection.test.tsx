@@ -109,7 +109,8 @@ it('selects the runtime on Create when both slots are empty and reads the new de
   client.admin.configureWarmPool.mockResolvedValue(created);
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));
-  await user.click(screen.getByRole('button', { name: /Runtime/i }));
+  const create = screen.getByRole('button', { name: 'Save pool target' }).closest('form')!;
+  await user.click(within(create).getByRole('button', { name: /Runtime/i }));
   await user.click(screen.getByRole('option', { name: 'Shared desktop runtime' }));
   const form = within(screen.getByRole('button', { name: 'Save pool target' }).closest('form')!);
   fireEvent.change(form.getByLabelText('CPU (millicores)'), { target: { value: '3000' } });
@@ -122,4 +123,18 @@ it('selects the runtime on Create when both slots are empty and reads the new de
   const machine = within(screen.getByRole('region', { name: 'Shared desktop runtime' }));
   expect(await machine.findByText('New Agents use 3000 millicores / 8192 MiB.')).toBeVisible();
   expect(machine.getByRole('spinbutton', { name: /^Ready Sandbox target/ })).toBeEnabled();
+});
+
+it('withdraws Create when refreshing a previously empty slot fails', async () => {
+  const client = operatorClient();
+  const empty = { ...inventory, items: [disabled, desktop], default_selectable_pool_id: null };
+  client.admin.listWarmPools
+    .mockResolvedValueOnce(empty)
+    .mockRejectedValueOnce(new Error('offline'));
+  render(<WarmPools client={client} />);
+  expect(await screen.findByText('Configure a warm pool')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh pools' }));
+  await screen.findByText('Warm pools refresh failed.');
+  expect(screen.queryByText('Configure a warm pool')).toBeNull();
+  expect(client.admin.configureWarmPool).not.toHaveBeenCalled();
 });

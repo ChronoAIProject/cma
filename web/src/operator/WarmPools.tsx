@@ -14,18 +14,26 @@ import { WarmPoolCreate } from './WarmPoolCreate';
 import { WarmPoolRuntime } from './WarmPoolRuntime';
 import './WarmPools.css';
 
-function warmPoolRefreshSummary(list: WarmPoolList): string {
-  const active = list.items.filter(
+function selectablePool(list: WarmPoolList, machine: boolean): WarmPoolView | null | undefined {
+  if (!list.available) return undefined;
+  const id = machine ? list.machine_selectable_pool_id : list.default_selectable_pool_id;
+  if (id == null) return id;
+  return list.items.find(
     (pool) =>
-      pool.id ===
-      (pool.machine ? list.machine_selectable_pool_id : list.default_selectable_pool_id),
-  ).length;
-  if (
-    !list.available ||
-    list.default_selectable_pool_id === undefined ||
-    (list.machine_image && list.machine_selectable_pool_id === undefined)
-  )
+      pool.id === id &&
+      (pool.machine === true) === machine &&
+      pool.target_replicas > 0 &&
+      pool.status !== 'disabled' &&
+      !pool.retirement_status,
+  );
+}
+
+function warmPoolRefreshSummary(list: WarmPoolList): string {
+  const standard = selectablePool(list, false);
+  const machine = selectablePool(list, true);
+  if (standard === undefined || (list.machine_image && machine === undefined))
     return 'Warm pools updated. Active selection unavailable.';
+  const active = Number(Boolean(standard)) + Number(Boolean(machine));
   return `Warm pools updated (${active} active, ${list.items.length - active} previous).`;
 }
 
@@ -56,15 +64,17 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
       : refresh.busy
         ? refresh.pendingLabel
         : '';
+  const standard = data && error === null ? selectablePool(data, false) : undefined;
+  const machine = data && error === null ? selectablePool(data, true) : undefined;
   const emptyRuntimes = [];
-  if (data?.available && error === null) {
-    if (data.default_image && data.default_selectable_pool_id === null)
+  if (data) {
+    if (data.default_image && standard === null)
       emptyRuntimes.push({
         value: 'standard' as const,
         label: 'Standard runtime',
         image: data.default_image,
       });
-    if (data.machine_image && data.machine_selectable_pool_id === null)
+    if (data.machine_image && machine === null)
       emptyRuntimes.push({
         value: 'machine' as const,
         label: 'Shared desktop runtime',
@@ -126,10 +136,8 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             title="Standard runtime"
             currentLabel="Current runtime pools"
             image={data.default_image}
-            selectableId={data.default_selectable_pool_id}
-            available={data.available}
+            selected={standard}
             pools={data.items.filter((pool) => pool.machine !== true)}
-            empty="No warm pools configured for the current runtime."
             versions={data.runtime_versions}
             client={client}
             onChanged={changed}
@@ -138,10 +146,8 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
             title="Shared desktop runtime"
             currentLabel="Shared desktop pool"
             image={data.machine_image}
-            selectableId={data.machine_selectable_pool_id}
-            available={data.available}
+            selected={machine}
             pools={data.items.filter((pool) => pool.machine === true)}
-            empty="No shared desktop pool is recorded for this image yet."
             versions={data.runtime_versions}
             client={client}
             onChanged={changed}

@@ -77,9 +77,7 @@ describe('warm pool tables', () => {
       available: true,
     });
     render(<WarmPools client={client} />);
-    expect(
-      await screen.findByRole('cell', { name: /No warm pools configured for the current runtime/ }),
-    ).toBeVisible();
+    expect(await screen.findByRole('cell', { name: 'No active pool.' })).toBeVisible();
     const table = screen.getByRole('table', { name: 'Current runtime pools' });
     expect(within(table).getByRole('columnheader', { name: 'Provider target' })).toBeVisible();
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8);

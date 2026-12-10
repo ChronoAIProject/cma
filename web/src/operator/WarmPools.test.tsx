@@ -154,7 +154,7 @@ describe('native warm pool operations', () => {
           target_replicas: 0,
         },
       ],
-      default_selectable_pool_id: warmPool.id,
+      default_selectable_pool_id: null,
       default_cpu_millis: warmPool.cpu_millis,
       default_memory_mib: warmPool.memory_mib,
       default_image: warmPool.image,
@@ -166,9 +166,7 @@ describe('native warm pool operations', () => {
     expect(screen.getByRole('row', { name: /Warm pool/ })).toBeVisible();
     if (observation.error)
       expect(screen.getByText(observation.error)).toHaveAttribute('role', 'alert');
-    expect(
-      screen.getByText(/No warm pools configured for the current runtime/),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No active pool.')).toBeInTheDocument();
     expect(screen.queryByText('Used for new default-size Agents')).not.toBeInTheDocument();
   });
 
@@ -271,6 +269,7 @@ describe('native warm pool operations', () => {
       default_config_sha256: warmPool.config_sha256,
       default_image: warmPool.image,
       available: true,
+      machine_selectable_pool_id: null,
       ...config,
     });
     render(<WarmPools client={client} />);
@@ -283,9 +282,7 @@ describe('native warm pool operations', () => {
     expect(previous).toHaveTextContent(oldImage);
     expect(within(previous).queryByRole('button', { name: /^Update target/ })).toBeNull();
     if (config.machine_image) {
-      expect(
-        await screen.findByRole('cell', { name: /No shared desktop pool is recorded/ }),
-      ).toBeVisible();
+      expect(await screen.findByRole('cell', { name: 'No active pool.' })).toBeVisible();
     } else {
       expect(screen.queryByRole('table', { name: 'Shared desktop pool' })).toBeNull();
     }

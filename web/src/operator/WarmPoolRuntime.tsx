@@ -13,10 +13,8 @@ export function WarmPoolRuntime({
   title,
   currentLabel,
   image,
-  selectableId,
-  available,
+  selected,
   pools,
-  empty,
   versions,
   client,
   onChanged,
@@ -24,27 +22,19 @@ export function WarmPoolRuntime({
   readonly title: string;
   readonly currentLabel: string;
   readonly image: string | null | undefined;
-  readonly selectableId: string | null | undefined;
-  readonly available: boolean;
+  readonly selected: WarmPoolView | null | undefined;
   readonly pools: readonly WarmPoolView[];
-  readonly empty: string;
   readonly versions: WarmPoolList['runtime_versions'];
   readonly client: OperatorClient;
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
-  const selected = pools.find(
-    (pool) =>
-      pool.id === selectableId &&
-      pool.target_replicas > 0 &&
-      !pool.retirement_status &&
-      pool.status !== 'disabled',
-  );
   const displayedImage = selected?.image ?? image;
   const previous = pools.filter((pool) => pool !== selected);
   const actionablePrevious = previous.filter((pool) => !isDrainedHistoricalPool(pool));
   const drainedPrevious = previous.filter(isDrainedHistoricalPool);
-  const ready = available && selected?.observed ? selected.ready_replicas : null;
-  const previousNeedsAttention = actionablePrevious.length > 0;
+  const ready = selected?.observed ? selected.ready_replicas : null;
+  const previousNeedsAttention = selected !== undefined && actionablePrevious.length > 0;
+  const historyLabel = selected === undefined ? 'Recorded pools' : 'Pool history';
   const previousLabel = `${title} previous pools`;
   const retainedLabel = `${title} retained previous templates`;
   const versionFor = (image: string) =>
@@ -64,10 +54,6 @@ export function WarmPoolRuntime({
       )}
       {selected ? (
         <p className="operator-notice">New Agents use {warmPoolSizeLabel(selected)}.</p>
-      ) : image && available && selectableId === null ? (
-        <p className="operator-notice">No active pool.</p>
-      ) : image ? (
-        <p className="operator-notice">Active pool unknown.</p>
       ) : null}
       {selected && ready === 0 ? (
         <Alert tone="warning" title="No ready spare">
@@ -83,7 +69,7 @@ export function WarmPoolRuntime({
           placement="warm-pool-table"
           columns={warmPoolColumns(false)}
           actions="Actions"
-          empty={empty}
+          empty={selected === null ? 'No active pool.' : 'Active pool unknown.'}
         >
           {selected && (
             <WarmPoolRow
@@ -105,9 +91,9 @@ export function WarmPoolRuntime({
         </Alert>
       ) : null}
       {actionablePrevious.length > 0 ? (
-        <details className="warm-pool-create" open={previousNeedsAttention}>
-          <summary aria-label={`Pool history (${actionablePrevious.length}) — ${title}`}>
-            Pool history ({actionablePrevious.length})
+        <details className="warm-pool-create" open={actionablePrevious.length > 0}>
+          <summary aria-label={`${historyLabel} (${actionablePrevious.length}) — ${title}`}>
+            {historyLabel} ({actionablePrevious.length})
           </summary>
           <div className="warm-pool-list">
             <Table

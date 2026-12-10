@@ -109,7 +109,7 @@ describe('warm pool runtime sections', () => {
   it.each([
     [true, 0, true, 'No active pool'],
     [true, 3, false, 'Ready capacity unknown'],
-    [false, 3, true, 'Ready capacity unknown'],
+    [false, 3, true, 'Active pool unknown'],
   ])(
     'distinguishes disabled and unknown capacity (%s, %s, %s)',
     async (available, target, observed, text) => {
@@ -258,10 +258,8 @@ describe('warm pool runtime sections', () => {
         title="Custom runtime"
         currentLabel="Custom runtime pools"
         image={warmPool.image}
-        selectableId={null}
-        available
+        selected={null}
         pools={[{ ...warmPool, id: 'old-custom', current_runtime: false }]}
-        empty="No custom runtime pools."
         versions={undefined}
         client={client}
         onChanged={() => {}}
