@@ -317,9 +317,8 @@ function SkillsSettingsForm({
         })}
       </ul>
       {next ? (
-        <button
-          type="button"
-          className="agent-details__link"
+        <Button
+          size="sm"
           disabled={catalogState.phase !== 'ready'}
           onClick={(event) => {
             if (event.currentTarget === document.activeElement) recoverFocus(catalogSearch.current);
@@ -327,12 +326,12 @@ function SkillsSettingsForm({
           }}
         >
           More Ornn skills
-        </button>
+        </Button>
       ) : null}
     </div>
   );
   return (
-    <section className="agent-details__band agent-skills" aria-label="Agent skills">
+    <section className="agent-skills" aria-label="Agent skills">
       <h2>Skills</h2>
       {saved ? (
         saved.items.length ? (
@@ -386,26 +385,20 @@ function SkillsSettingsForm({
       {statusError ? (
         <div className="agent-skills__failure" role="alert">
           <p>{statusError}</p>
-          <button
-            type="button"
-            className="agent-details__link"
-            disabled={sending}
-            onClick={() => setReload((value) => value + 1)}
-          >
+          <Button size="sm" disabled={sending} onClick={() => setReload((value) => value + 1)}>
             Refresh skill status
-          </button>
+          </Button>
         </div>
       ) : null}
       {installError ? <p role="alert">{installError}</p> : null}
       {intent && !sending ? (
-        <button
-          type="button"
-          className="agent-details__link"
+        <Button
+          size="sm"
           disabled={busy || saved?.pending || !saved?.can_install}
           onClick={() => void install(intent.id, intent.version)}
         >
           Retry installation
-        </button>
+        </Button>
       ) : null}
       {catalogDrawerFor === undefined ? (
         <details className="agent-skills__add" open={catalogOpen || undefined}>

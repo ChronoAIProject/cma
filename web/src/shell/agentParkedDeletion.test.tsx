@@ -153,8 +153,7 @@ it('dispatches header deletion using the observed current parent and rejects a l
         undefined,
         { progressObservation: { sandbox: observed, stale: false } },
       )}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       onNavigate={vi.fn()}
       permissions={permissions}
       onAgentAction={onAction}

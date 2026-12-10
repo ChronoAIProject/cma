@@ -1,31 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
-import { agentClient, AGENT_DETAIL, AGENT_USAGE } from '../test/agent';
-import { AgentDetails } from './Details';
+import { agentClient, AGENT_USAGE } from '../test/agent';
 import { SessionSettings } from './SessionSettings';
-it('puts Sandbox identity, resources and key scope in Details and reads resources only while open', async () => {
-  const readAgentResources = vi.fn(() => new Promise<never>(() => {}));
-  const client = agentClient({ readAgentResources });
-  const draw = (open: boolean) => (
-    <CmaClientProvider client={client}>
-      <AgentDetails
-        detail={AGENT_DETAIL}
-        open={open}
-        availability={{ state: 'live', runtimeVersion: 'runtime' }}
-      />
-    </CmaClientProvider>
-  );
-  const view = render(draw(false));
-  await act(async () => {});
-  expect(readAgentResources).not.toHaveBeenCalled();
-  view.rerender(draw(true));
-  const machine = screen.getByRole('region', { name: 'Sandbox machine' });
-  expect(within(machine).getByText(AGENT_DETAIL.sandbox.id)).toBeVisible();
-  expect(within(machine).getByText('Agent key scope')).toBeVisible();
-  expect(within(machine).getByText('github')).toBeVisible();
-  await waitFor(() => expect(readAgentResources).toHaveBeenCalled());
-});
 it('shows the usage description in the expanded settings region', async () => {
   const client = agentClient({
     readAgentSettings: async () => ({

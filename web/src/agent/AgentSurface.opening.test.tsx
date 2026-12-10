@@ -71,8 +71,7 @@ it.each(['active', 'publication', 'previous'] as const)(
                 },
               },
             )}
-            detailsOpen={false}
-            onDetailsOpenChange={vi.fn()}
+
             onNavigate={vi.fn()}
           />
         </CmaClientProvider>
@@ -121,8 +120,7 @@ it.each([false, true])(
           workspace: workspaceFixture(),
           conversation,
         })}
-        detailsOpen={false}
-        onDetailsOpenChange={() => {}}
+
         onNavigate={() => {}}
       />
     );
@@ -172,8 +170,7 @@ it('keeps settings disabled while the initial message is queued and makes the dr
             turns: [],
           }),
         })}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     </CmaClientProvider>
@@ -217,8 +214,7 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
           workspace: workspaceFixture(),
           conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
         })}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     </CmaClientProvider>

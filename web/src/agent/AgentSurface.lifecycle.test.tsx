@@ -25,8 +25,7 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -100,8 +99,7 @@ it('retains usage and drafts across lifecycle changes without polling machine re
       <AgentSurface
         agentId="agt_1"
         controller={controller}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />
     );
@@ -165,8 +163,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
         <AgentSurface
           agentId="agt_1"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       );
@@ -185,7 +182,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       ['pausing', 'pause_sandbox', 'executing', 'Pausing'],
       ['pausing', 'pause_sandbox', 'fencing_rollback', 'Pausing'],
       ['reviving', 'revive_sandbox', 'executing', 'Resuming'],
-      ['rotating', 'update_sandbox_image', 'executing', 'Updating runtime'],
+      ['rotating', 'update_sandbox_image', 'executing', 'Updating environment'],
     ] as const) {
       // Exercise unchanged observations up to the maximum backoff before the
       // next phase. Assertions wait for its completed read within the bound.
@@ -236,7 +233,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
 
     unavailable = true;
     await observeNext();
-    expect(draft).toHaveAccessibleDescription(/Updating runtime/);
+    expect(draft).toHaveAccessibleDescription(/Updating environment/);
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     await observeNext();
     expect(draft).toHaveAccessibleDescription(/Reconnecting/);

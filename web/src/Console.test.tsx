@@ -96,7 +96,7 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
   expect(deleteSandbox).toHaveBeenCalledTimes(1);
 });
 
-it('keeps composer settings available while Details and tree navigation remain usable', async () => {
+it('keeps composer settings available while Environment and tree navigation remain usable', async () => {
   const onNavigate = vi.fn();
   const actor = userEvent.setup();
   render(
@@ -128,20 +128,13 @@ it('keeps composer settings available while Details and tree navigation remain u
   ).toHaveTextContent('gpt-6 High');
   expect(composer.getByLabelText('Permission mode')).toHaveTextContent('Autonomous');
   await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
-  await actor.click(screen.getByRole('button', { name: 'Show Agent details' }));
-  const panel = within(screen.getByRole('complementary', { name: 'Agent details' }));
-  expect(panel.queryByLabelText('Model')).not.toBeInTheDocument();
-  expect(panel.queryByLabelText(/Model and reasoning effort/)).not.toBeInTheDocument();
-  expect(panel.queryByLabelText('Reasoning effort')).not.toBeInTheDocument();
-  expect(panel.queryByLabelText('Permission mode')).not.toBeInTheDocument();
-  expect(panel.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
+  expect(screen.getByRole('menuitem', { name: 'Sandbox operation progress' })).toBeVisible();
+  expect(screen.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_1?tab=access',
+    '/sandboxes/sbx_1',
   );
-  expect(panel.getByRole('button', { name: 'Sandbox operation progress' })).toBeVisible();
-  expect(panel.queryByText('https://example.test/chrono-bot.git')).not.toBeInTheDocument();
-  expect(panel.queryByRole('heading', { name: 'Creation' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Close Agent details' }));
+  expect(screen.queryByRole('complementary', { name: 'Agent details' })).not.toBeInTheDocument();
+  await actor.keyboard('{Escape}');
   await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
   expect(screen.getByRole('menuitem', { name: 'Stop' })).toBeEnabled();
   expect(screen.getByRole('menuitem', { name: /^Delete / })).toHaveAttribute(

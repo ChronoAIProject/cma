@@ -44,8 +44,7 @@ it.each(['loading', 'unavailable'] as const)(
       <AgentSurface
         agentId="agt_1"
         controller={controls}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );
@@ -66,8 +65,7 @@ it.each(['loading', 'unavailable'] as const)(
       <AgentSurface
         agentId="agt_1"
         controller={{ ...controls, controlBaselineReady: false }}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
+
         onNavigate={vi.fn()}
       />,
     );

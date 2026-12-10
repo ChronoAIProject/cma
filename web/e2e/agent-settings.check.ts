@@ -294,10 +294,7 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
-  await page.getByRole('button', { name: 'Show Agent details' }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details' });
   const composer = page.getByRole('form', { name: 'Message Agent' });
-  await expect(details.getByRole('button', { name: 'Model', exact: true })).toHaveCount(0);
   await composer.getByRole('button', { name: /^Agent settings:/ }).click();
   const chip = composer.getByRole('button', { name: /^Model and reasoning effort/ });
   await expect(chip).toHaveText('GPT-6 High');
@@ -309,14 +306,14 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   await expect(chip).toHaveText('Fast model High');
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
-  // Service access is read-only in Details; the Sandbox's Tools & Skills tab edits it.
-  await expect(details.getByRole('list', { name: 'Services' }).getByRole('listitem')).toHaveCount(
-    3,
-  );
-  await expect(details.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /^Sandbox ·/ })).toHaveAttribute(
     'href',
-    '/sandboxes/sbx_route?tab=tools',
+    '/sandboxes/sbx_route',
   );
+  await page.getByRole('button', { name: 'More Agent actions' }).click();
+  await page.getByRole('menuitem', { name: /^Update skills/ }).click();
+  const details = page.getByRole('dialog', { name: 'Choose skills' });
+  await expect(details.getByRole('button', { name: 'Model', exact: true })).toHaveCount(0);
   // The catalogue is management detail behind a closed disclosure.
   await expect(details.getByRole('button', { name: 'Install Skill 0', exact: true })).toBeHidden();
   await details.getByText('Add skills', { exact: true }).click();
@@ -326,7 +323,9 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(details).toBeVisible();
-    await details.getByRole('heading', { name: 'Details', exact: true }).scrollIntoViewIfNeeded();
+    await details
+      .getByRole('heading', { name: 'Choose skills', exact: true })
+      .scrollIntoViewIfNeeded();
     // The panel is the one scroll region; the catalogue grows inside it.
     const list = details.getByRole('list', { name: 'Available Ornn skills', exact: true });
     expect(
@@ -335,9 +334,7 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
       ),
     ).toBe(true);
     expect(
-      await details
-        .locator('.agent-details__scroll')
-        .evaluate((el) => el.scrollHeight > el.clientHeight),
+      await details.locator('.modal__body').evaluate((el) => el.scrollHeight > el.clientHeight),
     ).toBe(true);
     expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await page.screenshot({
@@ -363,7 +360,7 @@ test('LOCAL composer and Details use model and skill catalogs in responsive cont
   expect(installs[0]?.body).toEqual({ id: 'skill-0', version: '1.2' });
   expect(installs[0]?.key).toBeTruthy();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Close Agent details' }).click();
+  await details.getByRole('button', { name: 'Close', exact: true }).click();
   let stops = 0;
   await page.route('**/api/v1/agents/agt_contract/stop', (route) => {
     stops++;

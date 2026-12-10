@@ -2,7 +2,6 @@ import { vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { CmaClientProvider } from '../api/context';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { AgentSidePanel } from './AgentSidePanel';
 import { AgentComputerObservation } from './environment/observation';
 import { environmentFixture } from './environmentReview.fixture';
@@ -39,7 +38,6 @@ export function computerFixture(overrides: Partial<CmaWebClient> = {}) {
   ]);
   const onOpenSandbox = vi.fn();
   const onClose = vi.fn();
-  const publicationScope = new ArtifactPublicationScope();
   const draw = (props: Partial<ComponentProps<typeof AgentSidePanel>> = {}) => (
     <CmaClientProvider client={client}>
       <AgentSidePanel
@@ -57,7 +55,6 @@ export function computerFixture(overrides: Partial<CmaWebClient> = {}) {
         onClose={onClose}
         onAccessChanged={vi.fn()}
         onOpenSandbox={onOpenSandbox}
-        publicationScope={publicationScope}
         {...props}
       />
     </CmaClientProvider>

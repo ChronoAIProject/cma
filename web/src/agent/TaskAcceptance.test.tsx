@@ -80,8 +80,6 @@ it('shows an unmet task after reopen and verifies only its exact turn and output
           turnId={conversation.latestTurnId}
           taskAcceptance={task}
           breadcrumb={[]}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
         />
         <aside aria-label="Tasks">
           {taskStateMeta(
@@ -150,8 +148,6 @@ it.each([
             turnId={turnId}
             taskAcceptance={task}
             breadcrumb={[]}
-            detailsOpen={false}
-            onDetailsOpenChange={() => {}}
           />
           <aside aria-label="Tasks">
             {taskStateMeta(

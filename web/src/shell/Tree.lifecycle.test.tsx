@@ -79,8 +79,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
             <AgentSurface
               agentId={route.agentId}
               controller={controller}
-              detailsOpen={false}
-              onDetailsOpenChange={vi.fn()}
+
               onNavigate={navigate}
             />
           ) : null}

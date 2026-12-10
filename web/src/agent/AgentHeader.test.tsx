@@ -24,8 +24,7 @@ function draw(overrides: Partial<Parameters<typeof AgentHeader>[0]> = {}) {
       title="Prove lemma 4.2"
       status="ready"
       breadcrumb={[]}
-      detailsOpen={false}
-      onDetailsOpenChange={vi.fn()}
+
       {...overrides}
     />
   );
@@ -34,9 +33,7 @@ function draw(overrides: Partial<Parameters<typeof AgentHeader>[0]> = {}) {
 it('shows the compact title immediately with no pin or hover strip', () => {
   render(draw());
   expect(screen.getByRole('heading', { level: 1, name: 'Prove lemma 4.2' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Show Agent details' })).toHaveTextContent(
-    'Prove lemma 4.2',
-  );
+  expect(screen.queryByRole('button', { name: /Agent details/i })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Pin header/ })).not.toBeInTheDocument();
   expect(document.querySelector('.agent-header__strip')).toBeNull();
 });
@@ -51,7 +48,7 @@ it('uses the recorded active start and clears the elapsed display when access is
     expect(container.querySelector('time')).toHaveAttribute('datetime', 'PT3S');
     act(() => vi.advanceTimersByTime(1000));
     expect(container.querySelector('time')).toHaveAttribute('datetime', 'PT4S');
-    rerender(draw({ detailsUnavailable: true, status: 'working' }));
+    rerender(draw({ accessUncertain: true, status: 'working' }));
     expect(container.querySelector('time')).toBeNull();
     expect(container.querySelector('.statedot__ping')).toBeNull();
   } finally {
@@ -67,14 +64,12 @@ it('keeps the heading focusable for arrival without opening the menu', () => {
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
-it('opens actions by keyboard and preserves navigation, Details and destructive dispatch', async () => {
+it('opens actions by keyboard and preserves navigation and destructive dispatch', async () => {
   const user = userEvent.setup();
-  const onDetailsOpenChange = vi.fn();
   const onMenuSelect = vi.fn();
   const onMoreAction = vi.fn();
   render(
     draw({
-      onDetailsOpenChange,
       onMenuSelect,
       onMoreAction,
       menu: [{ id: 'rename-agent', label: 'Rename' }],
@@ -85,14 +80,11 @@ it('opens actions by keyboard and preserves navigation, Details and destructive 
     }),
   );
   await user.tab();
-  expect(screen.getByRole('button', { name: 'Show Agent details' })).toHaveFocus();
-  await user.tab();
+  expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(onMenuSelect).toHaveBeenCalledWith('rename-agent');
-  await user.click(screen.getByRole('button', { name: 'Show Agent details' }));
-  expect(onDetailsOpenChange).toHaveBeenCalledWith(true);
   await user.click(screen.getByRole('button', { name: 'More Agent actions' }));
   await user.click(screen.getByRole('menuitem', { name: 'Delete task' }));
   expect(onMoreAction).toHaveBeenCalledWith('delete_agent');
@@ -107,7 +99,7 @@ it('places Desktop before Share and More and reports its actual expanded state',
     screen
       .getAllByRole('button')
       .map((item) => item.getAttribute('aria-label') ?? item.textContent),
-  ).toEqual(['Show Agent details', 'Show Agent computer', 'Share', 'More Agent actions']);
+  ).toEqual(['Show Agent computer', 'Share', 'More Agent actions']);
   await user.click(screen.getByRole('button', { name: 'Share' }));
   expect(onShare).toHaveBeenCalledOnce();
   const desktop = screen.getByRole('button', { name: 'Show Agent computer' });
@@ -150,11 +142,9 @@ it('retains Agent provenance and recovery supplied alongside curated actions', a
 
 it('retains a reason while access is uncertain and omits unavailable capabilities', async () => {
   const user = userEvent.setup();
-  const onDetailsOpenChange = vi.fn();
   render(
     draw({
-      detailsUnavailable: true,
-      onDetailsOpenChange,
+      accessUncertain: true,
       moreActions: agentHeaderMenu(
         'ready',
         { ...permissions, stopAgent: false },
@@ -162,10 +152,7 @@ it('retains a reason while access is uncertain and omits unavailable capabilitie
       ),
     }),
   );
-  const row = screen.getByRole('button', { name: /^Show Agent details/ });
-  expect(row).toBeDisabled();
-  await user.click(row);
-  expect(onDetailsOpenChange).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: /Sandbox/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'More Agent actions' }));
   expect(screen.queryByRole('menuitem', { name: 'Stop agent' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();

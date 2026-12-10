@@ -85,12 +85,13 @@ for (const width of [1440, 390]) {
       });
     }
     await page.goto(`/agents/${boundary.agent.id}`);
-    await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-    const skills = page.getByRole('region', { name: 'Agent skills', exact: true });
+    await page.getByRole('button', { name: 'More Agent actions' }).click();
+    await page.getByRole('menuitem', { name: /^Update skills/ }).click();
+    const skills = page.getByRole('dialog', { name: 'Choose skills' });
     const installed = skills.getByRole('list', { name: 'Agent skill status', exact: true });
     await expect(installed.getByText('TypeScript', { exact: true })).toBeVisible();
     await expect(installed).toContainText('1.2 · Installed');
-    await page.getByRole('button', { name: 'Close Agent details', exact: true }).click();
+    await skills.getByRole('button', { name: 'Close', exact: true }).click();
     noEffects(boundary);
   });
 }
@@ -472,7 +473,7 @@ for (const width of [1440, 390]) {
           .getByRole('heading', { name: boundary.sandbox.name, exact: true }),
       ).toBeVisible();
       await expect(
-        page.locator('.sandbox-page').getByText('Deleted', { exact: true }),
+        page.locator('.sandbox-page header').getByText('Deleted', { exact: true }),
       ).toBeVisible();
       await expect(heading).toHaveCount(0);
       const reads = observations.slice(before);

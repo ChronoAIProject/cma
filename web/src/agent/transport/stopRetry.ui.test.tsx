@@ -65,8 +65,7 @@ function fixture(turn = 3) {
         <AgentSurface
           agentId="agt_1"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={vi.fn()}
+
           onNavigate={vi.fn()}
         />
       </CmaClientProvider>

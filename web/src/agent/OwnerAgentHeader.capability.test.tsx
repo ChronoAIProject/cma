@@ -27,8 +27,6 @@ function header(
         title="Task"
         status="ready"
         breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );

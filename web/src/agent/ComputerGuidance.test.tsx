@@ -8,7 +8,6 @@ import type {
   EnvironmentFeature,
 } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
-import { ArtifactPublicationScope } from '../resources/artifactRecovery';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import { taskExperience } from '../test/taskExperience';
 import { AgentSidePanel, type AgentPanel } from './AgentSidePanel';
@@ -86,7 +85,6 @@ function fixture(
             ),
   });
   const observation = new AgentComputerObservation({ client, subject: 'owner', agentId: 'agt_1' });
-  const publicationScope = new ArtifactPublicationScope();
   function View({
     canContinue = true,
     runtimeVersion = 'runtime-one',
@@ -119,7 +117,6 @@ function fixture(
             onClose={vi.fn()}
             onAccessChanged={vi.fn()}
             observation={observation}
-            publicationScope={publicationScope}
             resourceAvailability={
               options.preparing
                 ? { state: 'inactive', notice: 'Preparing your environment.' }

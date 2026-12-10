@@ -42,8 +42,6 @@ it.each([
         title="Synthetic"
         status="ready"
         breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );

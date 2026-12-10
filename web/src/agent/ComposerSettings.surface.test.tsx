@@ -54,8 +54,7 @@ it('preserves the same draft and uploaded attachment through settings disclosure
           viewerId="owner"
           lifecycleClient={client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => undefined}
+
           onNavigate={() => undefined}
         />
       </CmaClientProvider>
@@ -128,8 +127,7 @@ it('keeps Responses selected after applying compact settings and describes queue
           agentId="agt_1"
           viewerId="alice"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => undefined}
+
           onNavigate={() => undefined}
         />
       </CmaClientProvider>

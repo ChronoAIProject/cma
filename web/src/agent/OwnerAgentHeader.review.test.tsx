@@ -22,8 +22,6 @@ it('preserves owner, unsupported-client and busy reasons for the restored menu a
         title="Task"
         status="ready"
         breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );
@@ -83,8 +81,6 @@ it('keeps focus as configuration restrictions change and explains each reported 
         title="Task"
         status={status}
         breadcrumb={[]}
-        detailsOpen={false}
-        onDetailsOpenChange={vi.fn()}
       />
     </CmaClientProvider>
   );

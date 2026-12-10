@@ -96,8 +96,7 @@ it('keeps a legacy ambiguous submission unconfirmed with its draft intact and no
           viewerId="alice"
           lifecycleClient={client}
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => {}}
+
           onNavigate={() => {}}
         />
       </CmaClientProvider>

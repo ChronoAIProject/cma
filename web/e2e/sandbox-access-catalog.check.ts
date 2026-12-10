@@ -113,13 +113,10 @@ test('LOCAL live Sandbox catalog recovery requires explicit Save and rereads the
     worktree: { ...boundary.agent.worktree, id: 'wkt_second' },
   };
   await page.goto('/agents/agt_second');
-  await page.getByRole('button', { name: 'Show Agent details' }).click();
-  const details = page.getByRole('complementary', { name: 'Agent details' });
-  await expect(details.getByRole('list', { name: 'Services' })).toContainText('GitHub');
-  await expect(details.getByRole('link', { name: 'Manage on Sandbox' })).toHaveAttribute(
-    'href',
-    '/sandboxes/sbx_route?tab=tools',
-  );
+  await page.getByRole('link', { name: /^Sandbox ·/ }).click();
+  await page.getByRole('tab', { name: 'Tools & Skills' }).click();
+  const tools = page.getByRole('region', { name: 'Authorized tools' });
+  await expect(tools.getByRole('link', { name: 'GitHub' })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

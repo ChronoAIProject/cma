@@ -17,7 +17,6 @@ export function messageSubmission({
   readOnly,
   running,
   steeringMode,
-  detailsOpen,
   v2,
 }: {
   readonly controller: AgentController;
@@ -29,7 +28,6 @@ export function messageSubmission({
   readonly readOnly: boolean;
   readonly running: boolean;
   readonly steeringMode: SteeringMode;
-  readonly detailsOpen: boolean;
   readonly v2?: AgentV2Session;
 }) {
   return (
@@ -99,7 +97,9 @@ export function messageSubmission({
           { type: 'agent', id: agentId },
           viewerId ?? verified.owner,
           send,
-          v2 !== undefined && !detailsOpen ? connection.takePrepared : undefined,
+          v2 !== undefined && controller.resourceAvailability.state === 'live'
+            ? connection.takePrepared
+            : undefined,
           cancelled,
         );
       }

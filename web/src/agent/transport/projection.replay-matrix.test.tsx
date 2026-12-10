@@ -123,8 +123,7 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
           agentId={agent}
           viewerId="alice"
           controller={controller}
-          detailsOpen={false}
-          onDetailsOpenChange={() => undefined}
+
           onNavigate={() => undefined}
         />
       </CmaClientProvider>
