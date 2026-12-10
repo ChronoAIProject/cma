@@ -8,7 +8,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { InlineConfirm } from '../ui/InlineConfirm';
 import { Picker } from '../ui/Picker';
-import { TextField } from './channelForm/Fields';
+import { TextField } from './studio/FieldControls';
 import { can, ServiceError, type Denied, type ServiceSession } from './client';
 import {
   clearResetIntent,

@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   RelayCapabilitiesContext,
   nativeLarkUnavailable,
   type RelayDiscovery,
 } from '../RelayCapabilities';
-import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
+import { SourceRowWithFacts } from './studio.test-support';
 import { nodeCredentials } from '../studio/contracts/credentials';
 import { SourceFields } from '../studio/ConnectionPanel';
 import { ChannelPolicyFields } from './studio.test-support';
@@ -231,7 +231,7 @@ it('discovers native controls and forms independently and explains the callback 
 it('gates producer selection and places all masked credentials beside the producer', () => {
   const view = (discovery: RelayDiscovery) => (
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields
+      <SourceRowWithFacts
         value={{ sources: [source] }}
         onChange={vi.fn()}
         credentials={{ value: {}, onChange: vi.fn() }}
@@ -286,7 +286,7 @@ it('submits one atomic rotation and clears confirmed secret fields', async () =>
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={vi.fn()}

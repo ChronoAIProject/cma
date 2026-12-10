@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
 import { outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';

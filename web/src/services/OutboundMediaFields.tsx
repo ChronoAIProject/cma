@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Button } from '../ui/Button';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { usePresenceExiting } from '../ui/Presence';
-import { Choice, Section, TextField } from './channelForm/Fields';
+import { Choice, Section, TextField } from './studio/FieldControls';
 import {
   maxOutboundMedia,
   outboundMediaKinds,

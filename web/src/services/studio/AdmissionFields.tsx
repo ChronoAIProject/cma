@@ -1,6 +1,6 @@
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { missingLarkAllowedSender } from './contracts/fields';
-import { Choice, Section, StringList } from '../channelForm/Fields';
+import { Choice, Section, StringList } from './FieldControls';
 import { object, strings, type Fields } from '../channelForm/model';
 import { useId, useState } from 'react';
 import { ProtocolError, AdmissionPolicySchema } from '@cma/client';

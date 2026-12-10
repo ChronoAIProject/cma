@@ -3,8 +3,8 @@ import { Button } from '../../ui/Button';
 import { usePresenceExiting } from '../../ui/Presence';
 import { useEditableList } from '../../ui/focus/useEditableList';
 import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
-import { Choice, NumberField, Section, TextField, Toggle } from './Fields';
-import { object, without } from './model';
+import { Choice, NumberField, Section, TextField, Toggle } from './FieldControls';
+import { object, without } from '../channelForm/model';
 const noItems: readonly unknown[] = [];
 const kind = (v: unknown) =>
   v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v === 'object' ? 'object' : typeof v;
@@ -20,7 +20,7 @@ function empty(type: string): unknown {
   return values[type] ?? null;
 }
 /** Typed arbitrary values, for schema and provider environment extensions only. */
-export function ValueBuilder({
+export function ProfileEnvironment({
   label,
   value,
   onChange,
@@ -64,7 +64,7 @@ export function ValueBuilder({
             key={key}
             ref={type === 'list' ? itemRef(key) : undefined}
           >
-            <ValueBuilder
+            <ProfileEnvironment
               label={type === 'list' ? `${label} ${index + 1}` : key}
               value={item}
               onChange={(next) =>

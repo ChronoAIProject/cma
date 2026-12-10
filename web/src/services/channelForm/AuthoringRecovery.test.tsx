@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   channelInput,
   chooseStudioSource,
@@ -19,7 +19,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('retains separate producer drafts and secrets across type switches without sending inactive fields', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(channel)));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio onDone={vi.fn()} denied={vi.fn()} />);
   chooseStudioSource('Telegram', 'Relay');
   change('NyxID issuer', 'https://relay.example.test');
   change('Signing key ID', 'draft-signing-id');
@@ -49,7 +49,7 @@ it('retains separate producer drafts and secrets across type switches without se
 });
 
 it('warns before reload only after edits, suspends the warning while inactive, and detaches on unmount', () => {
-  const view = render(<ChannelEditor active onDone={vi.fn()} denied={vi.fn()} />);
+  const view = render(<ChannelStudio active onDone={vi.fn()} denied={vi.fn()} />);
   expect(unload()).toBe(false);
   chooseStudioSource('Telegram', 'Relay');
   change('NyxID channel key', 'synthetic-private-draft');
@@ -57,9 +57,9 @@ it('warns before reload only after edits, suspends the warning while inactive, a
   expect(screen.getByLabelText('NyxID channel key')).toHaveValue('synthetic-private-draft');
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
-  view.rerender(<ChannelEditor active={false} onDone={vi.fn()} denied={vi.fn()} />);
+  view.rerender(<ChannelStudio active={false} onDone={vi.fn()} denied={vi.fn()} />);
   expect(unload()).toBe(false);
-  view.rerender(<ChannelEditor active onDone={vi.fn()} denied={vi.fn()} />);
+  view.rerender(<ChannelStudio active onDone={vi.fn()} denied={vi.fn()} />);
   expect(unload()).toBe(true);
   view.unmount();
   expect(unload()).toBe(false);
@@ -73,7 +73,7 @@ it('suspends the reload warning while inactive during a pending write and report
   vi.stubGlobal('fetch', fetcher);
   const onPendingChange = vi.fn();
   const view = render(
-    <ChannelEditor active onPendingChange={onPendingChange} onDone={vi.fn()} denied={vi.fn()} />,
+    <ChannelStudio active onPendingChange={onPendingChange} onDone={vi.fn()} denied={vi.fn()} />,
   );
   chooseStudioSource('Telegram', 'Direct');
   change('Channel name', 'Pending toggle');
@@ -87,7 +87,7 @@ it('suspends the reload warning while inactive during a pending write and report
   expect(onPendingChange).toHaveBeenLastCalledWith(true);
   expect(unload()).toBe(true);
   view.rerender(
-    <ChannelEditor
+    <ChannelStudio
       active={false}
       onPendingChange={onPendingChange}
       onDone={vi.fn()}
@@ -96,7 +96,7 @@ it('suspends the reload warning while inactive during a pending write and report
   );
   expect(unload()).toBe(false);
   view.rerender(
-    <ChannelEditor active onPendingChange={onPendingChange} onDone={vi.fn()} denied={vi.fn()} />,
+    <ChannelStudio active onPendingChange={onPendingChange} onDone={vi.fn()} denied={vi.fn()} />,
   );
   expect(unload()).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
@@ -112,7 +112,7 @@ it('clears a rejected editable error when the producer type changes', async () =
     }),
   );
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio onDone={vi.fn()} denied={vi.fn()} />);
   chooseStudioSource('Telegram', 'Direct');
   change('Channel name', 'Recovery channel');
   change('Bot ID', '123');
@@ -134,7 +134,7 @@ it('keeps unknown-write errors and the original request through edits and retry,
     .mockRejectedValueOnce(new TypeError('Unconfirmed transport'))
     .mockResolvedValueOnce(new Response(JSON.stringify(channel)));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio onDone={vi.fn()} denied={vi.fn()} />);
   chooseStudioSource('Telegram', 'Direct');
   change('Channel name', 'Recovery channel');
   change('Bot ID', '123');
@@ -162,7 +162,7 @@ it('clears the rejected field validity and description after correction', async 
     }),
   );
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio onDone={vi.fn()} denied={vi.fn()} />);
   chooseStudioSource('Telegram', 'Direct');
   change('Channel name', 'Recovery channel');
   change('Bot ID', '123');

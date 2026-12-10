@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { Button } from '../../ui/Button';
-import { Section, TextField, Toggle } from '../channelForm/Fields';
-import { useValidationPath } from '../channelForm/ValidationPath';
+import { Section, TextField, Toggle } from './FieldControls';
+import { useValidationPath } from './FieldIssues';
 import type { Fields } from '../channelForm/model';
 import {
   hmacCredentialIdMessage,

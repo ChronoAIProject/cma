@@ -12,18 +12,19 @@ import { Button } from '../../ui/Button';
 import { Form } from '../../ui/Form';
 import { recoverFocus } from '../../ui/plate';
 import { object, records, text, type Fields } from '../channelForm/model';
-import { ValidationMessageScope } from '../channelForm/ValidationPath';
+import { ValidationMessageScope } from './FieldIssues';
 import type { useDefaultModel } from '../channelForm/defaultModel';
-import type { useChannelForm } from '../channelForm/formState';
+import type { useStudioForm } from './session';
 import { AgentPanel, useStudioAgents } from './AgentPanel';
 import { ConnectFields } from './ConnectPanel';
 import type { Facts } from './ConnectionPanel';
 import { HmacCredentialsScope } from './CredentialFields';
 import { prepareStudioSave, validateChannel } from './compile';
+import { authoredAckDelay } from './contracts/replies';
 import { fieldLabel, fieldPointer } from './fieldRegistry';
 import { revealInvalidField } from './StudioFields';
 import { ReviewPanel as SetupReview } from './ReviewPanel';
-import { errorField } from '../channelForm/ValidationError';
+import { errorField } from './IssueSummary';
 import type {
   ChannelFormValues,
   EntityPaths,
@@ -69,6 +70,7 @@ function authoringDraft(
   const provider = object(draft.provider);
   const target = object(provider.target);
   const raw = object(draft.profile);
+  const reply = object(draft.reply);
   const profile = EventWorkerProfileSchema({
     ...raw,
     // The compiler reports the authored range error through the queue field reference.
@@ -85,7 +87,11 @@ function authoringDraft(
     profile: { ...profile, ...raw, model: { ...object(raw.model), ...profile.model } },
     sources: sourceDrafts(draft, entities),
     partition: PartitionRuleSchema(draft.partition),
-    reply: ReplyPolicySchema(draft.reply),
+    // The compiler validates the delay in the Agent step and before submission.
+    reply: {
+      ...ReplyPolicySchema({ ...reply, ack_after_ms: 0 }),
+      ack_after_ms: authoredAckDelay(reply.ack_after_ms),
+    },
     routing,
     credentials,
     definitions: draft,
@@ -115,7 +121,7 @@ export function Wizard({
   onCredentials,
   feedback,
 }: {
-  channelForm: ReturnType<typeof useChannelForm>;
+  channelForm: ReturnType<typeof useStudioForm>;
   owner: string;
   active: boolean;
   facts: Facts;

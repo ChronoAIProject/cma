@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelCredentials, channelRequest, defaultSource } from './model';
 import { chooseStudioSource, nextStudioStep, enterChannelField } from './fields.test-support';
@@ -71,7 +73,7 @@ it.each([
     vi.stubGlobal('fetch', fetcher);
     const view = (section: EditorSection, discovery = available) => (
       <RelayCapabilitiesContext value={discovery}>
-        <ChannelEditor channel={channel} section={section} onDone={done} denied={vi.fn()} />
+        <ChannelStudio channel={channel} section={section} onDone={done} denied={vi.fn()} />
       </RelayCapabilitiesContext>
     );
     const { rerender } = render(view({ kind: 'producer', index: 0 }));
@@ -106,7 +108,7 @@ it('keeps uncertain rotation bytes and clears only its submitted fields after re
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor channel={channel} section={section} onDone={done} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>
   );
   const { rerender } = render(view({ kind: 'producer', index: 1 }));
@@ -204,7 +206,7 @@ it('creates from the visible producer after switching types without submitting h
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="owner" onDone={done} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={done} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   enterChannelField('Channel name', 'Fresh Discord');

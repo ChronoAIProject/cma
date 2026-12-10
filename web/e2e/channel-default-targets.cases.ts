@@ -6,7 +6,7 @@ import {
   gatewaySession,
   teamChannel,
 } from '../build/fixtures/eventGateway';
-import type { Channel } from '../src/services/ChannelEditor';
+import type { Channel } from '../src/services/channelTypes';
 
 const reviewerId = 'csm_00000000000a';
 const triageId = 'csm_00000000000b';

@@ -6,7 +6,7 @@ import {
   gatewaySession,
   teamChannel,
 } from '../build/fixtures/eventGateway';
-import type { Channel } from '../src/services/ChannelEditor';
+import type { Channel } from '../src/services/channelTypes';
 
 test('LOCAL saved connections stay read-only and exact across saves, reopen and channel switches', async ({
   page,

@@ -10,7 +10,7 @@ import {
   enterStudioRelay,
   nextStudioStep,
 } from './channelForm/fields.test-support';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { newChannelDraft } from './channelForm/model';
 

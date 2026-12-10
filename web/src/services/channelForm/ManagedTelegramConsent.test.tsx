@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import { ChannelMap } from '../ChannelMap';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { channelDraft, channelRequest, object } from './model';
@@ -65,7 +66,7 @@ it('saves managed Telegram consent on its exact source without credential or ide
     done = vi.fn();
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={done}
@@ -112,7 +113,7 @@ it.each(['all', 'message events', 'channel posts'])(
       fetcher = mockSave(channel),
       done = vi.fn();
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'producer', index: 0 }}
         onDone={done}
@@ -162,7 +163,7 @@ it('keeps saved connection admission when switching back to an unsaved producer 
   vi.stubGlobal('fetch', fetcher);
   const view = (kind: 'producer' | 'channel') => (
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={kind === 'producer' ? { kind, index: 0 } : { kind }}
         onDone={done}
@@ -207,7 +208,7 @@ it('retains managed consent on unrelated channel saves and filters hidden platfo
     agent_key: 'provider-draft',
   });
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'channel' }}
       onDone={done}

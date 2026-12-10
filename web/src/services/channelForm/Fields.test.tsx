@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { Choice, NumberField, Toggle } from './Fields';
+import { Choice, NumberField, Toggle } from '../studio/FieldControls';
 
 it('describes an out-of-range value before submit and clears it on correction', () => {
   function Form() {

@@ -1,7 +1,8 @@
-import { fieldError } from '../studio/fieldRegistry';
+import { fieldLabel } from './fieldRegistry';
+import { recoverFocus } from '../../ui/plate';
 import { useId, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Button } from '../../ui/Button';
-import { revealInvalidField } from '../studio/StudioFields';
+import { revealInvalidField } from './StudioFields';
 
 const editable =
   'input:not(:disabled):not([readonly]), textarea:not(:disabled):not([readonly]), button:not(:disabled)';
@@ -20,47 +21,46 @@ export function errorField(root: HTMLElement, pointer: string | undefined) {
   }
 }
 
-export function ValidationError({
-  error,
+export function IssueSummary({
+  issue: { message, path },
   canEdit,
   root,
 }: {
-  error: string;
+  issue: { message: string; path?: string };
   canEdit: boolean;
   root: RefObject<HTMLDivElement | null>;
 }) {
   const summary = useRef<HTMLDivElement>(null);
   const id = useId();
-  const parsed = fieldError(error);
   useLayoutEffect(() => {
-    const field = canEdit && root.current ? errorField(root.current, parsed.path) : undefined;
+    const field = canEdit && root.current ? errorField(root.current, path) : undefined;
     if (!field) {
-      summary.current?.focus();
+      recoverFocus(summary.current);
       return;
     }
     revealInvalidField(field);
     const previous = field.getAttribute('aria-describedby');
     field.setAttribute('aria-describedby', [previous, id].filter(Boolean).join(' '));
-    field.focus();
+    recoverFocus(field);
     return () => {
       if (previous === null) field.removeAttribute('aria-describedby');
       else field.setAttribute('aria-describedby', previous);
     };
-  }, [error, parsed.path, canEdit, root, id]);
+  }, [message, path, canEdit, root, id]);
 
   return (
     <div role="alert" tabIndex={-1} ref={summary}>
       <p id={id}>
-        {parsed.label ? `${parsed.label}: ` : null}
-        {parsed.message}
+        {path ? `${fieldLabel(path)}: ` : null}
+        {message}
       </p>
       {canEdit ? (
         <Button
           onClick={() => {
-            const field = root.current && errorField(root.current, parsed.path);
+            const field = root.current && errorField(root.current, path);
             if (field) {
               revealInvalidField(field);
-              field.focus();
+              recoverFocus(field);
               return;
             }
             const invalid = root.current?.querySelector<HTMLElement>(
@@ -68,8 +68,8 @@ export function ValidationError({
             );
             if (invalid) {
               revealInvalidField(invalid);
-              invalid.focus();
-            } else summary.current?.focus();
+              recoverFocus(invalid);
+            } else recoverFocus(summary.current);
           }}
         >
           Review channel fields

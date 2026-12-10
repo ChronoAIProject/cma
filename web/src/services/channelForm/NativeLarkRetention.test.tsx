@@ -1,9 +1,10 @@
 import { chooseStudioSource, nextStudioStep } from './fields.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { EditorSection } from '../channelForm/model';
 import { ChannelMap } from '../ChannelMap';
-import { NodeInspector } from '../NodeInspector';
+import { Inspector } from '../studio/Inspector';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { SourceFields } from '../studio/ConnectionPanel';
 import { defaultSource } from './model';
@@ -37,7 +38,7 @@ it.each([false, true])(
     vi.stubGlobal('fetch', fetcher);
     const view = (section: EditorSection, discovery = available) => (
       <RelayCapabilitiesContext value={discovery}>
-        <ChannelEditor channel={mixed} section={section} onDone={vi.fn()} denied={vi.fn()} />
+        <ChannelStudio channel={mixed} section={section} onDone={vi.fn()} denied={vi.fn()} />
       </RelayCapabilitiesContext>
     );
     const { rerender } = render(view({ kind: 'producer', index: 0 }));
@@ -63,7 +64,7 @@ it('edits channel metadata with disabled native writes while keeping saved sourc
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={{ status: 'legacy' }}>
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'channel' }}
         onDone={vi.fn()}
@@ -84,7 +85,7 @@ it('creates an exact separate app without submitting hidden Telegram credentials
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   enter('Channel name', 'New app');
@@ -147,13 +148,9 @@ it.each(['lark', 'feishu'])(
       screen.getByRole('button', { name: new RegExp(`^Producer: ${platform}, NyxID relay,`) }),
     ).toBeVisible();
     view.rerender(
-      <NodeInspector
-        channel={current}
-        selection={{ kind: 'producer', index: 0 }}
-        id="lark-inspector"
-      >
+      <Inspector channel={current} selection={{ kind: 'producer', index: 0 }} id="lark-inspector">
         <span>Settings</span>
-      </NodeInspector>,
+      </Inspector>,
     );
     const inspector = screen.getByRole('complementary', { name: platform });
     expect(within(inspector).getByText(identity.tenant_key)).toBeVisible();
@@ -183,7 +180,7 @@ it('retains uncertain native rotation bytes across selection changes and retries
   vi.stubGlobal('fetch', fetcher);
   const view = (section: EditorSection) => (
     <RelayCapabilitiesContext value={available}>
-      <ChannelEditor channel={mixed} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio channel={mixed} section={section} onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>
   );
   const { rerender } = render(view({ kind: 'producer', index: 1 }));

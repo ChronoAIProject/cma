@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel } from './ChannelEditor';
+import { ChannelStudio } from './studio/ChannelStudio';
+import type { Channel } from './channelTypes';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { NodeInspector } from './NodeInspector';
+import { Inspector } from './studio/Inspector';
 import { outboundRecoveryKey, outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 const channel = {
@@ -90,21 +91,22 @@ it.each([{ routeIds: undefined }, { routeIds: ['', '  '] }])(
     const selection = { kind: 'producer', index: 0 } as const;
     render(
       <RelayCapabilitiesContext value={capabilities}>
-        <NodeInspector
+        <Inspector
           channel={current}
           id="relay-inspector"
           selection={selection}
-          send={
+          renderSend={(onConfigureRoutes) => (
             <ChannelOutboundMessage
+              onConfigureRoutes={onConfigureRoutes}
               owner="alice"
               channel={current}
               selection={selection}
               denied={vi.fn()}
             />
-          }
+          )}
         >
-          <ChannelEditor channel={current} section={selection} onDone={vi.fn()} denied={vi.fn()} />
-        </NodeInspector>
+          <ChannelStudio channel={current} section={selection} onDone={vi.fn()} denied={vi.fn()} />
+        </Inspector>
       </RelayCapabilitiesContext>,
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Send Message' }));

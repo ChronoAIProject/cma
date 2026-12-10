@@ -1,7 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { channelNodes, consumerConfig, list, object } from './channelTopology';
-import { Section } from './channelForm/Fields';
+import { Section } from './studio/FieldControls';
 import { useRelayCapabilities, type AgentToolCapability } from './RelayCapabilities';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';

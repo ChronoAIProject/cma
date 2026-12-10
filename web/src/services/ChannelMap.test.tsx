@@ -2,10 +2,10 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { ChannelMap } from './ChannelMap';
 import { ChannelNodeTests } from './ChannelNodeTests';
-import { NodeInspector } from './NodeInspector';
+import { Inspector } from './studio/Inspector';
 import type { ChannelSelection } from './channelTopology';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -67,7 +67,7 @@ function MapFixture() {
         }}
         inspectorId="node-inspector"
       />
-      <NodeInspector
+      <Inspector
         id="node-inspector"
         channel={channel}
         selection={selection}
@@ -75,7 +75,7 @@ function MapFixture() {
         onClose={() => setOpen(false)}
       >
         <p>Scoped settings</p>
-      </NodeInspector>
+      </Inspector>
     </>
   );
 }

@@ -3,7 +3,7 @@ import { renderServiceWithQueryClient as render } from '../data/services/test-su
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import type { ServiceSession } from './client';
 import type { ActivityConsumer, ActivityPage } from './useChannelActivity';
 

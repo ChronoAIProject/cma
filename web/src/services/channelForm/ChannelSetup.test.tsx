@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import {
   channelInput,
   chooseStudioSource,
@@ -14,7 +14,7 @@ import { available } from './NativeLarkSourceFields.fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
 
-const editor = <ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />;
+const editor = <ChannelStudio ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />;
 const withDiscovery = (value: RelayDiscovery) => (
   <RelayCapabilitiesContext value={value}>{editor}</RelayCapabilitiesContext>
 );

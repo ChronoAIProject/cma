@@ -1,7 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useMemo, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { DeliveryFlow } from './DeliveryFlow';
 import {
   channelNodes,

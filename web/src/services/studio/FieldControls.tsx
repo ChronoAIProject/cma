@@ -11,20 +11,19 @@ import { useEditableList } from '../../ui/focus/useEditableList';
 import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
-import { FormField } from '../../ui/forms/FormField';
+import { FormField, type FormFieldProps } from '../../ui/forms/FormField';
 import { fieldState } from '../../ui/forms/fieldBinding';
 import { Picker } from '../../ui/Picker';
-import { useServerFieldError, useValidationPath } from './ValidationPath';
-import { text } from './model';
-import '../NodeInspector.css';
-import { ConfigurationDepth, useConfigurationSection } from '../ConfigurationSections';
+import { useServerFieldError, useValidationPath } from './FieldIssues';
+import { text } from '../channelForm/model';
+import './Inspector.css';
 export function Section({
   path,
   title,
   'aria-label': accessibleName,
   description,
   children,
-  navigation,
+  focusTarget,
   focusRootRef,
   focusItemRef,
 }: {
@@ -33,36 +32,56 @@ export function Section({
   'aria-label'?: string;
   description?: string;
   children: ReactNode;
-  navigation?: boolean;
+  focusTarget?: 'relay-routes';
   focusRootRef?: RefObject<HTMLFieldSetElement | null>;
   focusItemRef?: RefCallback<HTMLFieldSetElement>;
 }) {
   const validationPath = useValidationPath(path);
-  const { id, ref, navigable, depth } = useConfigurationSection(navigation);
   const attach = useCallback(
     (element: HTMLFieldSetElement | null) => {
-      ref.current = element;
       if (focusRootRef) focusRootRef.current = element;
       return focusItemRef?.(element);
     },
-    [ref, focusRootRef, focusItemRef],
+    [focusRootRef, focusItemRef],
   );
   return (
     <fieldset
       data-validation-path={validationPath}
       className="channel-form-section"
       aria-label={accessibleName}
-      id={id}
       ref={attach}
-      tabIndex={navigable || focusRootRef ? -1 : undefined}
-      data-config-section={navigable || undefined}
+      tabIndex={focusTarget || focusRootRef ? -1 : undefined}
+      data-studio-focus={focusTarget}
     >
       <legend>{title}</legend>
       {description ? <p className="channel-section-description">{description}</p> : null}
-      <ConfigurationDepth value={depth}>{children}</ConfigurationDepth>
+      {children}
     </fieldset>
   );
 }
+type ControlFrame = Pick<
+  FormFieldProps,
+  'label' | 'hint' | 'revision' | 'children' | 'groupErrorId' | 'errorFirst'
+> & {
+  readonly path?: string;
+  readonly message?: string;
+};
+
+function Control({ path, message, ...props }: ControlFrame) {
+  const pointer = useValidationPath(path);
+  const refusal = useServerFieldError(pointer);
+  return (
+    <FormField
+      {...props}
+      className="channel-value-field"
+      hintClassName="channel-field-hint"
+      errorClassName="channel-field-error"
+      data-validation-path={pointer}
+      state={fieldState(props.revision, message ?? refusal)}
+    />
+  );
+}
+
 export function TextField({
   path,
   label,
@@ -94,21 +113,16 @@ export function TextField({
 } & (
   { readOnly: true; onChange?: never } | { readOnly?: false; onChange: (value: string) => void }
 )) {
-  const validationPath = useValidationPath(path);
   const revision = text(value);
-  const serverError = useServerFieldError(validationPath);
   const description = [required ? 'Required.' : undefined, hint].filter(Boolean).join(' ');
   return (
-    <FormField
-      className="channel-value-field"
-      hintClassName="channel-field-hint"
-      errorClassName="channel-field-error"
-      data-validation-path={validationPath}
+    <Control
+      path={path}
+      message={validationMessage}
       label={label}
       hint={description}
       errorFirst
       revision={revision}
-      state={fieldState(revision, validationMessage ?? serverError)}
     >
       {(binding) =>
         multiline ? (
@@ -137,7 +151,7 @@ export function TextField({
           />
         )
       }
-    </FormField>
+    </Control>
   );
 }
 export function NumberField({
@@ -161,20 +175,9 @@ export function NumberField({
   hint?: string;
   validationMessage?: string;
 }) {
-  const validationPath = useValidationPath(path);
   const revision = typeof value === 'number' && Number.isFinite(value) ? value : '';
-  const serverError = useServerFieldError(validationPath);
   return (
-    <FormField
-      className="channel-value-field"
-      hintClassName="channel-field-hint"
-      errorClassName="channel-field-error"
-      data-validation-path={validationPath}
-      label={label}
-      hint={hint}
-      revision={revision}
-      state={fieldState(revision, validationMessage ?? serverError)}
-    >
+    <Control path={path} message={validationMessage} label={label} hint={hint} revision={revision}>
       {(binding) => (
         <Input
           {...binding}
@@ -187,7 +190,7 @@ export function NumberField({
           required
         />
       )}
-    </FormField>
+    </Control>
   );
 }
 export function Choice({
@@ -213,9 +216,6 @@ export function Choice({
   validationMessage?: string;
   groupErrorId?: string;
 }) {
-  const validationPath = useValidationPath(path);
-  const serverError = useServerFieldError(validationPath);
-  const message = validationMessage ?? serverError;
   const entries = options.map((v) =>
     typeof v === 'string' ? { value: v, label: v.replaceAll('_', ' ') } : v,
   );
@@ -223,15 +223,12 @@ export function Choice({
   if (current && !entries.some((v) => v.value === current))
     entries.push({ value: current, label: current });
   return (
-    <FormField
-      className="channel-value-field"
-      hintClassName="channel-field-hint"
-      errorClassName="channel-field-error"
-      data-validation-path={validationPath}
+    <Control
+      path={path}
+      message={validationMessage}
       label={label}
       hint={hint}
       revision={current}
-      state={fieldState(current, message)}
       groupErrorId={groupErrorId}
       errorFirst
     >
@@ -246,7 +243,7 @@ export function Choice({
           onChange={onChange}
         />
       )}
-    </FormField>
+    </Control>
   );
 }
 export function Toggle({

@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChannelEditor, type Channel, type EditorSection } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
+import type { EditorSection } from '../channelForm/model';
 import { fixtureProfile } from './model.fixtures';
 import {
   consumerNameError,
@@ -126,7 +128,7 @@ describe('Consumer policy form validation', () => {
     vi.stubGlobal('fetch', fetcher);
 
     render(
-      <ChannelEditor
+      <ChannelStudio
         channel={channel}
         section={{ kind: 'consumer', id: 'default' }}
         onDone={vi.fn()}
@@ -210,7 +212,7 @@ describe('Consumer policy form validation', () => {
       vi.stubGlobal('fetch', fetcher);
 
       render(
-        <ChannelEditor
+        <ChannelStudio
           channel={channel}
           section={{ kind: 'consumer', id: consumerId }}
           onDone={vi.fn()}
@@ -246,7 +248,7 @@ describe('Consumer policy form validation', () => {
   it('keeps channel routing saves unblocked by an unsaved invalid consumer name draft', () => {
     const channel = channelFixture();
     const view = (section: EditorSection) => (
-      <ChannelEditor channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio channel={channel} section={section} onDone={vi.fn()} denied={vi.fn()} />
     );
     const { rerender } = render(view({ kind: 'consumer', id: 'default' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Consumer name' }), {

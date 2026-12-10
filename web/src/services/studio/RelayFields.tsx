@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import type { cmaeg } from '@cma/client';
 import { readResourceConnections } from '../../data/services/channels/studio';
 import { Button } from '../../ui/Button';
-import { Choice, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, Section, StringList, TextField, Toggle } from './FieldControls';
 import { object, strings, text, without } from '../channelForm/model';
 import { modeUnavailable, RelayDiscoveryNotice, useRelayCapabilities } from '../RelayCapabilities';
 import { useStudioRead } from './StudioDiscovery';
@@ -36,6 +36,7 @@ export function LarkConnectionSelector({
     [platform],
   );
   const { read: list, retry } = useStudioRead(started, load, retainBinding);
+  const loading = list.status === 'loading';
   const items = list.status === 'ready' ? list.value : [];
   const message =
     list.status === 'failed' || list.status === 'denied'
@@ -47,14 +48,17 @@ export function LarkConnectionSelector({
   );
   return (
     <>
-      <Button disabled={list.status === 'loading'} onClick={started ? retry : () => start(true)}>
+      <Button
+        aria-disabled={loading || undefined}
+        onClick={loading ? undefined : started ? retry : () => start(true)}
+      >
         {message
           ? 'Retry connections'
           : list.status === 'ready'
             ? 'Refresh connections'
             : 'Load my bot connections'}
       </Button>
-      {list.status === 'loading' && <p role="status">Loading your existing connections…</p>}
+      {loading && <p role="status">Loading your existing connections…</p>}
       {message && (
         <p className="channel-field-hint" role="status">
           {message}
@@ -204,7 +208,7 @@ export function RelayFields({ value, onChange }: EditorFields) {
   const trustedUnavailable = modeUnavailable(discovery, platform, 'trusted_normalized');
   return (
     <>
-      <Section title="NyxID connection">
+      <Section title="NyxID connection" focusTarget="relay-routes">
         <p className="channel-field-hint">
           Copy the issuer, signing key ID, and route IDs from a NyxID connection you own.
         </p>

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { teamChannel } from '../../../build/fixtures/eventGateway';
-import { ChannelEditor } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
 import { fixtureProfile } from './model.fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -19,7 +19,7 @@ it('keeps the original producer request after loss and distinguishes a subsequen
   vi.stubGlobal('fetch', fetcher);
   const done = vi.fn();
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={teamChannel}
       section={{ kind: 'producer', index: 0 }}
       onDone={done}
@@ -83,7 +83,7 @@ it.each(['confirmed', 'conflict', 'missing address'] as const)(
       );
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
-    render(<ChannelEditor channel={channel} onDone={done} denied={vi.fn()} />);
+    render(<ChannelStudio channel={channel} onDone={done} denied={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Channel name'), {
       target: { value: 'Updated channel' },
     });
@@ -118,7 +118,7 @@ it.each(['confirmed', 'conflict', 'missing address'] as const)(
 it('admits only one save when both submission surfaces are activated together', async () => {
   const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('Response lost'));
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
+  render(<ChannelStudio channel={teamChannel} onDone={vi.fn()} denied={vi.fn()} />);
   const channelForm = screen.getByRole('button', { name: 'Save configuration' }).closest('form')!;
   const routingForm = screen.getByRole('button', { name: 'Save routing' }).closest('form')!;
   // Native submission can race a second form before the disabled UI renders.

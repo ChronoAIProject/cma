@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Choice, Section, TextField, Toggle } from '../channelForm/Fields';
-import { ValidationScope } from '../channelForm/ValidationPath';
+import { Choice, Section, TextField, Toggle } from './FieldControls';
+import { ValidationScope } from './FieldIssues';
 import {
   customAttachmentDescription,
   customExecutionSelected,
@@ -244,10 +244,7 @@ export function SourceRow({
   const providerUnavailable =
     source.type === 'discord' && nativeDiscordProviderUnavailable(gateway, provider);
   return (
-    <Section
-      title={sourceLabel({ type: text(source.type), platform: text(source.platform) })}
-      navigation={false}
-    >
+    <Section title={sourceLabel({ type: text(source.type), platform: text(source.platform) })}>
       {providerUnavailable && <p className="channel-field-hint">{providerUnavailable}</p>}
       {choices.length > 0 && (
         <Choice

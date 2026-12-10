@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelToolsets } from './ChannelToolsets';
 import { RelayCapabilitiesProvider, type AgentToolCapability } from './RelayCapabilities';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 
 const channel: Channel = {
   channel_id: 'tools-channel',

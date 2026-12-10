@@ -1,12 +1,11 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { focusElement } from '../ui/focus/focusElement';
 import { Presence } from '../ui/Presence';
-import type { Channel } from './ChannelEditor';
-import { OpenProducerConfiguration } from './ConfigurationSections';
-import { Choice, TextField, Toggle } from './channelForm/Fields';
+import type { Channel } from './channelTypes';
+import { Choice, TextField, Toggle } from './studio/FieldControls';
 import { object, list, text, type ChannelSelection } from './channelTopology';
 import { ServiceError, type Denied } from './client';
 import { outboundPath, requestOutboundReceipt } from '../data/services/outbound';
@@ -35,6 +34,7 @@ interface Props {
   readonly denied: Denied;
   readonly onAvailability?: (available: boolean) => void;
   readonly onOpenProducer?: (index: number) => void;
+  readonly onConfigureRoutes?: () => void;
 }
 /** Account/channel changes reset visible state without erasing uncertain operations. */
 export function ChannelOutboundMessage(props: Props) {
@@ -47,10 +47,10 @@ function Composer({
   denied,
   onAvailability,
   onOpenProducer,
+  onConfigureRoutes,
   writable = true,
 }: Props) {
   const canWrite = useChannelWriteGuard(writable);
-  const configureRoutes = useContext(OpenProducerConfiguration);
   const capabilities = useRelayCapabilities();
   const journal = useOutboundJournal(owner, channel.record_id);
   const producerIndex =
@@ -241,7 +241,7 @@ function Composer({
       {!draft && canStart && !routes.length ? (
         <div>
           <p>No saved destinations. Add a NyxID route ID to this producer and save it.</p>
-          {configureRoutes ? <Button onClick={configureRoutes}>Configure routes</Button> : null}
+          {onConfigureRoutes ? <Button onClick={onConfigureRoutes}>Configure routes</Button> : null}
         </div>
       ) : null}
       {!receipt && !draft && canCompose ? (

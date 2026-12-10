@@ -1,7 +1,7 @@
 [
   {
     "issue": 5471,
-    "source": "src/services/ChannelEditor.tsx",
+    "source": "src/services/studio/useStudioSession.ts",
     "primitive": "form",
     "status": "migrated",
     "browserSpec": "migration/s3f-02.check.ts",

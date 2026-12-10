@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { issueMessage, reconcileEntities, submissionIssue } from '../studio/fieldRegistry';
+import { fieldPointer, reconcileEntities, submissionIssue } from '../studio/fieldRegistry';
 import { AdvancedFields } from '../studio/StudioFields';
-import { TextField } from './Fields';
+import { TextField } from '../studio/FieldControls';
 import { SetupPolicy } from './studio.test-support';
-import { ValidationError } from './ValidationError';
+import { IssueSummary } from '../studio/IssueSummary';
 import type { Fields } from './model';
 
 const allowlist = { type: 'allowlist', sender_ids: ['sender-a', 'sender-a'] };
@@ -47,7 +47,14 @@ function Form({
       <SetupPolicy value={value} onChange={onChange} />
       <button onClick={() => setRefused(true)}>Show refusal</button>
       {refused ? (
-        <ValidationError error={issueMessage(issue, entities)} canEdit root={root} />
+        <IssueSummary
+          issue={{
+            path: issue.field && fieldPointer(issue.field, entities),
+            message: issue.message,
+          }}
+          canEdit
+          root={root}
+        />
       ) : null}
     </div>
   );

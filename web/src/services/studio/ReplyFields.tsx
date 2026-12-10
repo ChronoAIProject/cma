@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
-import { Choice, NumberField, Section, StringList, TextField, Toggle } from '../channelForm/Fields';
+import { Choice, NumberField, Section, StringList, TextField, Toggle } from './FieldControls';
 import {
   automaticRepliesRequired,
   hasCustomSource,
@@ -12,6 +12,7 @@ import { useRelayCapabilities } from '../RelayCapabilities';
 import {
   ackDelayHint,
   ackDelayMessage,
+  authoredAckDelay,
   maxAckDelay,
   supportsVerifiedThreads,
   synchronousReplyUnavailable,
@@ -49,7 +50,7 @@ export function ReplyFields({
   const field = bind({ value, onChange });
   const auto = requireAutomaticReplies ?? requiresAutomaticReplies(discovery, value);
   const reply = object(value.reply);
-  const delay = reply.ack_after_ms ?? 0;
+  const delay = authoredAckDelay(reply.ack_after_ms);
   const sinks = rows(reply.sinks, field('/reply/sinks', '').onChange);
   const supportsSync = hasCustomSource(value);
   const thread = field('/reply/thread_contract', 'Enable verified thread following');
@@ -73,7 +74,8 @@ export function ReplyFields({
           hint={auto ? automaticRepliesRequired : undefined}
         />
         <NumberField
-          {...field('/reply/ack_after_ms', 'Acknowledgement delay (ms)', 0)}
+          {...field('/reply/ack_after_ms', 'Acknowledgement delay (ms)')}
+          value={delay}
           hint={ackDelayHint}
           validationMessage={ackDelayMessage(delay, retainedAckDelay)}
           max={

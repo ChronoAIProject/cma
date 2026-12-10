@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Channel } from './ChannelEditor';
+import type { Channel } from './channelTypes';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { NodeInspector } from './NodeInspector';
+import { Inspector } from './studio/Inspector';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 import type { OutboundReceipt } from './outboundStatus';
 
@@ -65,21 +65,22 @@ async function reviewMessage() {
   const selection = { kind: 'producer', index: 0 } as const;
   render(
     <RelayCapabilitiesContext value={capabilities}>
-      <NodeInspector
+      <Inspector
         channel={channel}
         id="outbound-focus"
         selection={selection}
-        send={
+        renderSend={(onConfigureRoutes) => (
           <ChannelOutboundMessage
+            onConfigureRoutes={onConfigureRoutes}
             owner="synthetic-owner"
             channel={channel}
             selection={selection}
             denied={denied}
           />
-        }
+        )}
       >
         {null}
-      </NodeInspector>
+      </Inspector>
     </RelayCapabilitiesContext>,
   );
   const close = screen.getByRole('button', { name: 'Close' });

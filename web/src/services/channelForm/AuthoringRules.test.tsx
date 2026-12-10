@@ -7,7 +7,8 @@ import {
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { ChannelEditor, type Channel } from '../ChannelEditor';
+import { ChannelStudio } from '../studio/ChannelStudio';
+import type { Channel } from '../channelTypes';
 import {
   fitPartition,
   partitionIssue,
@@ -118,7 +119,7 @@ function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   vi.stubGlobal('fetch', fetcher);
   render(
     <RelayCapabilitiesContext value={discovery}>
-      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+      <ChannelStudio ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
     </RelayCapabilitiesContext>,
   );
   return fetcher;
@@ -399,7 +400,7 @@ it('refuses a retained Custom schema until it is removed', async () => {
     .mockResolvedValue(new Response(JSON.stringify({ ...channel, version: 4 }), { status: 200 }));
   vi.stubGlobal('fetch', fetcher);
   render(
-    <ChannelEditor
+    <ChannelStudio
       channel={channel}
       section={{ kind: 'producer', index: 0 }}
       onDone={vi.fn()}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
-import { NodeFieldsWithFacts as NodeFields } from './studio.test-support';
+import { SourceRowWithFacts } from './studio.test-support';
 import { defaultSource } from './model';
 import { validateRelayAuthoring } from '../studio/contracts/sourceValidation';
 
@@ -32,7 +32,7 @@ it('explains a provider refusal before saving and updates when the provider chan
   };
   const view = render(
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields {...props} value={draft} />
+      <SourceRowWithFacts {...props} value={draft} />
     </RelayCapabilitiesContext>,
   );
   expect(screen.getByText(/nyxbot does not support reconnecting/)).toBeInTheDocument();
@@ -44,7 +44,7 @@ it('explains a provider refusal before saving and updates when the provider chan
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   view.rerender(
     <RelayCapabilitiesContext value={discovery}>
-      <NodeFields {...props} value={{ ...draft, provider: { slug: 'cma_codex' } }} />
+      <SourceRowWithFacts {...props} value={{ ...draft, provider: { slug: 'cma_codex' } }} />
     </RelayCapabilitiesContext>,
   );
   expect(screen.queryByText(/nyxbot does not support reconnecting/)).not.toBeInTheDocument();
