@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: e56b446c4b2ca1c734e617c024b92bb378cbe67d
+          ref: ea0051bf0eb5ecc7deeea135090602206ad9cc6e
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.15.0
@@ -32,8 +32,8 @@ jobs:
         id: build
         if: always() && !cancelled()
         env:
-          CHRONO_BUILD: git-e56b446c4b2c
-          CHRONO_BUILD_SHA: e56b446c4b2ca1c734e617c024b92bb378cbe67d
+          CHRONO_BUILD: git-ea0051bf0eb5
+          CHRONO_BUILD_SHA: ea0051bf0eb5ecc7deeea135090602206ad9cc6e
           CHRONO_BUILD_ARTIFACT: promotable
         run: npm run build
       - name: Install pinned browser
