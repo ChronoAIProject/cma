@@ -125,6 +125,7 @@ async fn manual_resume_dispatches_a_message_blocked_on_the_first_boot_receiver()
 
 async fn exercise(manual: bool) {
     let mut fixture = FencedNativeFixture::new().await;
+    fixture.store.prepare_receiver_command_bindings().await;
     let image = runtime_image();
     let created = fixture.create_with_empty_bootstrap_roster().await;
     let first = Box::pin(fixture.drive(&created.id, SandboxStatus::Active, &image)).await;

@@ -519,6 +519,11 @@ mod platform_period_tests;
 mod platform_unbudgeted_tests;
 
 impl MongoSandboxStore {
+    pub(crate) async fn prepare_receiver_command_bindings(&self) {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        crate::store::migrations::prepare_bindings_for_test(&database).await;
+    }
+
     pub(crate) async fn receiver_fixture_message(
         &self,
         agent: &Agent,

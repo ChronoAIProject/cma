@@ -64,10 +64,17 @@ async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() 
         (200, member.clone()),
     ])
     .await;
-    assert!(fixture.client.observe_replacement_receiver(
-        &handle, &first_boot, "logical-sandbox", 3
-    ).await.is_err());
-    assert!(fixture.calls.lock().unwrap().iter().any(|(path, _)| path.contains("/pods/first-boot-pod")));
+    assert!(fixture
+        .client
+        .observe_replacement_receiver(&handle, &first_boot, "logical-sandbox", 3)
+        .await
+        .is_err());
+    assert!(fixture
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(path, _)| path.contains("/pods/first-boot-pod")));
 
     let fixture =
         Fixture::start(vec![(200, member.clone()), (200, successor), (200, member)]).await;
