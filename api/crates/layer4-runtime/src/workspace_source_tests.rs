@@ -374,6 +374,156 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Runs the real first preparation, then removes its checkpoint and the
+/// `unwritten` checkout entries, which an interruption before the checkpoint
+/// write would not have produced.
+async fn interrupt_before_checkpoint(
+    config: &crate::config::RuntimeConfig,
+    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    unwritten: &[&str],
+) -> PathBuf {
+    if let Err(error) = staging::prepare_checkpoint(config, request).await {
+        panic!("preparation failed: {}: {}", error.code, error.detail);
+    }
+    let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
+    std::fs::remove_file(directory.join("stage.json")).unwrap();
+    let checkout = directory.join("checkout").join(&request.workspace.name);
+    for entry in unwritten {
+        let path = checkout.join(entry);
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    assert!(directory.join("intent.json").is_file());
+    assert!(!config.home.join(&request.workspace.name).exists());
+    checkout
+}
+
+/// The retained operation prepares a fresh checkout, runs setup once and
+/// publishes it without any unrecorded content.
+async fn assert_prepared_again_and_published(
+    config: &crate::config::RuntimeConfig,
+    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) {
+    let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
+    let intent_path = directory.join("intent.json");
+    let intent = std::fs::read(&intent_path).unwrap();
+    let receipt = staging::prepare(config, request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    let published = config.home.join(&request.workspace.name);
+    assert_eq!(receipt.rt_op_id, request.rt_op_id);
+    assert_eq!(receipt.workspace.path, published.to_string_lossy());
+    assert_eq!(
+        std::fs::read_to_string(published.join(".git/info/cma-workspace-id")).unwrap(),
+        request.workspace.workspace_id
+    );
+    let head = resolve_commit(&published, &GitRunner::new(true), "HEAD")
+        .await
+        .unwrap();
+    assert_eq!(head, receipt.workspace.resolved_commit);
+    let commits = std::process::Command::new("git")
+        .args(["rev-list", "--count", "HEAD"])
+        .current_dir(&published)
+        .output()
+        .unwrap();
+    assert!(commits.status.success());
+    assert_eq!(String::from_utf8(commits.stdout).unwrap().trim(), "1");
+    assert_eq!(
+        std::fs::read(published.join("setup.log")).unwrap(),
+        b"setup\n"
+    );
+    assert!(!published.join("unrecorded").exists());
+    let checkout = directory.join("checkout").join(&request.workspace.name);
+    assert!(!checkout.exists());
+    assert_eq!(std::fs::read(intent_path).unwrap(), intent);
+}
+
+#[tokio::test]
+async fn v4_workspace_interrupted_after_git_init_is_prepared_again() {
+    let home = root("v4-unrecorded-init");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    let marker = ".git/info/cma-workspace-id";
+    let checkout = interrupt_before_checkpoint(&config, &request, &[marker]).await;
+    assert!(checkout.join(".git").is_dir());
+    assert!(!checkout.join(marker).exists());
+    std::fs::write(checkout.join("unrecorded"), b"unfinished preparation").unwrap();
+    assert_prepared_again_and_published(&config, &request).await;
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_interrupted_before_git_init_is_prepared_again() {
+    let home = root("v4-unrecorded-empty");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    let checkout = interrupt_before_checkpoint(&config, &request, &[".git", ".gitkeep"]).await;
+    assert_eq!(std::fs::read_dir(checkout).unwrap().count(), 0);
+    assert_prepared_again_and_published(&config, &request).await;
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_clone_with_lost_checkpoint_is_prepared_again() {
+    let home = root("v4-unrecorded-clone");
+    let source = fixture(&home);
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.workspace.source = WorkspaceSource::Clone {
+        url: source.to_string_lossy().into_owned(),
+        reference: Some("trunk".into()),
+    };
+    let checkout = interrupt_before_checkpoint(&config, &request, &[]).await;
+    assert!(checkout.join(".git/info/cma-workspace-id").is_file());
+    std::fs::write(checkout.join("unrecorded"), b"unrecorded clone content").unwrap();
+    assert_prepared_again_and_published(&config, &request).await;
+    assert_eq!(
+        std::fs::read(home.join("notes/README.md")).unwrap(),
+        b"fixture\n"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_started_setup_without_checkpoint_stays_indeterminate() {
+    let home = root("v4-unrecorded-setup");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    let failed = staging::prepare(&config, &request).await.err().unwrap();
+    assert_eq!(failed.code, "command_failed");
+    let directory = home.join(".cma/staging").join(&request.rt_op_id);
+    let checkout = directory.join("checkout").join(&request.workspace.name);
+    let intent_path = directory.join("intent.json");
+    let setup_path = directory.join("setup-started.json");
+    std::fs::remove_file(directory.join("stage.json")).unwrap();
+    let intent = std::fs::read(&intent_path).unwrap();
+    let setup = std::fs::read(&setup_path).unwrap();
+    let inode = checkout.metadata().unwrap().ino();
+    for _ in 0..2 {
+        let error = staging::prepare(&config, &request).await.err().unwrap();
+        assert_eq!(error.code, "workspace_setup_indeterminate");
+        assert!(!error.retryable);
+        assert_eq!(checkout.metadata().unwrap().ino(), inode);
+        assert_eq!(
+            std::fs::read(checkout.join("partial.log")).unwrap(),
+            b"partial"
+        );
+        assert!(checkout.join(".git/info/cma-workspace-id").is_file());
+        assert_eq!(std::fs::read(&intent_path).unwrap(), intent);
+        assert_eq!(std::fs::read(&setup_path).unwrap(), setup);
+        assert!(!directory.join("stage.json").exists());
+        assert!(!directory.join("discarded.json").exists());
+        assert!(!home.join(&request.workspace.name).exists());
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 #[tokio::test]
 async fn v4_workspace_remove_kills_children_before_rename() {
     use layer3_adapter::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
