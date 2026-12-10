@@ -42,30 +42,49 @@ jobs:
           unzip -q tests.zip backend-tests.tar.zst
           cd "$GITHUB_WORKSPACE/api"
           cargo nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" --extract-to "$PWD" --list-type binaries-only > "$RUNNER_TEMP/binaries.txt"
-      - name: Record original outcome then observe the two cases on a fresh profiled replica set
+      - name: Compare both recovery cases on independent clocks
         shell: bash
         run: |
           set -euo pipefail
           export B5_OUT="$RUNNER_TEMP/b5"
           mkdir "$B5_OUT"
           git rev-parse HEAD HEAD:api > "$B5_OUT/source.txt"
-          for mode in baseline observation; do
+          cat > "$RUNNER_TEMP/b5-realtime.c" <<'C'
+          #define _GNU_SOURCE
+          #include <dlfcn.h>
+          #include <time.h>
+          int clock_gettime(clockid_t id, struct timespec *ts) {
+            static int (*original)(clockid_t, struct timespec *);
+            if (!original) original = dlsym(RTLD_NEXT, "clock_gettime");
+            int rc = original(id, ts);
+            if (!rc && id == CLOCK_REALTIME) {
+              ts->tv_nsec += 120000000;
+              if (ts->tv_nsec >= 1000000000) { ++ts->tv_sec; ts->tv_nsec -= 1000000000; }
+            }
+            return rc;
+          }
+          C
+          gcc -Wall -Wextra -shared -fPIC -o "$RUNNER_TEMP/b5-realtime.so" "$RUNNER_TEMP/b5-realtime.c" -ldl
+          for mode in baseline observation ahead120; do
             export B5_MODE="$mode"
             runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
             awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' .github/scripts/authenticated-mongo-contract.sh > "$runner"
-            if [[ $mode == observation ]]; then
+            if [[ $mode != baseline ]]; then
               sed -i 's/--setParameter enableTestCommands=1/--setParameter enableTestCommands=1 --profile 2 --slowms 0/' "$runner"
             fi
             cat >> "$runner" <<'CONTRACT'
           export CHRONO_TEST_MONGODB_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
           export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CMA_AUTHENTICATED_TEST_MONGODB_URI"
+          testenv=()
+          if [[ "$B5_MODE" == ahead120 ]]; then testenv=("LD_PRELOAD=$RUNNER_TEMP/b5-realtime.so"); fi
           rc=0
-          cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json \
+          env "${testenv[@]}" cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json \
             --cargo-metadata target/nextest/cargo-metadata.json --profile mongo-ordinary --run-ignored all \
             --no-capture --no-fail-fast --retries 0 --no-tests fail --color never -E "$B5_FILTER" 2>&1 \
             | tee "$B5_OUT/$B5_MODE.log" || rc=$?
           echo "$rc" > "$B5_OUT/$B5_MODE.exit"
-          docker exec -i "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --file /dev/stdin <<'JS' > "$B5_OUT/$B5_MODE.mongo.jsonl"
+          js=$(cat <<'JS'
+          (async () => {
           await db.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
           const dbs = (await db.adminCommand({listDatabases:1,nameOnly:true})).databases;
           for (const {name} of dbs.filter(d=>/^cma_b1_[0-9a-f]{32}$/.test(d.name))) {
@@ -80,7 +99,10 @@ jobs:
               print(EJSON.stringify({at:e.ts,ns:e.ns,op:e.op,query:c.filter||c.query||c.q,updates:(c.updates||[]).map(x=>x.q),nreturned:e.nreturned,nMatched:e.nMatched,nModified:e.nModified,millis:e.millis}));
             }
           }
+          })()
           JS
+          )
+          docker exec "$contract_name" mongosh --quiet 'mongodb://127.0.0.1:27017/admin' --eval "$js" > "$B5_OUT/$B5_MODE.mongo.jsonl"
           CONTRACT
             bash "$runner" am
           done
