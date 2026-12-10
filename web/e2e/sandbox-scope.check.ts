@@ -52,7 +52,10 @@ test('LOCAL Sandbox scope additions enable Save after a ready connection check',
   await page.getByText('Add or remove tools', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save scope' })).toBeDisabled();
   await page.getByRole('textbox', { name: 'Search services' }).fill('GitHub');
-  const brandIcon = page.getByRole('link', { name: 'GitHub', exact: true }).locator('svg');
+  const brandIcon = page
+    .getByRole('group', { name: 'Agent key scope' })
+    .getByRole('link', { name: 'GitHub', exact: true })
+    .locator('svg');
   await page.evaluate(() => document.fonts.ready);
   const centerOffset = await brandIcon.evaluate((icon) => {
     const range = document.createRange();
