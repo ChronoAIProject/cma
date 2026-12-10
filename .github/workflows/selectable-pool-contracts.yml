@@ -41,7 +41,8 @@ jobs:
           cache-on-failure: true
       - name: Compile the control binary
         working-directory: api
-        run: cargo test --locked -p cma --bin cma --no-run
+        run: |
+          cargo test --locked -p cma --bin cma --no-run
       - name: Start disposable replica set
         id: mongo
         run: |
@@ -59,12 +60,15 @@ jobs:
       - name: Run ordinary pool and admission tests
         if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
         working-directory: api
-        run: cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
+        run: |
+          cargo test --locked -p cma --bin cma -- warm_pools_v2:: native_prepared:: agent_lifecycle:: composition::bots::
       - name: Run Mongo pool release transaction controls
         if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
         working-directory: api
-        run: cargo test --locked -p cma --bin cma release_admin_txn_tests:: -- --ignored --test-threads=1
+        run: |
+          cargo test --locked -p cma --bin cma release_admin_txn_tests:: -- --ignored --test-threads=1
       - name: Run public route controls
         if: ${{ !cancelled() && steps.mongo.outcome == 'success' }}
         working-directory: api
-        run: cargo test --locked -p layer1-public warm_pool
+        run: |
+          cargo test --locked -p layer1-public warm_pool
