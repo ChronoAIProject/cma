@@ -48,7 +48,8 @@ jobs:
           export B5_OUT="$RUNNER_TEMP/b5"
           mkdir "$B5_OUT"
           git rev-parse HEAD HEAD:api > "$B5_OUT/source.txt"
-          for mode in trace1 trace2 trace3 trace4 trace5 trace6; do
+          for run in {1..20}; do
+            mode=trace$run
             export B5_MODE="$mode"
             runner=$(mktemp .github/scripts/b5-fixture.XXXXXX)
             awk '{print} /^cd "\$repo_root\/api"$/ {found=1; exit} END {exit !found}' .github/scripts/authenticated-mongo-contract.sh > "$runner"
