@@ -22,53 +22,13 @@ env:
   FIX: 617d6ccc2ac34cadd6cdb2ec3ff1a7d293a4afbf
 
 jobs:
-  script-tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ${{ env.FIX }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 26
-      - name: Run the Node tests that load the changed probe modules
-        run: |
-          node --test .github/scripts/runtime-image-evidence.test.mjs .github/scripts/runtime-ledger-downgrade.test.mjs \
-            .github/scripts/runtime-ledger-evidence.test.mjs .github/scripts/release-runtime-input.test.mjs
-      - name: Run the Python tests that drive the real campaign script
-        run: |
-          for module in staging_cd_canary_timeout_tests staging_cd_runtime_smoke_tests; do
-            python3 -B -m unittest discover -s .github/scripts -p "$module.py"
-          done
-
   canary:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: cma-runtime
-            profile: default
-            mode: original
-          - name: cma-runtime-omarchy
-            profile: omarchy
-            mode: original
-          - name: cma-runtime
-            profile: default
-            mode: clean-node
-          - name: cma-runtime
-            profile: default
-            mode: writer-relay
-          - name: cma-runtime
-            profile: default
-            mode: clean-relay
     env:
-      IMAGE: ghcr.io/chronoaiproject/${{ matrix.name }}:manual-20261210-26fd80696b95
-      PROFILE: ${{ matrix.profile }}
-      DIAG_MODE: ${{ matrix.mode }}
+      IMAGE: ghcr.io/chronoaiproject/cma-runtime:manual-20261210-26fd80696b95
+      PROFILE: default
+      DIAG_MODE: clean-relay
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -205,20 +165,14 @@ jobs:
               def makefile(self, *args):
                   return self.stream
 
-          for attempt in ("first", "same-key", "fresh-workspace"):
-              if attempt == "fresh-workspace":
-                  envelope["authority_fence"] += 1
-                  envelope["provenance"]["originating_fence"] = envelope["authority_fence"]
-                  envelope["request"]["rt_op_id"] = hashlib.sha256(b"second workspace").hexdigest()
-                  envelope["request"]["workspace"]["workspace_id"] += "-second"
-                  envelope["request"]["workspace"]["name"] += "-second"
-              body = json.dumps(envelope).encode()
+          def request(path, payload, label):
+              body = json.dumps(payload).encode()
               with subprocess.Popen([docker, "exec", "-i", container, "/usr/local/bin/layer4-runtime",
                                      "--relay", "9090"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL) as proc:
                   if proc.stdout.readline() != b"CMA-EXEC-1\n":
                       raise SystemExit("provider relay handshake failed")
-                  header = ("POST /runtime/workspaces/initialize HTTP/1.1\r\nHost: 127.0.0.1:9090\r\n"
+                  header = (f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:9090\r\n"
                             "Connection: close\r\nContent-Type: application/json\r\n"
                             f"X-Cma-Runtime-Token: {token}\r\nContent-Length: {len(body)}\r\n\r\n")
                   proc.stdin.write(header.encode() + body)
@@ -231,11 +185,47 @@ jobs:
               reason = result.get("code", error.get("code", "") if isinstance(error, dict) else error)
               if not isinstance(reason, str) or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in reason):
                   raise SystemExit("unexpected refusal shape")
-              if response.status == 200:
-                  assert result["receipt"]["rt_op_id"] == envelope["request"]["rt_op_id"]
-                  assert result["receipt"]["workspace"]["workspace_id"] == envelope["request"]["workspace"]["workspace_id"]
               reason = re.sub(r"[A-Za-z0-9_-]{32,}", "<masked>", reason)
-              print(f"DIAG provider {mode} {attempt} HTTP {response.status} {reason}", flush=True)
+              print(f"DIAG lifecycle {label} HTTP {response.status} {reason}", flush=True)
+              if response.status != 200:
+                  raise SystemExit("ordinary lifecycle request refused")
+              return result
+
+          created = request("/runtime/workspaces/initialize", envelope, "workspace")["receipt"]["workspace"]
+          origin = dict(envelope["provenance"], workspace_id=created["workspace_id"])
+          # Both Agents use an inert ACP responder. It creates no subprocesses.
+          responder = """import json, sys
+          for line in sys.stdin:
+              q = json.loads(line)
+              if "id" not in q: continue
+              result = {"protocolVersion":1,"agentCapabilities":{"loadSession":True}}
+              if q.get("method") == "session/new": result = {"sessionId":"smoke-session"}
+              print(json.dumps({"jsonrpc":"2.0","id":q["id"],"result":result}),flush=True)
+          """
+          def framed(slot, label, fields):
+              key = hashlib.sha256(f"{slot}-{label}".encode()).hexdigest()
+              return {"authority_fence":2, "provenance":origin, "request":dict(fields,rt_op_id=key)}
+
+          slots = ("ordinary-a", "ordinary-b")
+          for slot in slots:
+              worktree = {"workspace":created["name"],"name":slot}
+              resources = {"agent_id":slot,"worktree":worktree,"base":created["resolved_commit"],
+                           "files":[{"path":"AGENTS.md","bytes":[111,107]}]}
+              payload = framed(slot,"open",{"resources":resources,"launch":{
+                  "program":"/usr/bin/python3","args":["-I","-u","-c",responder]}})
+              result = request("/runtime/agents/open-complete",payload,slot+"-open")
+              assert result["receipt"]["rt_op_id"] == payload["request"]["rt_op_id"]
+              assert result["receipt"]["resources"]["agent_id"] == slot
+          for slot in slots:
+              payload = framed(slot,"stop",{"slot":slot})
+              result = request("/runtime/control",{"t":"stop_agent","d":payload},slot+"-stop")
+              receipt = result["d"]["receipt"]
+              assert receipt["rt_op_id"] == payload["request"]["rt_op_id"] and receipt["live_processes"] == 0
+              worktree = {"workspace":created["name"],"name":slot}
+              payload = framed(slot,"purge",{"slot":slot,"worktree":worktree})
+              result = request("/runtime/agents/"+slot+"/purge",payload,slot+"-purge")
+              assert result["receipt"] == {"slot":slot,"rt_op_id":payload["request"]["rt_op_id"]}
+          print("DIAG both ordinary zero-process and purge receipts verified",flush=True)
           PY
           fi
           after=$(state "$2")
@@ -279,7 +269,7 @@ jobs:
             jq -e '.result == "fail" and .cleanup == {"containers":0,"volumes":0}' "$evidence" >/dev/null
             case "$DIAG_MODE" in
               clean-node) grep -Fq '/runtime/workspaces/initialize HTTP 503 command_writer_unconfirmed' "$DIAG_PROBE_LOG" ;;
-              *-relay) grep -Fq "DIAG provider $DIAG_MODE fresh-workspace HTTP" "$DIAG_PROBE_LOG" ;;
+              *-relay) grep -Fq "DIAG both ordinary zero-process and purge receipts verified" "$DIAG_PROBE_LOG" ;;
             esac
             exit
           fi
