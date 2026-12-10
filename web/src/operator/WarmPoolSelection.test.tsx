@@ -1,0 +1,78 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ApiError } from '@cma/client';
+import { expect, it } from 'vitest';
+import { renderWithQueryClient as render } from '../test/query';
+import { WarmPools } from './WarmPools';
+import { operatorClient, warmPool } from './testFixtures';
+
+const selected = { ...warmPool, id: 'resized', cpu_millis: 2000, ready_replicas: 0 };
+const disabled = {
+  ...warmPool,
+  target_replicas: 0,
+  ready_replicas: 0,
+  status: 'disabled' as const,
+};
+const desktop = { ...warmPool, id: 'desktop', machine: true, image: 'desktop-image' };
+const inventory = {
+  items: [disabled, selected, desktop],
+  available: true,
+  default_image: warmPool.image,
+  default_cpu_millis: 1000,
+  default_memory_mib: 4096,
+  default_claim_pool_id: null,
+  default_selectable_pool_id: selected.id,
+  machine_image: desktop.image,
+  machine_selectable_pool_id: desktop.id,
+};
+
+it('shows the selected pool at its real size even with no claimable spare', async () => {
+  const client = operatorClient();
+  client.admin.listWarmPools.mockResolvedValue(inventory);
+  render(<WarmPools client={client} />);
+
+  const standard = within(await screen.findByRole('region', { name: 'Standard runtime' }));
+  const table = within(standard.getByRole('table', { name: 'Current runtime pools' }));
+  expect(table.getAllByRole('row', { name: /Warm pool/ })).toHaveLength(1);
+  expect(table.getByRole('row', { name: /2000 millicores/ })).toHaveTextContent('Default pool');
+  expect(table.getByRole('spinbutton', { name: /^Ready Sandbox target/ })).toBeEnabled();
+  expect(standard.getByText('New Agents use 2000 millicores / 4096 MiB.')).toBeVisible();
+  expect(standard.getByText('No ready spare')).toBeVisible();
+  expect(screen.queryByText('Configure a warm pool')).toBeNull();
+});
+
+it('treats only explicit empty slots on an available inventory as permission to create', async () => {
+  const client = operatorClient();
+  const { default_selectable_pool_id: _selected, ...older } = inventory;
+  client.admin.listWarmPools.mockResolvedValue(older);
+  render(<WarmPools client={client} />);
+  await screen.findByText('Active pool unknown.');
+  expect(screen.queryByText('Configure a warm pool')).toBeNull();
+
+  client.admin.listWarmPools.mockResolvedValue({ ...inventory, available: false, default_selectable_pool_id: null });
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh pools' }));
+  await screen.findByText(/Warm pool capacity is currently unavailable/);
+  expect(screen.queryByText('Configure a warm pool')).toBeNull();
+});
+
+it('addresses an empty desktop slot and refreshes the winner after a concurrent create', async () => {
+  const client = operatorClient();
+  const user = userEvent.setup();
+  const empty = { ...inventory, items: [selected], machine_selectable_pool_id: null };
+  client.admin.listWarmPools.mockResolvedValueOnce(empty).mockResolvedValue(inventory);
+  client.admin.configureWarmPool.mockRejectedValueOnce(new ApiError(409, 'Conflict', 'warm_pool_active'));
+  render(<WarmPools client={client} />);
+  await user.click(await screen.findByText('Configure a warm pool'));
+  const form = within(screen.getByRole('button', { name: 'Save pool target' }).closest('form')!);
+  fireEvent.change(form.getByLabelText('CPU (millicores)'), { target: { value: '3000' } });
+  fireEvent.change(form.getByLabelText('Memory (MiB)'), { target: { value: '8192' } });
+  await user.click(form.getByRole('button', { name: 'Save pool target' }));
+
+  expect(client.admin.configureWarmPool).toHaveBeenCalledWith(
+    { runtime: 'machine', cpu_millis: 3000, memory_mib: 8192, target_replicas: 2 },
+    { idempotencyKey: expect.any(String) },
+  );
+  await screen.findByText('Disable the current pool first.');
+  await waitFor(() => expect(screen.queryByText('Configure a warm pool')).toBeNull());
+  expect(await screen.findByText('New Agents use 1000 millicores / 4096 MiB.')).toBeVisible();
+});
