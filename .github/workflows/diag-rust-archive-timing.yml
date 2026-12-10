@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [baseline-repeat, two-jobs]
+        profile: [isolated-cma]
     runs-on: "ubuntu-latest"
     timeout-minutes: 110
     env:
@@ -54,29 +54,56 @@ jobs:
         env:
           EXPERIMENT: ${{ matrix.profile }}
         run: |
-          options=()
-          if [[ "$EXPERIMENT" == two-jobs ]]; then options+=(--build-jobs 2); fi
+          # Take the shared lock for all compiler calls. Give each cma target the runner alone.
+          wrapper="$RUNNER_TEMP/archive-rustc-order"
+          cat > "$wrapper" <<'ORDER'
+          #!/usr/bin/env bash
+          set -eu
+          crate=''
+          target=binary
+          prev=''
+          for arg in "$@"; do
+            if [[ "$prev" == --crate-name ]]; then crate="$arg"; fi
+            if [[ "$arg" == --test ]]; then target=harness; fi
+            prev="$arg"
+          done
+          exec 9>"$RUNNER_TEMP/archive-rustc.lock"
+          if [[ "$crate" == cma ]]; then
+            flock -x 9
+            echo "ISOLATED start $target at $(date -u +%T)"
+            exec /usr/bin/time -f "ISOLATED end $target wall=%e max_rss_kib=%M exit=%x" "$@"
+          fi
+          flock -s 9
+          exec "$@"
+          ORDER
+          chmod +x "$wrapper"
+          export RUSTC_WRAPPER="$wrapper"
           # Only the workspace crate name, target kind, PID, time and RSS enter the log.
           python3 -u - <<'PYTHON' &
           import os, time
           from pathlib import Path
           while True:
+              oom = next(line for line in Path('/proc/vmstat').read_text().splitlines() if line.startswith('oom_kill '))
+              print('KERNEL', time.time(), oom)
               for p in Path('/proc').glob('[0-9]*'):
                   try:
                       a = (p/'cmdline').read_bytes().split(b'\0')
-                      if b'--crate-name' not in a or a[a.index(b'--crate-name')+1] not in (b'cma',b'cmaeg'):
+                      if (p/'comm').read_text().strip() != 'rustc' or b'--crate-name' not in a or a[a.index(b'--crate-name')+1] not in (b'cma',b'cmaeg'):
                           continue
                       name = a[a.index(b'--crate-name')+1].decode()
                       kind = 'test-harness' if b'--test' in a else 'regular'
                       rss = int((p/'statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE') // (1024**2)
                       print(f'RUST-UNIT {time.time():.0f} {p.name} {name} {kind} {rss}MiB')
+                      if name == 'cma':
+                          m = {k: v.strip() for k,v in (line.split(':',1) for line in (p/'status').read_text().splitlines() if ':' in line) if k in ('VmHWM','VmRSS','VmSwap')}
+                          print('CMA-MEM', p.name, kind, m)
                   except (OSError, IndexError, ValueError):
                       pass
               time.sleep(15)
           PYTHON
           observer=$!
           trap 'kill "$observer" || true' EXIT
-          cargo nextest archive --timings --workspace --locked "${options[@]}" --archive-file "$RUNNER_TEMP/backend-tests.tar.zst"
+          cargo nextest archive --timings --workspace --locked --archive-file "$RUNNER_TEMP/backend-tests.tar.zst"
       -
         name: "Upload Backend test archive"
         # Pinned: consumers verify the SHA-256 digest this version records.
