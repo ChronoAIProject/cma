@@ -27,9 +27,14 @@ pub(super) fn spawn_process(
     environment: &BTreeMap<String, String>,
     cgroup_procs: Option<&File>,
 ) -> io::Result<tokio::process::Child> {
+    // On Linux the slot custodian leads the session and starts the program.
+    #[cfg(target_os = "linux")]
+    let mut process = crate::slot_custodian::command()?;
+    #[cfg(not(target_os = "linux"))]
     let mut process = tokio::process::Command::new(&launch.program);
+    #[cfg(not(target_os = "linux"))]
+    process.args(&launch.args);
     process
-        .args(&launch.args)
         .current_dir(spawn_dir)
         .env_clear()
         .envs(environment)
@@ -38,6 +43,8 @@ pub(super) fn spawn_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    crate::slot_custodian::delegate(&mut process, &launch.program, &launch.args);
     #[cfg(not(target_os = "linux"))]
     if cgroup_procs.is_some() {
         return Err(io::Error::from(io::ErrorKind::Unsupported));
@@ -64,6 +71,8 @@ pub(super) fn spawn_process(
                     return Err(io::Error::from_raw_os_error(libc::EIO));
                 }
             }
+            #[cfg(all(test, target_os = "linux"))]
+            crate::slot_custodian::fixture_stdio()?;
             Ok(())
         });
     }
@@ -90,13 +99,13 @@ pub(super) fn spawn_diagnostics(
 pub(super) fn spawn_reaper(
     mut child: tokio::process::Child,
     managed: crate::writer_fence::ManagedChild,
-    reaped: tokio::sync::watch::Sender<Option<Result<(), String>>>,
+    reaped: tokio::sync::watch::Sender<Option<Result<std::process::ExitStatus, String>>>,
 ) {
     tokio::spawn(async move {
         let result = match child.wait().await {
             Ok(status) => {
                 tracing::info!(%status, "agent bridge exited");
-                Ok(())
+                Ok(status)
             }
             Err(error) => {
                 tracing::warn!(%error, "agent bridge wait failed");

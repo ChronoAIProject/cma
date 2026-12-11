@@ -11,6 +11,8 @@ use layer3_adapter::agent_capacity_recovery::{
 use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::sync::{mpsc, Mutex};
 
+#[path = "bridge_custody.rs"]
+mod custody;
 #[path = "bridge_observation.rs"]
 mod observation;
 #[cfg(test)]
@@ -107,11 +109,13 @@ pub(crate) struct Bridge {
     pub(crate) retained_output: Arc<OutputRetention>,
     output_mode: AtomicU8,
     reader: tokio::task::AbortHandle,
-    reaped: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+    reaped: tokio::sync::watch::Receiver<Option<Result<std::process::ExitStatus, String>>>,
     #[cfg(test)]
     writer_session_root: Option<i32>,
     #[cfg(target_os = "linux")]
     writer_session_identity: Option<(i32, u64)>,
+    #[cfg(target_os = "linux")]
+    custodian: Option<crate::slot_custodian::CustodianHandle>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     startup: Arc<observation::Startup>,
     launch_operation_id: String,
@@ -172,6 +176,13 @@ impl Bridge {
         #[cfg(target_os = "linux")]
         let writer_session_identity = writer_session_root
             .and_then(crate::writer_process::slot_process_group::capture_slot_leader);
+        // Pin the custodian while the spawn gate keeps its PID unreaped.
+        #[cfg(target_os = "linux")]
+        let custodian = writer_session_root.and_then(|pid| {
+            crate::slot_custodian::CustodianHandle::open(pid)
+                .inspect_err(|error| tracing::warn!(%error, "could not pin the slot custodian"))
+                .ok()
+        });
         let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
@@ -234,6 +245,8 @@ impl Bridge {
             writer_session_root,
             #[cfg(target_os = "linux")]
             writer_session_identity,
+            #[cfg(target_os = "linux")]
+            custodian,
             observation,
             startup,
             launch_operation_id: launch.operation_id.clone(),
@@ -344,12 +357,7 @@ impl Bridge {
     }
 
     pub(crate) async fn wait_reaped(&self) -> Result<(), String> {
-        let mut reaped = self.reaped.clone();
-        let result = reaped
-            .wait_for(Option::is_some)
-            .await
-            .map_err(|_| "agent bridge reaper ended without a wait result".to_owned())?;
-        result.as_ref().expect("reaper published a result").clone()
+        self.wait_exit_status().await.map(|_status| ())
     }
 
     /// Cancel the writer so no queued input can reach a closing slot.

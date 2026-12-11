@@ -12,6 +12,10 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+use std::os::unix::process::ExitStatusExt as _;
+use std::process::ExitStatus;
+
+use crate::writer_process::slot_process_group::SlotCloseError;
 
 #[path = "slot_custodian_process.rs"]
 mod process;
@@ -34,6 +38,96 @@ struct Delegated {
     args: Vec<OsString>,
     /// Variables removed again before the program starts.
     names: Vec<String>,
+}
+
+/// The custodian command for one slot. The caller sets the slot's
+/// environment and then passes the Agent program to [`delegate`].
+pub(crate) fn command() -> io::Result<tokio::process::Command> {
+    let mut command = tokio::process::Command::new(executable()?);
+    #[cfg(not(test))]
+    command.arg(COMMAND);
+    // A test binary cannot parse the command; its fixture runs in its place.
+    #[cfg(test)]
+    command.args([
+        "--exact",
+        "slot_custodian::tests::slot_custodian_fixture",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+        "-q",
+    ]);
+    Ok(command)
+}
+
+/// The image's pinned supervisor binary. Under a binfmt translator such as
+/// Rosetta, `/proc/self/exe` names the translator instead.
+#[cfg(not(test))]
+fn executable() -> io::Result<std::path::PathBuf> {
+    match std::fs::canonicalize(layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::env::current_exe(),
+        resolved => resolved,
+    }
+}
+
+#[cfg(test)]
+fn executable() -> io::Result<std::path::PathBuf> {
+    std::env::current_exe()
+}
+
+/// Pass the Agent program through the environment so that the custodian's
+/// own argument list never names it.
+pub(crate) fn delegate(command: &mut tokio::process::Command, program: &str, args: &[String]) {
+    command
+        .env(PROGRAM_ENV, program)
+        .env(ARGC_ENV, args.len().to_string());
+    for (index, arg) in args.iter().enumerate() {
+        command.env(format!("{ARG_ENV_PREFIX}{index}"), arg);
+    }
+}
+
+/// Runs between fork and exec of a test custodian: keeps the slot's output
+/// pipe on descriptor 3 and lets the test harness write into the
+/// diagnostics pipe until the fixture restores it.
+#[cfg(test)]
+pub(crate) fn fixture_stdio() -> io::Result<()> {
+    // SAFETY: dup2 is async-signal-safe and replaces only descriptors.
+    if unsafe { libc::dup2(1, 3) } == -1 || unsafe { libc::dup2(2, 1) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The supervisor's pin on one custodian, opened before its PID can be
+/// reaped and released.
+pub(crate) struct CustodianHandle(OwnedFd);
+
+impl CustodianHandle {
+    pub(crate) fn open(pid: i32) -> io::Result<Self> {
+        open_pidfd(pid)?
+            .map(Self)
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::ESRCH))
+    }
+
+    /// `false` once the custodian has exited.
+    pub(crate) fn signal(&self, signal: i32) -> io::Result<bool> {
+        send_signal(&self.0, signal)
+    }
+}
+
+/// In session containment the custodian's wait status alone proves whether
+/// any process of the slot remains.
+pub(crate) fn closed(status: ExitStatus) -> Result<(), SlotCloseError> {
+    match (status.code(), status.signal()) {
+        (Some(EXIT_CLOSED), _) => Ok(()),
+        (Some(EXIT_NOT_EMPTIED), _) => Err(SlotCloseError::NotEmptied),
+        // The custodian handles both before it starts the program, so their
+        // default action can only have ended it while it had no child.
+        (_, Some(libc::SIGTERM | libc::SIGUSR1)) => Ok(()),
+        _ => {
+            let detail = format!("agent slot custodian ended with {status}");
+            Err(SlotCloseError::CustodyLost(detail))
+        }
+    }
 }
 
 /// Entry point of the custodian command; returns its exit status.

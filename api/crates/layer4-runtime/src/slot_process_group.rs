@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 
 use super::{parse_stat, process_table, slot_live_members, verify_fallback_absence, ProcessRecord};
+use crate::bridge::Bridge;
 
 const GRACE: Duration = Duration::from_millis(100);
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -216,6 +217,10 @@ impl SlotProcessGroup {
         self.cgroup.is_some()
     }
 
+    pub(crate) fn cgroup(&self) -> Option<&SlotCgroup> {
+        self.cgroup.as_deref()
+    }
+
     /// Fire-and-forget non-blocking SIGKILL for a superseded unconfirmed slot.
     /// Does not sleep or wait for `/proc` absence; the successor joins finality.
     pub(crate) fn kill_nonblocking(&self) {
@@ -332,6 +337,76 @@ impl SlotProcessGroup {
             self.cgroup.is_some(),
             verified,
         )
+    }
+}
+
+/// The custodian bounds its own close; this allows for those bounds.
+const CUSTODIAN_CLOSE: Duration = Duration::from_secs(3);
+/// After a cgroup proves empty, the custodian's wait status follows.
+const CUSTODIAN_REAP: Duration = Duration::from_millis(800);
+const CLOSING: &str = "slot custodian is still closing the slot";
+const UNPINNED: &str = "unpinned slot custodian did not exit";
+const UNREAPED: &str = "slot custodian was not reaped before the deadline";
+
+#[derive(Debug)]
+pub(crate) enum SlotCloseError {
+    /// The pinned custodian is still closing the slot; Stop may be retried.
+    Unconfirmed(String),
+    /// The custodian ended without proving its tree empty, or cannot be
+    /// followed; a retry would observe the same final status.
+    CustodyLost(String),
+    /// The custodian's close bound passed with a descendant still present.
+    NotEmptied,
+}
+
+/// Close the slot through its custodian. In session containment only the
+/// custodian's exit 0 proves that no process of the slot remains. A
+/// delegated cgroup proves its own emptiness, whatever the custodian reports.
+pub(crate) async fn close_slot(
+    bridge: &Bridge,
+    cgroup: Option<&SlotCgroup>,
+) -> Result<(), SlotCloseError> {
+    let started = Instant::now();
+    let pinned = bridge.close_custodian(false);
+    let exited = tokio::time::timeout(CUSTODIAN_CLOSE, bridge.wait_exit_status()).await;
+    let result = match (cgroup, exited) {
+        (Some(cgroup), _) => close_cgroup(bridge, cgroup).await,
+        (None, Ok(Ok(status))) => crate::slot_custodian::closed(status),
+        (None, Ok(Err(error))) => Err(SlotCloseError::CustodyLost(error)),
+        (None, Err(_)) if pinned => Err(SlotCloseError::Unconfirmed(CLOSING.into())),
+        (None, Err(_)) => Err(SlotCloseError::CustodyLost(UNPINNED.into())),
+    };
+    let containment = if cgroup.is_some() {
+        "cgroup"
+    } else {
+        "session"
+    };
+    match &result {
+        Ok(()) => tracing::info!(
+            event = "slot_quiescence",
+            containment,
+            live_processes = 0,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        ),
+        Err(error) => tracing::warn!(
+            event = "slot_quiescence",
+            containment,
+            outcome = "unconfirmed",
+            ?error,
+        ),
+    }
+    result
+}
+
+async fn close_cgroup(bridge: &Bridge, cgroup: &SlotCgroup) -> Result<(), SlotCloseError> {
+    cgroup
+        .kill_and_wait_empty()
+        .await
+        .map_err(SlotCloseError::Unconfirmed)?;
+    match tokio::time::timeout(CUSTODIAN_REAP, bridge.wait_exit_status()).await {
+        Ok(Ok(_status)) => Ok(()),
+        Ok(Err(error)) => Err(SlotCloseError::CustodyLost(error)),
+        Err(_) => Err(SlotCloseError::Unconfirmed(UNREAPED.into())),
     }
 }
 
