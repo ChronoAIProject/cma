@@ -1,7 +1,13 @@
-import { ApiError } from '@cma/client';
+import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
 import { loadSandbox, loadWorkspace } from '../resources/loadHierarchy';
 import type { ResourceViewsClient } from '../resources/client';
 import { loadSharing, type ShareTarget } from '../resources/sharing';
+import type { CmaWebClient } from '../api/client';
+import type { SandboxDetail } from '../api/types';
+import { detailReadSource } from '../api/detailReads';
+import { sandboxRefreshDelay } from '../sandbox/lifecycle';
+import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import type { ReadDescriptor } from './readScheduler';
 import { resourceScopeId, useResourceQuery } from './resourceQuery';
 
 type Kind = Parameters<ResourceViewsClient['resourceAccess']['effective']>[0];
@@ -120,4 +126,78 @@ export function useAccessibleSandbox(
         }
       : undefined,
   });
+}
+
+const lifecycleTimeoutMs = 10_000;
+
+export function sandboxLifecycleSample(sandbox: SandboxDetail, awaitingReceipt = false) {
+  const childrenChanging = sandbox.workspaces.some(
+    (workspace) => workspace.status === 'preparing' || workspace.status === 'removing',
+  );
+  const pending =
+    awaitingReceipt ||
+    sandboxRefreshDelay(sandbox, childrenChanging) < 5000 ||
+    sandbox.lifecycle === undefined;
+  const parked = sandboxHasParkedRuntimeUpdate(sandbox);
+  return {
+    observedAt: Date.now(),
+    expiresAt: performance.now() + (pending ? 2000 : parked ? 5000 : 60_000) + lifecycleTimeoutMs,
+    activity: pending ? ('pending' as const) : undefined,
+    refreshAt: parked ? Date.now() + 5000 : undefined,
+  };
+}
+
+export function sandboxLifecycleRead({
+  client,
+  sandboxId,
+  viewer,
+  epoch,
+  enabled,
+  awaitingReceipt,
+}: {
+  client: CmaWebClient;
+  sandboxId: string;
+  viewer: string | null;
+  epoch: number;
+  enabled: boolean;
+  awaitingReceipt?: (revision: number) => boolean;
+}): ReadDescriptor<SandboxDetail> {
+  return {
+    identity: [
+      viewer,
+      epoch,
+      'manager',
+      'sandbox',
+      sandboxId,
+      'lifecycle',
+      resourceScopeId(detailReadSource(client)),
+    ],
+    resourceClass: 'lifecycle',
+    activity: 'idle',
+    enabled,
+    read: async (lifetime, _publish, prior) => {
+      const timeout = new AbortController();
+      const timer = setTimeout(
+        () => timeout.abort(new TimeoutError(lifecycleTimeoutMs)),
+        lifecycleTimeoutMs,
+      );
+      const signal = AbortSignal.any([lifetime, timeout.signal]);
+      try {
+        const sandbox = await raceWithAbortSignal(signal, () =>
+          client.readSandbox(sandboxId, { signal }),
+        );
+        signal.throwIfAborted();
+        if (sandbox.id !== sandboxId)
+          throw new ApiError(409, 'Sandbox projection referred to another resource.');
+        if (prior && sandbox.revision < prior.value.revision)
+          throw new Error('Sandbox lifecycle revision moved backwards.');
+        return {
+          value: sandbox,
+          ...sandboxLifecycleSample(sandbox, awaitingReceipt?.(sandbox.revision)),
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
 }

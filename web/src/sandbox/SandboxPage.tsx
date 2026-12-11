@@ -7,10 +7,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { sandboxLifecycleRead } from '../data/resourceAccess';
+import { useResourceAuthority } from '../data/resourceQuery';
 import {
   useReadRuntime,
   watchRead,
@@ -25,7 +25,7 @@ import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import { sandboxLifecycleAction, sandboxRefreshDelay, sandboxTone } from './lifecycle';
+import { sandboxLifecycleAction, sandboxTone } from './lifecycle';
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
@@ -193,41 +193,16 @@ export function SandboxPage({
     const read = watchRead(
       runtimeReads,
       {
-        identity: [
-          pollScope.subject ?? pollScope.viewerId ?? null,
-          pollScope.epoch,
-          'manager',
-          'sandbox',
-          pollScope.sandboxId,
-          'lifecycle',
-          resourceScopeId(detailReadSource(pollScope.client)),
-        ],
-        resourceClass: 'lifecycle',
-        activity: 'idle',
-        enabled: true,
+        ...sandboxLifecycleRead({
+          client: pollScope.client,
+          sandboxId: pollScope.sandboxId,
+          viewer: pollScope.subject ?? pollScope.viewerId ?? null,
+          epoch: pollScope.epoch,
+          enabled: true,
+          awaitingReceipt: (revision) =>
+            accepted.current?.scope === pollScope && revision < accepted.current.revision,
+        }),
         forgetOnDispose: true,
-        read: async (signal, _publish, previous) => {
-          const sandbox = await pollScope.client.readSandbox(pollScope.sandboxId, { signal });
-          signal.throwIfAborted();
-          if (sandbox.id !== pollScope.sandboxId)
-            throw new ApiError(409, 'Sandbox projection referred to another resource.');
-          if (previous && sandbox.revision < previous.value.revision)
-            throw new Error('Sandbox lifecycle revision moved backwards.');
-          const childrenChanging = sandbox.workspaces.some(
-            (workspace) => workspace.status === 'preparing' || workspace.status === 'removing',
-          );
-          const awaitingReceiptProjection =
-            accepted.current?.scope === pollScope && sandbox.revision < accepted.current.revision;
-          return {
-            value: sandbox,
-            observedAt: Date.now(),
-            activity:
-              awaitingReceiptProjection || sandboxRefreshDelay(sandbox, childrenChanging) < 5000
-                ? 'pending'
-                : undefined,
-            refreshAt: sandboxHasParkedRuntimeUpdate(sandbox) ? Date.now() + 5000 : undefined,
-          };
-        },
       },
       publish,
     );

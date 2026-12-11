@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { focusManager } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import type { CmaWebClient } from './api/client';
@@ -10,7 +11,19 @@ import { connectionClient, type ConnectionReport } from './connections/client';
 import { agentClient } from './test/agent';
 import { parkedRuntimeUpdateFixture, sandboxFixture } from './test/hierarchy';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  focusManager.setFocused(undefined);
+  vi.restoreAllMocks();
+});
+
+async function recheckStaleLifecycleOnFocus() {
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_001);
+  await act(async () => {
+    focusManager.setFocused(undefined);
+    focusManager.setFocused(true);
+  });
+}
 
 function renderOwnedSandbox(client: CmaWebClient) {
   const onNavigate = vi.fn();
@@ -150,7 +163,7 @@ it.each(['held check', 'open connection dialog'] as const)(
     expect(pendingSignal?.aborted).toBe(false);
 
     readSandbox.mockResolvedValue(refusedResume(sandbox));
-    await act(async () => fireEvent(document, new Event('visibilitychange')));
+    await recheckStaleLifecycleOnFocus();
     await waitFor(() => expect(resume).toHaveAccessibleDescription(/Sandbox work is in progress/));
     expect(resume).toBeDisabled();
     await waitFor(() => expect(pendingSignal?.aborted).toBe(true));
@@ -175,7 +188,7 @@ it('holds an eligible owner Resume after a failed Sandbox refresh', async () => 
   const resume = await screen.findByRole('button', { name: 'Resume' });
   expect(resume).toBeEnabled();
   readSandbox.mockRejectedValue(new Error('Sandbox refresh unavailable.'));
-  await act(async () => fireEvent(document, new Event('visibilitychange')));
+  await recheckStaleLifecycleOnFocus();
   await waitFor(() => expect(resume).toBeDisabled());
   fireEvent.click(resume);
   expect(check).not.toHaveBeenCalled();

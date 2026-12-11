@@ -3,7 +3,8 @@ import type { CmaWebClient } from '../api/client';
 import type { SandboxSummary } from '../api/types';
 import type { NavigationSandbox, NavigationState } from '../shell/navigation';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
-import { useScheduledRead } from './readScheduler';
+import { readOnce, useReadRuntime, useScheduledRead } from './readScheduler';
+import { sandboxLifecycleRead } from './resourceAccess';
 
 export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
   const items: SandboxSummary[] = [];
@@ -24,6 +25,7 @@ export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
 export async function loadNavigation(
   client: CmaWebClient,
   signal: AbortSignal,
+  readSandbox = client.readSandbox.bind(client),
 ): Promise<readonly NavigationSandbox[]> {
   const summaries = await allSandboxes(client, signal);
   signal.throwIfAborted();
@@ -31,7 +33,7 @@ export async function loadNavigation(
     summaries
       .filter((summary) => summary.status !== 'retired')
       .map(async (summary) => {
-        const sandbox = await client.readSandbox(summary.id, { signal });
+        const sandbox = await readSandbox(summary.id, { signal });
         signal.throwIfAborted();
         if (sandbox.id !== summary.id)
           throw new Error('Sandbox hierarchy referred to different resources.');
@@ -56,8 +58,10 @@ export function useNavigation(
   hierarchyRevision = 0,
   visible = true,
   settlements?: object,
+  selectedSandboxId?: string,
 ): NavigationState & { refresh: () => void } {
   const authority = useResourceAuthority();
+  const runtime = useReadRuntime();
   const { observation, refresh } = useScheduledRead({
     identity: [
       authority.subject ?? null,
@@ -75,6 +79,21 @@ export function useNavigation(
       value: await loadNavigation(
         client,
         authority.session ? AbortSignal.any([signal, authority.session]) : signal,
+        async (sandboxId, options) => {
+          if (sandboxId !== selectedSandboxId) return client.readSandbox(sandboxId, options);
+          const result = await readOnce(
+            runtime,
+            sandboxLifecycleRead({
+              client,
+              sandboxId,
+              viewer: authority.subject ?? null,
+              epoch: authority.epoch,
+              enabled: visible && authority.enabled,
+            }),
+            options?.signal,
+          );
+          return result.value;
+        },
       ),
     }),
   });
@@ -113,8 +132,15 @@ export function useConsoleNavigation(
   hierarchyRevision: number,
   visible: boolean,
   settlements?: object,
+  selectedSandboxId?: string,
 ) {
-  const navigation = useNavigation(client, hierarchyRevision, visible, settlements);
+  const navigation = useNavigation(
+    client,
+    hierarchyRevision,
+    visible,
+    settlements,
+    selectedSandboxId,
+  );
   const [revision, setRevision] = useState(0);
   const revise = useCallback(() => setRevision((value) => value + 1), []);
   const refreshNavigation = navigation.refresh;

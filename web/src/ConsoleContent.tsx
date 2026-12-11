@@ -118,6 +118,7 @@ export function ConsoleContent({
     hierarchyRevision,
     visible,
     settlements,
+    route.kind === 'sandbox' ? route.sandboxId : agentAccess.personalLineage?.sandboxId,
   );
   const located = navigationAgent(navigation, route.kind === 'agent' ? route.agentId : undefined);
   const agent = useAgentController(client, personalAgentId, {

@@ -229,7 +229,7 @@ it('holds input after returning to a hidden tab until a new foreground read comp
   unmount();
 });
 
-it('ignores late reads from another Agent and never overlaps or continues after unmount', async () => {
+it('ignores late reads from another Sandbox and never overlaps or continues after unmount', async () => {
   vi.useFakeTimers();
   let resolveRead: (sandbox: SandboxDetail) => void = () => {};
   const readSandbox = vi
@@ -240,15 +240,15 @@ it('ignores late reads from another Agent and never overlaps or continues after 
           resolveRead = resolve;
         }),
     )
-    .mockResolvedValue(busy());
+    .mockResolvedValue({ ...busy(), id: 'sbx_2' });
   const client = agentClient({ readSandbox });
   const { result, rerender, unmount } = renderHook(
-    ({ agentId }) => useSandboxInput(client, agentId, 'sbx_1').inputAvailability,
-    { initialProps: { agentId: 'agt_1' } },
+    ({ sandboxId }) => useSandboxInput(client, 'agt_1', sandboxId).inputAvailability,
+    { initialProps: { sandboxId: 'sbx_1' } },
   );
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
-  rerender({ agentId: 'agt_2' });
+  rerender({ sandboxId: 'sbx_2' });
   await act(async () => {
     resolveRead(sandboxFixture());
   });

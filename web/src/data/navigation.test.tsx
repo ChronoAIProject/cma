@@ -1,17 +1,23 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useResourceAuthority } from './resourceQuery';
 import { testClient } from '../test/client';
 import { sandboxFixture } from '../test/hierarchy';
 import type { CmaWebClient } from '../api/client';
 import { useNavigation } from './navigation';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SandboxPage } from '../sandbox/SandboxPage';
+import { useSandboxInput } from '../agent/sandboxInput';
+import { agentClient } from '../test/agent';
 import { deferred } from './testing/deferred.test-support';
 
 vi.mock('./resourceQuery', async (original) => ({
   ...(await original<typeof import('./resourceQuery')>()),
   useResourceAuthority: vi.fn(),
 }));
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   vi.mocked(useResourceAuthority).mockReturnValue({
@@ -94,4 +100,63 @@ it('aborts a pending hierarchy read on unmount without expanding a late page', a
   expect(list.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
   await act(async () => response.resolve({ items: [sandbox] }));
   expect(details).not.toHaveBeenCalled();
+});
+
+it('shares the selected Sandbox read between navigation, page, and composer', async () => {
+  vi.useFakeTimers();
+  const sandbox = { ...sandboxFixture(), workspaces: [] };
+  const readSandbox = vi.fn(async () => sandbox);
+  const client = agentClient({ readSandbox, listSandboxes: async () => ({ items: [sandbox] }) });
+  const queryClient = new QueryClient();
+  function Workbench({ showPage = true }: { showPage?: boolean }) {
+    const composer = useSandboxInput(client, 'agent', sandbox.id);
+    const navigation = useNavigation(client, 0, true, undefined, sandbox.id);
+    return (
+      <>
+        <output aria-label="Observation">{String(composer.inputAvailability.allowed)}</output>
+        <output aria-label="Navigation">{navigation.status}</output>
+        {showPage && (
+          <SandboxPage
+            client={client}
+            sandboxId={sandbox.id}
+            revision={0}
+            permissions={{
+              createWorkspace: false,
+              createAgent: false,
+              pauseSandbox: true,
+              deleteSandbox: true,
+              removeWorkspace: false,
+              stopAgent: false,
+              deleteAgent: false,
+              exportHistory: true,
+            }}
+            busy={false}
+            onAction={vi.fn()}
+            onNavigate={vi.fn()}
+          />
+        )}
+      </>
+    );
+  }
+  const workbench = (showPage: boolean) => (
+    <QueryClientProvider client={queryClient}>
+      <Workbench showPage={showPage} />
+    </QueryClientProvider>
+  );
+  const view = render(workbench(true));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('heading', { name: sandbox.name })).toBeVisible();
+  expect(screen.getByLabelText('Observation')).toHaveTextContent('true');
+  expect(screen.getByLabelText('Navigation')).toHaveTextContent('ready');
+  expect(readSandbox).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(59_999));
+  expect(readSandbox).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  view.rerender(workbench(false));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  expect(screen.getByLabelText('Observation')).toHaveTextContent('true');
+  view.unmount();
+  queryClient.clear();
 });

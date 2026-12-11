@@ -1,20 +1,23 @@
 import { ApiError, TimeoutError, raceWithAbortSignal } from '@cma/client';
 import { useEffect, useMemo, useState } from 'react';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
-import { useScheduledRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
+import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
+import {
+  useScheduledRead,
+  type ReadDescriptor,
+  type ReadObservation,
+  type ReadResult,
+} from '../data/readScheduler';
 import { usePageFocused } from '../data/pageFocus';
 import type { CmaWebClient } from '../api/client';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import {
   sandboxCheckpointCaptureHeld,
   sandboxLifecycleLabel,
-  sandboxRefreshDelay,
   sandboxUnavailableNotice,
 } from '../sandbox/lifecycle';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import { bootstrapInputAllowed, revivalInputAllowed } from './bootstrap';
 
-const settledMs = 60_000;
 const timeoutMs = 10_000;
 const monotonicNow = () => performance.now();
 type StaleReason = 'revalidating' | 'unavailable';
@@ -149,6 +152,20 @@ export function useSandboxInput(
   );
   const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
 
+  const parent = useScheduledRead(
+    sandboxLifecycleRead({
+      client,
+      sandboxId: sandboxId ?? '',
+      viewer: authority.subject ?? owner ?? null,
+      epoch: authority.epoch,
+      enabled: enabled && scope?.bootstrap === undefined,
+    }),
+  );
+  const sandbox = parent.observation.kind === 'ready' ? parent.observation.result.value : undefined;
+  const needsScopedProof =
+    scope?.bootstrap !== undefined ||
+    (scope?.queueWhileReviving === true && sandbox?.status === 'reviving');
+
   const descriptor: ReadDescriptor<SandboxReadValue> = {
     identity: [
       authority.subject ?? owner ?? null,
@@ -167,7 +184,7 @@ export function useSandboxInput(
     ],
     resourceClass: 'lifecycle',
     activity: 'idle',
-    enabled,
+    enabled: enabled && needsScopedProof,
     read: async (signal, _publish, previous) => {
       if (!scope) throw new DOMException('Read unavailable.', 'AbortError');
       const value = await readLifecycle(scope, signal);
@@ -175,18 +192,15 @@ export function useSandboxInput(
       const { sandbox } = value;
       if (previous && sandbox.revision < previous.value.sandbox.revision)
         throw new Error('Sandbox lifecycle revision moved backwards.');
-      const changing = sandboxRefreshDelay(sandbox) < 5000 || sandbox.lifecycle === undefined;
-      const parked = sandboxHasParkedRuntimeUpdate(sandbox);
-      return {
-        value,
-        observedAt: Date.now(),
-        expiresAt: performance.now() + (changing ? 2000 : parked ? 5000 : settledMs) + timeoutMs,
-        activity: changing ? 'pending' : undefined,
-        refreshAt: parked ? Date.now() + 5000 : undefined,
-      };
+      return { value, ...sandboxLifecycleSample(sandbox) };
     },
   };
-  const { observation, readFresh } = useScheduledRead(descriptor);
+  const proof = useScheduledRead(descriptor);
+  const parentObservation = useMemo(
+    () => inputObservation(parent.observation),
+    [parent.observation],
+  );
+  const observation = needsScopedProof ? proof.observation : parentObservation;
   const sample =
     observation.kind === 'ready'
       ? observation.result
@@ -213,7 +227,9 @@ export function useSandboxInput(
     resourceAvailability: resourceAvailabilityFor(value, stale, staleReason),
     verifyInput: async (signal) => {
       // The display observation can be a minute old. Admission always needs fresh proof.
-      const { value } = await readFresh(signal);
+      const value = needsScopedProof
+        ? (await proof.readFresh(signal)).value
+        : inputValue((await parent.readFresh(signal)).value);
       return inputAvailabilityFor(value, false, undefined, queueWhileStarting);
     },
     progressObservation: value && {
@@ -223,6 +239,27 @@ export function useSandboxInput(
         sample?.observedAt === undefined ? undefined : new Date(sample.observedAt).toISOString(),
     },
   };
+}
+
+function inputValue(sandbox: SandboxDetail): SandboxReadValue {
+  return { sandbox, bootstrapAllowed: false, revivalAllowed: false };
+}
+
+function inputObservation(
+  observation: ReadObservation<SandboxDetail>,
+): ReadObservation<SandboxReadValue> {
+  if (observation.kind === 'ready') {
+    const { result } = observation;
+    return { ...observation, result: { ...result, value: inputValue(result.value) } };
+  }
+  if (observation.kind === 'error') {
+    const { retained } = observation;
+    return {
+      ...observation,
+      retained: retained && { ...retained, value: inputValue(retained.value) },
+    };
+  }
+  return observation;
 }
 
 function resourceAvailabilityFor(

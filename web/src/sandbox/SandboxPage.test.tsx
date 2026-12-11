@@ -231,7 +231,7 @@ it('does not overlap reads and defers hidden-page refresh until visible', async 
     )
     .mockResolvedValue(sandboxFixture());
   const view = lifecyclePage(readSandbox);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(() => vi.advanceTimersByTimeAsync(9999));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   await act(async () => {
     resolveRead(sandboxFixture());
