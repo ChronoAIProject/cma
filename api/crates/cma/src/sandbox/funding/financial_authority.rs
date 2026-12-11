@@ -5,7 +5,7 @@ use std::{
 };
 
 use layer2_core::{
-    resource_access::{ResourceAccessStoreError, ResourceOwner, ResourceShareStore, ResourceTarget},
+    resource_access::{ResourceAccessStore, ResourceAccessStoreError, ResourceOwner, ResourceTarget},
     sandbox::financial_admission::{
         hold::{HoldIntent, HoldStanding},
         FinancialAdmission, FinancialAdmissionError, FinancialPayer, RestrictionReason,
