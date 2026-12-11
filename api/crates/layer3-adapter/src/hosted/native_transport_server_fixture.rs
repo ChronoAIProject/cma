@@ -261,6 +261,18 @@ pub(super) async fn serve_runtime(
             let mut content_type = "application/json";
             let body = if is_open_complete(&request) {
                 serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/agents/agent-1/purge ") {
+                use crate::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotRequest};
+                let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                let purge: PurgeAgentSlotRequest = serde_json::from_str(body).unwrap();
+                serde_json::to_string(&FencedReceipt::new(
+                    purge.authority_fence,
+                    PurgeAgentSlotReceipt {
+                        rt_op_id: purge.request.rt_op_id,
+                        slot: purge.request.slot,
+                    },
+                ))
+                .unwrap()
             } else if request.starts_with("POST /runtime/control ") {
                 if matches!(mode, Mode::WireError) {
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
