@@ -343,6 +343,9 @@ async fn failed_event_page_reports_the_redacted_read_phase() {
 #[path = "stream_wake_race_tests.rs"]
 mod races;
 
+#[path = "stream_wake_pace_tests.rs"]
+mod pace;
+
 #[tokio::test(start_paused = true)]
 async fn buffered_gap_resumes_immediately_after_durable_catchup() {
     let (mut open, f, _) = prepared(true).await;
