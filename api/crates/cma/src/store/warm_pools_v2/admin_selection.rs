@@ -191,7 +191,7 @@ impl MongoWarmPoolV2Store {
                     &current,
                     *target_replicas,
                     pending,
-                    Some((seq, slots)),
+                    Some((seq, Some(slots))),
                 )
                 .await?
                 .ok_or(WarmPoolV2StoreError::Superseded)?;
