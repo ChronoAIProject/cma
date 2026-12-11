@@ -133,6 +133,9 @@ impl SandboxReconciler {
             return Ok(BindingStep::AuthorityLost);
         }
         let observed_at = SystemTime::now();
+        // Fix the durable boundary before provider I/O, as the unrouted path
+        // does: a later read never authorizes recovery over newer work.
+        let boundary = super::super::fresh_recovery_boundary(sandbox, observed_at);
         let observed = tokio::time::timeout(
             OBSERVATION_TIMEOUT,
             transient::classify(self.inspect_retained_binding(sandbox, generation)),
@@ -171,6 +174,13 @@ impl SandboxReconciler {
             hold.take().unwrap().refused();
             return Ok(BindingStep::Settled);
         };
+        if matches!(sandbox.runtime_process_matches(status), Ok(false))
+            && sandbox.requires_runtime_loss_recovery()
+        {
+            return self
+                .recover_replaced_process(publisher, sandbox, status, boundary, current, hold)
+                .await;
+        }
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
@@ -202,6 +212,44 @@ impl SandboxReconciler {
             Publication::AlreadyObserved => Ok(settle_hold(&self.binding_holds, None, hold)),
             Publication::StaleFence | Publication::Superseded => Ok(conflict_step(current, true)),
         }
+    }
+
+    /// A replaced supervisor is runtime loss, never a publishable boot. It
+    /// enters the same retained-home recovery transaction as the unrouted path.
+    async fn recover_replaced_process<'a>(
+        &'a self,
+        publisher: &dyn ScopedBindingStore,
+        sandbox: &Sandbox,
+        status: &layer3_adapter::RuntimeStatus,
+        boundary: super::super::RecoveryBoundary,
+        current: &(impl Fn() -> bool + Sync),
+        hold: &mut Option<BindingAttempt<'a>>,
+    ) -> Result<BindingStep, SandboxStoreError> {
+        if boundary.stale {
+            hold.take().unwrap().raced();
+            return Ok(BindingStep::Settled);
+        }
+        if !current() {
+            return Ok(BindingStep::AuthorityLost);
+        }
+        if !self
+            .recover_missing(sandbox, boundary.observed_at, false)
+            .await?
+        {
+            return Ok(conflict_step(current, true));
+        }
+        tracing::warn!(
+            sandbox_id = %sandbox.id,
+            recorded_boot_id = sandbox
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.boot_id.as_deref())
+                .unwrap_or_default(),
+            observed_boot_id = %status.boot_id,
+            "bound runtime process was replaced; runtime loss recovery scheduled"
+        );
+        publisher.wake_sandbox(&sandbox.id);
+        Ok(settle_hold(&self.binding_holds, None, hold))
     }
 
     /// Inspect the exact retained binding. Placement and a provider observation
