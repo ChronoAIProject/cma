@@ -32,30 +32,17 @@ export function useAgentAccess(
       };
     }[]
   >([]);
-  const personal = known.find(
-    (value) =>
-      value.client === client &&
-      value.agentId === agentId &&
-      value.viewerId === viewerId &&
-      value.context === context,
-  );
+  const matchesView = (value: (typeof known)[number]) =>
+    value.client === client && value.viewerId === viewerId && value.context === context;
+  const personal = known.find((value) => matchesView(value) && value.agentId === agentId);
   const handoff = readLifecycleHandoff(client, viewerId, agentId);
-  const seededFromHandoff = personal === undefined && handoff !== undefined;
-  const seeded =
-    personal ??
-    (handoff === undefined
-      ? undefined
-      : {
-          client,
-          agentId,
-          viewerId,
-          context,
-          lineage: {
-            agentId: handoff.agentId,
-            workspaceId: handoff.workspaceId,
-            sandboxId: handoff.sandboxId,
-          },
-        });
+  const lineage =
+    personal?.lineage ??
+    (handoff && {
+      agentId: handoff.agentId,
+      workspaceId: handoff.workspaceId,
+      sandboxId: handoff.sandboxId,
+    });
   const read = useMemo(
     () =>
       client === undefined || agentId === undefined || !visible
@@ -115,27 +102,14 @@ export function useAgentAccess(
       lineage: { agentId, workspaceId: observedWorkspaceId, sandboxId: observedSandboxId },
     };
     setKnown((current) =>
-      [
-        ...current.filter(
-          (item) =>
-            item.client === client &&
-            item.viewerId === viewerId &&
-            item.context === context &&
-            item.agentId !== agentId,
-        ),
-        value,
-      ].slice(-6),
+      [...current.filter((item) => matchesView(item) && item.agentId !== agentId), value].slice(-6),
     );
   } else if (personal !== undefined && ((state.status === 'error' && !state.transient) || shared)) {
     // A refusal retires the retained classification, including during later retries.
     setKnown(known.filter((item) => item !== personal));
   }
   const personalReady =
-    seeded !== undefined &&
-    seeded.client === client &&
-    seeded.agentId === agentId &&
-    seeded.viewerId === viewerId &&
-    seeded.context === context &&
+    lineage !== undefined &&
     (state.status !== 'error' || state.transient === true) &&
     !shared &&
     !changedToShared;
@@ -144,9 +118,9 @@ export function useAgentAccess(
     reload,
     refreshing: detail.refreshing || (proof?.refreshing ?? false),
     personalReady,
-    personalLineage: personalReady ? seeded.lineage : undefined,
+    personalLineage: personalReady ? lineage : undefined,
     personalReadOnly:
-      personalReady && state.status !== 'ready' && (proof !== undefined || !seededFromHandoff),
+      personalReady && state.status !== 'ready' && (proof !== undefined || personal !== undefined),
   };
 }
 
