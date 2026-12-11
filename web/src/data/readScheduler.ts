@@ -42,7 +42,7 @@ export interface ReadResult<T> {
 }
 
 export type ReadObservation<T> =
-  | { readonly kind: 'pending' }
+  | { readonly kind: 'pending'; readonly rechecking?: ApiError }
   | { readonly kind: 'ready'; readonly result: ReadResult<T>; readonly refreshing: boolean }
   | {
       readonly kind: 'error';
@@ -289,9 +289,9 @@ export function watchRead<T>(
     const current = observer.getCurrentResult();
     const error = failure();
     if (error) return error;
-    return current.data && !expired(current.data.result)
-      ? ready(current.data, current.isFetching)
-      : { kind: 'pending' };
+    if (current.data && !expired(current.data.result))
+      return ready(current.data, current.isFetching);
+    return current.isFetching && rechecking ? { kind: 'pending', rechecking } : { kind: 'pending' };
   };
   let disposed = false;
   let pending: RefreshReason | undefined;

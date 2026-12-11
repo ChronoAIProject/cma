@@ -15,10 +15,11 @@ const identity = { userId: 'fixture-a', authEpoch: 0 };
 const key = ['resource'];
 
 it('keeps a confirmed refusal after a transient failure on explicit retry', async () => {
+  let failRetry: ((error: Error) => void) | undefined;
   const read = vi
     .fn()
     .mockRejectedValueOnce(new ApiError(403, 'Access refused'))
-    .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => (failRetry = reject)))
     .mockResolvedValue({ value: 'verified' });
   const hook = renderHook(() => useAuthorizedQuery({ identity, key, read }), {
     wrapper: provider(new QueryClient()),
@@ -27,6 +28,10 @@ it('keeps a confirmed refusal after a transient failure on explicit retry', asyn
   expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
   await act(async () => hook.result.current.reload());
   expect(read).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.retrying).toBe(true);
+  expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
+  await act(async () => failRetry?.(new ApiError(503, 'Unavailable')));
+  expect(hook.result.current.retrying).toBe(false);
   expect(hook.result.current.state).toMatchObject({ status: 'error', httpStatus: 403 });
   await act(async () => hook.result.current.reload());
   expect(hook.result.current.state).toEqual({ status: 'ready', value: 'verified' });

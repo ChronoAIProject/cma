@@ -119,10 +119,9 @@ export function useAuthorizedQuery<Value>(
     runtime,
   );
   const observation = active.kind === 'ready' ? active.result.value : undefined;
-  const refusal =
-    active.kind === 'error'
-      ? client.getQueryState(scheduledReadKey(readIdentity))?.error
-      : undefined;
+  const queryKey = scheduledReadKey(readIdentity);
+  const rechecking = active.kind === 'pending' ? active.rechecking : undefined;
+  const refusal = active.kind === 'error' ? client.getQueryState(queryKey)?.error : rechecking;
   const retained = observation?.kind === 'failure' ? observation.retained : observation;
   useReadLease(retained?.deadline);
   const fetching = active.kind === 'ready' && active.refreshing;
@@ -139,7 +138,7 @@ export function useAuthorizedQuery<Value>(
   );
   const reload = useCallback(() => refresh('user'), [refresh]);
   const refreshing = state.status === 'ready' && fetching;
-  const retrying = observation?.kind === 'failure' && state.status === 'error' && fetching;
+  const retrying = state.status === 'error' && (fetching || rechecking !== undefined);
   return { state, reload, refresh, refreshing, retrying };
 }
 
