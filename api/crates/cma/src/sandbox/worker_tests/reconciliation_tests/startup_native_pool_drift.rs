@@ -286,7 +286,7 @@ impl MongoNativeStartup {
     }
 
     async fn initialize_startup(&self) -> Result<(), SandboxStoreError> {
-        let init = self.reconciler.initialize_before_workers(self.now);
+        let init = self.reconciler.initialize(self.now);
         tokio::time::timeout(Duration::from_secs(10), init)
             .await
             .unwrap()

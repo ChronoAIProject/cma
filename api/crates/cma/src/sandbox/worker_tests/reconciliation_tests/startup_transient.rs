@@ -340,11 +340,7 @@ async fn startup_defers_one_unreachable_runtime_and_the_sweep_recovers_it() {
             Duration::from_millis(20),
         )
         .await;
-        fixture
-            .reconciler
-            .initialize_before_workers(fixture.now)
-            .await
-            .unwrap();
+        fixture.reconciler.initialize(fixture.now).await.unwrap();
         // Admission stayed open: every other binding was still reconciled.
         assert_eq!(fixture.control.started.load(Ordering::SeqCst), 12);
         assert_eq!(fixture.control.settled.load(Ordering::SeqCst), 12);
@@ -392,7 +388,7 @@ async fn startup_still_stops_on_a_non_transient_runtime_refusal() {
         MongoTransientFixture::open(12, Some(12), Some(2), None, Duration::from_millis(20)).await;
     let error = fixture
         .reconciler
-        .initialize_before_workers(fixture.now)
+        .initialize(fixture.now)
         .await
         .unwrap_err();
     assert!(matches!(error, SandboxStoreError::Unavailable(ref message)
@@ -404,16 +400,15 @@ async fn startup_still_stops_on_a_non_transient_runtime_refusal() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn startup_native_home_hold_does_not_cover_the_binding_inventory_read() {
-    let mut fixture = MongoTransientFixture::open(1, Some(1), None, None, Duration::ZERO).await;
+async fn provider_inventory_failure_prevents_orphan_cleanup() {
+    let fixture = MongoTransientFixture::open(1, Some(1), None, None, Duration::ZERO).await;
     fixture
         .control
         .refuse_binding_inventory
         .store(true, Ordering::SeqCst);
-    fixture.reconciler = fixture.reconciler.with_startup_native_home_hold(true);
     let error = fixture
         .reconciler
-        .initialize_before_workers(fixture.now)
+        .initialize(fixture.now)
         .await
         .unwrap_err();
     assert!(matches!(error, SandboxStoreError::Unavailable(ref message)

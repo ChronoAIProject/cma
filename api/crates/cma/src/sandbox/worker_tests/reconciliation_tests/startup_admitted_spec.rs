@@ -13,7 +13,7 @@ fn startup_keeps_the_admitted_image_when_the_runtime_default_changes() {
 
         tokio::time::timeout(
             Duration::from_secs(10),
-            fixture.reconciler.initialize_before_workers(fixture.now),
+            fixture.reconciler.initialize(fixture.now),
         )
         .await
         .unwrap()
@@ -94,7 +94,7 @@ async fn check_startup_spec_drift(path: &str, replacement: Option<serde_json::Va
 
     tokio::time::timeout(
         Duration::from_secs(10),
-        fixture.reconciler.initialize_before_workers(fixture.now),
+        fixture.reconciler.initialize(fixture.now),
     )
     .await
     .unwrap()

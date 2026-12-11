@@ -3,9 +3,13 @@ use super::corrupt;
 use crate::store::agent_ownership::active_member;
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
+    sandbox::SandboxStoreError,
+};
+#[cfg(test)]
+use layer2_core::{
     sandbox::{
         store::{Page, PageRequest},
-        Sandbox, SandboxStoreError,
+        Sandbox,
     },
     SandboxId,
 };
@@ -13,6 +17,7 @@ use mongodb::{
     bson::{doc, Bson, Document},
     Collection,
 };
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 const STARTUP_CURSOR: &str = "startup_binding_cursor";
@@ -119,12 +124,14 @@ fn mongo_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct Authority {
     pub(super) request: PageRequest,
     pub(super) items: BTreeMap<SandboxId, Sandbox>,
 }
 
+#[cfg(test)]
 impl Authority {
     pub(super) fn accept(&mut self, page: Page<Sandbox>) -> Result<bool, SandboxStoreError> {
         let mut previous = self.request.cursor.as_deref();

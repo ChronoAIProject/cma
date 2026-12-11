@@ -110,10 +110,7 @@ async fn startup_thirty_four_bindings_finish_before_orphan_and_home_cleanup() {
         let (fixture, database) = fixture::fenced(34, Some(34), None).await;
         let startup = async {
             if exclusive {
-                fixture
-                    .reconciler
-                    .initialize_before_workers(fixture.now)
-                    .await
+                fixture.reconciler.initialize(fixture.now).await
             } else {
                 fixture.reconciler.initialize(fixture.now).await
             }
@@ -144,7 +141,7 @@ async fn startup_thirty_four_bindings_finish_before_orphan_and_home_cleanup() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_error_waits_for_started_adoptions_and_never_enters_cleanup() {
     let (fixture, database) = fixture::fenced(12, Some(12), Some(2)).await;
-    let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+    let startup = fixture.reconciler.initialize(fixture.now);
     tokio::pin!(startup);
     wait_for_count(&mut startup, &fixture.control.started, 8).await;
     fixture.control.gates[2].add_permits(1);
@@ -186,10 +183,7 @@ async fn startup_full_batch_capacity_and_exclusive_context_select_the_real_path(
         );
         let startup = async {
             if exclusive {
-                fixture
-                    .reconciler
-                    .initialize_before_workers(fixture.now)
-                    .await
+                fixture.reconciler.initialize(fixture.now).await
             } else {
                 fixture.reconciler.initialize(fixture.now).await
             }

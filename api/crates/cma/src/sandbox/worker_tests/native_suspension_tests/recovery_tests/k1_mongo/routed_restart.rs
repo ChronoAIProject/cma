@@ -67,9 +67,7 @@ async fn begin_turn(
     (working, turn_sequence)
 }
 
-/// A supervisor that restarts in place (same Pod, new boot id, credential not
-/// yet delivered) must be recovered by the routed binding page production runs,
-/// not only by the unrouted reconciler.
+/// Recover a new supervisor boot on the existing Pod through a registered binding page.
 pub(super) async fn recover_in_place_process_restart(expired: bool) {
     use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
     use layer2_core::sandbox::AgentLogKind;

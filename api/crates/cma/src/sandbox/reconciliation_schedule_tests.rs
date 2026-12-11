@@ -123,8 +123,12 @@ async fn cancellation_during_refresh_retains_both_cursors_and_binding_protection
         let progress = progress.as_ref().unwrap();
         assert_eq!(progress.sweep.phase, Phase::IdlePause);
         assert_eq!(
-            progress.binding_refresh.as_ref().unwrap().binding_cursor,
-            Some(sandbox(0).id)
+            progress
+                .binding_refresh
+                .as_ref()
+                .unwrap()
+                .scoped_binding_cursor,
+            None
         );
     }
     assert!(reconciler.binding_holds.contains("sbx_000"));

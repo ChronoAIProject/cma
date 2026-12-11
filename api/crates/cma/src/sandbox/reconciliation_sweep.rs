@@ -1,6 +1,7 @@
 //! Failed bindings advance under a protective hold; other checkpoints require success.
+#[cfg(test)]
+use super::authority::Authority;
 use super::{
-    authority::Authority,
     binding_holds::BindingResources,
     corrupt,
     homes::{HomeInventory, HomeInventoryStep, OrphanLease},
@@ -12,12 +13,12 @@ use super::{
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCursor;
 #[cfg(test)]
-use layer2_core::rfc3339_at;
 use layer2_core::{
-    sandbox::{
-        store::{PageRequest, SandboxStoreError},
-        Sandbox, SandboxStatus,
-    },
+    rfc3339_at,
+    sandbox::{Sandbox, SandboxStatus},
+};
+use layer2_core::{
+    sandbox::store::{PageRequest, SandboxStoreError},
     SandboxId,
 };
 use layer3_adapter::RuntimeObservation;
@@ -32,7 +33,6 @@ use tokio::time::Instant;
 // fresh ownership checks + cleanup. Only the read-only fleet listing is retained.
 const SLICE: Duration = Duration::from_secs(20);
 const OPERATION: Duration = Duration::from_secs(5);
-const BINDING_OPPORTUNITY: Duration = Duration::from_secs(20);
 const MAX_AUTHORITY_PAGE_RETRIES: u8 = 3;
 
 #[derive(Default)]
@@ -49,9 +49,8 @@ struct Sweep {
     phase: Phase,
     inventory: Vec<RuntimeObservation>,
     inventory_read: Option<RuntimeInventoryRead>,
+    #[cfg(test)]
     authority: Authority,
-    binding_cursor: Option<SandboxId>,
-    pending_binding: Option<SandboxId>,
     runtime_index: usize,
     home_inventory: Option<HomeInventory>,
     orphan_custody: Option<OrphanCustody>,
@@ -75,6 +74,7 @@ struct OrphanCustody {
     bound_handles: HashSet<String>,
 }
 
+#[cfg(test)]
 impl OrphanCustody {
     fn from_authority(authority: &Authority, inventory: &[RuntimeObservation]) -> Self {
         Self {
@@ -100,9 +100,8 @@ impl Default for Sweep {
             phase: Phase::Inventory,
             inventory: Vec::new(),
             inventory_read: None,
+            #[cfg(test)]
             authority: Authority::default(),
-            binding_cursor: None,
-            pending_binding: None,
             runtime_index: 0,
             home_inventory: None,
             orphan_custody: None,
@@ -136,36 +135,11 @@ impl Sweep {
             self.home_inventory = None;
             self.orphan_custody = None;
             self.custody_page = PageRequest::default();
-            self.authority = Authority::default();
         }
     }
 
-    fn next_binding(&self) -> Option<SandboxId> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        self.authority
-            .items
-            .range((
-                self.binding_cursor.as_ref().map_or(Unbounded, Excluded),
-                Unbounded,
-            ))
-            .next()
-            .map(|(id, _)| id.clone())
-    }
-
-    fn reserved_binding_due(&self, reconciler: &SandboxReconciler) -> bool {
-        self.phase == Phase::Bindings
-            && self.next_binding().is_some_and(|id| {
-                reconciler
-                    .binding_holds
-                    .reserved_retry_due(&id, reconciler.runtime_loss_bounded_proof_enabled)
-            })
-    }
-
     fn is_binding_phase(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Inventory | Phase::Authority | Phase::Bindings
-        )
+        matches!(self.phase, Phase::Inventory | Phase::Authority)
     }
 
     async fn step(
@@ -219,81 +193,31 @@ impl Sweep {
                     )?;
                     return Ok(0);
                 }
-                let page = reconciler
-                    .store
-                    .sandbox_runtime_authority(&self.authority.request)
-                    .await?;
-                let items = page.items.len() as u64;
-                if self.authority.accept(page)? {
-                    self.orphan_custody = Some(OrphanCustody::from_authority(
-                        &self.authority,
-                        &self.inventory,
-                    ));
-                    reconciler
-                        .binding_holds
-                        .retain_authority(&self.authority.items);
-                    let held = reconciler.binding_holds.held_sandbox_ids();
-                    let live_inventory: HashSet<&str> = self
-                        .inventory
-                        .iter()
-                        .map(|observed| observed.sandbox_id.as_str())
-                        .collect();
-                    self.authority.items.retain(|id, sandbox| {
-                        !terminal_retired_without_binding(sandbox)
-                            || held.contains(id.as_str())
-                            || live_inventory.contains(id.as_str())
-                    });
-                    self.phase = Phase::Bindings;
-                }
-                return Ok(items);
-            }
-            Phase::Bindings => {
-                let next = self.next_binding();
-                if let Some(id) = next {
-                    // Advance before I/O: cancellation must not pin this cursor.
-                    // The guard retains protection until a successful fresh check.
-                    self.binding_cursor = Some(id.clone());
-                    let Some(hold) = reconciler
-                        .binding_holds
-                        .begin(&self.authority.items[&id], &self.inventory)
-                    else {
-                        return Ok(0);
-                    };
-                    self.pending_binding = Some(id.clone());
-                    // A retained page is discovery only. Reread before adoption
-                    // or recovery so a previous attempt's write is replay-safe.
-                    let read = layer3_adapter::binding_diagnostics::measure(
-                        layer3_adapter::binding_diagnostics::Stage::DurableRead,
-                        reconciler.store.get_sandbox(&id),
-                        super::diagnostics::store_outcome,
-                    )
-                    .await?;
-                    let complete = if let Some(sandbox) = read {
-                        hold.observe(&sandbox, &self.inventory);
-                        sandbox
-                            .validate()
-                            .map_err(|error| corrupt(&error.to_string()))?;
-                        reconciler.check_current_sandbox(&id)?;
-                        reconciler
-                            .reconcile_binding(&sandbox, &self.inventory, now, false)
-                            .await?
-                    } else {
-                        true
-                    };
-                    if complete {
-                        hold.complete();
-                    } else {
-                        hold.raced();
+                #[cfg(test)]
+                {
+                    let page = reconciler
+                        .store
+                        .sandbox_runtime_authority(&self.authority.request)
+                        .await?;
+                    let count = page.items.len() as u64;
+                    if self.authority.accept(page)? {
+                        for row in self.authority.items.values() {
+                            reconciler.exercise_scoped_candidate(row).await?;
+                        }
+                        self.orphan_custody = Some(OrphanCustody::from_authority(
+                            &self.authority,
+                            &self.inventory,
+                        ));
+                        self.phase = if reconciler.skip_k8s_orphan_inventory() {
+                            Phase::PlatformSpend
+                        } else {
+                            Phase::Runtimes
+                        };
                     }
-                    self.pending_binding = None;
-                    return Ok(1);
+                    return Ok(count);
                 }
-                self.authority = Authority::default();
-                self.phase = if reconciler.skip_k8s_orphan_inventory() {
-                    Phase::PlatformSpend
-                } else {
-                    Phase::Runtimes
-                };
+                #[cfg(not(test))]
+                return Err(SandboxStoreError::Conflict);
             }
             Phase::OrphanInventory => {
                 let pending = self.inventory_read.get_or_insert_with(|| {
@@ -372,26 +296,6 @@ impl Sweep {
         }
         Ok(0)
     }
-}
-
-/// `SandboxStatus::Retired` is terminal with no outgoing transitions. Once a
-/// validated authority record is retired without a runtime, suspended runtime,
-/// operation, loss-recovery obligation, unreleased home, active hold, or live
-/// provider runtime advertising its ID, `Phase::Bindings` has nothing to adopt
-/// or recover and can skip the per-row reread.
-fn terminal_retired_without_binding(sandbox: &Sandbox) -> bool {
-    sandbox.status == SandboxStatus::Retired
-        && sandbox.runtime.is_none()
-        && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.in_flight_operation().is_none()
-        && !sandbox.requires_runtime_loss_recovery()
-        && sandbox.lifecycle.home.as_ref().is_none_or(|home| {
-            home.released
-                && home
-                    .native_pool
-                    .as_deref()
-                    .is_none_or(|native| native.cleaned)
-        })
 }
 
 #[cfg(test)]

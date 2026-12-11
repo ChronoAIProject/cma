@@ -192,15 +192,6 @@ pub trait SandboxReconciliationStore: SandboxStore {
         &self,
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError>;
-
-    /// Recover one binding during startup, where a store may contain a verified
-    /// Sandbox event history defect before the shared startup barrier.
-    async fn recover_startup_runtime_loss(
-        &self,
-        request: SandboxRuntimeLossRequest,
-    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
-        self.recover_runtime_loss(request).await
-    }
 }
 
 #[doc(hidden)]

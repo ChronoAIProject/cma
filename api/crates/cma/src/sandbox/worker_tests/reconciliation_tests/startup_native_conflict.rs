@@ -39,7 +39,7 @@ fn startup_native_parent_race_retries_read_and_cas_preserving_the_new_parent() {
     run_native_startup_test(|| async {
         for record_boot in [false, true] {
             let fixture = FencedNativeStartup::open(record_boot, false, None).await;
-            let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+            let startup = fixture.reconciler.initialize(fixture.now);
             tokio::pin!(startup);
             until(&mut startup, fixture.control.status_entered.notified()).await;
             until(&mut startup, fixture.control.siblings_started(7)).await;
@@ -88,7 +88,7 @@ fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_fresh_
     run_native_startup_test(|| async {
         for record_boot in [false, true] {
             let fixture = FencedNativeStartup::open(record_boot, false, None).await;
-            let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+            let startup = fixture.reconciler.initialize(fixture.now);
             tokio::pin!(startup);
             until(&mut startup, fixture.control.status_entered.notified()).await;
             until(&mut startup, fixture.control.siblings_started(7)).await;
@@ -143,7 +143,7 @@ fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_fresh_
             let retry_at = SystemTime::now().max(fixture.now);
             tokio::time::timeout(
                 Duration::from_secs(10),
-                fixture.reconciler.initialize_before_workers(retry_at),
+                fixture.reconciler.initialize(retry_at),
             )
             .await
             .unwrap()
@@ -170,7 +170,7 @@ fn startup_native_repeated_parent_conflict_is_bounded_and_protected_until_fresh_
 fn startup_native_changed_binding_is_deferred_without_adopting_new_targets() {
     run_native_startup_test(|| async {
         let fixture = FencedNativeStartup::open(false, false, None).await;
-        let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+        let startup = fixture.reconciler.initialize(fixture.now);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
         until(&mut startup, fixture.control.siblings_started(7)).await;
@@ -223,7 +223,7 @@ fn startup_native_changed_binding_is_deferred_without_adopting_new_targets() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 fn missing_native_home_defers_only_a_superseded_binding() {
     run_native_startup_test(|| async {
-        assert_missing_home_respects_durable_binding(false, false).await;
+        assert_missing_home_respects_durable_binding(false).await;
     });
 }
 
@@ -231,34 +231,18 @@ fn missing_native_home_defers_only_a_superseded_binding() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 fn home_disappearance_during_status_defers_only_a_superseded_binding() {
     run_native_startup_test(|| async {
-        assert_missing_home_respects_durable_binding(true, false).await;
+        assert_missing_home_respects_durable_binding(true).await;
     });
 }
 
-#[test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-fn startup_native_home_refusal_keeps_the_binding_held_when_enabled() {
-    run_native_startup_test(|| async {
-        for status_in_flight in [false, true] {
-            assert_missing_home_respects_durable_binding(status_in_flight, true).await;
-        }
-    });
-}
-
-async fn assert_missing_home_respects_durable_binding(
-    status_in_flight: bool,
-    native_home_hold_enabled: bool,
-) {
+async fn assert_missing_home_respects_durable_binding(status_in_flight: bool) {
     for binding_changed in [false, true] {
-        let mut fixture = FencedNativeStartup::open(false, false, None).await;
-        fixture.reconciler = fixture
-            .reconciler
-            .with_startup_native_home_hold(native_home_hold_enabled);
+        let fixture = FencedNativeStartup::open(false, false, None).await;
         fixture
             .control
             .hold_next_home_check
             .store(!status_in_flight, Ordering::SeqCst);
-        let startup = fixture.reconciler.initialize_before_workers(fixture.now);
+        let startup = fixture.reconciler.initialize(fixture.now);
         tokio::pin!(startup);
         if status_in_flight {
             until(&mut startup, fixture.control.status_entered.notified()).await;
@@ -299,18 +283,9 @@ async fn assert_missing_home_respects_durable_binding(
         let result = tokio::time::timeout(Duration::from_secs(10), startup)
             .await
             .unwrap();
-        if binding_changed || native_home_hold_enabled {
-            result.unwrap();
-            assert!(fixture.reconciler.binding_is_held(&current.id));
-            assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-        } else {
-            let error = result.unwrap_err();
-            assert!(
-                matches!(&error, SandboxStoreError::Unavailable(message)
-                if message.contains("native home identity changed or disappeared")),
-                "{error}"
-            );
-        }
+        result.unwrap();
+        assert!(fixture.reconciler.binding_is_held(&current.id));
+        assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
         assert_eq!(
             fixture.store.inner.get_sandbox(&current.id).await.unwrap(),
             Some(current)
@@ -341,7 +316,7 @@ fn startup_native_refreshes_first_attempt_after_authority_advanced_past_startup_
         after_durable_boundary(&fixture.original).await;
         assert!(SystemTime::now() >= durable_at);
 
-        let startup = fixture.reconciler.initialize_before_workers(startup_floor);
+        let startup = fixture.reconciler.initialize(startup_floor);
         tokio::pin!(startup);
         until(&mut startup, fixture.control.status_entered.notified()).await;
         until(&mut startup, fixture.control.siblings_started(7)).await;

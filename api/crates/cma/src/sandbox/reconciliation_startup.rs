@@ -186,7 +186,7 @@ impl SandboxReconciler {
         .await
     }
 
-    async fn settle_discovered_binding_page(
+    pub(super) async fn settle_discovered_binding_page(
         &self,
         scope: &WorkScope<'_>,
         request: &PageRequest,

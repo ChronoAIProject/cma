@@ -35,7 +35,6 @@ pub(super) use scoped::{apply_scoped, confirm_loss_member};
 
 #[derive(Debug)]
 pub(super) enum ApplyError {
-    EventSequenceConflict,
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -197,13 +196,7 @@ async fn persist_sandbox(
         "event_validation",
         validate_in_transaction(store, &current.id, last_seq, session),
     )
-    .await
-    .map_err(|error| match error {
-        TransactionEventError::Domain(SandboxStoreError::SequenceConflict) => {
-            ApplyError::EventSequenceConflict
-        }
-        other => other.into(),
-    })?;
+    .await?;
     measure("sandbox_writes", async {
         let retirement_filter = match retirement {
             Some(action) => record_bson(action)
@@ -471,6 +464,6 @@ impl MongoSandboxStore {
         scope: &layer2_core::agent_ownership::WorkScope<'_>,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         super::validate_sandbox_runtime_loss_request(&request)?;
-        super::recover(self, request, None, false, Some(scope)).await
+        super::recover(self, request, None, Some(scope)).await
     }
 }

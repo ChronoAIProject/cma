@@ -317,15 +317,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, false, None).await
-    }
-
-    async fn recover_startup_runtime_loss(
-        &self,
-        request: SandboxRuntimeLossRequest,
-    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
-        validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, self.startup_document_containment, None).await
+        recover(self, request, None, None).await
     }
 }
 
@@ -333,7 +325,6 @@ async fn recover(
     store: &MongoSandboxStore,
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
-    contain_event_gap: bool,
     member: Option<&WorkScope<'_>>,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
@@ -355,19 +346,6 @@ async fn recover(
                 return Ok(outcome);
             }
             Ok(RecoveryApplication::Persist(receipt)) => receipt,
-            Err(ApplyError::EventSequenceConflict) => {
-                let aborted = session.abort_guarded().await;
-                if !contain_event_gap {
-                    return Err(SandboxStoreError::SequenceConflict);
-                }
-                aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-                if super::sandbox_quarantine::event_gap(store, &request).await? {
-                    return Err(SandboxStoreError::Corrupt(
-                        "Sandbox event history is quarantined".into(),
-                    ));
-                }
-                return Err(SandboxStoreError::Conflict);
-            }
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 return Err(error);
@@ -414,7 +392,6 @@ async fn recover(
                             SandboxStoreError::Unavailable(error.to_string())
                         }
                         ApplyError::Domain(error) => error,
-                        ApplyError::EventSequenceConflict => SandboxStoreError::SequenceConflict,
                     });
                 }
             }

@@ -1,5 +1,4 @@
-//! Routed binding pages recover a supervisor replaced in place, through the
-//! same retained-home runtime-loss transaction as the unrouted binding path.
+//! Exercise retained runtime inspection and recovery through routed binding pages.
 use super::*;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use tokio::time::Instant;
@@ -314,6 +313,23 @@ async fn routed_binding_page_publishes_a_matching_boot_without_recovery() {
     assert_eq!(fixture.stored().await, row);
     assert!(fixture.wakes().is_empty());
     assert!(!fixture.reconciler.binding_is_held(&row.id));
+}
+
+#[tokio::test]
+async fn routed_legacy_binding_without_a_generation_is_held_without_provider_io() {
+    let mut row = recorded_active(0);
+    let binding = row.runtime.as_mut().unwrap();
+    binding.provision_generation = None;
+    binding.boot_id = None;
+    row.validate().unwrap();
+    let fixture = routed(row.clone(), Report::Missing).await;
+    assert!(matches!(
+        fixture.page().await.unwrap(),
+        StartupPage::Settled { next: None }
+    ));
+    assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.stored().await, row);
+    assert_eq!(fixture.hold_reasons(), [HoldReason::Refused]);
 }
 
 #[tokio::test]
