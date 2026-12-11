@@ -252,3 +252,25 @@ it('cancels hidden recovery and restarts once on foreground, ignoring the late r
   watcher.dispose();
   runtime.queryClient.clear();
 });
+
+it('publishes a settled semantic result to a later subscriber', async () => {
+  const runtime = createReadRuntime();
+  const read = vi.fn(async () => ({ value: 'shared', recovery: { kind: 'settled' as const } }));
+  const firstListener = vi.fn();
+  const first = watchRead(runtime, descriptor(read), firstListener);
+  await tick();
+  expect(firstListener.mock.calls.some(([value]) => value.kind === 'ready')).toBe(true);
+  first.dispose();
+
+  const secondListener = vi.fn();
+  const second = watchRead(runtime, descriptor(read), secondListener);
+  await tick();
+  expect(secondListener).toHaveBeenCalledWith({
+    kind: 'ready',
+    result: { value: 'shared', recovery: { kind: 'settled' } },
+    refreshing: false,
+  });
+  expect(read).toHaveBeenCalledOnce();
+  second.dispose();
+  runtime.queryClient.clear();
+});

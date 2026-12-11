@@ -1,17 +1,31 @@
 import { useConcurrentCommands } from '../data/command';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { settingsFailure, settingsWriteFailure, type SettingsFailure } from './settingsFailure';
+import { settingsJournalError, type SettingsIntentJournal } from './settingsIntent';
 import {
-  settingsJournalError,
-  type OpaqueSettingsIntent,
-  type SettingsIntent,
-  type SettingsIntentJournal,
-} from './settingsIntent';
-import { watchRecovery, useReadRuntime } from '../data/readScheduler';
+  watchRead,
+  useReadRuntime,
+  type ReadResult,
+  type ReadSubscription,
+} from '../data/readScheduler';
 import { useResourceAuthority, resourceScopeId } from '../data/resourceQuery';
 import { retrySchedule } from './transport/readRetry';
+import {
+  completeStoredIntent,
+  hideDeniedContent,
+  refreshedProposal,
+  type WriteIntent,
+  type Intent,
+  type EditorState,
+} from './settingsEditorState';
 
 export interface SettingsEditorAdapter<View, Proposal, Body> {
+  readonly resource: {
+    source: object;
+    agentId: string;
+    viewerId?: string;
+    operation: 'settings' | 'rename' | 'prompt';
+  };
   update(body: Body, options: { signal: AbortSignal; idempotencyKey: string }): Promise<View>;
   proposal(view: View): Proposal;
   body(view: View, proposal: Proposal): Body;
@@ -23,83 +37,6 @@ export interface SettingsEditorAdapter<View, Proposal, Body> {
     proposal(body: Body): Proposal;
     emptyReentry?: Proposal;
   };
-}
-
-interface WriteIntent<Proposal, Body> extends SettingsIntent<Body> {
-  readonly proposal: Proposal;
-  readonly phase: 'sending' | 'uncertain' | 'pending';
-}
-type ReentryIntent<Body> = OpaqueSettingsIntent<Body> & { readonly phase: 'reenter' };
-type Intent<Proposal, Body> = WriteIntent<Proposal, Body> | ReentryIntent<Body>;
-interface EditorState<View, Proposal, Body> {
-  readonly snapshot?: View;
-  readonly proposal?: Proposal;
-  readonly editRevision: number;
-  readonly editsDuringRead?: ReadonlySet<keyof Proposal>;
-  readonly intent?: Intent<Proposal, Body>;
-  readonly failure?: SettingsFailure;
-  readonly refreshRequired: boolean;
-  readonly reading: boolean;
-  readonly saving: boolean;
-  readonly confirmed: boolean;
-  readonly retryAt: number;
-  readonly storageBlocked?: boolean;
-}
-
-function completeStoredIntent<Body>(journal: SettingsIntentJournal<Body> | undefined, key: string) {
-  try {
-    journal?.complete(key);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function hideDeniedContent<View, Proposal, Body>(
-  state: EditorState<View, Proposal, Body>,
-  journal: SettingsIntentJournal<Body> | undefined,
-): EditorState<View, Proposal, Body> {
-  const hidden = {
-    ...state,
-    snapshot: undefined,
-    proposal: undefined,
-    editsDuringRead: undefined,
-    intent: undefined,
-    failure: state.failure && {
-      ...state.failure,
-      message: 'Access to these preferences was refused. Refresh to check access before saving.',
-    },
-  };
-  try {
-    const retained = journal?.read();
-    if (retained && 'recover' in retained)
-      return { ...hidden, intent: { ...retained, phase: 'reenter' } };
-    return hidden;
-  } catch {
-    return { ...hidden, storageBlocked: true };
-  }
-}
-
-function refreshedProposal<View, Proposal, Body>(
-  adapter: SettingsEditorAdapter<View, Proposal, Body>,
-  state: EditorState<View, Proposal, Body>,
-  fresh: Proposal,
-  editRevision: number,
-): Proposal | undefined {
-  const { snapshot, proposal } = state;
-  if (snapshot !== undefined && proposal !== undefined) {
-    const baseline = adapter.proposal(snapshot);
-    if (adapter.mergeFields && proposal != null && baseline != null && fresh != null) {
-      const merged = { ...fresh };
-      for (const field of adapter.mergeFields) {
-        if (proposal[field] !== baseline[field] || state.editsDuringRead?.has(field))
-          merged[field] = proposal[field];
-      }
-      return merged;
-    }
-    if (!adapter.equal(proposal, baseline)) return proposal;
-  }
-  return state.editRevision !== editRevision ? proposal : fresh;
 }
 
 export function useSettingsEditor<View, Proposal, Body>(
@@ -124,12 +61,25 @@ export function useSettingsEditor<View, Proposal, Body>(
   }, []);
   const request = useRef<AbortSignal | undefined>(undefined);
   const startWrite = useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh });
-  const writeReadScope = finishAdmittedOnReadRefresh ? undefined : readSettings;
+  const writeReadScope = finishAdmittedOnReadRefresh ? undefined : readSettings !== undefined;
   const mutation = useRef<{ cancel: () => void; signal: AbortSignal } | undefined>(undefined);
   const journal = useRef<SettingsIntentJournal<Body> | undefined>(undefined);
   const readRuntime = useReadRuntime();
   const authorityContext = useResourceAuthority();
-  const observer = useRef<ReturnType<typeof watchRecovery> | undefined>(undefined);
+  type Sample = { kind: 'snapshot'; view: View } | { kind: 'failure'; failure: SettingsFailure };
+  const observer = useRef<ReadSubscription<Sample | undefined>>(undefined);
+  const { source, agentId, viewerId, operation } = adapter.resource;
+  const canRead =
+    active &&
+    authorityContext.enabled &&
+    readSettings !== undefined &&
+    (authorityContext.subject === undefined ||
+      viewerId === undefined ||
+      authorityContext.subject === viewerId);
+  const load = useEffectEvent((signal: AbortSignal) => {
+    if (!readSettings) throw new DOMException('Read unavailable.', 'AbortError');
+    return readSettings(signal);
+  });
   useEffect(() => {
     if (!state.retryAt) return;
     const timer = setTimeout(
@@ -196,68 +146,78 @@ export function useSettingsEditor<View, Proposal, Body>(
     };
   }, [adapter, active, publish, startWrite, writeReadScope]);
   useEffect(() => {
-    if (!active || !readSettings) return;
+    if (!canRead) return;
     let failures = 0;
-    let readSignal: AbortSignal | undefined;
-    const read = watchRecovery(
+    let delivered: Sample | undefined;
+    let editRevision = current.current.editRevision;
+    const read = watchRead(
       readRuntime,
       {
         identity: [
-          authorityContext.subject ?? null,
+          authorityContext.subject ?? viewerId ?? null,
           authorityContext.epoch,
           'manager',
-          'settings',
-          'settings',
-          String(resourceScopeId(adapter)),
+          'agent',
+          agentId,
+          operation,
+          resourceScopeId(source),
         ],
-      },
-      async (signal) => {
-        const delay = current.current.retryAt - Date.now();
-        if (request.current || delay > 0)
-          return { next: Math.max(100, delay), cooldown: Math.max(100, delay) };
-        request.current = signal;
-        readSignal = signal;
-        const editRevision = current.current.editRevision;
-        publish((previous) => ({ ...previous, reading: true }));
-        try {
-          const next = await readSettings(signal);
-          if (signal.aborted) return;
-          const proposal = adapter.proposal(next);
-          publish((previous) => {
-            const intent = previous.intent;
-            const confirmed =
-              intent?.phase === 'pending' &&
-              !adapter.pending(next) &&
-              adapter.equal(intent.proposal, proposal);
+        resourceClass: 'conversation',
+        activity: 'pending',
+        enabled: true,
+        forgetOnDispose: true,
+        read: async (signal): Promise<ReadResult<Sample | undefined>> => {
+          const delay = Math.max(current.current.retryAt - Date.now(), request.current ? 100 : 0);
+          if (delay > 0) {
+            const due = Date.now() + delay;
+            return { value: undefined, recovery: { kind: 'pending', nextAt: due, retryAt: due } };
+          }
+          try {
+            const view = await load(signal);
+            signal.throwIfAborted();
+            failures = 0;
+            const pending = adapter.pending(view) || current.current.intent?.phase === 'pending';
             return {
-              ...previous,
-              snapshot: next,
-              proposal: intent
-                ? (previous.proposal ??
-                  (intent.phase === 'reenter' ? adapter.retention?.emptyReentry : intent.proposal))
-                : refreshedProposal(adapter, previous, proposal, editRevision),
-              editsDuringRead: undefined,
-              intent: confirmed ? undefined : previous.intent,
-              confirmed: confirmed || previous.confirmed,
-              storageBlocked:
-                previous.storageBlocked ||
-                (confirmed && !completeStoredIntent(journal.current, intent.key)),
-              failure:
-                intent &&
-                !confirmed &&
-                !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
-                  ? previous.failure
-                  : undefined,
-              refreshRequired: false,
+              value: { kind: 'snapshot', view },
+              recovery: {
+                kind: 'pending',
+                nextAt: pending ? Date.now() + 2000 : undefined,
+                hintAt: Date.now() + (pending ? 2000 : 1000),
+              },
             };
-          });
-          failures = 0;
-          if (adapter.pending(next) || current.current.intent?.phase === 'pending')
-            return { next: 2000, cooldown: 2000 };
-          return { cooldown: 1000 };
-        } catch (cause) {
-          if (signal.aborted) return;
-          const failure = settingsFailure(cause, true);
+          } catch (cause) {
+            signal.throwIfAborted();
+            const failure = settingsFailure(cause, true);
+            const due =
+              Date.now() +
+              (failure.kind === 'denied'
+                ? failure.retryAfterMs
+                : retrySchedule(cause, ++failures).next);
+            return {
+              value: { kind: 'failure', failure },
+              recovery: {
+                kind: 'pending',
+                nextAt: failure.kind === 'denied' ? undefined : due,
+                retryAt: due,
+              },
+            };
+          }
+        },
+      },
+      (observation) => {
+        const reading =
+          observation.kind === 'pending' ||
+          (observation.kind === 'ready' && observation.refreshing);
+        if (reading !== current.current.reading) {
+          if (reading) editRevision = current.current.editRevision;
+          publish((previous) => ({ ...previous, reading }));
+        }
+        if (observation.kind !== 'ready' || observation.refreshing) return;
+        const sample = observation.result.value;
+        if (!sample || sample === delivered) return;
+        delivered = sample;
+        if (sample.kind === 'failure') {
+          const { failure } = sample;
           publish((previous) => {
             const next = {
               ...previous,
@@ -270,29 +230,58 @@ export function useSettingsEditor<View, Proposal, Body>(
               ? hideDeniedContent(next, journal.current)
               : next;
           });
-          if (failure.kind === 'denied') return { cooldown: failure.retryAfterMs };
-          return retrySchedule(cause, ++failures);
-        } finally {
-          if (request.current === signal) request.current = undefined;
-          if (!signal.aborted) publish((previous) => ({ ...previous, reading: false }));
+          return;
         }
+        const next = sample.view;
+        const proposal = adapter.proposal(next);
+        publish((previous) => {
+          const intent = previous.intent;
+          const confirmed =
+            intent?.phase === 'pending' &&
+            !adapter.pending(next) &&
+            adapter.equal(intent.proposal, proposal);
+          return {
+            ...previous,
+            snapshot: next,
+            proposal: intent
+              ? (previous.proposal ??
+                (intent.phase === 'reenter' ? adapter.retention?.emptyReentry : intent.proposal))
+              : refreshedProposal(adapter, previous, proposal, editRevision),
+            editsDuringRead: undefined,
+            intent: confirmed ? undefined : previous.intent,
+            confirmed: confirmed || previous.confirmed,
+            storageBlocked:
+              previous.storageBlocked ||
+              (confirmed && !completeStoredIntent(journal.current, intent.key)),
+            failure:
+              intent &&
+              !confirmed &&
+              !(intent.phase === 'reenter' && previous.failure?.kind === 'denied')
+                ? previous.failure
+                : undefined,
+            refreshRequired: false,
+          };
+        });
       },
     );
     observer.current = read;
     return () => {
       read.dispose();
-      if (readSignal && request.current === readSignal) request.current = undefined;
       if (observer.current === read) observer.current = undefined;
       publish((previous) => ({ ...previous, reading: false }));
     };
   }, [
     adapter,
-    active,
+    canRead,
     publish,
-    readSettings,
     readRuntime,
     authorityContext.subject,
     authorityContext.epoch,
+    authorityContext.session,
+    source,
+    agentId,
+    viewerId,
+    operation,
   ]);
 
   const apply = async (): Promise<View | undefined> => {
@@ -302,6 +291,7 @@ export function useSettingsEditor<View, Proposal, Body>(
       !active ||
       !readSettings ||
       request.current ||
+      previous.reading ||
       snapshot === undefined ||
       proposal === undefined ||
       previous.refreshRequired ||

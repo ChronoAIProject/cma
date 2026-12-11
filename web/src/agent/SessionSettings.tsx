@@ -87,6 +87,7 @@ function SessionSettingsForm({
     SettingsEditorAdapter<AgentSettingsView, AgentSettingsView, AgentSettingsView>
   >(
     () => ({
+      resource: { source: client, agentId, viewerId, operation: 'settings' },
       update: async (body, options) => {
         await authorize.current?.(options.signal);
         options.signal.throwIfAborted();
