@@ -202,3 +202,6 @@ async fn durable_pause_rejects_pending_reuse_before_parking_any_agent() {
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "sandbox_control_retirement_tests.rs"]
+mod retirement;
