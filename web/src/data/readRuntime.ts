@@ -47,37 +47,32 @@ interface Authority {
 
 const authorities = new WeakMap<ReadRuntime, Authority>();
 
+function isProtectedRead(key: readonly unknown[]) {
+  return (
+    key[2] === 'scheduled-read' && !(key[0] === null && key[3] === 'auth' && key[4] === 'account')
+  );
+}
+
 export function registerReadAuthority(runtime: ReadRuntime, authority: Authority): () => void {
   authorities.set(runtime, authority);
-  const cancelRetired = () =>
+  const cancel = (all: boolean) =>
     void runtime.queryClient.cancelQueries({
-      predicate: (query) => {
-        const key = query.queryKey;
-        return (
-          key[2] === 'scheduled-read' &&
-          !(key[0] === null && key[3] === 'auth' && key[4] === 'account') &&
-          (!authority.canRead() ||
-            authority.signal?.aborted ||
-            key[1] !== authority.epoch ||
-            (authority.viewer !== undefined && key[0] !== authority.viewer))
-        );
-      },
+      predicate: ({ queryKey: key }) =>
+        isProtectedRead(key) &&
+        (all ||
+          !authority.canRead() ||
+          authority.signal?.aborted ||
+          key[1] !== authority.epoch ||
+          (authority.viewer !== undefined && key[0] !== authority.viewer)),
     });
+  const cancelRetired = () => cancel(false);
   cancelRetired();
   authority.signal?.addEventListener('abort', cancelRetired, { once: true });
   return () => {
     authority.signal?.removeEventListener('abort', cancelRetired);
     if (authorities.get(runtime) === authority) {
       authorities.set(runtime, { ...authority, canRead: () => false });
-      void runtime.queryClient.cancelQueries({
-        predicate: (query) =>
-          query.queryKey[2] === 'scheduled-read' &&
-          !(
-            query.queryKey[0] === null &&
-            query.queryKey[3] === 'auth' &&
-            query.queryKey[4] === 'account'
-          ),
-      });
+      cancel(true);
     }
   };
 }
