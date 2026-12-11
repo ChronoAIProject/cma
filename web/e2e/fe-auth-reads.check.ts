@@ -1,0 +1,263 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { expect, test } from '@playwright/test';
+import {
+  agentPath,
+  emulateHidden,
+  layoutResult,
+  recordLayout,
+  recordReadActivity,
+  recurringBudget,
+  routeSettledConversation,
+  settledReply,
+  watchLandmarks,
+} from './fe-auth-reads.fixture';
+
+const idleWindowMs = 600_000;
+const hiddenWindowMs = 65_000;
+
+function heldResponse() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
+test('keeps the visible and hidden idle conversation within the read budget', async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  const sourceSha = process.env.FE_1C_SOURCE_SHA;
+  const mode = process.env.FE_1C_MEASUREMENT_MODE ?? 'candidate';
+  if (!sourceSha || !/^[a-f0-9]{40}$/.test(sourceSha))
+    throw new Error('FE_1C_SOURCE_SHA must identify the preview build.');
+  if (mode !== 'baseline' && mode !== 'candidate')
+    throw new Error('FE_1C_MEASUREMENT_MODE must be baseline or candidate.');
+  const build = await page.request.get('/build-info.json');
+  await expect(build).toBeOK();
+  expect(await build.json()).toMatchObject({ revision: sourceSha });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const { fixture, close } = await routeSettledConversation(page, baseURL!);
+  const activity = recordReadActivity(page);
+  const visibility: { at: number; state: string }[] = [];
+  const sampleVisibility = async () =>
+    visibility.push({
+      at: performance.now(),
+      state: await page.evaluate(() => document.visibilityState),
+    });
+  try {
+    await page.goto(agentPath);
+    await expect(page.getByText(settledReply)).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await sampleVisibility();
+    expect(visibility[0]?.state).toBe('visible');
+    await wait(1500);
+    const start = performance.now();
+    await wait(idleWindowMs);
+    const idle = activity.between(start, start + idleWindowMs);
+    await sampleVisibility();
+    await emulateHidden(page, true);
+    const hiddenStart = performance.now();
+    await sampleVisibility();
+    expect(visibility.at(-1)?.state).toBe('hidden');
+    await wait(hiddenWindowMs);
+    const hidden = activity.between(hiddenStart, hiddenStart + hiddenWindowMs);
+    const returnedAt = performance.now();
+    await emulateHidden(page, false);
+    await sampleVisibility();
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await wait(1500);
+    const returnActivity = activity.between(returnedAt, performance.now());
+    const counts = testInfo.outputPath('read-counts.json');
+    await mkdir(dirname(counts), { recursive: true });
+    await writeFile(
+      counts,
+      JSON.stringify(
+        {
+          sourceSha,
+          mode,
+          idle,
+          hidden,
+          returnActivity,
+          visibility,
+          browserErrors: activity.browserErrors,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    await testInfo.attach('read-counts', { contentType: 'application/json', path: counts });
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+    if (mode === 'candidate') {
+      expect(idle.starts).toBeLessThanOrEqual(60);
+      expect(Object.keys(idle.totalByEndpoint).sort()).toEqual(Object.keys(recurringBudget).sort());
+      for (const [endpoint, count] of Object.entries(idle.totalByEndpoint))
+        expect(count, endpoint).toBeLessThanOrEqual(recurringBudget[endpoint]!);
+      expect(hidden.starts).toBe(0);
+      expect(returnActivity.totalByEndpoint['/auth/session']).toBe(1);
+    }
+  } catch (error) {
+    await testInfo.attach('read-check-diagnostic', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        requests: activity.between(0, performance.now()),
+        browserErrors: activity.browserErrors,
+        fixtureErrors: fixture.errors,
+        unsupportedPaths: fixture.boundary.unexpected,
+      }),
+    });
+    await testInfo.attach('conversation-at-failure', {
+      contentType: 'image/png',
+      body: await page.screenshot(),
+    });
+    throw error;
+  } finally {
+    await close();
+  }
+});
+
+test.describe('layout and false-status regressions', () => {
+  test('preserves conversation, Connect dialog and Sandbox landmarks', async ({
+    browser,
+    baseURL,
+  }, info) => {
+    const viewport = { width: 1440, height: 900 };
+    const context = await browser.newContext({
+      baseURL,
+      viewport,
+      recordVideo: { dir: info.outputPath('video'), size: viewport },
+    });
+    const page = await context.newPage();
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await recordLayout(page);
+    const { fixture, close } = await routeSettledConversation(page, baseURL!);
+    const { ready: connectionReady, release: resumeConnection } = heldResponse();
+    const { ready: accessReady, release: resumeAccess } = heldResponse();
+    let holdConnection = false;
+    fixture.boundary.agent = {
+      ...fixture.boundary.agent,
+      sandbox: { ...fixture.boundary.agent.sandbox, status: 'retired' },
+    };
+    await page.route('**/api/v1/sandboxes/sbx_route', async (route) => {
+      await wait(600);
+      await route.fallback();
+    });
+    await page.route('**/auth/connections/check', async (route) => {
+      if (holdConnection) await connectionReady;
+      await route.fulfill({
+        json: {
+          ready: true,
+          checked_at: new Date().toISOString(),
+          owner: fixture.owner,
+          services: [
+            {
+              service: 'cma:codex-subscription',
+              display_name: 'ChatGPT',
+              kind: 'codex',
+              state: 'satisfied',
+              connection_mode: 'hosted',
+            },
+          ],
+        },
+      });
+    });
+    await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
+      await accessReady;
+      await route.fallback();
+    });
+    const started = performance.now();
+    try {
+      await page.goto(agentPath);
+      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+      await expect(composer).toBeEnabled();
+      await expect(page.getByRole('link', { name: 'Sandbox · Running' })).toBeVisible();
+      await watchLandmarks(page, ['.sidebar__navigation', '.agent-composer']);
+      const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
+      await more.click();
+      holdConnection = true;
+      await page.getByText('Sign in to your ChatGPT subscription again', { exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+      const conversation = await layoutResult(page);
+      await watchLandmarks(page, ['.modal [role="dialog"], [role="dialog"].modal__panel']);
+      const before = await dialog.boundingBox();
+      await wait(800);
+      resumeConnection();
+      await expect(
+        dialog.getByRole('button', { name: 'Sign in to your ChatGPT subscription again' }),
+      ).toBeEnabled();
+      const after = await dialog.boundingBox();
+      expect(after).toEqual(before);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await page.getByRole('link', { name: /^Sandbox(?: ·|$)/ }).click();
+      const checking = page.getByRole('heading', { name: 'Opening Sandbox', exact: true });
+      await expect(checking).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Check Sandbox access' })).toBeDisabled();
+      await watchLandmarks(page, ['.sandbox-page .page-header', '.sidebar__navigation']);
+      await wait(600);
+      resumeAccess();
+      await expect(
+        page.getByRole('heading', { name: fixture.boundary.sandbox.name, exact: true }),
+      ).toBeVisible();
+      await wait(500);
+      const sandbox = await layoutResult(page);
+      const measurements = info.outputPath('layout-measurements.json');
+      await mkdir(dirname(measurements), { recursive: true });
+      await writeFile(
+        measurements,
+        JSON.stringify({ conversation, sandbox, dialog: { before, after } }, null, 2),
+      );
+      await info.attach('layout-measurements', {
+        path: measurements,
+        contentType: 'application/json',
+      });
+      for (const [surface, measured] of Object.entries({ conversation, sandbox })) {
+        expect(measured.cls, surface).toBeLessThanOrEqual(0.01);
+        expect(Math.max(...Object.values(measured.drift)), surface).toBeLessThanOrEqual(1);
+        expect(measured.falseTerminal, surface).toEqual([]);
+      }
+      await wait(Math.max(0, 15_000 - (performance.now() - started)));
+    } catch (error) {
+      await page.screenshot({ path: info.outputPath('layout-at-failure.png') });
+      throw error;
+    } finally {
+      resumeAccess();
+      resumeConnection();
+      await close();
+      await context.close();
+    }
+  });
+});
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`captures the affected surfaces at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((next) => localStorage.setItem('cma:appearance', next), theme);
+      const { fixture, close } = await routeSettledConversation(page, baseURL!);
+      try {
+        await page.goto(agentPath);
+        await expect(page.getByText(settledReply)).toBeVisible();
+        await page.screenshot({ path: info.outputPath(`conversation-${width}-${theme}.png`) });
+        await page.goto(`/sandboxes/${fixture.boundary.sandbox.id}`);
+        await expect(
+          page.getByRole('heading', { name: fixture.boundary.sandbox.name, exact: true }),
+        ).toBeVisible();
+        await page.screenshot({ path: info.outputPath(`sandbox-${width}-${theme}.png`) });
+      } finally {
+        await close();
+      }
+    });
+  }
+}
