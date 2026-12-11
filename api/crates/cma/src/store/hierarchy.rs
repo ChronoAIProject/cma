@@ -19,7 +19,7 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-pub(self) fn owner_filter(
+fn owner_filter(
     owner: &SubjectId,
     status: Option<SandboxStatus>,
     exclude_retired: bool,
