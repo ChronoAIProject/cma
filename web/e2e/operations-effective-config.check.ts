@@ -138,30 +138,54 @@ test('section links expose the current page, preserve history and separate deplo
     }),
   );
   await page.goto('/operations?tab=settings#setting-visitor_launches');
+  const strip = page.getByRole('tablist', { name: 'Operations views' });
+  for (const side of ['top', 'right', 'bottom', 'left'])
+    await expect(strip).toHaveCSS(`border-${side}-width`, '1px');
+  await expect(strip.getByRole('tab', { selected: true })).toHaveCSS('border-bottom-width', '2px');
   const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
   await expect(nav).toMatchAriaSnapshot(`
       - navigation "Platform settings sections":
         - list:
           - listitem:
-            - link "Warm pools"
+            - link "Warm Pools"
           - listitem:
-            - link "Sandbox limits"
+            - link "Sandbox Limits"
+            - list "Sandbox Limits":
+              - listitem:
+                - link "Automatic Pause"
+              - listitem:
+                - link "Idle Threshold"
+              - listitem:
+                - link "Sandboxes per User"
+              - listitem:
+                - link "Visitor Sandboxes"
+              - listitem:
+                - link "Visitor Launches per Day"
           - listitem:
-            - link "Feature switches"
+            - link "Feature Switches"
           - listitem:
-            - link "Service configuration and spend"
+            - link "Service Configuration and Spend"
     `);
-  const limits = nav.getByRole('link', { name: 'Sandbox limits' });
-  const switches = nav.getByRole('link', { name: 'Feature switches' });
+  const limits = nav.getByRole('link', { name: 'Sandbox Limits' });
+  const switches = nav.getByRole('link', { name: 'Feature Switches' });
   await expect(limits).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: 'Visitor launches per day' })).toBeVisible();
-  const content = page.getByRole('region', { name: 'Sandbox limits', exact: true });
+  const sectionLabel = await limits.innerText();
+  const content = page.getByRole('region', { name: sectionLabel, exact: true });
+  await expect(content.getByRole('heading', { level: 2 })).toHaveText(sectionLabel);
   const railBox = (await nav.boundingBox())!;
   const contentBox = (await content.boundingBox())!;
   if (page.viewportSize()!.width >= 1024)
     expect(railBox.x + railBox.width).toBeLessThanOrEqual(contentBox.x + 1);
   else expect(railBox.y + railBox.height).toBeLessThanOrEqual(contentBox.y + 1);
   await limits.focus();
+  for (const child of await nav
+    .getByRole('list', { name: 'Sandbox Limits' })
+    .getByRole('link')
+    .all()) {
+    await page.keyboard.press('Tab');
+    await expect(child).toBeFocused();
+  }
   await page.keyboard.press('Tab');
   await expect(switches).toBeFocused();
   await page.keyboard.press('Enter');
@@ -179,7 +203,7 @@ test('section links expose the current page, preserve history and separate deplo
   await expect(page.getByRole('region', { name: 'Measured usage', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Marketplace', exact: true })).toBeVisible();
   await expect(page.getByRole('rowheader', { name: 'EXAMPLE_FLAG' })).toHaveCount(0);
-  await nav.getByRole('link', { name: 'Service configuration and spend' }).click();
+  await nav.getByRole('link', { name: 'Service Configuration and Spend' }).click();
   const snapshot = page.getByRole('table', { name: 'Agent Manager settings' });
   await expect(snapshot.getByRole('row', { name: 'EXAMPLE_FLAG false Default' })).toBeVisible();
   await expect(snapshot.getByRole('row', { name: /EXAMPLE_TOKEN/ })).toContainText('[REDACTED]');

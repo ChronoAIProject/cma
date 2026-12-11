@@ -174,7 +174,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   const operationsTabs = () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Platform Settings' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Warm pools' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Warm Pools' }));
     fireEvent.click(activity);
   };
   await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]));

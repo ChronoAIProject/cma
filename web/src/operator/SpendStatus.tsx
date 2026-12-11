@@ -144,8 +144,8 @@ export function SpendStatus({
   ) : spend === undefined ? null : !spend.metering_enabled ? (
     <p>
       Platform spend metering is not enabled. Configure{' '}
-      <a href="#setting-platform_period">Platform period</a> and{' '}
-      <a href="#setting-cloud_metering">Cloud metering</a> to enable it.
+      <a href="#setting-platform_period">Platform Period</a> and{' '}
+      <a href="#setting-cloud_metering">Cloud Metering</a> to enable it.
     </p>
   ) : (
     <p>

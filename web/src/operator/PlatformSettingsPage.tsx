@@ -5,6 +5,7 @@ import { EffectiveConfig } from './EffectiveConfig';
 import { PlatformSettings } from './PlatformSettings';
 import {
   settingsItemHref,
+  settingsLinkTitle,
   settingsSectionHref,
   settingsSectionItems,
   settingsSections,
@@ -38,6 +39,7 @@ export function PlatformSettingsPage({
           href: settingsSectionHref(id),
           children: settingsSectionItems(id).map((child) => ({
             ...child,
+            label: settingsLinkTitle(child.label),
             href: settingsItemHref(child.id),
           })),
         }))}
