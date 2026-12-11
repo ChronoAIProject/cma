@@ -177,7 +177,7 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       expect(screen.getAllByRole('list', { name: 'Current notifications' })).toHaveLength(1);
       expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
         failure === 'unknown'
-          ? '2 deletion requests · 1 unconfirmed'
+          ? 'We couldn’t confirm 1 deletion request'
           : `Deleting 2 ${kind === 'Sandbox' ? 'environments' : 'Agents'}`,
       );
       expect(restoreDeletions('owner')).toHaveLength(storageFails ? 1 : 2);
@@ -203,9 +203,8 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       expect(within(row).getByText(`${kind} 1`)).toBeVisible();
       await act(async () => fireEvent.click(within(row).getByRole('button')));
       const status = await screen.findByRole('dialog', { name: `Deleting ${kind}` });
-      expect(within(status).getByText(original)).not.toBeVisible();
-      fireEvent.click(within(status).getByText('Technical details'));
-      expect(within(status).getByText(original)).toBeVisible();
+      expect(status).not.toHaveTextContent(original);
+      expect(within(status).getByRole('button', { name: 'Copy support reference' })).toBeVisible();
       expect(command).toHaveBeenCalledTimes(1);
       if (failure === 'unknown') {
         expect(within(status).getByText('Request unconfirmed')).toBeVisible();
@@ -240,13 +239,15 @@ it('resets the open aggregate when the viewer changes without reading or submitt
     );
   }
   const view = render(<Notice viewer="first-owner" />);
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('Agent delete request accepted.');
+  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Your deletion request was accepted.');
   view.rerender(<Notice viewer="second-owner" />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('Agent delete request is not confirmed.');
-  expect(screen.getByRole('dialog')).not.toHaveTextContent('Agent delete request accepted.');
+  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'We couldn’t confirm the deletion request. Select View deletion status to check what happened.',
+  );
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('Your deletion request was accepted.');
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();
 });
@@ -267,11 +268,11 @@ it('withdraws the aggregate status list while current access is uncertain', () =
     );
   }
   const view = render(<Notice enabled />);
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
   expect(screen.getByRole('dialog', { name: 'Deletion progress' })).toBeVisible();
   view.rerender(<Notice enabled={false} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'View status' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'View deletion status' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(source.readAgent).not.toHaveBeenCalled();
   expect(source.deleteAgent).not.toHaveBeenCalled();

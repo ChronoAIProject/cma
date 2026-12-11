@@ -336,7 +336,7 @@ for (const width of [1440, 390]) {
       await navigation(page, true);
       await expect(page.locator('.deletion-progress__name')).toHaveCount(1);
       const toasts = page.getByRole('region', { name: 'Notifications' });
-      const action = toasts.getByRole('button', { name: 'View status', exact: true });
+      const action = toasts.getByRole('button', { name: 'View deletion status', exact: true });
       const dismiss = toasts.getByRole('button', { name: 'Dismiss notification' });
       await page.evaluate(() => document.fonts.ready);
       const start = await startCapture(page);
@@ -355,7 +355,7 @@ for (const width of [1440, 390]) {
       const entry = await measureControl(recovery, size);
       await recovery.click();
       const modal = page.getByRole('dialog', { name: 'Deletion progress' });
-      const receipt = modal.getByRole('button', { name: 'View Sandbox deletion status (1)' });
+      const receipt = modal.getByRole('button', { name: 'View deletion status for Sandbox 1' });
       const receiptAction = await measureControl(receipt, size);
       expect(await recoveryLeaks(modal)).toEqual([]);
       await expect(
@@ -367,10 +367,8 @@ for (const width of [1440, 390]) {
       const detail = page.getByRole('dialog', { name: 'Deleting Sandbox' });
       await expect(detail.getByText(/Deletion status could not be refreshed/)).toBeVisible();
       expect(backendRefusals).toBeGreaterThan(0);
-      const technical = detail
-        .locator('details')
-        .filter({ has: page.getByText('Technical details', { exact: true }) });
-      await expect(technical).toHaveJSProperty('open', false);
+      await expect(detail.getByRole('button', { name: 'Copy support reference' })).toBeVisible();
+      await expect(detail).not.toContainText(recoveryId);
       expect(await recoveryLeaks(detail)).toEqual([]);
       await page.keyboard.press('Escape');
       await expect(detail).toHaveCount(0);

@@ -110,7 +110,7 @@ it.each(['Agent', 'Sandbox'] as const)(
     const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
     fireEvent.click(
       within(progress).getByRole('button', {
-        name: `View ${target === 'Sandbox' ? 'Sandbox' : 'Agent'} deletion status (1)`,
+        name: `View deletion status for ${target === 'Sandbox' ? 'Sandbox' : 'Agent'} 1`,
       }),
     );
     await act(() => vi.advanceTimersByTimeAsync(0));

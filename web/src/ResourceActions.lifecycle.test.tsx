@@ -202,7 +202,7 @@ it('reports the latest action error and clears connection errors when another ac
     />,
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByRole('status')).toHaveTextContent('Sandbox request is not confirmed');
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm the pause request');
   expect(screen.queryByText('Pause outcome unknown.')).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
   expect(
@@ -226,7 +226,7 @@ it('keeps an uncertain Pause visible and retains its key for explicit recovery',
     />,
   );
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByRole('status')).toHaveTextContent('Sandbox request is not confirmed');
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm the pause request');
   expect(screen.queryByText('Operation progress')).not.toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
   expect(pauseSandbox).toHaveBeenCalledTimes(2);
@@ -253,7 +253,9 @@ it('surfaces an eventual failure even after accepted status was dismissed', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   failed = true;
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.getByRole('alert')).toHaveTextContent('Sandbox request needs attention.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The Sandbox couldn’t finish pausing. Open Sandbox details to check what happened.',
+  );
   expect(screen.getByRole('alert')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeEnabled();
   expect(pauseSandbox).toHaveBeenCalledOnce();
@@ -318,7 +320,7 @@ it.each(['pause', 'resume'] as const)(
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(control).toBeEnabled();
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'A runtime update needs attention. Open Sandbox details to retry it.',
+      'The Sandbox update needs attention. Open Sandbox details to try the update again.',
     );
     expect(screen.queryByText(`Sandbox ${action === 'pause' ? 'paused' : 'resumed'}.`)).toBeNull();
     expect(command).toHaveBeenCalledOnce();
@@ -337,7 +339,9 @@ it('surfaces failed background observations without unlocking or replaying the r
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.getByRole('status')).toHaveTextContent('Completion is unconfirmed');
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'We couldn’t confirm whether the Sandbox paused',
+  );
   expect(screen.getByRole('button', { name: 'Pause first' })).toBeDisabled();
   await act(() => vi.advanceTimersByTimeAsync(5001));
   expect(readSandbox).toHaveBeenCalledTimes(3);

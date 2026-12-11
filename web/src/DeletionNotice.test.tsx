@@ -42,7 +42,9 @@ it.each([
   expect(modal.outerHTML).not.toContain(sentinel);
   expect(modal.outerHTML).not.toContain(protocolName);
   expect(within(modal).getByText(label, { exact: true })).toBeVisible();
-  fireEvent.click(within(modal).getByRole('button', { name: 'View Sandbox deletion status (1)' }));
+  fireEvent.click(
+    within(modal).getByRole('button', { name: 'View deletion status for Sandbox 1' }),
+  );
   expect(onViewStatus).toHaveBeenCalledExactlyOnceWith(request);
 });
 
@@ -78,24 +80,18 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
     );
   }
   const view = render(<Notices pending={requests} />);
-  expect(screen.getByRole('status')).toHaveTextContent('3 deletion requests · 1 unconfirmed');
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm 1 deletion request');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   for (const [index, request] of requests.entries()) {
-    fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
     const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
     expect(within(progress).getAllByRole('listitem')).toHaveLength(3);
-    expect(
-      within(progress).getByText(
-        'Sandbox delete request accepted. Open the receipt to check the current cleanup status.',
-      ),
-    ).toBeVisible();
-    expect(within(progress).getByText('Agent delete request is not confirmed.')).toBeVisible();
-    expect(
-      within(progress).getByText(
-        'Workspace delete request accepted. Cleanup continues in the background.',
-      ),
-    ).toBeVisible();
     const row = within(progress).getAllByRole('listitem')[index]!;
+    expect(row).toHaveTextContent(
+      request.accepted
+        ? 'Your deletion request was accepted. Select View deletion status to check progress.'
+        : 'We couldn’t confirm the deletion request. Select View deletion status to check what happened.',
+    );
     expect(progress.outerHTML).not.toContain(sentinel);
     expect(
       within(row).getByText(`${['Sandbox', 'Agent', 'Workspace'][index]} ${index + 1}`),
@@ -105,8 +101,8 @@ it('keeps every mixed and unconfirmed request reachable with its original identi
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   }
   view.rerender(<Notices pending={requests.slice(1)} />);
-  expect(screen.getByRole('status')).toHaveTextContent('2 deletion requests · 1 unconfirmed');
-  fireEvent.click(screen.getByRole('button', { name: 'View status' }));
+  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm 1 deletion request');
+  fireEvent.click(screen.getByRole('button', { name: 'View deletion status' }));
   view.rerender(<Notices pending={[]} />);
   expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -130,6 +126,6 @@ it('keeps status unavailable while another action owns the dialog', () => {
     return <ToastRegion />;
   }
   render(<Notice />);
-  expect(screen.queryByRole('button', { name: 'View status' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'View deletion status' })).not.toBeInTheDocument();
   expect(openStatus).not.toHaveBeenCalled();
 });

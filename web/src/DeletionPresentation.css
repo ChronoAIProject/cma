@@ -97,27 +97,12 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.deletion-reference[open] {
+.deletion-reference {
   display: grid;
   justify-items: start;
   gap: 8px;
   min-width: 0;
-  padding: 16px;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 12px;
   font: var(--dsw-font-xs-13);
-}
-
-.deletion-reference > summary {
-  cursor: pointer;
-}
-
-.deletion-reference code {
-  max-width: 100%;
-  user-select: text;
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 
 .deletion-status__details > summary {

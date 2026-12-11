@@ -186,7 +186,7 @@ it.each(['network', 'idempotency_in_flight', 'idempotency_recovery_required'])(
     );
     await actor.click(await screen.findByRole('button', { name: 'Pause' }));
     expect(await screen.findByRole('list', { name: 'Current notifications' })).toHaveTextContent(
-      'Sandbox request is not confirmed. Check progress or retry the action.',
+      'We couldn’t confirm the pause request. Check Sandbox status before trying again.',
     );
     expect(screen.getByRole('button', { name: 'View Sandbox progress' })).toBeVisible();
     await actor.click(screen.getByRole('button', { name: 'Pause' }));

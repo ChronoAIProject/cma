@@ -66,7 +66,7 @@ it.each([
   await actor.click(openProgress());
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   await actor.click(
-    within(progress).getByRole('button', { name: /Sandbox deletion status \(1\)/ }),
+    within(progress).getByRole('button', { name: 'View deletion status for Sandbox 1' }),
   );
   const dialog = await screen.findByRole('dialog', { name: receipt.title });
   const dismiss = within(dialog).getByText(receipt.dismiss, { selector: 'button' });
@@ -81,9 +81,11 @@ it.each([
   await actor.click(screen.getByRole('button', { name: 'Environments' }));
   const notice = screen.getByRole('list', { name: 'Current notifications' });
   expect(notice).toHaveTextContent(
-    receipt.remaining ? 'Deleting 1 environment · 1 needs attention' : '1 needs attention',
+    receipt.remaining
+      ? 'Deleting 1 environment · 1 deletion needs attention'
+      : '1 deletion needs attention',
   );
-  await actor.click(within(notice).getByRole('button', { name: 'View status' }));
+  await actor.click(within(notice).getByRole('button', { name: 'View deletion status' }));
   const reopened = screen.getByRole('dialog', { name: 'Deletion progress' });
   const row = within(reopened).getByText('Sandbox deletion stopped.').closest('li')!;
   expect(row).toHaveTextContent('Sandbox deletion stopped.');
