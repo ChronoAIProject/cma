@@ -152,15 +152,16 @@ export function useSandboxInput(
   );
   const enabled = scope !== undefined && authority.enabled && !authority.session?.aborted;
 
-  const parent = useScheduledRead(
-    sandboxLifecycleRead({
+  const parent = useScheduledRead({
+    ...sandboxLifecycleRead({
       client,
       sandboxId: sandboxId ?? '',
       viewer: authority.subject ?? owner ?? null,
       epoch: authority.epoch,
       enabled: enabled && scope?.bootstrap === undefined,
     }),
-  );
+    activity: queueWhileStarting ? 'pending' : 'idle',
+  });
   const sandbox = parent.observation.kind === 'ready' ? parent.observation.result.value : undefined;
   const needsScopedProof =
     scope?.bootstrap !== undefined ||
@@ -192,7 +193,15 @@ export function useSandboxInput(
       const { sandbox } = value;
       if (previous && sandbox.revision < previous.value.sandbox.revision)
         throw new Error('Sandbox lifecycle revision moved backwards.');
-      return { value, ...sandboxLifecycleSample(sandbox) };
+      const sample = sandboxLifecycleSample(sandbox);
+      return {
+        value,
+        ...sample,
+        refreshAt:
+          value.bootstrapAllowed && sample.activity === 'pending'
+            ? Date.now() + 1500
+            : sample.refreshAt,
+      };
     },
   };
   const proof = useScheduledRead(descriptor);

@@ -43,10 +43,12 @@ export async function requireInputAvailability(
   signal: AbortSignal,
   session: AgentV2Session | undefined,
   legacy: ReturnType<NonNullable<CmaWebClient['agentTransport']>['legacySession']>,
+  proofPolicy: 'new-input' | 'required' = 'new-input',
 ) {
   const retained =
-    session?.journal.read()?.state === 'pending' ||
-    legacy?.journal.legacySuggestion.read()?.state === 'pending';
+    proofPolicy === 'new-input' &&
+    (session?.journal.read()?.state === 'pending' ||
+      legacy?.journal.legacySuggestion.read()?.state === 'pending');
   const proof = retained ? undefined : await verify?.(signal);
   signal.throwIfAborted();
   if (proof && !proof.allowed) throw new Error(proof.notice ?? 'Sandbox status is unavailable.');

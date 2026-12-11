@@ -467,6 +467,8 @@ export function useAgentActions({
     setPending('send');
     setActionError(undefined);
     try {
+      if (current.status === 'ready' && current.detail.status === 'starting')
+        await requireInputAvailability(verifyInput, controller.signal, v2, legacy, 'required');
       if (v2 === undefined) {
         if (
           legacy?.journal.legacySuggestion.read()?.state === 'pending' &&
